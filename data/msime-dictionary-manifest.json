@@ -9,12 +9,12 @@
   "source": {
     "repository": "metasequoiaime/msime",
     "path": "resources/dictionary-sources",
-    "commit": "24852caa38e76f316cac69fd3fdba0d428d4d249",
+    "commit": "5f7301e765ca39b7a7fabddf1beda985139dded6",
     "dirty": false
   },
   "sqlite_journal_mode": "delete",
-  "format_contract_commit": "24852caa38e76f316cac69fd3fdba0d428d4d249",
-  "custom_dictionary_commit": "c239ba1a584511d15d33ff9c1c520897993f2013",
+  "format_contract_commit": "5f7301e765ca39b7a7fabddf1beda985139dded6",
+  "custom_dictionary_commit": "864af0c905534cedc4643e21c9f7f69c085d0499",
   "custom_dictionary_repository": "metasequoiaime/msime-dictionary",
   "custom_dictionary_path": "custom",
   "references": {
@@ -56,7 +56,7 @@
     },
     "msime-dictionary": {
       "repository": "https://github.com/metasequoiaime/msime-dictionary.git",
-      "commit": "c239ba1a584511d15d33ff9c1c520897993f2013"
+      "commit": "864af0c905534cedc4643e21c9f7f69c085d0499"
     },
     "rime-cantonese": {
       "repository": "https://github.com/rime/rime-cantonese.git",
@@ -68,15 +68,15 @@
     },
     "rime-ice-supplement": {
       "repository": "https://github.com/iDvel/rime-ice.git",
-      "commit": "3aea6d3694fb3d94ec663641f021f788822897ad"
+      "commit": "927e1cf1d3eeb9bf4be85e3f684dba4dd485b6f6"
     },
     "rime-stroke": {
       "repository": "https://github.com/rime/rime-stroke.git",
       "commit": "1e8fff9b9494ddec23b0cbc526bcfd8171a6fd48"
     },
     "rime-wanxiang": {
-      "repository": "https://github.com/amzxyz/rime-wanxiang.git",
-      "commit": "7ab73ee0c7f80190004233e70f954833df64c80e"
+      "repository": "https://github.com/amzxyz/rime-wanxiang-data.git",
+      "commit": "6b317736a8f90bb6dddf1423dbd1f0b83d4bf764"
     },
     "rime-wubi": {
       "repository": "https://github.com/rime/rime-wubi.git",
@@ -113,19 +113,19 @@
   },
   "files": {
     "msime-pinyin.db": {
-      "sha256": "69a09c58978b402399c241a5553ca2beff1b8cb756e3ec635184178ccb1c140d",
-      "size": 73891840
+      "sha256": "917c0c31ca7027cfbbd5fdf4638b00f8ec74fe1f95db00926f7f4be6ec72e637",
+      "size": 73945088
     },
     "msime-wubi.db": {
-      "sha256": "2e1ff8eaaa4a6dee7fc0947c17c4bf58f5bf5fc5c8a2f87c2ed7ccbf9926b146",
-      "size": 142508032
+      "sha256": "4e2cbf9143c67a9c19f700770a659decebdec8408072f0ffed368fe65077a3f6",
+      "size": 142065664
     },
     "msime-english.db": {
-      "sha256": "4e9e96e7cc764d05b5b1b434c7065bc9a754b9f8b941cf99e4d9190321cb2210",
+      "sha256": "4a2247d4524880b2b4039e499e2a4cccc78ab6495c0e3cb865ecb802be247ce6",
       "size": 4485120
     },
     "msime-others.db": {
-      "sha256": "2a53f91302928c47a45eb2f91aac02d17f0c21c354f0c838eaf1584f702d4206",
+      "sha256": "417571659f167d202a57725a409ec0430bcbcb822604b0cdc0294bf299b766a8",
       "size": 1323008
     },
     "msime-japanese.dat": {
@@ -133,11 +133,11 @@
       "size": 66547565
     },
     "msime-bigram.bin": {
-      "sha256": "53c1561cead0314a12c37e5ad2656b064b6e87891ce5e180b602b68b5a57f0d5",
+      "sha256": "a7ac7cec43f32f21ccb805f68dbe12b65ccc71e63661c71fe6cd64cbb13b6e11",
       "size": 12000016
     },
     "msime-trigram.bin": {
-      "sha256": "8b0a51720e3f836ff7576ea330e9b14e2912218f8edf52dfd80a703991e8b601",
+      "sha256": "a8da831327f4e4a4210a324843ea4415236d95dc70e42a7ab20cbee6b5ae2b95",
       "size": 12000016
     },
     "msime-mozc_dictionary_oss_README.txt": {

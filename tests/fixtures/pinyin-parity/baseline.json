@@ -1,36 +1,39 @@
 {
-  "upstream_tag": "macos-v0.59.1",
-  "upstream_commit": "d72bf12105469f4faeb94213404d9abc84ff799f",
-  "upstream_source": "https://github.com/metasequoiaime/msime/tree/d72bf12105469f4faeb94213404d9abc84ff799f",
+  "upstream_tag": "macos-v0.61.0",
+  "upstream_commit": "e445bc5a59683db56fb4919b9e210451da080527",
+  "upstream_source": "https://github.com/metasequoiaime/msime/tree/e445bc5a59683db56fb4919b9e210451da080527",
   "reference_library_sha256": "1e57a95d4690455c5e578cfc4540dcbdb56bc2785386fb635af03f3936c9fdf5",
   "reference_build": {
-    "rustc": "1.98.1",
+    "rustc": "1.100.0",
     "target": "aarch64-apple-darwin",
     "deployment_target": "14.0",
     "profile": "release",
     "source_changes": []
   },
   "resources": {
-    "msime-bigram.bin": "53c1561cead0314a12c37e5ad2656b064b6e87891ce5e180b602b68b5a57f0d5",
+    "msime-bigram.bin": "a7ac7cec43f32f21ccb805f68dbe12b65ccc71e63661c71fe6cd64cbb13b6e11",
     "sentence-model.safetensors": "86ac529510cb3b4968a5e6ade83ec8080f5b34a0a681e75c362accbbd387d1c1",
-    "msime-pinyin.db": "69a09c58978b402399c241a5553ca2beff1b8cb756e3ec635184178ccb1c140d",
-    "msime-dictionary-manifest.json": "473f0eb4b6c6d7d2f6fba0935d026f5139ef45a666a3d7e467fd6298728eb6ec",
-    "msime-others.db": "2a53f91302928c47a45eb2f91aac02d17f0c21c354f0c838eaf1584f702d4206",
-    "msime-english.db": "4e9e96e7cc764d05b5b1b434c7065bc9a754b9f8b941cf99e4d9190321cb2210",
+    "msime-pinyin.db": "917c0c31ca7027cfbbd5fdf4638b00f8ec74fe1f95db00926f7f4be6ec72e637",
+    "msime-dictionary-manifest.json": "290ea22f9b55a246550077b0ddf6a67301ea5ad55dfd1d6645eeff47421db0cc",
+    "msime-others.db": "417571659f167d202a57725a409ec0430bcbcb822604b0cdc0294bf299b766a8",
+    "msime-english.db": "4a2247d4524880b2b4039e499e2a4cccc78ab6495c0e3cb865ecb802be247ce6",
     "msime-scowl_Copyright.txt": "586063cc4345559d5347c6cdb73fbb4d1261118bb009a03530754df004419193",
-    "msime-trigram.bin": "8b0a51720e3f836ff7576ea330e9b14e2912218f8edf52dfd80a703991e8b601"
+    "msime-trigram.bin": "a8da831327f4e4a4210a324843ea4415236d95dc70e42a7ab20cbee6b5ae2b95"
   },
-  "engine_lock_source": "https://github.com/metasequoiaime/msime/blob/d72bf12105469f4faeb94213404d9abc84ff799f/resources/desktop-dictionary.lock.json",
+  "engine_lock_source": "https://github.com/metasequoiaime/msime/blob/e445bc5a59683db56fb4919b9e210451da080527/resources/desktop-dictionary.lock.json",
   "engine_lock_resources": {
-    "msime-bigram.bin": "53c1561cead0314a12c37e5ad2656b064b6e87891ce5e180b602b68b5a57f0d5",
-    "sentence-model.safetensors": "86ac529510cb3b4968a5e6ade83ec8080f5b34a0a681e75c362accbbd387d1c1",
     "msime-pinyin.db": "69a09c58978b402399c241a5553ca2beff1b8cb756e3ec635184178ccb1c140d",
-    "msime-dictionary-manifest.json": "473f0eb4b6c6d7d2f6fba0935d026f5139ef45a666a3d7e467fd6298728eb6ec",
-    "msime-others.db": "2a53f91302928c47a45eb2f91aac02d17f0c21c354f0c838eaf1584f702d4206",
+    "msime-wubi.db": "2e1ff8eaaa4a6dee7fc0947c17c4bf58f5bf5fc5c8a2f87c2ed7ccbf9926b146",
     "msime-english.db": "4e9e96e7cc764d05b5b1b434c7065bc9a754b9f8b941cf99e4d9190321cb2210",
     "msime-scowl_Copyright.txt": "586063cc4345559d5347c6cdb73fbb4d1261118bb009a03530754df004419193",
+    "msime-bigram.bin": "53c1561cead0314a12c37e5ad2656b064b6e87891ce5e180b602b68b5a57f0d5",
     "msime-trigram.bin": "8b0a51720e3f836ff7576ea330e9b14e2912218f8edf52dfd80a703991e8b601",
-    "msime-wubi.db": "2e1ff8eaaa4a6dee7fc0947c17c4bf58f5bf5fc5c8a2f87c2ed7ccbf9926b146"
+    "msime-others.db": "2a53f91302928c47a45eb2f91aac02d17f0c21c354f0c838eaf1584f702d4206",
+    "msime-japanese.dat": "83e093c5697ee81e3ccde63856e9131446e373d452854b4012ad34eb6efbe469",
+    "msime-mozc_dictionary_oss_README.txt": "6b1de66bc6fa30e0b45dc45b8c8f6c57bd78aff923c261a3efffac8eb86f7bac",
+    "msime-mozc_LICENSE.txt": "44cdd923b91ea9199293abecc2762c70c87dbf1e581c027a94c416368d1a648c",
+    "msime-dictionary-manifest.json": "473f0eb4b6c6d7d2f6fba0935d026f5139ef45a666a3d7e467fd6298728eb6ec",
+    "sentence-model.safetensors": "86ac529510cb3b4968a5e6ade83ec8080f5b34a0a681e75c362accbbd387d1c1"
   },
   "isolated_default_top3": [
     "他的房间",
@@ -44,9 +47,9 @@
   ],
   "screenshot_provenance": "Source version, effective preferences and initial learning state of screenshot are unknown. The fresh-state upstream default on the pinned dictionary has the same top three order.",
   "wubi_resources": {
-    "msime-wubi.db": "2e1ff8eaaa4a6dee7fc0947c17c4bf58f5bf5fc5c8a2f87c2ed7ccbf9926b146"
+    "msime-wubi.db": "4e2cbf9143c67a9c19f700770a659decebdec8408072f0ffed368fe65077a3f6"
   },
-  "wubi_resource_source": "https://github.com/metasequoiaime/msime-dictionary/releases/download/dict-v2.1.2/msime-wubi.db",
+  "wubi_resource_source": "https://github.com/metasequoiaime/msime-dictionary/releases/download/dict-v2.1.19/msime-wubi.db",
   "wubi_default_preferences": {
     "wubi_profile": "wubi86",
     "wubi_mixed_pinyin": false,

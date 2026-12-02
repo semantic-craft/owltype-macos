@@ -33,10 +33,10 @@
     "quick_phrase_candidates": false
   },
   "resources": {
-    "release": "dict-v2.1.2",
+    "release": "dict-v2.1.19",
     "manifest": "../data/msime-dictionary-manifest.json",
-    "manifestSha256": "473f0eb4b6c6d7d2f6fba0935d026f5139ef45a666a3d7e467fd6298728eb6ec",
-    "manifestSize": 5394,
+    "manifestSha256": "290ea22f9b55a246550077b0ddf6a67301ea5ad55dfd1d6645eeff47421db0cc",
+    "manifestSize": 5399,
     "sourceNotice": "../data/msime-resources-NOTICE.md"
   },
   "license": "GPL-3.0-only; dependency, model and data licenses remain separate."

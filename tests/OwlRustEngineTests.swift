@@ -620,7 +620,7 @@ final class OwlRustEngineTests: XCTestCase {
     let generation = try environment.activeGeneration()
     XCTAssertEqual(
       OwlRustCompatibleResources.wubiDictionaryDigest,
-      "sha256:2e1ff8eaaa4a6dee7fc0947c17c4bf58f5bf5fc5c8a2f87c2ed7ccbf9926b146"
+      "sha256:4e2cbf9143c67a9c19f700770a659decebdec8408072f0ffed368fe65077a3f6"
     )
     XCTAssertEqual(generation.contentID, OwlRustCompatibleResources.contentID)
     let engine = OwlRustEngine(sharedSupportURL: seed, userDataURL: user)
@@ -1739,7 +1739,7 @@ final class OwlRustEngineTests: XCTestCase {
     defer { session.destroy() }
     typeText("i", into: session)
     let page = try XCTUnwrap(session.composition())
-    // Pinned 0.59.1 native defaults and official dict-v2.1.2, default 4-row page.
+    // Pinned native defaults and official dict-v2.1.19, default 4-row page.
     XCTAssertEqual(page.pageSize, 4)
     XCTAssertEqual(page.candidates.map(\.text), ["不", "水", "潮流", "潜流"])
   }
@@ -1806,7 +1806,7 @@ final class OwlRustEngineTests: XCTestCase {
     typeText("gggg", into: session)
     XCTAssertNil(session.takeCommit())
     defaults.set(false, forKey: keys[1])
-    // Pinned 0.59.1 Host API extends mixed composition instead of topping 王 when top-commit is disabled.
+    // Pinned Host API extends mixed composition instead of topping 王 when top-commit is disabled.
     XCTAssertTrue(session.process(keycode: asciiKeycode("x"), modifiers: 0))
     XCTAssertNil(session.takeCommit())
     XCTAssertEqual(session.input(), "ggggx")
