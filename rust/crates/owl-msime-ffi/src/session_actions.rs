@@ -673,6 +673,7 @@ impl OwlMsimeSession {
                         .map(|(code, text, _)| QuickPhraseEntry {
                             key: code.clone(),
                             text: text.clone(),
+                            position: None,
                         })
                         .collect(),
                 );

@@ -3,9 +3,9 @@
 
 use super::*;
 use msime_engine::ordering::{
-    apply_order_with, ensure_engine_order, opening_particle_pick, rerank_needs_model, rerank_pick,
-    rerank_pick_within, rotate_to_front, runner_up_order_pooled, CandidateScorer,
-    ParallelOrderRows, SentenceScorer, StaticEvidence,
+    apply_order_with, engine_seated_correction, ensure_engine_order, opening_particle_pick,
+    rerank_needs_model, rerank_pick, rerank_pick_within, rotate_to_front, runner_up_order_pinned,
+    CandidateScorer, ParallelOrderRows, SentenceScorer, StaticEvidence,
 };
 use msime_engine::touch::{KeyGeometry, KeyTouch};
 // 排序决策搬进了 `msime_engine::ordering`；`tests.rs` 仍按原来的 crate 内名字引用这几项，这里为它们重新导出。
@@ -191,7 +191,7 @@ pub struct Runtime<E: InputEngine = Session> {
     pub(crate) settled_reranker: Option<Box<dyn CandidateScorer>>,
     /// 跑不进逐键预算的设备上，逐键打分器不挂在按键上，停在这里，等宿主停顿时由 [`Runtime::settle_deferred_scorer`] 拿去重解。与 `reranker` 不会同时有。
     pub(crate) deferred_scorer: Option<DeferredScorer>,
-    /// 停顿重解解完以后，延后的打分器留在按键的位置上（`reranker`），直到下一次 [`Runtime::dispatch`] 才放回 `deferred_scorer`，见 [`Runtime::settle_deferred_scorer`]。这时它的包装（每片的时间预算）也放在这里。
+    /// 停顿重解解完以后，延后的打分器留在按键的位置上（`reranker`），直到下一次打字或上屏的 [`Runtime::dispatch`] 才放回 `deferred_scorer`（选读音、移动高亮这类派发不摘，见 `keeps_settled_deferred_scorer`），见 [`Runtime::settle_deferred_scorer`]。这时它的包装（每片的时间预算）也放在这里。
     deferred_mounted: Option<Option<Arc<BudgetedSentenceScorer>>>,
     /// Whether [`Runtime::rerank_settled`] runs the settled model: the product's desktop sentence model switch. On unless a host turns it off, so a caller that attaches a model and says nothing else gets it.
     pub(crate) settled_rerank_enabled: bool,
@@ -429,6 +429,46 @@ pub enum DeferredSettle {
     Done { moved: bool },
     /// 这一片的模型时间用完了，候选还是停顿前的；没有新按键就再调一次。
     Continue { moved: bool },
+}
+
+/// 停顿重解解完后留在按键位置上的模型（[`Runtime::settle_deferred_scorer`]），这一派发是否留着它。
+///
+/// 留着的是不改输入串、不上屏、只在当前组字上操作的派发：九键和 14 键选读音、九宫格筛选、移动高亮和翻页、置顶、删词、固定位置。它们要么不重解，要么重解的还是同一串输入，打过的分都在引擎的备忘里；摘下模型会清掉引擎里按模型解出的整句缓存，接下来的解码按没有模型的顺序排，用户看到首选和次选来回换，下一次停顿才换回来。
+///
+/// 打字、删改、移动光标、滑行和上屏都摘：按键上不跑模型是挂延后模型的原因，上屏后剩下的组字和下一段输入一样要重新打分。
+fn keeps_settled_deferred_scorer(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::ChooseNineKeySpelling(_)
+            | Action::SetNineKeyFilter { .. }
+            | Action::NextPage
+            | Action::PreviousPage
+            | Action::NextCandidate
+            | Action::PreviousCandidate
+            | Action::FirstCandidate
+            | Action::LastCandidate
+            | Action::PinCandidate(_)
+            | Action::RemoveCandidate(_)
+            | Action::FixCandidatePosition(..)
+            | Action::ClearCandidatePosition(_)
+    )
+}
+
+/// 停顿重解开始前的候选视图，见 [`Runtime::publish_settled_view`]。
+struct SettleBaseline {
+    snapshot: EngineSnapshot,
+    candidates_epoch: u64,
+    composition_epoch: u64,
+}
+
+impl SettleBaseline {
+    fn of<E: InputEngine>(runtime: &Runtime<E>) -> Self {
+        Self {
+            snapshot: runtime.cached.clone(),
+            candidates_epoch: runtime.candidates_epoch,
+            composition_epoch: runtime.composition_epoch,
+        }
+    }
 }
 
 /// [`score_settled_rerank`] 产生的模型和待提升的候选行。
@@ -1351,6 +1391,8 @@ impl<E: InputEngine> Runtime<E> {
         }
         self.deferred_mounted = None;
         self.deferred_scorer = scorer.map(DeferredScorer::new);
+        // 联想候选池跟着给联想排序的打分器走，延后的那一个也算（`orders_prediction`）。
+        self.engine.set_prediction_pool(self.orders_prediction());
     }
 
     /// 是否挂着延后到停顿的打分器（[`Self::set_deferred_scorer`]），宿主的停顿调用据此走 [`Self::settle_deferred_scorer`]。
@@ -1371,13 +1413,15 @@ impl<E: InputEngine> Runtime<E> {
 
     /// 停顿时把延后的打分器（[`Self::set_deferred_scorer`]）挂上，带着它重解当前组字、照逐键时那样排好。一次只花大约 `slice` 的模型时间：
     ///
-    /// - 解完了：候选换成模型排出的样子，返回 [`DeferredSettle::Done`]。打分器留在按键的位置上，到下一次 [`Self::dispatch`] 才放回去：现在摘下会清掉引擎里这个组字的整句缓存，之后才到的云、AI 候选就插不进完整的列表。
+    /// - 解完了：候选换成模型排出的样子，返回 [`DeferredSettle::Done`]。打分器留在按键的位置上，到下一次打字或上屏的 [`Self::dispatch`] 才放回去（选读音、移动高亮、翻页这类不改输入串的派发不摘，候选照模型的顺序）：现在摘下会清掉引擎里这个组字的整句缓存，之后才到的云、AI 候选就插不进完整的列表。
     /// - 模型时间用完还没解完：这次解出的候选不完整，不用；摘下打分器、不带模型再解一遍，候选与停顿前相同，返回 [`DeferredSettle::Continue`]，宿主让排队的输入先走，没有新按键就再调一次。已经打过分的前缀记在引擎的备忘里（同一个包了预算的打分器，见 [`DeferredScorer`]），下一片不再算，每一片都往前推进，停顿之后再停顿也接着用。
     /// - 模型打不了分：同样丢弃未完成的结果，不带模型重解并返回 [`DeferredSettle::Done`]，结束本次停顿；下次停顿可以重试，空分不写入备忘。
     ///
     /// 整段组字的模型计算都挤到停顿时做：Mac（M1 Max）上 typing-chat-v1 整句一次解完 p50 24 ms，畅享 90 Plus 要慢五倍以上，一次做完会让停顿后紧接着的按键等上一两百毫秒。分片之后按键最多等一片。
     ///
-    /// 没有延后的打分器、没有组字、正显示上屏后联想、整句改字、光标后编辑或用户已经移动了高亮时什么都不做：最后一条是因为重解会把高亮放回首选。每一片都推进候选代次，停顿之前取到的候选身份不能再选到新的座位上。
+    /// 没有延后的打分器、没有组字、正显示上屏后联想、整句改字、光标后编辑或用户已经移动了高亮时什么都不做：最后一条是因为重解会把高亮放回首选。
+    ///
+    /// 候选代次只在这一片改变了候选视图时推进（[`Self::publish_settled_view`]）：文字、来源、编码、注释等任何一项变了，停顿之前取到的候选身份都不能再选到新的座位上；什么都没变时代次不动，宿主手上的身份照旧有效，不必换视图（#11819）。
     pub fn settle_deferred_scorer(
         &mut self,
         slice: std::time::Duration,
@@ -1392,10 +1436,17 @@ impl<E: InputEngine> Runtime<E> {
         {
             return Ok(DeferredSettle::Done { moved: false });
         }
+        if self.deferred_scorer.is_none() {
+            return Ok(DeferredSettle::Done { moved: false });
+        }
+        // 代次耗尽时不能发布换过的视图：推进会失败，不推进又会让旧身份选到新座位。与落定重排一样不做（`settled_rerank_blocked`）。
+        if self.generation == u64::MAX {
+            return Err(RuntimeError::IdentityExhausted);
+        }
         let Some(DeferredScorer { scorer, budgeted }) = self.deferred_scorer.take() else {
             return Ok(DeferredSettle::Done { moved: false });
         };
-        let before = self.cached.candidates.clone();
+        let before = SettleBaseline::of(self);
         // 换整句打分器时引擎清掉了缓存里的在线行（云、AI），宿主又不会为同一个查询再取一次：先从视图里记下，重解之后放回。
         let online: Vec<(String, u8)> = self
             .cached
@@ -1425,16 +1476,15 @@ impl<E: InputEngine> Runtime<E> {
                 .as_ref()
                 .is_none_or(|budgeted| !budgeted.exhausted());
         if decoded.is_ok() && complete {
-            // 解完了：打分器留在按键的位置上，直到下一次派发（`unmount_deferred_scorer`）。现在摘下会清掉引擎里这个组字的整句缓存，之后才到的在线行就插不进完整的列表，自成一张只有在线行的表；留着时它插进模型排好的这一张，刷新也照模型的顺序。预算放开，这时再解码（在线行到了要刷新）不该半途停下。
+            // 解完了：打分器留在按键的位置上，直到下一次打字或上屏的派发（`unmount_deferred_scorer`、`keeps_settled_deferred_scorer`）。现在摘下会清掉引擎里这个组字的整句缓存，之后才到的在线行就插不进完整的列表，自成一张只有在线行的表；留着时它插进模型排好的这一张，刷新也照模型的顺序。预算放开，这时再解码（在线行到了要刷新）不该半途停下。
             self.engine.restore_online_rows(&online);
             if let Some(budgeted) = &budgeted {
                 budgeted.unlimit();
             }
             self.deferred_mounted = Some(budgeted);
-            self.advance()?;
-            self.refresh()?;
+            self.publish_settled_view(&before)?;
             return Ok(DeferredSettle::Done {
-                moved: self.cached.candidates != before,
+                moved: self.cached.candidates != before.snapshot.candidates,
             });
         }
         if let Some(scorer) = self.reranker.take() {
@@ -1445,14 +1495,27 @@ impl<E: InputEngine> Runtime<E> {
         // 引擎里现在是解了一半的候选，屏幕上还是停顿前的：不带模型再解一遍，让两边一致。
         self.engine.recompute_candidates()?;
         self.engine.restore_online_rows(&online);
-        self.advance()?;
-        self.refresh()?;
-        let moved = self.cached.candidates != before;
+        self.publish_settled_view(&before)?;
+        let moved = self.cached.candidates != before.snapshot.candidates;
         Ok(if failed {
             DeferredSettle::Done { moved }
         } else {
             DeferredSettle::Continue { moved }
         })
+    }
+
+    /// 停顿重解的一片之后取新快照，候选视图变了才推进代次（[`Self::settle_deferred_scorer`]）。
+    ///
+    /// 「没变」比 `refresh` 里决定换不换视图的比较更严：整份引擎快照（包括评分证据、裁决点这些不画出来的列）逐项相同，候选视图计数（释义、插件标记、高亮）和组字计数都没动。这时每个座位上还是同一个词、同一个来源，旧身份选到的就是用户看到的那一个。
+    fn publish_settled_view(&mut self, before: &SettleBaseline) -> Result<(), RuntimeError> {
+        self.refresh()?;
+        let held = self.cached == before.snapshot
+            && self.candidates_epoch == before.candidates_epoch
+            && self.composition_epoch == before.composition_epoch;
+        if !held {
+            self.advance()?;
+        }
+        Ok(())
     }
 
     /// 安装或移除停顿模型；替换后不得恢复在途评分携带的旧模型。
@@ -2582,9 +2645,29 @@ impl<E: InputEngine> Runtime<E> {
                 .get(seat)
                 .copied()
                 .unwrap_or_default(),
+            visible_position: self.visible_position(seat),
             how,
             outcome,
         })
+    }
+
+    /// 用户看到的 1 基编号：跳过宿主不画的占位席位（云候选的「☁」和已退役的 AI 占位），席位本身是占位时不记。
+    fn visible_position(&self, seat: usize) -> Option<u32> {
+        let placeholder = |source: &u8| {
+            msime_engine::CandidateSource::from_u8(*source)
+                .is_some_and(msime_engine::CandidateSource::is_placeholder_seat)
+        };
+        if placeholder(self.cached.candidate_sources.get(seat).unwrap_or(&0)) {
+            return None;
+        }
+        let before = self
+            .cached
+            .candidate_sources
+            .iter()
+            .take(seat)
+            .filter(|source| !placeholder(source))
+            .count();
+        Some(u32::try_from(before.saturating_add(1)).unwrap_or(u32::MAX))
     }
 
     /// Keep the tail of what was committed, cut on a character boundary, and hand it to the Engine.
@@ -3189,11 +3272,11 @@ impl<E: InputEngine> Runtime<E> {
             } else {
                 rows
             };
-            // 整池只比较 26 键上引擎多解的读法；键位网格（九宫格、14 键）照九条比较，见 `rerank_pick_within`。
+            // 整池只比较 26 键上引擎多解的读法；键位网格的比较上限独立配置。
             let pool = if snapshot.key_grid.is_none() {
                 reranker.sentence_pool()
             } else {
-                0
+                reranker.grid_comparison_limit()
             };
             rerank_pick_within(
                 reranker.as_mut(),
@@ -3302,11 +3385,30 @@ impl<E: InputEngine> Runtime<E> {
         } else {
             0
         };
-        let Some(order) = runner_up_order_pooled(
+        let rows = order_rows(snapshot);
+        // 引擎坐在第二位的纠错整句按引擎座位认：重排器把别的读法提到首位后它不再紧跟当前的第一条读法。表里没有纠错整句时不用看座位。
+        let pinned = if snapshot
+            .candidate_corrected
+            .iter()
+            .zip(&snapshot.candidate_sources)
+            .any(|(&corrected, &source)| {
+                corrected && source == msime_engine::ordering::LATTICE_SOURCE
+            }) {
+            if self.engine_order.len() == count {
+                engine_seated_correction(snapshot.scheme, &rows, &self.engine_order)
+            } else {
+                let identity: Vec<usize> = (0..count).collect();
+                engine_seated_correction(snapshot.scheme, &rows, &identity)
+            }
+        } else {
+            None
+        };
+        let Some(order) = runner_up_order_pinned(
             snapshot.scheme,
-            &order_rows(snapshot),
+            &rows,
             &snapshot.candidate_touch_supported,
             pool,
+            pinned,
         ) else {
             return false;
         };
@@ -3366,11 +3468,80 @@ impl<E: InputEngine> Runtime<E> {
         self.highlighted = found.unwrap_or(page_start).min(visible - 1);
     }
 
+    /// 维护动作发出前，从用户看到的快照里记下目标行的身份。
+    fn maintenance_target(
+        &self,
+        action: &Action,
+    ) -> Option<(String, String, Option<u8>, usize, u8)> {
+        let (id, position) = match action {
+            Action::FixCandidatePosition(id, position) => (id, *position),
+            Action::ClearCandidatePosition(id) => (id, 0),
+            _ => return None,
+        };
+        self.cached.candidates.get(id.index).map(|text| {
+            (
+                text.clone(),
+                self.cached
+                    .candidate_codes
+                    .get(id.index)
+                    .cloned()
+                    .unwrap_or_default(),
+                self.cached.candidate_sources.get(id.index).copied(),
+                id.index,
+                position,
+            )
+        })
+    }
+
+    /// 固定与取消会立刻重排候选，高亮必须跟着被操作的那一行，否则下一次 Ctrl+0 落在旧座位的别的词上。
+    /// 只在这两个维护动作之后调用；异步刷新仍走原来的分页规则，不能在这里一并放开。
+    fn follow_maintenance_target(&mut self, target: (String, String, Option<u8>, usize, u8)) {
+        let (text, code, source, seat, position) = target;
+        let visible = self.visible_len();
+        let found = self
+            .cached
+            .candidates
+            .iter()
+            .enumerate()
+            .filter(|(index, candidate)| {
+                *index < visible
+                    && candidate.as_str() == text
+                    && if position > 0 {
+                        // 固定后的目标槽位只有一个主人；文字相同但编码换了行也是同一条。
+                        self.cached.candidate_positions.get(*index).copied() == Some(position)
+                    } else {
+                        self.cached.candidate_codes.get(*index).map(String::as_str)
+                            == Some(code.as_str())
+                            && source.is_none_or(|expected| {
+                                self.cached.candidate_sources.get(*index) == Some(&expected)
+                            })
+                    }
+            })
+            .min_by_key(|(index, _)| index.abs_diff(seat))
+            .map(|(index, _)| index);
+        if let Some(index) = found {
+            if index != self.highlighted {
+                self.highlighted = index;
+                self.bump_candidates_epoch();
+            }
+        }
+    }
+
     /// 挂着的逐键打分器在上屏时同步排一池联想仍在逐键预算之内（[`CandidateScorer::scores_prediction_pool_within_keystroke_budget`]）。引擎的联想候选池按它开关。
+    ///
+    /// 延后到停顿的打分器（[`Self::set_deferred_scorer`]）也算：它只是不在每个字母键上跑，上屏时排一池联想仍是一次性的开销。不算的话，桌面把模型延后之后上屏后联想就不再按模型排，比挂在按键上时差。手机上延后的那一档只做过挂不挂的自测、不报在预算之内，照旧不排。
     fn orders_prediction(&self) -> bool {
-        self.reranker
-            .as_deref()
+        self.prediction_scorer()
             .is_some_and(CandidateScorer::scores_prediction_pool_within_keystroke_budget)
+    }
+
+    /// 给上屏后联想排序的打分器：按键上挂着的那一个，没有时是延后到停顿的那一个。
+    fn prediction_scorer(&self) -> Option<&dyn CandidateScorer> {
+        self.reranker.as_deref().or_else(|| {
+            self.deferred_scorer
+                .as_ref()
+                .map(|deferred| deferred.scorer.as_ref())
+        })
     }
 
     /// 交给引擎拼整句时给前缀打分的模型：挂着的逐键打分器给出的那一份（[`CandidateScorer::sentence_scorer`]），没挂或它不给时为 `None`。
@@ -3396,8 +3567,10 @@ impl<E: InputEngine> Runtime<E> {
         if !self.orders_prediction() {
             return;
         }
-        let Some(scorer) = self.reranker.as_mut() else {
-            return;
+        let scorer = match (self.reranker.as_mut(), self.deferred_scorer.as_mut()) {
+            (Some(scorer), _) => scorer,
+            (None, Some(deferred)) => &mut deferred.scorer,
+            (None, None) => return,
         };
         let before = if self.phrase_prefix.is_empty() {
             std::borrow::Cow::Borrowed(self.ai_context.as_str())
@@ -3748,8 +3921,6 @@ impl<E: InputEngine> Runtime<E> {
     }
 
     pub fn dispatch(&mut self, action: Action) -> Result<Transition, RuntimeError> {
-        // 停顿重解解完后留在按键位置上的模型，在下一次派发前放回去：按键照旧不带模型。
-        self.unmount_deferred_scorer();
         // 桌面上只有派发类调用运行脚本插件的候选变换，旁路调用只重放，见 `transform` 模块。
         #[cfg(any(
             target_os = "macos",
@@ -3821,6 +3992,10 @@ impl<E: InputEngine> Runtime<E> {
         // 横排候选里，首选上左右键编辑输入串（→ 到末尾为止），其余候选上左右键移动候选（偏好 `navigation.left_right`）；竖排时左右键只编辑。
         let action = self.caret_edge_candidate_shortcut(action);
         let action = self.home_key_action(action);
+        // 停顿重解解完后留在按键位置上的模型，打字和上屏前放回去：按键照旧不带模型。换读音、筛选、移动高亮和维护候选不改输入串，留着它，候选照模型的顺序（#11819）。要在上面几步把快捷键换成真正的动作之后再判断：横排首选上的 → 是下一候选，不是编辑。
+        if !keeps_settled_deferred_scorer(&action) {
+            self.unmount_deferred_scorer();
+        }
         if let Action::SelectAnyCandidate(id) = &action {
             if id.session != self.session
                 || id.generation != self.generation
@@ -3862,6 +4037,8 @@ impl<E: InputEngine> Runtime<E> {
                 ));
             }
         }
+        // 快照在 refresh 之前还是用户看到的那一份，先记下被维护的那一行。
+        let maintenance_target = self.maintenance_target(&action);
         self.advance()?;
         let filled_current_page =
             matches!(action, Action::NextPage) && self.expand_for_next_page()?;
@@ -4161,6 +4338,9 @@ impl<E: InputEngine> Runtime<E> {
             }
             // 进入整句改字时改的是用户高亮着的那一句，它可能被重排过，不在引擎的首位。
             // 高亮在插件插入的行上时从引擎的首行进入。
+            Action::Command(Command::EnterQuickPhrase) if !self.phrase_prefix.is_empty() => {
+                Ok(empty_result(false))
+            }
             Action::Command(Command::ConversionLeft) if self.cached.conversion.is_empty() => {
                 let seat = if self.is_inserted(self.highlighted) {
                     self.first_engine_seat()
@@ -4301,6 +4481,9 @@ impl<E: InputEngine> Runtime<E> {
             || self.wubi_should_auto_commit(character_action);
         let commit_context = needs_commit_context.then(|| self.output_context());
         let refresh = self.refresh();
+        if let Some(target) = maintenance_target {
+            self.follow_maintenance_target(target);
+        }
         self.settle_jianpin_slash(slash_from, slash_undo);
         let mut result = result?;
         if let Err(error) = refresh {

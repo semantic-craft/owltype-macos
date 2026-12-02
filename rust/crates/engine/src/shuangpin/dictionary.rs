@@ -22,7 +22,8 @@ use crate::cache::FifoCache;
 use crate::dictionary::pinyin::PinyinDatabase;
 use crate::dictionary::DictRow;
 use crate::helpcode::{
-    match_single_helpcode, matches_double_helpcodes, HelpcodeKeymap, SingleHelpcodeMatch,
+    filter_candidates_with_double_helpcodes, match_single_helpcode, HelpcodeKeymap,
+    SingleHelpcodeMatch,
 };
 use crate::ime::online_batch::{
     replace_cached_online_candidate_batch, replace_online_candidate_batch,
@@ -48,12 +49,18 @@ use crate::quanpin::series::fold_reading;
 use crate::text::last_characters;
 use crate::touch::{KeyGeometry, KeyTouch, TouchTuning};
 use crate::types::{
-    CandidateSource, SentenceAssociationOptions, ShuangpinProfileKind, SyllableHelpcode, WordItem,
+    CandidateSource, FuzzyPinyinOptions, SentenceAssociationOptions, ShuangpinProfileKind,
+    SyllableHelpcode, WordItem,
 };
 use crate::user_dictionary::ngram_store::PersonalNgramStore;
 use crate::user_dictionary::typo_profile::PersonalTypoProfile;
 
+mod fuzzy_lattice;
+mod mixed_initials;
 mod short_words;
+mod syllable_helpcode_order;
+
+use mixed_initials::has_mixed_initials;
 
 // 双拼前缀候选的短合并直接扫描已有词，避免临时哈希表和重复索引分配。
 const SMALL_PREFIX_DEDUP: usize = 64;
@@ -102,6 +109,7 @@ pub struct ShuangpinDictionary {
     collocation_db: Option<Arc<crate::lattice::octagram::GramDb>>,
     sentence_alternatives: bool,
     sentence_association: SentenceAssociationOptions,
+    fuzzy_pinyin: FuzzyPinyinOptions,
     rescoring_context: String,
     /// `generate` answers per key (`_cached_buffer`).
     rows_cache: FifoCache<String, Vec<WordItem>>,
@@ -172,6 +180,7 @@ impl ShuangpinDictionary {
             collocation_db: None,
             sentence_alternatives: false,
             sentence_association: SentenceAssociationOptions::default(),
+            fuzzy_pinyin: FuzzyPinyinOptions::default(),
             rescoring_context: String::new(),
             rows_cache: FifoCache::new(CACHE_CAPACITY),
             series_cache: FifoCache::new(CACHE_CAPACITY),
@@ -325,13 +334,7 @@ impl ShuangpinDictionary {
         candidates: &mut Vec<WordItem>,
         keymap: &HelpcodeKeymap,
     ) {
-        if self.syllable_helpcodes.is_empty() {
-            return;
-        }
-        candidates.retain(|item| {
-            !is_pinyin_word(item)
-                || satisfies_syllable_helpcodes(&self.syllable_helpcodes, &item.word, keymap)
-        });
+        syllable_helpcode_order::filter_and_demote(candidates, &self.syllable_helpcodes, keymap);
     }
 
     /// Series and helpcode answers carry the reranked sentence rows, which depend on the committed context. The C++ bypassed these caches while a model was loaded because its rows arrived asynchronously; scoring here is synchronous, so the trimmed context joins the key instead and a commit moves to fresh entries without clearing the context-free row cache (overlays.md §1.6.2). Without a reranker no answer reads the context, so the key stays the raw input.
@@ -492,7 +495,8 @@ impl ShuangpinDictionary {
             self.profile,
         ));
         let incomplete_tail = segments.split_last().is_some_and(|(last, leading)| {
-            !is_intact(last) && has_only_complete_pinyin_segments(leading)
+            !is_intact(last)
+                && (has_only_complete_pinyin_segments(leading) || has_mixed_initials(leading))
         });
         let mut candidates = self.generate(pure, segmentation, rows_key);
         // Every shorter prefix group follows, longest first; phrase creation picks from them (SD:215-231). The reference appended each group whole, so a word several groups answer (a manual delimiter leaves empty pieces, and ni'''nn'i holds the ni group three times) was listed once per group; a word already listed keeps its first, longest-prefix seat instead.
@@ -546,11 +550,7 @@ impl ShuangpinDictionary {
             segmentation,
             self.profile,
         ));
-        if !has_only_complete_pinyin_segments(&segments)
-            && !segments.split_last().is_some_and(|(last, leading)| {
-                !is_intact(last) && has_only_complete_pinyin_segments(leading)
-            })
-        {
+        if !has_only_complete_pinyin_segments(&segments) && !has_mixed_initials(&segments) {
             return Vec::new();
         }
         let mut options = self.sentence_tables.options(self.sentence_alternatives);
@@ -569,7 +569,7 @@ impl ShuangpinDictionary {
         let mut lookup = |span: &[String]| {
             // 先按辅助码过滤再做搜索，不能用普通查询的每段截断提前丢掉目标字。
             self.database
-                .query_lattice_span_with_trailing_initial(span, UNLIMITED_ROWS)
+                .query_lattice_span_with_mixed_initials(span, UNLIMITED_ROWS)
         };
         let mut paths = decode_constrained_sentences(&segments, &mut lookup, &options, accepts);
         if options.emit > 0 {
@@ -631,12 +631,9 @@ impl ShuangpinDictionary {
         options.personal = (!model.is_empty()).then_some(&*model);
         let database = &self.database;
         let span_limit = options.span_limit;
-        if segments.split_last().is_some_and(|(last, leading)| {
-            !is_intact(last) && has_only_complete_pinyin_segments(leading)
-        }) {
-            let mut lookup = |span: &[String]| {
-                database.query_lattice_span_with_trailing_initial(span, span_limit)
-            };
+        if has_mixed_initials(segments) {
+            let mut lookup =
+                |span: &[String]| database.query_lattice_span_with_mixed_initials(span, span_limit);
             let paths = decode_sentences(segments, &mut lookup, &options);
             merge_decoded(
                 candidates,
@@ -649,7 +646,19 @@ impl ShuangpinDictionary {
             );
             return;
         }
-        let mut lookup = |span: &[String]| database.query_lattice_span(span, span_limit);
+        // 已有整词时沿用词条来源、调频和纠错整句的座位；词网格只补词库没有收录的整句。
+        let fuzzy_pinyin = if self.fuzzy_pinyin.rules != 0
+            && segments.len() >= 2
+            && has_only_complete_pinyin_segments(segments)
+            && whole_sentence_insert_position(candidates, segments) == 0
+            && !fuzzy_lattice::has_whole_word(database, segments, self.fuzzy_pinyin)
+        {
+            self.fuzzy_pinyin
+        } else {
+            FuzzyPinyinOptions::default()
+        };
+        let mut lookup =
+            |span: &[String]| fuzzy_lattice::lookup(database, span, span_limit, fuzzy_pinyin);
         let codes = typo_codes(self.autocorrect_types, segments, segmentation, rows_key);
         let types = self.autocorrect_types;
         let profile = self.profile;
@@ -713,6 +722,11 @@ impl ShuangpinDictionary {
             &self.rescoring_context,
             true,
         );
+        if fuzzy_pinyin.rules != 0 {
+            for row in candidates.iter_mut().filter(|row| row.sentence_association) {
+                row.fuzzy = !fuzzy_lattice::follows_typed_reading(&row.canonical_pinyin, segments);
+            }
+        }
         // 纠错整句默认不抢首选：一律排在全码词条和整句块之后，只作为一个可选的改正。只有带触点、触点支持而且明显比字面整句好的那一行按首选规则坐第一位（`confident`）。
         let Some(typo) = typo else {
             return;
@@ -880,10 +894,7 @@ impl ShuangpinDictionary {
         let candidates = self.generate_series(pure, segmentation, &base_raw);
         let result = match help_codes.len() {
             1 => self.filter_with_single_helpcode(candidates, help_codes, raw, keymap),
-            2 => candidates
-                .into_iter()
-                .filter(|candidate| matches_double_helpcodes(&candidate.word, help_codes, keymap))
-                .collect(),
+            2 => filter_candidates_with_double_helpcodes(candidates, help_codes, keymap),
             _ => return Vec::new(),
         };
         self.helpcode_cache_mut(help_codes.len(), reversed)
@@ -1039,6 +1050,17 @@ impl ShuangpinDictionary {
             return;
         }
         self.autocorrect_types = types;
+        self.clear_series_caches();
+    }
+
+    pub(crate) fn set_fuzzy_pinyin(&mut self, options: FuzzyPinyinOptions) {
+        if self.fuzzy_pinyin != options {
+            self.fuzzy_pinyin = options;
+            self.clear_series_caches();
+        }
+    }
+
+    fn clear_series_caches(&mut self) {
         self.series_cache.clear();
         self.single_helpcode_cache.clear();
         self.reversed_single_helpcode_cache.clear();
@@ -1371,9 +1393,20 @@ fn fill_single_helpcode_order(
     matches: &[SingleHelpcodeMatch],
     prefer_last: bool,
 ) -> usize {
+    // 输入辅助码表示用户不想要原首选；原首选命中且还有其他命中行时，放到命中组末尾。
+    let demote_first = matches.first().is_some_and(|matched| {
+        *matched != SingleHelpcodeMatch::None
+            && matches
+                .iter()
+                .skip(1)
+                .any(|other| *other != SingleHelpcodeMatch::None)
+    });
     let mut order_len = 0;
     for primary in [true, false] {
         for (index, matched) in matches.iter().enumerate() {
+            if demote_first && index == 0 {
+                continue;
+            }
             let selected = match matched {
                 SingleHelpcodeMatch::First => {
                     (!prefer_last && primary) || (prefer_last && !primary)
@@ -1388,6 +1421,11 @@ fn fill_single_helpcode_order(
                 order_len += 1;
             }
         }
+    }
+    if demote_first {
+        debug_assert!(order_len < order.len());
+        order[order_len] = 0;
+        order_len += 1;
     }
     for (index, matched) in matches.iter().enumerate() {
         if *matched == SingleHelpcodeMatch::None {
@@ -1643,7 +1681,7 @@ mod tests {
 
         let (result, unmatched) = reorder_single_helpcode_rows(rows, &matches, true);
 
-        assert_eq!(words(&result), ["甲", "丙"]);
+        assert_eq!(words(&result), ["丙", "甲"]);
         assert_eq!(words(&unmatched), ["乙"]);
     }
 
@@ -1662,7 +1700,7 @@ mod tests {
                 reorder_single_helpcode_rows(rows, &matches, false)
             });
 
-        assert_eq!(words(&result), ["甲", "乙", "丙"]);
+        assert_eq!(words(&result), ["乙", "丙", "甲"]);
         assert!(unmatched.is_empty());
         assert_eq!(
             allocations, 0,
@@ -1765,7 +1803,7 @@ mod tests {
             dictionary.filter_with_single_helpcode(candidates, "a", "", &keymap)
         });
 
-        assert_eq!(words(&filtered), ["你", "嗯", "好"]);
+        assert_eq!(words(&filtered), ["嗯", "你", "好"]);
         assert!(
             allocations < 12,
             "unexpected temporary allocations: {allocations}"

@@ -1,8 +1,8 @@
-//! Punctuation styles and host-context policy extracted from pinned msime-client-core.
-//! Snapshot serde derives support the Owl host JSON transport; policy functions are unchanged.
+//! Host-context punctuation decisions shared by native clients.
 
 use crate::preferences::{BracketStyle, PunctuationLock};
 
+/// 解析后的引号样式：`corner_when_traditional` 已按繁体开关定成两者之一。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QuoteMarks {
@@ -11,21 +11,85 @@ pub enum QuoteMarks {
     Corner,
 }
 
+/// 标点契约第 7 版的 `preserveEnglish`：可以设成「保留英文」的键，正好是中文表会改写的键，按契约顺序。`matches_the_contract` 测试把它和 `policy.json` 比对；引擎里有同一张表（`msime_engine::PRESERVABLE_ENGLISH`）。
+pub const PRESERVABLE_ENGLISH_PUNCTUATION: [char; 21] = [
+    ',', '.', '?', '!', ';', ':', '(', ')', '[', ']', '\\', '`', '$', '^', '_', '{', '}', '"',
+    '\'', '<', '>',
+];
+
+/// 中文标点下保留英文的键，按契约顺序。View 里序列化成单字符字符串的数组。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PreservedEnglish(u32);
+
+impl PreservedEnglish {
+    pub const NONE: Self = Self(0);
+
+    /// 只收允许的键；偏好已经过 `validate`，这里不再报错。
+    pub fn from_keys<'a>(keys: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut bits = 0;
+        for key in keys {
+            let mut characters = key.chars();
+            if let (Some(character), None) = (characters.next(), characters.next()) {
+                if let Some(index) = PRESERVABLE_ENGLISH_PUNCTUATION
+                    .iter()
+                    .position(|value| *value == character)
+                {
+                    bits |= 1 << index;
+                }
+            }
+        }
+        Self(bits)
+    }
+
+    pub fn contains(self, key: char) -> bool {
+        PRESERVABLE_ENGLISH_PUNCTUATION
+            .iter()
+            .position(|value| *value == key)
+            .is_some_and(|index| self.0 & (1 << index) != 0)
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// 集合里的键，按契约顺序。
+    pub fn keys(self) -> impl Iterator<Item = char> {
+        PRESERVABLE_ENGLISH_PUNCTUATION
+            .into_iter()
+            .enumerate()
+            .filter(move |(index, _)| self.0 & (1 << index) != 0)
+            .map(|(_, key)| key)
+    }
+}
+
+impl serde::Serialize for PreservedEnglish {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.keys().map(String::from))
+    }
+}
+
+/// 中文标点下引号键和方头括号键实际出哪一组字、`\` 和 `/` 谁出顿号、哪些键保留英文。引擎、View 和 Windows Server 都只认解析好的值；View 里序列化成 `{"quotes": "curly"|"corner", "brackets": "solid"|"hollow", "enumeration_comma_backslash": bool, "enumeration_comma_slash": bool, "preserve_english_punctuation": [string]}`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct PunctuationMarks {
     pub quotes: QuoteMarks,
     pub brackets: BracketStyle,
+    /// `\` 键在中文标点下出顿号「、」。
     pub enumeration_comma_backslash: bool,
+    /// `/` 键在中文标点下出顿号「、」。
     pub enumeration_comma_slash: bool,
+    /// 中文标点下原样输出 ASCII 的键（契约 `preserveEnglish`）。`\` 在里面时 `enumeration_comma_backslash` 为假。
+    pub preserve_english_punctuation: PreservedEnglish,
 }
 
 impl Default for PunctuationMarks {
+    /// 与偏好的缺省一致：`\` 出顿号、`/` 是命令模式触发键，不出顿号。
     fn default() -> Self {
         Self {
             quotes: QuoteMarks::Curly,
             brackets: BracketStyle::Solid,
             enumeration_comma_backslash: true,
             enumeration_comma_slash: false,
+            preserve_english_punctuation: PreservedEnglish::NONE,
         }
     }
 }

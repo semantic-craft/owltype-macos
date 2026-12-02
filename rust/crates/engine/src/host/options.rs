@@ -9,17 +9,19 @@ use crate::diagnostics;
 use crate::error::{EngineError, Result};
 use crate::helpcode::SharedKeymap;
 use crate::paths::RuntimePaths;
-use crate::punctuation::{BracketMarks, PunctuationMarks, QuoteMarks};
+use crate::punctuation::{BracketMarks, PreservedEnglish, PunctuationMarks, QuoteMarks};
 use crate::session::SessionOptions;
 use crate::types::{
     autocorrect_type, fuzzy_rule, CommandTableEntry, EnglishInputOptions, FrequencyAdjustmentMode,
     FrequencyAdjustmentOptions, FuzzyPinyinOptions, LocalModeOptions, MentionEntry,
     MixedExpressiveOptions, PluginCommand, QuickPhraseEntry, SchemeSet, SchemeType,
     SentenceAssociationOptions, ShuangpinCustomTable, ShuangpinHelpcodeModes, ShuangpinProfileKind,
-    TextConversion, WubiInputOptions, WubiProfileKind, DEFAULT_FIRST_PAGE_ROWS,
+    TextConversion, WubiInputOptions, WubiPhrasePlacement, WubiProfileKind,
+    DEFAULT_FIRST_PAGE_ROWS,
 };
 use crate::user_dictionary::generation::{
-    merge_downloaded_wubi, open_prepared_runtime_paths_for, prepare_runtime_paths_for,
+    downloaded_wubi_pending, merge_downloaded_wubi, open_prepared_runtime_paths_for,
+    prepare_runtime_paths_for,
 };
 use crate::vietnamese::{InputMethod as VietnameseInputMethod, ToneStyle as VietnameseToneStyle};
 
@@ -90,15 +92,21 @@ pub struct EngineOptions {
     pub wubi_profile: u8,
     /// 五笔方案里给五笔原生候选的注释附上完整五笔码（反查码）。只管显示，不影响候选的 `code` 字段，宿主照旧用它算剩余编码。宿主按共享偏好 `wubi_code_hint` 填：用户关掉「候选显示剩余编码」时，五笔候选旁不该再出现五笔码。拼音来的候选（混输拼音和 `z` 引导的临时拼音反查）附的是用拼音查到的五笔码，不是剩余编码，不受它管；`z` 通配查出的五笔候选也不受它管，那里的完整码回答的是 `z` 那一位是什么。默认开。
     pub wubi_reverse_code: bool,
+    /// 五笔自造词落库的初始权重档：0 沉底（`WubiPhrasePlacement::Bottom`），1 置顶（`Top`）；不认识的值按 0 读。
+    pub wubi_phrase_placement: u8,
     pub helpcode: bool,
     /// 一码辅助码严格筛选；关闭时仍按原来的规则重排候选。
     pub strict_quanpin_helpcode: bool,
+    /// 全拼组字后按反引号用部件全拼筛候选（`SessionOptions::component_filter_backtick`）；宿主按偏好 `quanpin_helpcode.component_filter_backtick` 填，默认关。
+    pub component_filter_backtick: bool,
     /// Display only: filtering stays on while annotations are hidden.
     pub show_helpcode: bool,
     /// 双拼辅助码的触发方式（`SessionOptions::shuangpin_helpcode_modes`）；宿主按偏好 `shuangpin_helpcode.modes` 填，其它方案给默认值也不会被读。
     pub shuangpin_helpcode_modes: ShuangpinHelpcodeModes,
     /// 十四／十八键网格辅助码（`SessionOptions::grid_helpcode`）；宿主按当前方案偏好的 `grid` 填，默认关。
     pub grid_helpcode: bool,
+    /// 全拼九键的精确拼写模式。
+    pub precise_nine_key: bool,
     pub helpcode_schema: String,
     /// 辅助码前导标点；None 保留现有 Shift 加字母。
     pub helpcode_trigger_key: Option<u8>,
@@ -119,6 +127,8 @@ pub struct EngineOptions {
     pub enumeration_comma_backslash: bool,
     /// 中文标点下 `/` 键出顿号「、」。默认关：词首的 `/` 是命令模式触发键，命令模式优先。
     pub enumeration_comma_slash: bool,
+    /// 中文标点下原样交回 ASCII 的键（契约 `preserveEnglish` 段，宿主已按偏好解析）。默认为空。
+    pub preserve_english_punctuation: PreservedEnglish,
     pub frequency_mode: String,
     pub frequency_trigger_count: u8,
     pub frequency_linear_step: u8,
@@ -179,6 +189,8 @@ pub struct EngineOptions {
     pub quick_phrase_candidates: bool,
     /// 快捷短语参与调频（`SessionOptions::quick_phrase_frequency`）。
     pub quick_phrase_frequency: bool,
+    /// 用户选择把混输的快捷短语组放在普通候选最前面。
+    pub quick_phrase_first: bool,
     pub sentence_association: SentenceAssociationOptions,
     pub rescoring_context: String,
     /// Ask for every whole-sentence reading; the runtime reorders and crops them.
@@ -303,11 +315,14 @@ fn options_for_paths(paths: &RuntimePaths, enabled_schemes: SchemeSet) -> Engine
         wubi_z_wildcard: false,
         wubi_profile: WubiProfileKind::Wubi86 as u8,
         wubi_reverse_code: true,
+        wubi_phrase_placement: 0,
         helpcode: true,
         strict_quanpin_helpcode: false,
+        component_filter_backtick: false,
         show_helpcode: true,
         shuangpin_helpcode_modes: ShuangpinHelpcodeModes::default(),
         grid_helpcode: false,
+        precise_nine_key: false,
         helpcode_schema: "ziranma".to_owned(),
         helpcode_trigger_key: None,
         helpcode_table: None,
@@ -320,6 +335,7 @@ fn options_for_paths(paths: &RuntimePaths, enabled_schemes: SchemeSet) -> Engine
         hollow_brackets: false,
         enumeration_comma_backslash: true,
         enumeration_comma_slash: false,
+        preserve_english_punctuation: PreservedEnglish::default(),
         frequency_mode: FrequencyAdjustmentMode::Promote.name().to_owned(),
         frequency_trigger_count: 1,
         frequency_linear_step: 1,
@@ -357,6 +373,7 @@ fn options_for_paths(paths: &RuntimePaths, enabled_schemes: SchemeSet) -> Engine
         quick_phrase_table_in_candidates: true,
         quick_phrase_candidates: false,
         quick_phrase_frequency: true,
+        quick_phrase_first: false,
         sentence_association: SentenceAssociationOptions::default(),
         rescoring_context: String::new(),
         sentence_alternatives: false,
@@ -372,18 +389,30 @@ fn options_for_paths(paths: &RuntimePaths, enabled_schemes: SchemeSet) -> Engine
     }
 }
 
+/// 把宿主下载的五笔码表 `options.wubi_dictionary` 并进代次的工作主词库并回放日志，与 [`session_options`] 建会话时做的是同一件事（`user_dictionary::generation::merge_downloaded_wubi`），返回这次是否并入或补做了回放。第一次并入 142 MB 的码表是几十秒级的写入，宿主可以在建会话之前、在输入线程之外先调它，建会话时就只剩几次 schema 读取。`wubi_dictionary` 为空、只读布局、表都已经在时什么也不做。调用方要像建会话一样持着词库的会话租约。
+pub fn merge_downloaded_wubi_dictionary(options: &EngineOptions) -> Result<bool> {
+    if options.wubi_dictionary.is_empty() {
+        return Ok(false);
+    }
+    merge_downloaded_wubi(&runtime_paths(options), Path::new(&options.wubi_dictionary))
+}
+
+/// 拿 `wubi` 当 `options.wubi_dictionary` 建会话时，[`merge_downloaded_wubi_dictionary`] 还有没有并表或回放要做。只读两个文件的 schema：会话中途发现码表换了路径时，宿主据此判断能不能在输入线程上重建 Engine。`wubi` 为空时为假，主词库读不了是错误。
+pub fn downloaded_wubi_merge_pending(options: &EngineOptions, wubi: &str) -> Result<bool> {
+    if wubi.is_empty() {
+        return Ok(false);
+    }
+    downloaded_wubi_pending(&runtime_paths(options), Path::new(wubi))
+}
+
 /// `options_for`: map and validate (`UNSUPPORTED_INPUT_SCHEME`, `UNSUPPORTED_SHUANGPIN_PROFILE`, `UNSUPPORTED_WUBI_PROFILE`, `UNSUPPORTED_FREQUENCY_MODE`, `UNSUPPORTED_VIETNAMESE_METHOD`, `UNSUPPORTED_VIETNAMESE_TONE_STYLE`), and refresh the translations sidecar in the generation directory.
 pub fn session_options(options: &EngineOptions) -> Result<SessionOptions> {
     prepare_translation_sidecar(options)?;
-    // 并不进来只是五笔还没有码表可读，不该让整个会话建不起来：记下来，下次建会话再试。
-    if !options.wubi_dictionary.is_empty() {
-        if let Err(error) =
-            merge_downloaded_wubi(&runtime_paths(options), Path::new(&options.wubi_dictionary))
-        {
-            crate::logging::warn(format_args!(
-                "downloaded wubi tables not merged into the generation: {error}"
-            ));
-        }
+    // 并不进来只是五笔还没有码表可读，不该让整个会话建不起来：记下来，下次建会话再试。宿主事先在输入线程之外调过 `merge_downloaded_wubi_dictionary` 时，这里只剩几次 schema 读取。
+    if let Err(error) = merge_downloaded_wubi_dictionary(options) {
+        crate::logging::warn(format_args!(
+            "downloaded wubi tables not merged into the generation: {error}"
+        ));
     }
     let scheme = SchemeType::from_u8(options.scheme)
         .ok_or_else(|| EngineError::invalid(diagnostics::UNSUPPORTED_INPUT_SCHEME))?;
@@ -438,8 +467,10 @@ pub fn session_options(options: &EngineOptions) -> Result<SessionOptions> {
         autocorrect_types,
         helpcode: options.helpcode,
         strict_quanpin_helpcode: options.strict_quanpin_helpcode,
+        component_filter_backtick: options.component_filter_backtick,
         shuangpin_helpcode_modes: options.shuangpin_helpcode_modes,
         grid_helpcode: options.grid_helpcode,
+        precise_nine_key: options.precise_nine_key,
         chinese_punctuation: options.chinese_punctuation,
         paired_punctuation: options.paired_punctuation,
         punctuation_lock: i32::from(options.punctuation_lock),
@@ -456,6 +487,7 @@ pub fn session_options(options: &EngineOptions) -> Result<SessionOptions> {
             },
             enumeration_comma_backslash: options.enumeration_comma_backslash,
             enumeration_comma_slash: options.enumeration_comma_slash,
+            preserve_english: options.preserve_english_punctuation,
         },
         learning: options.learning,
         learn_english_on_enter: options.learn_english_on_enter,
@@ -510,6 +542,7 @@ pub fn session_options(options: &EngineOptions) -> Result<SessionOptions> {
             z_wildcard: options.wubi_z_wildcard,
             z_pinyin_lookup: true,
             profile: wubi_profile,
+            wubi_phrase_placement: WubiPhrasePlacement::from_u8(options.wubi_phrase_placement),
         },
         // 桥接层从没把它交给宿主（api-contract §1a），产品一直按开。
         personal_context: true,
@@ -523,6 +556,7 @@ pub fn session_options(options: &EngineOptions) -> Result<SessionOptions> {
         quick_phrase_table_in_candidates: options.quick_phrase_table_in_candidates,
         quick_phrase_candidates: options.quick_phrase_candidates,
         quick_phrase_frequency: options.quick_phrase_frequency,
+        quick_phrase_first: options.quick_phrase_first,
         chaizi_traditional_output: options.chaizi_traditional_output,
     })
 }

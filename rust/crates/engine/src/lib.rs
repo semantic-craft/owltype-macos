@@ -77,7 +77,9 @@ pub use nine_key::{GridHelpcodeOp, KeyGrid};
 pub use paths::RuntimePaths;
 pub use pinyin::glide::{GlideKeyboard, GlidePoint};
 pub use pinyin::segment::is_complete_pinyin_input;
-pub use punctuation::{BracketMarks, PunctuationMarks, QuoteMarks};
+pub use punctuation::{
+    BracketMarks, PreservedEnglish, PunctuationMarks, QuoteMarks, PRESERVABLE_ENGLISH,
+};
 pub use session::{Clock, HelpcodeTrigger, Session, SessionOptions, SessionSnapshot};
 pub use types::{
     autocorrect_type, fuzzy_rule, request_autocorrect_mask, CandidateEdge, CandidateSource,
@@ -88,7 +90,7 @@ pub use types::{
     PersonalDictionaryKind, PluginCommand, PluginCommandQuery, QuickPhraseEntry, SchemeSet,
     SchemeType, SentenceAssociationOptions, ShuangpinCustomTable, ShuangpinHelpcodeModes,
     ShuangpinProfileKind, SyllableHelpcode, TextConversion, WordItem, WubiInputOptions,
-    WubiProfileKind, DEFAULT_FIRST_PAGE_ROWS,
+    WubiPhrasePlacement, WubiProfileKind, DEFAULT_FIRST_PAGE_ROWS,
 };
 // 辅助码表：`SessionOptions::helpcode_table` 与 `Session::set_helpcode_table` 收的就是它，宿主自己读表（辅助码表插件、没有文件系统的网页）时用这几项。
 pub use helpcode::{load_helpcode_keymap, load_helpcode_keymap_in, HelpcodeKeymap, SharedKeymap};
@@ -112,6 +114,13 @@ pub use user_dictionary::generation::{
     weakly_canonical,
 };
 pub use user_dictionary::journal::quarantine_corrupt_journal;
+pub use user_dictionary::learning_sync::{
+    advance_learning_sync_clock, carry_learning_sync_clock, carry_learning_sync_state,
+    merge_learning_sync_state, read_learning_sync, stream_learning_sync_state, write_learning_sync,
+    write_selected_learning_sync, LearningSyncExport, LearningSyncMerge, LearningSyncRead,
+    LearningSyncReadError, LearningSyncRecord, LearningSyncState, MAX_LEARNING_SYNC_RECORDS,
+    MAX_LEARNING_SYNC_TIMESTAMP, MAX_LEARNING_SYNC_WEIGHT,
+};
 pub use user_dictionary::personal::{
     edit_personal_dictionary, personal_dictionary_entries, validate_personal_dictionary_entry,
     PersonalDictionaryPage,
