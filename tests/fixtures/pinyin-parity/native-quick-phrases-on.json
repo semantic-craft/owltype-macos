@@ -1,5 +1,5 @@
 {
-  "description": "Pinned native 0.55 explicit mixed_input.quick_phrase ON: select all eight official rows (yyds deduplicates to its dictionary row), page around their positions, preserve learning, then queue live changes without clearing input, then apply them at the next idle composition.",
+  "description": "Native macOS 0.61.0 with mixed_input.quick_phrase ON and dict-v2.1.19: page and select all eight official rows, preserve learning, then queue live preference changes until the next idle composition.",
   "events": [
     {
       "op": "quick-phrases",
@@ -31,7 +31,10 @@
     },
     {
       "op": "select",
-      "index": 5
+      "index": 5,
+      "expect": {
+        "commit": "示例省示例市示例区示例路1号"
+      }
     },
     {
       "op": "command",
@@ -63,7 +66,10 @@
     },
     {
       "op": "select",
-      "index": 5
+      "index": 5,
+      "expect": {
+        "commit": "示例大学示例校区1栋101"
+      }
     },
     {
       "op": "command",
@@ -95,7 +101,10 @@
     },
     {
       "op": "select",
-      "index": 5
+      "index": 5,
+      "expect": {
+        "commit": "密密麻麻是我的自尊"
+      }
     },
     {
       "op": "command",
@@ -127,7 +136,10 @@
     },
     {
       "op": "select",
-      "index": 5
+      "index": 5,
+      "expect": {
+        "commit": "你说得对，但是梵蒂冈的常住人口只有800人，同时，仅澳大利亚就有4700万只袋鼠。 如果袋鼠决定入侵梵蒂冈，那么每一个梵蒂冈人要打58750只袋鼠，你不知道！你不在乎！你只关心你自己！"
+      }
     },
     {
       "op": "command",
@@ -162,16 +174,11 @@
       "value": "previous-page"
     },
     {
-      "op": "command",
-      "value": "next-page"
-    },
-    {
-      "op": "command",
-      "value": "next-page"
-    },
-    {
       "op": "select",
-      "index": 3
+      "index": 5,
+      "expect": {
+        "commit": "13800000000"
+      }
     },
     {
       "op": "command",
@@ -210,16 +217,11 @@
       "value": "previous-page"
     },
     {
-      "op": "command",
-      "value": "next-page"
-    },
-    {
-      "op": "command",
-      "value": "next-page"
-    },
-    {
       "op": "select",
-      "index": 1
+      "index": 5,
+      "expect": {
+        "commit": "示例大学"
+      }
     },
     {
       "op": "command",
@@ -247,7 +249,10 @@
     },
     {
       "op": "select",
-      "index": 1
+      "index": 0,
+      "expect": {
+        "commit": "示例大学"
+      }
     },
     {
       "op": "command",
@@ -274,12 +279,11 @@
       "value": "next-page"
     },
     {
-      "op": "command",
-      "value": "previous-page"
-    },
-    {
       "op": "select",
-      "index": 3
+      "index": 1,
+      "expect": {
+        "commit": "永远滴神"
+      }
     },
     {
       "op": "command",

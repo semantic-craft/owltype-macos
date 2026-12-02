@@ -23,6 +23,7 @@ import uuid
 ROOT = Path(__file__).resolve().parent.parent
 FIELDS = ('event', 'consumed', 'input', 'preedit', 'caret', 'page', 'page_size',
           'has_more', 'highlighted', 'candidates', 'commit')
+REFERENCE_MODEL_PREFERENCES = {'neural_keyboard': False, 'neural_desktop': False}
 INPUT_SCHEMES = {
     'quanpin': ('quanpin', 'rime_ice', {}),
     'wubi86': ('wubi', 'wubi86_jidian', {'wubi_profile': 'wubi86', 'wubi_mixed_pinyin': False}),
@@ -93,6 +94,7 @@ class Reference:
         # persisted preferences. Keep raw-host-api available to reproduce old traces.
         if profile == "native-mac-host":
             options.update(phrase_preedit=True, korean_romaja=True, quick_phrase_candidates=True)
+            options['preferences']['sentence_association'].update(REFERENCE_MODEL_PREFERENCES)
         elif profile != "raw-host-api":
             raise ValueError(f"unsupported reference profile: {profile}")
         reference_scheme, _, preferences = INPUT_SCHEMES[scheme]
@@ -137,7 +139,7 @@ class Reference:
                                          handle, ord(event['value']), False)
                 elif op == 'command':
                     command = COMMANDS[event['value']]
-                    # InputController.mm:7711: native shuangpin with candidate-arrow
+                    # InputController.mm:8942: native shuangpin with candidate-arrow
                     # navigation disabled uses runtime segment actions, even inside a pair.
                     if (profile == 'native-mac-host'
                             and options['preferences']['scheme'] == 'shuangpin'
@@ -423,10 +425,12 @@ def main():
                   'owl_build': build, 'owned_build_cleanup_verified': True,
                   'configuration_contract': {'reference': args.reference_profile,
                       'reference_host_capabilities': {
-                          'source': 'platforms/macos/src/input/InputController.mm:6050-6070 MSIMESessionOptions',
+                          'source': 'platforms/macos/src/input/InputController.mm:7015-7033 MSIMESessionOptions',
                           'upstream_commit': baseline['upstream_commit'],
                           'overrides': ({'phrase_preedit': True, 'korean_romaja': True, 'quick_phrase_candidates': True}
                                         if args.reference_profile == 'native-mac-host' else {})},
+                      'reference_preference_overrides': ({'sentence_association': REFERENCE_MODEL_PREFERENCES}
+                          if args.reference_profile == 'native-mac-host' else {}),
                       'owl': 'empty isolated defaults, requested input scheme, equal page size; explicit schema events retained in trace',
                       'scheme': scheme,
                       'forced_equal': [f'initial_schema={INPUT_SCHEMES[scheme][0]}/{INPUT_SCHEMES[scheme][1]}',

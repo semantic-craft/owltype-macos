@@ -75,21 +75,25 @@ impl Session {
         }
         start.elapsed()
     }
-    fn type_phrase(&self) -> (Vec<String>, Duration) {
-        let start = Instant::now();
-        for ch in "tadefangjian".chars() {
+    fn type_text(&self, input: &str) -> Vec<String> {
+        for ch in input.chars() {
             assert_eq!(
                 self.action(json!({"op":"insert", "ch":ch.to_string()}))["ok"],
                 true
             );
         }
         let snapshot = response(owl_msime_session_snapshot_json(self.0));
-        let candidates = snapshot["candidates"]
+        snapshot["candidates"]
             .as_array()
             .unwrap()
             .iter()
             .map(|c| c["text"].as_str().unwrap().to_owned())
-            .collect();
+            .collect()
+    }
+
+    fn type_phrase(&self) -> ([Vec<String>; 2], Duration) {
+        let start = Instant::now();
+        let candidates = [self.type_text("tadefangji"), self.type_text("an")];
         (candidates, start.elapsed())
     }
 }
@@ -117,28 +121,22 @@ fn official_keyboard_model_matches_pinned_host_order_and_failure_fallback() {
         "他的防己按",
         "他的方技按",
     ];
-    let ranked = [
-        "他的房间",
-        "他的方剂按",
-        "他的方技安",
-        "他的",
-        "她的",
-        "它的",
-    ];
+    let plain_prefix = ["他的方剂", "他的防己", "他的方技", "他的", "她的", "它的"];
+    let ranked_prefix = ["他的房基", "他的方剂", "他的防己", "他的", "她的", "它的"];
     let off = Session::new(resources);
     let (actual, off_typing) = off.type_phrase();
-    assert_eq!(actual, baseline);
+    assert_eq!(actual, [plain_prefix, baseline]);
     let cold = Session::new(resources);
     let cold_load = cold.configure(Some(&keyboard), digest, "ready");
     let (actual, cold_typing) = cold.type_phrase();
-    assert_eq!(actual, ranked);
+    assert_eq!(actual, [ranked_prefix, baseline]);
     // Keep cold alive so this second session really exercises the shared model cache.
     let hot = Session::new(resources);
     let hot_load = hot.configure(Some(&keyboard), digest, "ready");
     let (actual, hot_typing) = hot.type_phrase();
-    assert_eq!(actual, ranked);
+    assert_eq!(actual, [ranked_prefix, baseline]);
     let selected = hot.action(json!({"op":"select_visible", "index":1}));
-    assert_eq!(selected["committed_text"], "他的方剂按");
+    assert_eq!(selected["committed_text"], "她的房间");
     eprintln!("keyboard off_phrase={off_typing:?}, cold_load={cold_load:?}, hot_load={hot_load:?}, cold_phrase={cold_typing:?}, hot_phrase={hot_typing:?}");
     // A schema rebuild must retain both scorers. Returning to quanpin uses the same oracle.
     assert_eq!(
@@ -149,7 +147,7 @@ fn official_keyboard_model_matches_pinned_host_order_and_failure_fallback() {
         cold.action(json!({"op":"set_pinyin_scheme", "scheme":"quanpin"}))["ok"],
         true
     );
-    assert_eq!(cold.type_phrase().0, ranked);
+    assert_eq!(cold.type_phrase().0, [ranked_prefix, baseline]);
     // Disable during active input: refresh without losing raw input or retaining neural rows.
     cold.configure(None, "", "disabled");
     let disabled = response(owl_msime_session_snapshot_json(cold.0));
@@ -181,7 +179,7 @@ fn official_keyboard_model_matches_pinned_host_order_and_failure_fallback() {
         );
         assert_eq!(
             fallback.type_phrase().0,
-            baseline,
+            [plain_prefix, baseline],
             "{failure} must use the same non-neural engine"
         );
     }

@@ -56,8 +56,8 @@ or content. It downloads only that manifest.
    download), then the Rust and Swift suites:
 
    ```sh
-   cargo test --locked --manifest-path rust/Cargo.toml -p owl-msime-ffi
-   python3 scripts/verify.py swift --test OwlRustEngineTests --test OwlDictPackTests --test OwlRustResourceTransactionTests
+   cargo test --locked --manifest-path rust/Cargo.toml -p owl-msime-ffi -p owl-app-core -p owl-agent-mcp
+   python3 scripts/verify.py swift --test OwlRustEngineTests --test OwlDictPackTests --test EngineRuntimeTests
    ```
 
    Candidate orders hard-coded in tests come from the fixed upstream Host API, not from Owltype.

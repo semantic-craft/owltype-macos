@@ -518,14 +518,10 @@ pub fn score_settled_rerank(mut request: SettledRerankRequest) -> SettledRerankS
 }
 
 impl Runtime<Session> {
-    /// Host-loaded weights also drive the engine's neural lattice path. Refreshing advances
-    /// candidate identity before exposing a different order, including while input is active.
-    pub fn set_keyboard_model(
-        &mut self,
-        model: Option<msime_engine::LoadedKeyboardModel>,
-    ) -> Result<(), RuntimeError> {
+    /// Replace the keyboard scorer and publish a fresh candidate generation.
+    pub fn set_live_reranker(&mut self, reranker: Option<Reranker>) -> Result<(), RuntimeError> {
         self.advance()?;
-        self.engine.set_keyboard_model(model);
+        self.set_reranker(reranker);
         self.refresh()
     }
 

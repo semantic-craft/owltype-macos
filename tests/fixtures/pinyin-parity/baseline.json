@@ -2,7 +2,7 @@
   "upstream_tag": "macos-v0.61.0",
   "upstream_commit": "e445bc5a59683db56fb4919b9e210451da080527",
   "upstream_source": "https://github.com/metasequoiaime/msime/tree/e445bc5a59683db56fb4919b9e210451da080527",
-  "reference_library_sha256": "1e57a95d4690455c5e578cfc4540dcbdb56bc2785386fb635af03f3936c9fdf5",
+  "reference_library_sha256": "4fa71397534c2184297296888ca178e416e38a25630d645c660c62afa5ef4885",
   "reference_build": {
     "rustc": "1.100.0",
     "target": "aarch64-apple-darwin",

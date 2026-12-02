@@ -2435,7 +2435,7 @@ final class OwlRustEngineTests: XCTestCase {
     typeText("zongguo", into: fuzzySession)
     XCTAssertEqual(fuzzySession.input(), "zongguo")
     XCTAssertEqual(fuzzySession.composition()?.candidates.map(\.text),
-                   ["中国", "种过", "种果", "中过", "中果", "总国"])
+                   ["中国", "种过", "种果", "中果", "中过", "总国"])
   }
 
   // Exact first-page rows observed from the unmodified macOS 0.55.0 host API,
@@ -2955,7 +2955,7 @@ final class OwlRustEngineTests: XCTestCase {
     XCTAssertTrue(session.selectSchema("rime_ice"))
     typeText("addr", into: session)
     let plain = try XCTUnwrap(session.composition())
-    XCTAssertEqual(plain.candidates.map(\.text), ["按当地", "addr", "按到底", "按订单", "爱得多", "挨刀的"])
+    XCTAssertEqual(plain.candidates.map(\.text), ["奥迪当然", "爱的当然", "安迪当然", "addr", "按当地", "按到底"])
     let generation = session.generation
     let state = OwlSettingsState()
     OwlSettingsActions.toggle(state: state, keyPath: \.quickPhraseCandidates) {
@@ -2969,7 +2969,7 @@ final class OwlRustEngineTests: XCTestCase {
     typeText("addr", into: session)
     let enabled = try XCTUnwrap(session.composition())
     XCTAssertEqual(enabled.candidates.map(\.text),
-      ["按当地", "addr", "按到底", "按订单", "爱得多", "示例大学示例校区1栋101"])
+      ["奥迪当然", "爱的当然", "安迪当然", "addr", "示例大学示例校区1栋101", "示例省示例市示例区示例路1号"])
     OwlSettingsActions.toggle(state: state, keyPath: \.quickPhraseCandidates) {
       OwlKeyboardPreferences.quickPhraseCandidates = $0
     }
