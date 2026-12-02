@@ -165,11 +165,26 @@ tmp_parent=$(mktemp -d "${TMPDIR:-/tmp}/owl-pkg.XXXXXX")
 tmp="$tmp_parent/expanded"
 tmp_update_parent=$(mktemp -d "${TMPDIR:-/tmp}/owl-update-pkg.XXXXXX")
 tmp_update="$tmp_update_parent/expanded"
+run_cleanup_app_registrations() {
+  local bin="${CLEANUP_APP_REGISTRATIONS:-}"
+  if [[ -z "$bin" ]] && command -v cleanup-app-registrations >/dev/null 2>&1; then
+    bin="$(command -v cleanup-app-registrations)"
+  elif [[ -z "$bin" && -x "${HOME:-}/.local/bin/cleanup-app-registrations" ]]; then
+    bin="${HOME}/.local/bin/cleanup-app-registrations"
+  fi
+  if [[ -n "$bin" && -x "$bin" ]]; then
+    "$bin" "$@"
+  else
+    echo "ERROR: cleanup-app-registrations not found on PATH or ~/.local/bin" >&2
+    return 1
+  fi
+}
+
 cleanup_packages() {
   local status=$?
   trap - EXIT
   for path in "$tmp_parent" "$tmp_update_parent"; do
-    if ! python3 "$ROOT/scripts/cleanup_app_registrations.py" --remove "$path"; then
+    if ! run_cleanup_app_registrations --remove "$path"; then
       [[ "$status" != 0 ]] || status=1
     fi
   done

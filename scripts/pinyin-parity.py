@@ -7,7 +7,7 @@ semantic differences, 2 means invalid/incomplete evidence. No installed app is l
 """
 import argparse
 from contextlib import contextmanager
-from cleanup_app_registrations import prepare as prepare_registrations
+import os
 import ctypes as C
 import hashlib
 import json
@@ -21,6 +21,22 @@ import tempfile
 import uuid
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def prepare_registrations(root):
+    override = os.environ.get("CLEANUP_APP_REGISTRATIONS", "").strip()
+    candidates = [
+        override,
+        shutil.which("cleanup-app-registrations") or "",
+        str(Path.home() / ".local/bin/cleanup-app-registrations"),
+    ]
+    cmd = next((c for c in candidates if c and os.access(c, os.X_OK)), None)
+    if cmd is None:
+        raise RuntimeError("cleanup-app-registrations not found on PATH or ~/.local/bin")
+    result = subprocess.run([cmd, str(root)], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip() or f"exit {result.returncode}"
+        raise RuntimeError(detail)
 FIELDS = ('event', 'consumed', 'input', 'preedit', 'caret', 'page', 'page_size',
           'has_more', 'highlighted', 'candidates', 'commit')
 INPUT_SCHEMES = {

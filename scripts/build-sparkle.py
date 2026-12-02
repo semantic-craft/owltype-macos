@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-from cleanup_app_registrations import prepare as prepare_registrations
 from owl_bundle import unreadable_by_others
 import subprocess
 import tempfile
@@ -21,6 +20,22 @@ SOURCE_SHA256 = "7c4af8fb8ba319d2b55c90af8b29ddc530d03cccac28b6b60638b032a61e5b8
 PATCH = ROOT / "patches/sparkle/application-relaunch.patch"
 RECEIPT = Path("Versions/B/Resources/OwltypeSparkleBuild.json")
 UPDATER = Path("Versions/B/Updater.app/Contents/MacOS/Updater")
+
+
+def prepare_registrations(root):
+    override = os.environ.get("CLEANUP_APP_REGISTRATIONS", "").strip()
+    candidates = [
+        override,
+        shutil.which("cleanup-app-registrations") or "",
+        str(Path.home() / ".local/bin/cleanup-app-registrations"),
+    ]
+    cmd = next((c for c in candidates if c and os.access(c, os.X_OK)), None)
+    if cmd is None:
+        raise RuntimeError("cleanup-app-registrations not found on PATH or ~/.local/bin")
+    result = subprocess.run([cmd, str(root)], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip() or f"exit {result.returncode}"
+        raise RuntimeError(detail)
 
 
 def run(*args, **kwargs):

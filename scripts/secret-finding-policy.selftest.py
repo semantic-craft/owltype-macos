@@ -809,19 +809,21 @@ class ShellAdapterTests(unittest.TestCase):
         expander.chmod(0o700)
         cleanup = self.root / "cleanup.py"
         cleanup.write_text(
+            "#!/usr/bin/env python3\n"
             "import pathlib, shutil, sys\n"
             "root = pathlib.Path(sys.argv[2])\n"
             "assert (root / '0-pkg/Partial.app').is_dir()\n"
             f"pathlib.Path({str(marker)!r}).write_text('checked before deletion')\n"
             "shutil.rmtree(root)\n"
         )
+        cleanup.chmod(0o700)
         source = (SCRIPT_DIR / "check-artifact-secrets.sh").read_text()
         source = source.replace('/usr/sbin/pkgutil', str(expander))
-        source = source.replace('$repo_root/scripts/cleanup_app_registrations.py', str(cleanup))
         runner = self.root / "artifact-gate.sh"
         runner.write_text(source)
         environment = os.environ.copy()
         environment['PATH'] = str(self.fake_bin) + os.pathsep + environment['PATH']
+        environment['CLEANUP_APP_REGISTRATIONS'] = str(cleanup)
         result = subprocess.run(['bash', str(runner), str(package)],
                                 env=environment, capture_output=True, text=True)
         self.assertEqual(result.returncode, 70)
@@ -839,19 +841,21 @@ class ShellAdapterTests(unittest.TestCase):
         normalizer = self.root / 'normalize.py'
         normalizer.write_text('pass\n')
         cleanup = self.root / 'cleanup.py'
-        cleanup.write_text('import pathlib, shutil, sys\n'
+        cleanup.write_text('#!/usr/bin/env python3\n'
+                           'import pathlib, shutil, sys\n'
                            f'pathlib.Path({str(removed)!r}).touch()\n'
                            'shutil.rmtree(sys.argv[2])\n')
+        cleanup.chmod(0o700)
         source = (SCRIPT_DIR / 'check-artifact-secrets.sh').read_text()
         source = source.replace('/usr/bin/hdiutil', str(self.fake_bin / 'hdiutil'))
         source = source.replace('/usr/bin/ditto', str(self.fake_bin / 'ditto'))
         source = source.replace('$repo_root/scripts/normalize-package-scan.py', str(normalizer))
-        source = source.replace('$repo_root/scripts/cleanup_app_registrations.py', str(cleanup))
         runner = self.root / 'artifact-gate.sh'
         runner.write_text(source)
         environment = os.environ.copy()
         environment.update(PATH=str(self.fake_bin) + os.pathsep + environment['PATH'],
-                           MOUNTED_PATH=str(mounted), FAKE_GITLEAKS_MODE='error')
+                           MOUNTED_PATH=str(mounted), FAKE_GITLEAKS_MODE='error',
+                           CLEANUP_APP_REGISTRATIONS=str(cleanup))
         result = subprocess.run(['bash', str(runner), str(image)],
                                 env=environment, capture_output=True, text=True)
         retained = pathlib.Path(mounted.read_text()).parent
