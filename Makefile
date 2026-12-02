@@ -106,10 +106,12 @@ package/generate_keys:
 package/sign_update:
 	cp download/bin/sign_update package/sign_update
 
+CLEANUP_APP_REGISTRATIONS ?= $(shell command -v cleanup-app-registrations 2>/dev/null || ([ -x "$(HOME)/.local/bin/cleanup-app-registrations" ] && echo "$(HOME)/.local/bin/cleanup-app-registrations") || echo cleanup-app-registrations)
+
 clean-sparkle:
-	python3 scripts/cleanup_app_registrations.py --remove Frameworks
-	python3 scripts/cleanup_app_registrations.py --remove Sparkle/build
-	python3 scripts/cleanup_app_registrations.py --remove build/sparkle-patched
+	"$(CLEANUP_APP_REGISTRATIONS)" --remove Frameworks
+	"$(CLEANUP_APP_REGISTRATIONS)" --remove Sparkle/build
+	"$(CLEANUP_APP_REGISTRATIONS)" --remove build/sparkle-patched
 
 .PHONY: notarized-app package $(PACKAGE)
 
@@ -157,7 +159,7 @@ install install-debug install-release:
 .PHONY: clean clean-deps
 
 clean:
-	python3 scripts/cleanup_app_registrations.py --remove build
+	"$(CLEANUP_APP_REGISTRATIONS)" --remove build
 	rm build.log > /dev/null 2>&1 || true
 	rm bin/* > /dev/null 2>&1 || true
 	rm lib/* > /dev/null 2>&1 || true

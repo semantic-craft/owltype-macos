@@ -54,13 +54,28 @@ du_human() {
 
 # Report a removal candidate, and delete it under --apply. Size is measured
 # before the removal so the report and the action agree.
+run_cleanup_app_registrations() {
+  local bin="${CLEANUP_APP_REGISTRATIONS:-}"
+  if [[ -z "$bin" ]] && command -v cleanup-app-registrations >/dev/null 2>&1; then
+    bin="$(command -v cleanup-app-registrations)"
+  elif [[ -z "$bin" && -x "${HOME:-}/.local/bin/cleanup-app-registrations" ]]; then
+    bin="${HOME}/.local/bin/cleanup-app-registrations"
+  fi
+  if [[ -n "$bin" && -x "$bin" ]]; then
+    "$bin" "$@"
+  else
+    echo "ERROR: cleanup-app-registrations not found on PATH or ~/.local/bin" >&2
+    return 1
+  fi
+}
+
 reclaim() {
   local target="$1" label="${2:-}" kb
   [[ -e "$target" ]] || return 0
   kb="$(du -sk "$target" 2>/dev/null | cut -f1)" || kb=0
   freed=$((freed + kb))
   if ((apply)); then
-    python3 "$root/scripts/cleanup_app_registrations.py" --remove "$target"
+    run_cleanup_app_registrations --remove "$target"
     printf '  removed       %8s  %s%s\n' "$(du_human "$kb")" "$target" "${label:+  ($label)}"
   else
     printf '  would remove  %8s  %s%s\n' "$(du_human "$kb")" "$target" "${label:+  ($label)}"

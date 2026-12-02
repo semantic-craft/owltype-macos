@@ -17,6 +17,21 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work_dir="$(mktemp -d)"
 mounted_dmg=""
 owns_apps=0
+run_cleanup_app_registrations() {
+  local bin="${CLEANUP_APP_REGISTRATIONS:-}"
+  if [[ -z "$bin" ]] && command -v cleanup-app-registrations >/dev/null 2>&1; then
+    bin="$(command -v cleanup-app-registrations)"
+  elif [[ -z "$bin" && -x "${HOME:-}/.local/bin/cleanup-app-registrations" ]]; then
+    bin="${HOME}/.local/bin/cleanup-app-registrations"
+  fi
+  if [[ -n "$bin" && -x "$bin" ]]; then
+    "$bin" "$@"
+  else
+    echo "ERROR: cleanup-app-registrations not found on PATH or ~/.local/bin" >&2
+    return 1
+  fi
+}
+
 cleanup() {
   local result=$?
   trap - EXIT
@@ -28,7 +43,7 @@ cleanup() {
     mounted_dmg=""
   fi
   if (( owns_apps )); then
-    if ! python3 "$repo_root/scripts/cleanup_app_registrations.py" --remove "$work_dir" >/dev/null 2>&1; then
+    if ! run_cleanup_app_registrations --remove "$work_dir" >/dev/null 2>&1; then
       echo "ERROR: scan-tree registration cleanup failed; disposable tree retained: $work_dir" >&2
       exit 70
     fi
