@@ -3,9 +3,14 @@
 <title>法墨输入法 · 项目进度与剩余工作</title>
 <style>body{font:16px system-ui;max-width:960px;margin:3rem auto;padding:0 1rem;color:#202936;background:#f7f8fb}article,section{padding:1rem;margin:1rem 0;background:white;border-radius:12px}a{color:#1555ac}.badge{padding:.25rem .6rem;border-radius:20px;background:#e9edf5}small{color:#566}</style>
 <h1>法墨输入法 · 项目进度与剩余工作</h1>
-<p>Observed: 2026-12-03T12:12:57Z</p>
-<p>Main: <code>main: 12d0229e8848c630e4192ab5d7ed90accd6300f0</code></p>
+<p>Observed: 2026-12-03T18:28:42Z</p>
+<p>Main: <code>main: 213e9cfda933b92bddabbdd06935d78907611d18</code></p>
 <section id="backend-hardening-h2-concurrency-2026-12"><h2>后端加固、#316 实测与 H2 取消、Swift 并发修复（2026-12）</h2>
+<article id="release-2-5-8-prep"><h3>2.5.8 正式发版准备、公证队列与双机升级</h3><span class="badge">in_progress</span><p>在 main（213e9cfd）基础上将 Owltype.xcodeproj/project.pbxproj 全部 12 处 MARKETING_VERSION 与 CURRENT_PROJECT_VERSION 更新为 2.5.8，并在 CHANGELOG.md 新增 2.5.8（2026-12-04）中英文更新说明，覆盖 MSIME 0.61.0 + dict-v2.1.19（#444）、owl-app-core 架构重构与边界加固（#445、#449）、#316 H2 协作取消（#450）、Swift 并发修复（#451）与门禁提速修复（#443、#446、#448、#453）。待合入 main 后在 Helios 运行 scripts/release.sh 完成签名公证、执行公开发布并升级 Helios 与 Karios。</p><ul>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/Owltype.xcodeproj/project.pbxproj">file Owltype.xcodeproj/project.pbxproj: 全部 12 处 MARKETING_VERSION 与 CURRENT_PROJECT_VERSION 更新为 2.5.8。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/CHANGELOG.md">file CHANGELOG.md: 新增 2.5.8（2026-12-04）中英文更新说明。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/commit/213e9cfda933b92bddabbdd06935d78907611d18">commit 213e9cfda933b92bddabbdd06935d78907611d18: release/2.5.8 基线 main 提交。</a></li>
+</ul><p>Next: 通过 Helios 15 阶段完整门禁并合入 main，随后在 Helios 执行 scripts/release.sh、owl_distribution.py --publish 并升级双机 /Library/Input Methods/Owltype.app。</p></article>
 <article id="gate-speedup-2026-12"><h3>本地门禁去重、release_checks 四路并行提速与并行进程组竞态消除</h3><span class="badge">done</span><p>PR #448（a553d053）在不删减检查项的前提下移除重复秘密策略自测、优化历史扫描与 Cargo 去重并将 release_checks 改为四路并行（Karios 对照 Cargo 74.7 s -&gt; 23.9 s、历史扫描 23.2 s -&gt; 7.0 s、release_checks 185.7 s -&gt; 73.5 s、重复自测 104.5 s -&gt; 0 s；Helios 15/15 回执 20261203T094839Z-full-o_rby47a）。随后 PR #453（12d0229e）将 parallel_checks 由 macOS Bash 3.2 set -m 改为 Python start_new_session=True（POSIX_SPAWN_SETSID），彻底消除 fast-exit 子进程触发的 child setpgid: Operation not permitted 偶发竞态，并确保组长先行退出后仍清理其后台子进程（Karios 100/100 顺序压测与 20/20 中断压测全绿；Helios 15/15 回执 20261203T115555Z-full-3yyk5y6t，745.99 s）。</p><ul>
 <li><a href="https://github.com/semantic-craft/owltype-macos/pull/448">pull 448: PR #448 门禁去重与四路并行，Helios 15/15（20261203T094839Z-full-o_rby47a），合入 main（a553d053）。</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/commit/a553d053908de0c1d3545ef2e611eb7db22d51ed">commit a553d053908de0c1d3545ef2e611eb7db22d51ed: PR #448 合并至 main 的精确提交。</a></li>
@@ -59,7 +64,7 @@
 </ul><p>Next: 无需额外动作；后续在 Karios 与 Helios 均按默认环境直接执行 scripts/gate.sh。</p></article>
 </section>
 <section id="refactor-cleanup-waves"><h2>2.5.7 发布准备与历史重构清理（Wave 1–3）</h2>
-<article id="release-2-5-7-prep"><h3>2.5.7 发布元数据已合入 main（待核验发版与真机验收）</h3><span class="badge">unverified</span><p>PR #442 已合入 main（d1cc782b），完成 2.5.7（2026-11-28）版本号、中英文更新说明及进度页元数据的合并。签名公证发布记录与用户真机物理打字验收在本快照中未独立复核，保持 unverified。</p><ul>
+<article id="release-2-5-7-prep"><h3>2.5.7 已公开发布并安装于双机（cohort 708ffeac）</h3><span class="badge">unverified</span><p>PR #442（d1cc782b）对应 2.5.7 已公开发布，线上 downloads.responsay.com/owltype/latest.json 与 v3/appcast.xml 核验 cohortId 为 708ffeac346ce30c438667fefa8fbf4952173d633d5cba90e701b3fc32da46b2，Helios 与 Karios 当前均已运行系统级 /Library/Input Methods/Owltype.app 2.5.7。</p><ul>
 <li><a href="https://github.com/semantic-craft/owltype-macos/pull/442">pull 442: 2.5.7 发布元数据 PR #442 已合入 main（d1cc782b）。</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/Owltype.xcodeproj/project.pbxproj">file Owltype.xcodeproj/project.pbxproj: 应用与测试目标 MARKETING_VERSION 与 CURRENT_PROJECT_VERSION 共 12 处均已更新为 2.5.7。</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/CHANGELOG.md">file CHANGELOG.md: 新增 2.5.7（2026-11-28）中英文更新说明，覆盖 Wave 1（#439）、Wave 2（#440）与 Wave 3（#441）。</a></li>
@@ -67,7 +72,7 @@
 <li><a href="https://github.com/semantic-craft/owltype-macos/pull/440">pull 440: Wave 2 已合入 main（f9eecdd）。</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/pull/441">pull 441: Wave 3 已合入 main（5e65622）。</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/commit/5e6562285c7324d302fbb91783345b53441306a8">commit 5e6562285c7324d302fbb91783345b53441306a8: release/2.5.7 分支基线 main 提交（已合入 Wave 1–3 全部改动）。</a></li>
-</ul><p>Next: 核验 2.5.7 公开发布状态或随下一版本统一完成签名公证与用户真机物理打字验收。</p></article>
+</ul><p>Next: 随 2.5.8 覆盖升级替代。</p></article>
 <article id="cleanup-wave-1"><h3>Wave 1：消除启动假提示与空闲候选窗 CPU 消耗</h3><span class="badge">unverified</span><p>PR #439 已合入 main（c973bc9），移除无效的 soft_cursor 选项并合并 5 个繁体选项别名为 traditional；为 OwlRustSession.setOption 增加 notify 参数与语义变化判定以消除会话初始化时的多余提示；移除 startMaintenance 中的假部署通知并收敛 stateLabel 默认分支；在候选窗隐藏时清空渲染态与光标动画，并在设置窗与引导窗关闭时卸载 SwiftUI 视图以消除空闲 CPU 消耗。精确提交 2ae7d58 通过 Helios 15 项完整门禁（20261127T131444Z-full-o9cv8qqx，Periphery 0 警告）及双模型 /interrogate 对抗审查，尚待随 2.5.7 发布、本机升级并由用户完成真机验收。</p><ul>
 <li><a href="https://github.com/semantic-craft/owltype-macos/pull/439">pull 439: PR #439 已合入 main（c973bc9）；精确提交 2ae7d58 通过 Helios 15 项完整门禁（20261127T131444Z-full-o9cv8qqx，Periphery 0 警告）及双模型 /interrogate 对抗审查。</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/commit/c973bc9774787e5ce46fc7caebf8e3bf298e2e7f">commit c973bc9774787e5ce46fc7caebf8e3bf298e2e7f: Wave 1 合并至 main 的精确提交。</a></li>
