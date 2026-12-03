@@ -305,3 +305,103 @@ fn a_highlight_moved_during_scoring_stays_on_the_selected_word() {
     assert_eq!(runtime.cached.candidates[0], "乙");
     assert_eq!(runtime.cached.candidates[runtime.highlighted], "丙");
 }
+
+#[test]
+fn settled_cancellation_stops_scoring_and_returns_the_same_model() {
+    use msime_engine::ordering::StaticEvidence;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    struct CountingScorer {
+        evaluated: Arc<AtomicUsize>,
+        cancel_during_first: Option<Arc<AtomicBool>>,
+    }
+
+    impl CandidateScorer for CountingScorer {
+        fn context_length(&self) -> usize {
+            32
+        }
+
+        fn log_probabilities(&mut self, _: &str, candidates: &[&str]) -> Vec<f32> {
+            candidates.iter().map(|text| self.evaluate(text)).collect()
+        }
+
+        fn log_probabilities_cancellable(
+            &mut self,
+            _: &str,
+            candidates: &[&str],
+            cancelled: &dyn Fn() -> bool,
+        ) -> Option<Vec<f32>> {
+            candidates
+                .iter()
+                .map(|text| (!cancelled()).then(|| self.evaluate(text)))
+                .collect()
+        }
+    }
+
+    impl CountingScorer {
+        fn evaluate(&mut self, text: &str) -> f32 {
+            self.evaluated.fetch_add(1, Ordering::Relaxed);
+            if let Some(cancel) = self.cancel_during_first.take() {
+                cancel.store(true, Ordering::Release);
+            }
+            if text == "乙" {
+                -1.0
+            } else {
+                -3.0
+            }
+        }
+    }
+
+    // Static evidence exercises the batched neural path while leaving the model's pick decisive.
+    let setup = |scorer| {
+        let mut runtime = lattice_runtime();
+        runtime.cached.candidate_static_evidence = vec![
+            Some(StaticEvidence {
+                log_prob_milli_nats: -1000,
+                characters: 1
+            });
+            2
+        ];
+        runtime.set_settled_candidate_scorer(Some(Box::new(scorer)));
+        runtime
+    };
+    let mut baseline = setup(CountingScorer {
+        evaluated: Arc::default(),
+        cancel_during_first: None,
+    });
+    let request = baseline.begin_settled_rerank().unwrap();
+    assert!(
+        baseline
+            .apply_settled_rerank(score_settled_rerank(request))
+            .moved
+    );
+    assert_eq!(baseline.cached.candidates, ["乙", "甲"]);
+
+    for before_scoring in [true, false] {
+        let evaluated = Arc::new(AtomicUsize::new(0));
+        let cancel = Arc::new(AtomicBool::new(before_scoring));
+        let mut runtime = setup(CountingScorer {
+            evaluated: Arc::clone(&evaluated),
+            cancel_during_first: (!before_scoring).then(|| Arc::clone(&cancel)),
+        });
+        let generation = runtime.generation();
+        let request = runtime.begin_settled_rerank().unwrap();
+        let score = score_settled_rerank_cancellable(request, &|| cancel.load(Ordering::Acquire));
+        assert_eq!(
+            evaluated.load(Ordering::Relaxed),
+            usize::from(!before_scoring)
+        );
+        let applied = runtime.apply_settled_rerank(score);
+        assert!(!applied.current && !applied.moved);
+        assert_eq!(runtime.generation(), generation);
+        assert_eq!(runtime.cached.candidates, ["甲", "乙"]);
+        assert!(runtime.settled_reranker.is_some());
+
+        let request = runtime.begin_settled_rerank().unwrap();
+        let fresh = score_settled_rerank_cancellable(request, &|| false);
+        let applied = runtime.apply_settled_rerank(fresh);
+        assert!(applied.current && applied.moved);
+        assert_eq!(runtime.cached.candidates, baseline.cached.candidates);
+        assert_eq!(runtime.engine_order, baseline.engine_order);
+    }
+}

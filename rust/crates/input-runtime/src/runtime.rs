@@ -4,8 +4,8 @@
 use super::*;
 use msime_engine::ordering::{
     apply_order_with, engine_seated_correction, ensure_engine_order, opening_particle_pick,
-    rerank_needs_model, rerank_pick, rerank_pick_within, rotate_to_front, runner_up_order_pinned,
-    CandidateScorer, ParallelOrderRows, SentenceScorer, StaticEvidence,
+    rerank_needs_model, rerank_pick, rerank_pick_cancellable, rerank_pick_within, rotate_to_front,
+    runner_up_order_pinned, CandidateScorer, ParallelOrderRows, SentenceScorer, StaticEvidence,
 };
 use msime_engine::touch::{KeyGeometry, KeyTouch};
 // 排序决策搬进了 `msime_engine::ordering`；`tests.rs` 仍按原来的 crate 内名字引用这几项，这里为它们重新导出。
@@ -474,6 +474,7 @@ impl SettleBaseline {
 /// [`score_settled_rerank`] 产生的模型和待提升的候选行。
 pub struct SettledRerankScore {
     generation: u64,
+    cancelled: bool,
     settings_epoch: Arc<()>,
     model_epoch: Arc<()>,
     promote: Option<usize>,
@@ -491,8 +492,24 @@ pub struct SettledRerankApplied {
 
 /// 计算 [`Runtime::begin_settled_rerank`] 取出的请求；拥有模型及候选副本，
 /// 不访问会话，可以在任意线程调用。
-pub fn score_settled_rerank(mut request: SettledRerankRequest) -> SettledRerankScore {
-    let promote = {
+pub fn score_settled_rerank(request: SettledRerankRequest) -> SettledRerankScore {
+    score_settled_rerank_inner(request, None)
+}
+
+/// Stop stale scoring cooperatively, returning the model without a publishable result.
+/// Once `cancelled` returns true it must stay true for this request.
+pub fn score_settled_rerank_cancellable(
+    request: SettledRerankRequest,
+    cancelled: &dyn Fn() -> bool,
+) -> SettledRerankScore {
+    score_settled_rerank_inner(request, Some(cancelled))
+}
+
+fn score_settled_rerank_inner(
+    mut request: SettledRerankRequest,
+    cancelled: Option<&dyn Fn() -> bool>,
+) -> SettledRerankScore {
+    let promote = if !cancelled.is_some_and(|check| check()) {
         let rows = ParallelOrderRows::new(
             &request.rows.texts,
             &request.rows.sources,
@@ -500,19 +517,33 @@ pub fn score_settled_rerank(mut request: SettledRerankRequest) -> SettledRerankS
             &request.rows.corrected,
         )
         .with_static_evidence(&request.rows.static_evidence);
-        rerank_pick(
-            request.reranker.as_mut(),
-            &request.context,
-            request.scheme,
-            request.answered_by_pinyin_fallback,
-            &rows,
-        )
+        match cancelled {
+            Some(check) => rerank_pick_cancellable(
+                request.reranker.as_mut(),
+                &request.context,
+                request.scheme,
+                request.answered_by_pinyin_fallback,
+                &rows,
+                check,
+            ),
+            None => rerank_pick(
+                request.reranker.as_mut(),
+                &request.context,
+                request.scheme,
+                request.answered_by_pinyin_fallback,
+                &rows,
+            ),
+        }
+    } else {
+        None
     };
+    let cancelled = cancelled.is_some_and(|check| check());
     SettledRerankScore {
         generation: request.generation,
+        cancelled,
         settings_epoch: request.settings_epoch,
         model_epoch: request.model_epoch,
-        promote,
+        promote: if cancelled { None } else { promote },
         reranker: request.reranker,
     }
 }
@@ -1606,12 +1637,14 @@ impl<E: InputEngine> Runtime<E> {
     pub fn apply_settled_rerank(&mut self, score: SettledRerankScore) -> SettledRerankApplied {
         let SettledRerankScore {
             generation,
+            cancelled,
             settings_epoch,
             model_epoch,
             promote,
             reranker,
         } = score;
-        let current = generation == self.generation
+        let current = !cancelled
+            && generation == self.generation
             && self.settled_rerank_enabled
             && Arc::ptr_eq(&settings_epoch, &self.settled_settings_epoch)
             && Arc::ptr_eq(&model_epoch, &self.settled_model_epoch);
