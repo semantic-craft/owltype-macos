@@ -1,0 +1,5 @@
+# Existing architectural debt suppressed by `deslop-please --allow`.
+# Fixing an entry here never fails CI; new issues not listed here fail.
+field-leak msime_input_runtime::runtime::Runtime::vertical_candidates
+field-leak msime_input_runtime::runtime::Runtime::wubi_auto_commit_unique
+field-leak msime_input_runtime::runtime::Runtime::wubi_fifth_code_top_commit

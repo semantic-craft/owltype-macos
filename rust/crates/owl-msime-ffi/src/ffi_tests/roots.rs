@@ -6,7 +6,7 @@ use msime_engine::ensure_english_schema;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
-use crate::ffi_tests_support::*;
+use super::support::*;
 use crate::sessions::with_session;
 use crate::*;
 

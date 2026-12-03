@@ -12,15 +12,7 @@ mod sessions;
 mod smart_punctuation;
 
 #[cfg(test)]
-mod ffi_tests_modes;
-#[cfg(test)]
-mod ffi_tests_rerank;
-#[cfg(test)]
-mod ffi_tests_roots;
-#[cfg(test)]
-mod ffi_tests_support;
-#[cfg(test)]
-mod ffi_tests_typing;
+mod ffi_tests;
 
 pub use app_rpc::*;
 pub use input_ffi::*;

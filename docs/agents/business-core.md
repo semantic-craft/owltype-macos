@@ -12,6 +12,13 @@ GitHub goal #356 and its native dependencies own implementation/acceptance
 history. [`scripts/check-business-boundary.py`](../../scripts/check-business-boundary.py) checks coverage, not semantic purity.
 Split entries retain only their native parts.
 
+## Rust architecture boundary
+
+The [local gate](../../scripts/gate.sh) runs `deslop-please` on `owl-app-core`,
+`owl-agent-mcp`, and `owl-msime-ffi`. The
+[allowlist](../../rust/.deslop-please.allow) records three existing field leaks
+in the vendored MSIME runtime for the FFI scan. New diagnostics fail the gate.
+
 ## ABI contract
 
 - Version 1 requests are bounded UTF-8 JSON; input is borrowed for the synchronous

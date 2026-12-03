@@ -710,7 +710,7 @@ mod tests {
 
     #[test]
     fn settled_model_is_reattached_after_worker_launch_failure() {
-        use crate::ffi_tests_support::{
+        use crate::ffi_tests::support::{
             build_minimal_test_pinyin_db, call_action, configure_rerank, create_with_explicit_roots,
             rerank_status, start_settled_rerank, wait_for_rerank_state, wait_for_settled_job,
         };

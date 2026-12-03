@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use serde_json::json;
 use tempfile::TempDir;
 
-use crate::ffi_tests_support::*;
+use super::support::*;
 use crate::pinned_transform::{pinned_candidate_seat, PinnedWord};
 use crate::session_roots::product_engine_options;
 use crate::*;

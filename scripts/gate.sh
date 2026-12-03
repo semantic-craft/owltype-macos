@@ -156,6 +156,13 @@ product_tests() {
   stage "cargo test (Owltype App business core and ABI)"
   cargo test --locked --manifest-path rust/Cargo.toml --package owl-app-core --package owl-msime-ffi
   python3 scripts/check-business-boundary.py
+  stage "rust architecture boundary (deslop-please)"
+  if command -v deslop-please >/dev/null 2>&1; then
+    (cd rust && deslop-please owl-app-core && deslop-please owl-agent-mcp && deslop-please owl-msime-ffi --allow .deslop-please.allow)
+  else
+    echo "deslop-please is not installed (cargo install deslop-please); rust architecture boundary check skipped." >&2
+    exit 1
+  fi
   stage "cargo test (owl-msime-ffi)"
   cargo test --locked --manifest-path rust/Cargo.toml --package owl-msime-ffi
   stage "cargo test (owl-agent-mcp) and helper crate licenses"

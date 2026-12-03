@@ -30,6 +30,10 @@ the Swift test suite, Debug and Release builds, manifest, identity-residual,
 artifact-chain, cohort and release-chain gates, built-App secret checks, and Periphery.
 `--quick` stops after the test suite.
 
+The product-test stage requires `deslop-please` (`cargo install deslop-please`) in
+both modes. It checks `owl-app-core`, `owl-agent-mcp`, and `owl-msime-ffi` against
+the [Rust architecture boundary](../agents/business-core.md#rust-architecture-boundary).
+
 ## Focused feedback and retained evidence
 
 Use [the verification runner](../../scripts/verify.py) during editing. It runs the
