@@ -3,17 +3,40 @@
 <title>法墨输入法 · 项目进度与剩余工作</title>
 <style>body{font:16px system-ui;max-width:960px;margin:3rem auto;padding:0 1rem;color:#202936;background:#f7f8fb}article,section{padding:1rem;margin:1rem 0;background:white;border-radius:12px}a{color:#1555ac}.badge{padding:.25rem .6rem;border-radius:20px;background:#e9edf5}small{color:#566}</style>
 <h1>法墨输入法 · 项目进度与剩余工作</h1>
-<p>Observed: 2026-11-28T02:19:47.890489Z</p>
-<p>Main: <code>main: 5e6562285c7324d302fbb91783345b53441306a8</code></p>
+<p>Observed: 2026-12-03T06:22:49Z</p>
+<p>Main: <code>main: 61c63b29e15d00739154f8e6218f35efdaecf575</code></p>
+<section id="backend-repin-dag-2026-12"><h2>MSIME 0.61.0 引擎重钉、Rust 架构收口与门禁修复（2026-12）</h2>
+<article id="msime-0610-dict-2119"><h3>上游 MSIME 重钉至 macos-v0.61.0 与词库 dict-v2.1.19</h3><span class="badge">unverified</span><p>PR #444 已合入 main（6c937c8b），按 docs/operations/msime-repin.md 将上游引擎从 macos-v0.59.1 重钉至 macos-v0.61.0、6 份词库与模型资源从 dict-v2.1.2 升级至 dict-v2.1.19（packageVersion 5 -&gt; 6，rusqlite 0.41 -&gt; 0.43），重放全部 11 条适配补丁并在 native-mac-host 差分基线显式固定神经模型开关。17 组拼音与五笔双端差分轨迹 2,397 步 0 差异，model_parity.rs 与 msime-others.db 四表核验通过，精确提交 43d6a240 通过 Helios 15 阶段完整门禁（20261203T052636Z-full-oydpv4jp，Swift 1,493 通过 0 失败 1 跳过，Rust 123 通过，Periphery 0 发现）。真机安装、跨包版本升级与回滚验收尚待下次发布前完成。</p><ul>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/444">pull 444: PR #444 已通过 Helios 15 阶段完整门禁（20261203T052636Z-full-oydpv4jp）并合入 main（6c937c8b）。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/commit/6c937c8b54adbfdb2c13a3b7b2375a832494f50f">commit 6c937c8b54adbfdb2c13a3b7b2375a832494f50f: PR #444 合并至 main 的精确提交。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/rust/msime-source.json">file rust/msime-source.json: 锁定上游 macos-v0.61.0 与 11 条适配清单。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/rust/crates/owl-app-core/src/resource_catalog.json">file rust/crates/owl-app-core/src/resource_catalog.json: 词库资源升级至 dict-v2.1.19，packageVersion 升至 6。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/scripts/pinyin-parity.py">file scripts/pinyin-parity.py: native-mac-host 显式固定神经模型基线开关以保持确定性差分对照。</a></li>
+</ul><p>Next: 下次公开发版前完成 packageVersion 5 -&gt; 6 签名包升级、回滚与真实宿主应用打字验收。</p></article>
+<article id="owl-app-core-dag-deslop"><h3>owl-app-core 单向域模块重构与 deslop-please 门禁锁定</h3><span class="badge">unverified</span><p>PR #445 已合入 main（1e72c109），将 owl-app-core 的 2,526 行 agent.rs 与 provider、storage、template、user_data 循环依赖重构为单向域模块（agent/、ai/、provider/、storage/、template/ 与 assets/），归拢 owl-msime-ffi/src/ffi_tests/ 将顶层从 16 项降至 12 项，为 input_ffi.rs 裸指针 FFI 声明 unsafe 与 Safety 文档（C/Swift ABI 不变，Swift 与头文件 0 改动），并在 scripts/gate.sh 的 product_tests 阶段接入 deslop-please 结构门禁（仅在 rust/.deslop-please.allow 冻结 3 条上游 Runtime 字段外泄）。精确提交 87de53b1 通过 Helios 15 阶段完整门禁（20261203T055111Z-full-rvlh9jmb，三 crate deslop-please 全 ok，Swift 1,493 通过 0 失败 1 跳过，Periphery 0 发现）。</p><ul>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/445">pull 445: PR #445 已通过 Helios 15 阶段完整门禁（20261203T055111Z-full-rvlh9jmb）并合入 main（1e72c109）。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/commit/1e72c10979e28d7d6483ab8b54d5f81e84a97791">commit 1e72c10979e28d7d6483ab8b54d5f81e84a97791: PR #445 合并至 main 的精确提交。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/rust/.deslop-please.allow">file rust/.deslop-please.allow: 仅记录 3 条上游 vendored Runtime 的既有 field-leak 基线。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/scripts/gate.sh">file scripts/gate.sh: 在 product_tests 强制执行三 crate 的 deslop-please 架构门禁。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/docs/agents/business-core.md">file docs/agents/business-core.md: 同步模块路径与 Rust 架构边界文档。</a></li>
+</ul><p>Next: 随下一版本完成真机安装与设置、模板、AI、Agent 链路人工回归验收。</p></article>
+<article id="gate-infra-cleanup-2026-12"><h3>门禁脚手架收敛：LaunchServices 清理 CLI 统一与跨卷硬链接修复</h3><span class="badge">done</span><p>PR #443（e00788e7）统一使用 cleanup-app-registrations CLI 并移除仓内重复脚本；PR #446（61c63b29）在 scripts/release-artifact-chain.selftest.sh 的两处 git clone --local 增加 --no-hardlinks，消除仓库位于 /Volumes/Data 而默认 TMPDIR 位于系统卷时的 EXDEV 跨设备硬链接失败。精确提交 3a78848f 通过 Helios 15 阶段完整门禁（20261203T060745Z-full-cqyqdjln），并在 Karios 跨卷实测复现与验证通过。</p><ul>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/443">pull 443: 统一 cleanup-app-registrations CLI，已合入 main（e00788e7）。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/446">pull 446: 修复 release-artifact-chain.selftest.sh 跨卷硬链接问题，已通过 Helios 15 阶段完整门禁（20261203T060745Z-full-cqyqdjln）并合入 main（61c63b29）。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/commit/61c63b29e15d00739154f8e6218f35efdaecf575">commit 61c63b29e15d00739154f8e6218f35efdaecf575: PR #446 合并至 main 的精确提交。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/scripts/release-artifact-chain.selftest.sh">file scripts/release-artifact-chain.selftest.sh: 两处 local_git clone --local 增加 --no-hardlinks。</a></li>
+</ul><p>Next: 无需额外动作；后续在 Karios 与 Helios 均按默认环境直接执行 scripts/gate.sh。</p></article>
+</section>
 <section id="refactor-cleanup-waves"><h2>2.5.7 发布准备与历史重构清理（Wave 1–3）</h2>
-<article id="release-2-5-7-prep"><h3>2.5.7 发布元数据准备（版本号、更新日志与进度页）</h3><span class="badge">in_progress</span><p>分支 release/2.5.7 基于 main（5e65622，已合入 Wave 1 #439、Wave 2 #440 与 Wave 3 #441 全部改动）准备 2.5.7 发布元数据：Owltype.xcodeproj/project.pbxproj 中全部 12 处 MARKETING_VERSION 与 CURRENT_PROJECT_VERSION 已更新为 2.5.7，CHANGELOG.md 已补齐 2.5.7（2026-11-28）中英文更新说明，progress/progress.json 与 progress/index.html 已同步更新。尚待完成 2.5.7 PR 15 项完整门禁、合并至 main、Developer ID 签名与公证、downloads.responsay.com 公开发布、Helios/Karios 升级与用户真机物理打字验收。</p><ul>
+<article id="release-2-5-7-prep"><h3>2.5.7 发布元数据已合入 main（待核验发版与真机验收）</h3><span class="badge">unverified</span><p>PR #442 已合入 main（d1cc782b），完成 2.5.7（2026-11-28）版本号、中英文更新说明及进度页元数据的合并。签名公证发布记录与用户真机物理打字验收在本快照中未独立复核，保持 unverified。</p><ul>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/442">pull 442: 2.5.7 发布元数据 PR #442 已合入 main（d1cc782b）。</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/Owltype.xcodeproj/project.pbxproj">file Owltype.xcodeproj/project.pbxproj: 应用与测试目标 MARKETING_VERSION 与 CURRENT_PROJECT_VERSION 共 12 处均已更新为 2.5.7。</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/CHANGELOG.md">file CHANGELOG.md: 新增 2.5.7（2026-11-28）中英文更新说明，覆盖 Wave 1（#439）、Wave 2（#440）与 Wave 3（#441）。</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/pull/439">pull 439: Wave 1 已合入 main（c973bc9）。</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/pull/440">pull 440: Wave 2 已合入 main（f9eecdd）。</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/pull/441">pull 441: Wave 3 已合入 main（5e65622）。</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/commit/5e6562285c7324d302fbb91783345b53441306a8">commit 5e6562285c7324d302fbb91783345b53441306a8: release/2.5.7 分支基线 main 提交（已合入 Wave 1–3 全部改动）。</a></li>
-</ul><p>Next: 完成 2.5.7 发布 PR 的 15 项完整门禁并合入 main，随后推进 Developer ID 签名与公证、downloads.responsay.com 公开发布、Helios/Karios 升级与用户真机物理打字验收。</p></article>
+</ul><p>Next: 核验 2.5.7 公开发布状态或随下一版本统一完成签名公证与用户真机物理打字验收。</p></article>
 <article id="cleanup-wave-1"><h3>Wave 1：消除启动假提示与空闲候选窗 CPU 消耗</h3><span class="badge">unverified</span><p>PR #439 已合入 main（c973bc9），移除无效的 soft_cursor 选项并合并 5 个繁体选项别名为 traditional；为 OwlRustSession.setOption 增加 notify 参数与语义变化判定以消除会话初始化时的多余提示；移除 startMaintenance 中的假部署通知并收敛 stateLabel 默认分支；在候选窗隐藏时清空渲染态与光标动画，并在设置窗与引导窗关闭时卸载 SwiftUI 视图以消除空闲 CPU 消耗。精确提交 2ae7d58 通过 Helios 15 项完整门禁（20261127T131444Z-full-o9cv8qqx，Periphery 0 警告）及双模型 /interrogate 对抗审查，尚待随 2.5.7 发布、本机升级并由用户完成真机验收。</p><ul>
 <li><a href="https://github.com/semantic-craft/owltype-macos/pull/439">pull 439: PR #439 已合入 main（c973bc9）；精确提交 2ae7d58 通过 Helios 15 项完整门禁（20261127T131444Z-full-o9cv8qqx，Periphery 0 警告）及双模型 /interrogate 对抗审查。</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/commit/c973bc9774787e5ce46fc7caebf8e3bf298e2e7f">commit c973bc9774787e5ce46fc7caebf8e3bf298e2e7f: Wave 1 合并至 main 的精确提交。</a></li>

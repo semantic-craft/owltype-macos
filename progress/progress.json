@@ -1,468 +1,508 @@
 {
   "facts": {
+    "main": "61c63b29e15d00739154f8e6218f35efdaecf575",
     "default_branch": "main",
+    "pulls": [
+      {
+        "number": 305,
+        "state": "closed",
+        "merged": true,
+        "head": "75de4297fc41625087c85be3a94fb62974d7e98c",
+        "base": "46a7ccf01be992d0e9786e4aaadb40313013c981",
+        "merge_commit": "86148c79295d069b0b914a99bdab9ecdc72d2bf2"
+      },
+      {
+        "number": 340,
+        "state": "closed",
+        "merged": true,
+        "head": "5bf07630f0ae0064513908722b6ea2d29fbaf972",
+        "base": "b844b238b82350ea95f288a4ef551b14e9d61e56",
+        "merge_commit": "20550a4d5c6f6c382cf92ac08782ce6504e6587f"
+      },
+      {
+        "number": 404,
+        "state": "closed",
+        "merged": true,
+        "head": "e38c743a04d010612bc2ea7a6a135ab7d66424f0",
+        "base": "f0c1ef5facc959f2d5e7c7d7a37aeee64291b308",
+        "merge_commit": "8a746308f266037ee7cba13e1dd42ae416a4f2ee"
+      },
+      {
+        "number": 406,
+        "state": "closed",
+        "merged": true,
+        "head": "28de4e7cde1f345c2705759d1d333f3d409ac628",
+        "base": "62f3839ba23192a4179a7f0299464be96d57e77a",
+        "merge_commit": "db2d2562be04fc3eee94b4f7870dad0a560c5396"
+      },
+      {
+        "number": 424,
+        "state": "closed",
+        "merged": true,
+        "head": "b533db473f04f464161a0cfeb1d066c9eac41b26",
+        "base": "c8b4dd42e9f0a6a0147d2ad3268df50477fbe73a",
+        "merge_commit": "34e10e125b6e86292a482f980d4115a468b04a44"
+      },
+      {
+        "number": 426,
+        "state": "closed",
+        "merged": true,
+        "head": "daf8a279e313f7abb3fb60c67c123ac38baff4cb",
+        "base": "34e10e125b6e86292a482f980d4115a468b04a44",
+        "merge_commit": "31f709b0ffac86666687297c4fd2e5213ac4ba1d"
+      },
+      {
+        "number": 429,
+        "state": "closed",
+        "merged": true,
+        "head": "bb52f4c4bcd99d992f69bbae344863c8c9561398",
+        "base": "958bad23d29d899ed1fc13801bd53d0c1e588d8b",
+        "merge_commit": "76b8c58e5df59f6f651defec9e68446cd367b01c"
+      },
+      {
+        "number": 430,
+        "state": "closed",
+        "merged": true,
+        "head": "3bd9dde5f94c770f181c8ecb3d4516e986fda0f6",
+        "base": "e132cdafcd7087f91d02c9381b599804bbf261dd",
+        "merge_commit": "0fad308869ed0106abb1d63c4a752346e41c5dc9"
+      },
+      {
+        "number": 431,
+        "state": "closed",
+        "merged": true,
+        "head": "63ceb0157fd55dd15c4025b6c36a3a739aff9120",
+        "base": "76b8c58e5df59f6f651defec9e68446cd367b01c",
+        "merge_commit": "30efca501d1c6bdeac50d2fb8537f60571bee27b"
+      },
+      {
+        "number": 432,
+        "state": "closed",
+        "merged": true,
+        "head": "92decb471d46e5cc88c8c43cc6de06f080be630a",
+        "base": "30efca501d1c6bdeac50d2fb8537f60571bee27b",
+        "merge_commit": "e132cdafcd7087f91d02c9381b599804bbf261dd"
+      },
+      {
+        "number": 433,
+        "state": "closed",
+        "merged": true,
+        "head": "8f1992b558055eb73891952f50cccdb07fbaa6be",
+        "base": "0fad308869ed0106abb1d63c4a752346e41c5dc9",
+        "merge_commit": "39e214a171bee8e8f2c3e8b7ded2b918e7e79041"
+      },
+      {
+        "number": 434,
+        "state": "closed",
+        "merged": true,
+        "head": "067642c68e639d17ebac413bb42a57a55b645fe0",
+        "base": "39e214a171bee8e8f2c3e8b7ded2b918e7e79041",
+        "merge_commit": "6a44f53c4fcfc9035f06a8b601bbdec703c1c49a"
+      },
+      {
+        "number": 435,
+        "state": "closed",
+        "merged": true,
+        "head": "5ecd5900942a9e5322ddfada868034ed9f60aa0a",
+        "base": "6a44f53c4fcfc9035f06a8b601bbdec703c1c49a",
+        "merge_commit": "97ff52401e11adc93242860a76e1b4455195bdb3"
+      },
+      {
+        "number": 436,
+        "state": "closed",
+        "merged": true,
+        "head": "72299be3d7f308628fc8582730aba0c4fffce0f1",
+        "base": "97ff52401e11adc93242860a76e1b4455195bdb3",
+        "merge_commit": "6861007c80df1c47ffe92f42152a477d6bfa3a90"
+      },
+      {
+        "number": 437,
+        "state": "closed",
+        "merged": true,
+        "head": "197286aaf94ddfe635facb2168ca5445ac105346",
+        "base": "6861007c80df1c47ffe92f42152a477d6bfa3a90",
+        "merge_commit": "1a7bff4c9438d41275e7e0672d86a816566ed99b"
+      },
+      {
+        "number": 438,
+        "state": "closed",
+        "merged": true,
+        "head": "5cfb65465ea30a5e53aec46842eff66f266a61cd",
+        "base": "1a7bff4c9438d41275e7e0672d86a816566ed99b",
+        "merge_commit": "1371dc22452a91803f533f6e1383064eb5e659e0"
+      },
+      {
+        "number": 439,
+        "state": "closed",
+        "merged": true,
+        "head": "2ae7d58e5cb36ea200c99e5feee7c5a74e63e3c6",
+        "base": "1371dc22452a91803f533f6e1383064eb5e659e0",
+        "merge_commit": "c973bc9774787e5ce46fc7caebf8e3bf298e2e7f"
+      },
+      {
+        "number": 440,
+        "state": "closed",
+        "merged": true,
+        "head": "4e251a72b39373e4df3f0182ccc21e308c76b3c6",
+        "base": "c973bc9774787e5ce46fc7caebf8e3bf298e2e7f",
+        "merge_commit": "f9eecdde84d6e9c48ba72c9c12d7fde1d922f20a"
+      },
+      {
+        "number": 441,
+        "state": "closed",
+        "merged": true,
+        "head": "7e5c71ec6beb9ed27b1864a2f7a047fbafc967bb",
+        "base": "f9eecdde84d6e9c48ba72c9c12d7fde1d922f20a",
+        "merge_commit": "5e6562285c7324d302fbb91783345b53441306a8"
+      },
+      {
+        "number": 442,
+        "state": "closed",
+        "merged": true,
+        "head": "eed6f0efa9be21057f51846f6d5de37f34451b93",
+        "base": "5e6562285c7324d302fbb91783345b53441306a8",
+        "merge_commit": "d1cc782be3b2e33de7f7adb4b5d720edaa1d793b"
+      },
+      {
+        "number": 443,
+        "state": "closed",
+        "merged": true,
+        "head": "789e21524d526acd7c38caa42cfa20ea0759740c",
+        "base": "d1cc782be3b2e33de7f7adb4b5d720edaa1d793b",
+        "merge_commit": "e00788e765bb1250b9632b832f8de36dceda2f6e"
+      },
+      {
+        "number": 444,
+        "state": "closed",
+        "merged": true,
+        "head": "43d6a240e2b4a23488d448ccbdfaff020a28c7a1",
+        "base": "e00788e765bb1250b9632b832f8de36dceda2f6e",
+        "merge_commit": "6c937c8b54adbfdb2c13a3b7b2375a832494f50f"
+      },
+      {
+        "number": 445,
+        "state": "closed",
+        "merged": true,
+        "head": "87de53b173c854f3347d3b337950ac51c9b887da",
+        "base": "6c937c8b54adbfdb2c13a3b7b2375a832494f50f",
+        "merge_commit": "1e72c10979e28d7d6483ab8b54d5f81e84a97791"
+      },
+      {
+        "number": 446,
+        "state": "closed",
+        "merged": true,
+        "head": "3a78848f878d855cec5cec4466cc0346942dd089",
+        "base": "1e72c10979e28d7d6483ab8b54d5f81e84a97791",
+        "merge_commit": "61c63b29e15d00739154f8e6218f35efdaecf575"
+      }
+    ],
+    "open_pulls": [],
     "issues": [
       {
         "number": 204,
-        "reason": null,
         "state": "open",
+        "reason": null,
         "updated_at": "2026-10-11T10:09:05Z"
       },
       {
         "number": 205,
-        "reason": null,
         "state": "open",
+        "reason": null,
         "updated_at": "2026-10-11T10:09:09Z"
       },
       {
         "number": 207,
-        "reason": null,
         "state": "open",
+        "reason": null,
         "updated_at": "2026-10-22T01:31:17Z"
       },
       {
         "number": 208,
-        "reason": null,
         "state": "open",
+        "reason": null,
         "updated_at": "2026-10-29T11:26:59Z"
       },
       {
         "number": 247,
-        "reason": null,
         "state": "open",
+        "reason": null,
         "updated_at": "2026-10-23T02:44:36Z"
       },
       {
         "number": 269,
-        "reason": null,
         "state": "open",
+        "reason": null,
         "updated_at": "2026-10-25T12:06:51Z"
       },
       {
         "number": 278,
-        "reason": null,
         "state": "open",
+        "reason": null,
         "updated_at": "2026-11-03T13:51:06Z"
       },
       {
         "number": 280,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-11-03T13:51:10Z"
       },
       {
         "number": 281,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T12:58:25Z"
       },
       {
         "number": 282,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T12:58:25Z"
       },
       {
         "number": 283,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T12:58:26Z"
       },
       {
         "number": 284,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T12:58:26Z"
       },
       {
         "number": 285,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T12:58:27Z"
       },
       {
         "number": 286,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T12:58:27Z"
       },
       {
         "number": 287,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T12:58:28Z"
       },
       {
         "number": 288,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T12:58:28Z"
       },
       {
         "number": 289,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T12:58:28Z"
       },
       {
         "number": 290,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T12:58:29Z"
       },
       {
         "number": 291,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T12:58:29Z"
       },
       {
         "number": 292,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-29T15:42:25Z"
       },
       {
         "number": 293,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-29T15:42:22Z"
       },
       {
         "number": 294,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T14:12:45Z"
       },
       {
         "number": 295,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T14:10:00Z"
       },
       {
         "number": 296,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T14:10:01Z"
       },
       {
         "number": 297,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T14:10:01Z"
       },
       {
         "number": 298,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T14:10:02Z"
       },
       {
         "number": 299,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T14:10:02Z"
       },
       {
         "number": 300,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T14:10:02Z"
       },
       {
         "number": 301,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T14:10:02Z"
       },
       {
         "number": 302,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T14:10:03Z"
       },
       {
         "number": 303,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T14:10:03Z"
       },
       {
         "number": 304,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-26T14:10:03Z"
       },
       {
         "number": 314,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-29T15:42:28Z"
       },
       {
         "number": 315,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-29T08:29:41Z"
       },
       {
         "number": 316,
-        "reason": null,
         "state": "open",
+        "reason": null,
         "updated_at": "2026-10-29T16:09:49Z"
       },
       {
         "number": 317,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-28T23:41:35Z"
       },
       {
         "number": 335,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-11-03T14:36:19Z"
       },
       {
         "number": 356,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-30T20:02:50Z"
       },
       {
         "number": 357,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-30T04:39:35Z"
       },
       {
         "number": 358,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-30T05:16:25Z"
       },
       {
         "number": 359,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-30T05:50:14Z"
       },
       {
         "number": 360,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-30T06:36:13Z"
       },
       {
         "number": 361,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-30T07:34:46Z"
       },
       {
         "number": 362,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-30T14:17:13Z"
       },
       {
         "number": 363,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-30T09:23:58Z"
       },
       {
         "number": 364,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-30T10:30:57Z"
       },
       {
         "number": 365,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-30T11:18:05Z"
       },
       {
         "number": 366,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-30T15:10:22Z"
       },
       {
         "number": 367,
-        "reason": "completed",
         "state": "closed",
+        "reason": "completed",
         "updated_at": "2026-10-30T17:19:30Z"
       },
       {
         "number": 373,
-        "reason": "not_planned",
         "state": "closed",
+        "reason": "not_planned",
         "updated_at": "2026-11-03T14:59:50Z"
       },
       {
         "number": 421,
-        "reason": null,
         "state": "open",
+        "reason": null,
         "updated_at": "2026-11-13T08:53:17Z"
-      }
-    ],
-    "main": "5e6562285c7324d302fbb91783345b53441306a8",
-    "open_pulls": [],
-    "pulls": [
-      {
-        "base": "46a7ccf01be992d0e9786e4aaadb40313013c981",
-        "head": "75de4297fc41625087c85be3a94fb62974d7e98c",
-        "merge_commit": "86148c79295d069b0b914a99bdab9ecdc72d2bf2",
-        "merged": true,
-        "number": 305,
-        "state": "closed"
-      },
-      {
-        "base": "b844b238b82350ea95f288a4ef551b14e9d61e56",
-        "head": "5bf07630f0ae0064513908722b6ea2d29fbaf972",
-        "merge_commit": "20550a4d5c6f6c382cf92ac08782ce6504e6587f",
-        "merged": true,
-        "number": 340,
-        "state": "closed"
-      },
-      {
-        "base": "f0c1ef5facc959f2d5e7c7d7a37aeee64291b308",
-        "head": "e38c743a04d010612bc2ea7a6a135ab7d66424f0",
-        "merge_commit": "8a746308f266037ee7cba13e1dd42ae416a4f2ee",
-        "merged": true,
-        "number": 404,
-        "state": "closed"
-      },
-      {
-        "base": "62f3839ba23192a4179a7f0299464be96d57e77a",
-        "head": "28de4e7cde1f345c2705759d1d333f3d409ac628",
-        "merge_commit": "db2d2562be04fc3eee94b4f7870dad0a560c5396",
-        "merged": true,
-        "number": 406,
-        "state": "closed"
-      },
-      {
-        "base": "c8b4dd42e9f0a6a0147d2ad3268df50477fbe73a",
-        "head": "b533db473f04f464161a0cfeb1d066c9eac41b26",
-        "merge_commit": "34e10e125b6e86292a482f980d4115a468b04a44",
-        "merged": true,
-        "number": 424,
-        "state": "closed"
-      },
-      {
-        "base": "34e10e125b6e86292a482f980d4115a468b04a44",
-        "head": "daf8a279e313f7abb3fb60c67c123ac38baff4cb",
-        "merge_commit": "31f709b0ffac86666687297c4fd2e5213ac4ba1d",
-        "merged": true,
-        "number": 426,
-        "state": "closed"
-      },
-      {
-        "base": "958bad23d29d899ed1fc13801bd53d0c1e588d8b",
-        "head": "bb52f4c4bcd99d992f69bbae344863c8c9561398",
-        "merge_commit": "76b8c58e5df59f6f651defec9e68446cd367b01c",
-        "merged": true,
-        "number": 429,
-        "state": "closed"
-      },
-      {
-        "base": "e132cdafcd7087f91d02c9381b599804bbf261dd",
-        "head": "3bd9dde5f94c770f181c8ecb3d4516e986fda0f6",
-        "merge_commit": "0fad308869ed0106abb1d63c4a752346e41c5dc9",
-        "merged": true,
-        "number": 430,
-        "state": "closed"
-      },
-      {
-        "base": "76b8c58e5df59f6f651defec9e68446cd367b01c",
-        "head": "63ceb0157fd55dd15c4025b6c36a3a739aff9120",
-        "merge_commit": "30efca501d1c6bdeac50d2fb8537f60571bee27b",
-        "merged": true,
-        "number": 431,
-        "state": "closed"
-      },
-      {
-        "base": "30efca501d1c6bdeac50d2fb8537f60571bee27b",
-        "head": "92decb471d46e5cc88c8c43cc6de06f080be630a",
-        "merge_commit": "e132cdafcd7087f91d02c9381b599804bbf261dd",
-        "merged": true,
-        "number": 432,
-        "state": "closed"
-      },
-      {
-        "base": "0fad308869ed0106abb1d63c4a752346e41c5dc9",
-        "head": "8f1992b558055eb73891952f50cccdb07fbaa6be",
-        "merge_commit": "39e214a171bee8e8f2c3e8b7ded2b918e7e79041",
-        "merged": true,
-        "number": 433,
-        "state": "closed"
-      },
-      {
-        "base": "39e214a171bee8e8f2c3e8b7ded2b918e7e79041",
-        "head": "067642c68e639d17ebac413bb42a57a55b645fe0",
-        "merge_commit": "6a44f53c4fcfc9035f06a8b601bbdec703c1c49a",
-        "merged": true,
-        "number": 434,
-        "state": "closed"
-      },
-      {
-        "base": "6a44f53c4fcfc9035f06a8b601bbdec703c1c49a",
-        "head": "5ecd5900942a9e5322ddfada868034ed9f60aa0a",
-        "merge_commit": "97ff52401e11adc93242860a76e1b4455195bdb3",
-        "merged": true,
-        "number": 435,
-        "state": "closed"
-      },
-      {
-        "base": "97ff52401e11adc93242860a76e1b4455195bdb3",
-        "head": "72299be3d7f308628fc8582730aba0c4fffce0f1",
-        "merge_commit": "6861007c80df1c47ffe92f42152a477d6bfa3a90",
-        "merged": true,
-        "number": 436,
-        "state": "closed"
-      },
-      {
-        "base": "6861007c80df1c47ffe92f42152a477d6bfa3a90",
-        "head": "197286aaf94ddfe635facb2168ca5445ac105346",
-        "merge_commit": "1a7bff4c9438d41275e7e0672d86a816566ed99b",
-        "merged": true,
-        "number": 437,
-        "state": "closed"
-      },
-      {
-        "base": "1a7bff4c9438d41275e7e0672d86a816566ed99b",
-        "head": "5cfb65465ea30a5e53aec46842eff66f266a61cd",
-        "merge_commit": "1371dc22452a91803f533f6e1383064eb5e659e0",
-        "merged": true,
-        "number": 438,
-        "state": "closed"
-      },
-      {
-        "base": "1371dc22452a91803f533f6e1383064eb5e659e0",
-        "head": "2ae7d58e5cb36ea200c99e5feee7c5a74e63e3c6",
-        "merge_commit": "c973bc9774787e5ce46fc7caebf8e3bf298e2e7f",
-        "merged": true,
-        "number": 439,
-        "state": "closed"
-      },
-      {
-        "base": "c973bc9774787e5ce46fc7caebf8e3bf298e2e7f",
-        "head": "4e251a72b39373e4df3f0182ccc21e308c76b3c6",
-        "merge_commit": "f9eecdde84d6e9c48ba72c9c12d7fde1d922f20a",
-        "merged": true,
-        "number": 440,
-        "state": "closed"
-      },
-      {
-        "base": "f9eecdde84d6e9c48ba72c9c12d7fde1d922f20a",
-        "head": "7e5c71ec6beb9ed27b1864a2f7a047fbafc967bb",
-        "merge_commit": "5e6562285c7324d302fbb91783345b53441306a8",
-        "merged": true,
-        "number": 441,
-        "state": "closed"
       }
     ],
     "releases": []
@@ -471,7 +511,7 @@
     "docs/input-alignment.md",
     "progress/sync.py"
   ],
-  "observed_at": "2026-11-28T02:19:47.890489Z",
+  "observed_at": "2026-12-03T06:22:49Z",
   "outputs": [
     "progress/index.html"
   ],
@@ -482,10 +522,118 @@
   "schema_version": 1,
   "sections": [
     {
+      "id": "backend-repin-dag-2026-12",
+      "title": "MSIME 0.61.0 引擎重钉、Rust 架构收口与门禁修复（2026-12）",
+      "items": [
+        {
+          "id": "msime-0610-dict-2119",
+          "title": "上游 MSIME 重钉至 macos-v0.61.0 与词库 dict-v2.1.19",
+          "status": "unverified",
+          "summary": "PR #444 已合入 main（6c937c8b），按 docs/operations/msime-repin.md 将上游引擎从 macos-v0.59.1 重钉至 macos-v0.61.0、6 份词库与模型资源从 dict-v2.1.2 升级至 dict-v2.1.19（packageVersion 5 -> 6，rusqlite 0.41 -> 0.43），重放全部 11 条适配补丁并在 native-mac-host 差分基线显式固定神经模型开关。17 组拼音与五笔双端差分轨迹 2,397 步 0 差异，model_parity.rs 与 msime-others.db 四表核验通过，精确提交 43d6a240 通过 Helios 15 阶段完整门禁（20261203T052636Z-full-oydpv4jp，Swift 1,493 通过 0 失败 1 跳过，Rust 123 通过，Periphery 0 发现）。真机安装、跨包版本升级与回滚验收尚待下次发布前完成。",
+          "next": "下次公开发版前完成 packageVersion 5 -> 6 签名包升级、回滚与真实宿主应用打字验收。",
+          "evidence": [
+            {
+              "kind": "pull",
+              "ref": 444,
+              "note": "PR #444 已通过 Helios 15 阶段完整门禁（20261203T052636Z-full-oydpv4jp）并合入 main（6c937c8b）。"
+            },
+            {
+              "kind": "commit",
+              "ref": "6c937c8b54adbfdb2c13a3b7b2375a832494f50f",
+              "note": "PR #444 合并至 main 的精确提交。"
+            },
+            {
+              "kind": "file",
+              "ref": "rust/msime-source.json",
+              "note": "锁定上游 macos-v0.61.0 与 11 条适配清单。"
+            },
+            {
+              "kind": "file",
+              "ref": "rust/crates/owl-app-core/src/resource_catalog.json",
+              "note": "词库资源升级至 dict-v2.1.19，packageVersion 升至 6。"
+            },
+            {
+              "kind": "file",
+              "ref": "scripts/pinyin-parity.py",
+              "note": "native-mac-host 显式固定神经模型基线开关以保持确定性差分对照。"
+            }
+          ]
+        },
+        {
+          "id": "owl-app-core-dag-deslop",
+          "title": "owl-app-core 单向域模块重构与 deslop-please 门禁锁定",
+          "status": "unverified",
+          "summary": "PR #445 已合入 main（1e72c109），将 owl-app-core 的 2,526 行 agent.rs 与 provider、storage、template、user_data 循环依赖重构为单向域模块（agent/、ai/、provider/、storage/、template/ 与 assets/），归拢 owl-msime-ffi/src/ffi_tests/ 将顶层从 16 项降至 12 项，为 input_ffi.rs 裸指针 FFI 声明 unsafe 与 Safety 文档（C/Swift ABI 不变，Swift 与头文件 0 改动），并在 scripts/gate.sh 的 product_tests 阶段接入 deslop-please 结构门禁（仅在 rust/.deslop-please.allow 冻结 3 条上游 Runtime 字段外泄）。精确提交 87de53b1 通过 Helios 15 阶段完整门禁（20261203T055111Z-full-rvlh9jmb，三 crate deslop-please 全 ok，Swift 1,493 通过 0 失败 1 跳过，Periphery 0 发现）。",
+          "next": "随下一版本完成真机安装与设置、模板、AI、Agent 链路人工回归验收。",
+          "evidence": [
+            {
+              "kind": "pull",
+              "ref": 445,
+              "note": "PR #445 已通过 Helios 15 阶段完整门禁（20261203T055111Z-full-rvlh9jmb）并合入 main（1e72c109）。"
+            },
+            {
+              "kind": "commit",
+              "ref": "1e72c10979e28d7d6483ab8b54d5f81e84a97791",
+              "note": "PR #445 合并至 main 的精确提交。"
+            },
+            {
+              "kind": "file",
+              "ref": "rust/.deslop-please.allow",
+              "note": "仅记录 3 条上游 vendored Runtime 的既有 field-leak 基线。"
+            },
+            {
+              "kind": "file",
+              "ref": "scripts/gate.sh",
+              "note": "在 product_tests 强制执行三 crate 的 deslop-please 架构门禁。"
+            },
+            {
+              "kind": "file",
+              "ref": "docs/agents/business-core.md",
+              "note": "同步模块路径与 Rust 架构边界文档。"
+            }
+          ]
+        },
+        {
+          "id": "gate-infra-cleanup-2026-12",
+          "title": "门禁脚手架收敛：LaunchServices 清理 CLI 统一与跨卷硬链接修复",
+          "status": "done",
+          "summary": "PR #443（e00788e7）统一使用 cleanup-app-registrations CLI 并移除仓内重复脚本；PR #446（61c63b29）在 scripts/release-artifact-chain.selftest.sh 的两处 git clone --local 增加 --no-hardlinks，消除仓库位于 /Volumes/Data 而默认 TMPDIR 位于系统卷时的 EXDEV 跨设备硬链接失败。精确提交 3a78848f 通过 Helios 15 阶段完整门禁（20261203T060745Z-full-cqyqdjln），并在 Karios 跨卷实测复现与验证通过。",
+          "next": "无需额外动作；后续在 Karios 与 Helios 均按默认环境直接执行 scripts/gate.sh。",
+          "evidence": [
+            {
+              "kind": "pull",
+              "ref": 443,
+              "note": "统一 cleanup-app-registrations CLI，已合入 main（e00788e7）。"
+            },
+            {
+              "kind": "pull",
+              "ref": 446,
+              "note": "修复 release-artifact-chain.selftest.sh 跨卷硬链接问题，已通过 Helios 15 阶段完整门禁（20261203T060745Z-full-cqyqdjln）并合入 main（61c63b29）。"
+            },
+            {
+              "kind": "commit",
+              "ref": "61c63b29e15d00739154f8e6218f35efdaecf575",
+              "note": "PR #446 合并至 main 的精确提交。"
+            },
+            {
+              "kind": "file",
+              "ref": "scripts/release-artifact-chain.selftest.sh",
+              "note": "两处 local_git clone --local 增加 --no-hardlinks。"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "refactor-cleanup-waves",
       "items": [
         {
           "evidence": [
+            {
+              "kind": "pull",
+              "ref": 442,
+              "note": "2.5.7 发布元数据 PR #442 已合入 main（d1cc782b）。"
+            },
             {
               "kind": "file",
               "note": "应用与测试目标 MARKETING_VERSION 与 CURRENT_PROJECT_VERSION 共 12 处均已更新为 2.5.7。",
@@ -518,10 +666,10 @@
             }
           ],
           "id": "release-2-5-7-prep",
-          "next": "完成 2.5.7 发布 PR 的 15 项完整门禁并合入 main，随后推进 Developer ID 签名与公证、downloads.responsay.com 公开发布、Helios/Karios 升级与用户真机物理打字验收。",
-          "status": "in_progress",
-          "summary": "分支 release/2.5.7 基于 main（5e65622，已合入 Wave 1 #439、Wave 2 #440 与 Wave 3 #441 全部改动）准备 2.5.7 发布元数据：Owltype.xcodeproj/project.pbxproj 中全部 12 处 MARKETING_VERSION 与 CURRENT_PROJECT_VERSION 已更新为 2.5.7，CHANGELOG.md 已补齐 2.5.7（2026-11-28）中英文更新说明，progress/progress.json 与 progress/index.html 已同步更新。尚待完成 2.5.7 PR 15 项完整门禁、合并至 main、Developer ID 签名与公证、downloads.responsay.com 公开发布、Helios/Karios 升级与用户真机物理打字验收。",
-          "title": "2.5.7 发布元数据准备（版本号、更新日志与进度页）"
+          "next": "核验 2.5.7 公开发布状态或随下一版本统一完成签名公证与用户真机物理打字验收。",
+          "status": "unverified",
+          "summary": "PR #442 已合入 main（d1cc782b），完成 2.5.7（2026-11-28）版本号、中英文更新说明及进度页元数据的合并。签名公证发布记录与用户真机物理打字验收在本快照中未独立复核，保持 unverified。",
+          "title": "2.5.7 发布元数据已合入 main（待核验发版与真机验收）"
         },
         {
           "evidence": [
@@ -1386,603 +1534,603 @@
     },
     {
       "id": "contract",
+      "title": "共同入口与领取",
       "items": [
         {
+          "id": "coordination",
+          "title": "GitHub 为真源；两个输入方案共用设施",
+          "status": "in_progress",
+          "summary": "本页是带观察时间的快照。阻塞按 GitHub 原生依赖计算；负责人只表示 GitHub 指派，不冒充 agent 会话。工单关闭不自动等于产品验收。",
+          "next": "按 docs/input-alignment.md 核对授权与现有执行者；需要跨会话委派时遵循外部协作契约。静态页面不派工。刷新：python3 progress/sync.py。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "拼音规格与已存在工单",
-              "ref": 280
+              "ref": 280,
+              "note": "拼音规格与已存在工单"
             },
             {
               "kind": "issue",
-              "note": "五笔规格与十张子票",
-              "ref": 294
+              "ref": 294,
+              "note": "五笔规格与十张子票"
             },
             {
               "kind": "file",
-              "note": "共用依赖、领取及同步协议",
-              "ref": "docs/input-alignment.md"
+              "ref": "docs/input-alignment.md",
+              "note": "共用依赖、领取及同步协议"
             }
-          ],
-          "id": "coordination",
-          "next": "按 docs/input-alignment.md 核对授权与现有执行者；需要跨会话委派时遵循外部协作契约。静态页面不派工。刷新：python3 progress/sync.py。",
-          "status": "in_progress",
-          "summary": "本页是带观察时间的快照。阻塞按 GitHub 原生依赖计算；负责人只表示 GitHub 指派，不冒充 agent 会话。工单关闭不自动等于产品验收。",
-          "title": "GitHub 为真源；两个输入方案共用设施"
+          ]
         }
-      ],
-      "title": "共同入口与领取"
+      ]
     },
     {
       "id": "pinyin",
+      "title": "拼音对齐（现有执行线）",
       "items": [
         {
-          "evidence": [
-            {
-              "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 281
-            }
-          ],
           "id": "issue-281",
-          "next": "核对工单完成证据。",
+          "title": "#281 [拼音对齐 T01] 固定水杉基线，建立双端按键对照",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#281 [拼音对齐 T01] 固定水杉基线，建立双端按键对照"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 282
+              "ref": 281,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-282",
-          "next": "核对工单完成证据。",
+          "title": "#282 [拼音对齐 T02] 默认全拼使用水杉完整资源与组句行为",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#282 [拼音对齐 T02] 默认全拼使用水杉完整资源与组句行为"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 283
+              "ref": 282,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-283",
-          "next": "核对工单完成证据。",
+          "title": "#283 [拼音对齐 T03] 中英混输、纠错和模糊音对齐",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#283 [拼音对齐 T03] 中英混输、纠错和模糊音对齐"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 284
+              "ref": 283,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-284",
-          "next": "核对工单完成证据。",
+          "title": "#284 [拼音对齐 T04] 双拼及自定义双拼对齐",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#284 [拼音对齐 T04] 双拼及自定义双拼对齐"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 285
+              "ref": 284,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-285",
-          "next": "核对工单完成证据。",
+          "title": "#285 [拼音对齐 T05] 简繁、标点及特殊输入对齐",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#285 [拼音对齐 T05] 简繁、标点及特殊输入对齐"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 286
+              "ref": 285,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-286",
-          "next": "核对工单完成证据。",
+          "title": "#286 [拼音对齐 T06] 即时模型评分与候选排序对齐",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#286 [拼音对齐 T06] 即时模型评分与候选排序对齐"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 287
+              "ref": 286,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-287",
-          "next": "核对工单完成证据。",
+          "title": "#287 [拼音对齐 T07] 停顿重排和异步候选更新对齐",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#287 [拼音对齐 T07] 停顿重排和异步候选更新对齐"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 288
+              "ref": 287,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-288",
-          "next": "核对工单完成证据。",
+          "title": "#288 [拼音对齐 T08] 编辑、部分选词和翻页行为对齐",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#288 [拼音对齐 T08] 编辑、部分选词和翻页行为对齐"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 289
+              "ref": 288,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-289",
-          "next": "核对工单完成证据。",
+          "title": "#289 [拼音对齐 T09] 选词学习与重启后的调频对齐",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#289 [拼音对齐 T09] 选词学习与重启后的调频对齐"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 290
+              "ref": 289,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-290",
-          "next": "核对工单完成证据。",
+          "title": "#290 [拼音对齐 T11] 保留 AI、模板入口，隔离普通拼音候选",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#290 [拼音对齐 T11] 保留 AI、模板入口，隔离普通拼音候选"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 291
+              "ref": 290,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-291",
-          "next": "核对工单完成证据。",
+          "title": "#291 [拼音对齐 T12] 词库和模型更新、回退后仍保持对齐",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#291 [拼音对齐 T12] 词库和模型更新、回退后仍保持对齐"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 292
+              "ref": 291,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-292",
-          "next": "核对工单完成证据。",
+          "title": "#292 [拼音对齐 T13] 差异及跨功能风险对照收口",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#292 [拼音对齐 T13] 差异及跨功能风险对照收口"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 293
+              "ref": 292,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-293",
-          "next": "核对工单完成证据。",
+          "title": "#293 [拼音对齐 T14] 正式交付包与已验证版本一致性核对",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#293 [拼音对齐 T14] 正式交付包与已验证版本一致性核对"
+          "next": "核对工单完成证据。",
+          "evidence": [
+            {
+              "kind": "issue",
+              "ref": 293,
+              "note": "范围、当前状态和证据原件"
+            }
+          ]
         }
-      ],
-      "title": "拼音对齐（现有执行线）"
+      ]
     },
     {
       "id": "wubi",
+      "title": "五笔对齐（本轮工单）",
       "items": [
         {
-          "evidence": [
-            {
-              "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 295
-            }
-          ],
           "id": "issue-295",
-          "next": "核对工单完成证据。",
+          "title": "#295 [五笔对齐 W01] 五笔基线与双端差异样例",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#295 [五笔对齐 W01] 五笔基线与双端差异样例"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 296
+              "ref": 295,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-296",
-          "next": "核对工单完成证据。",
+          "title": "#296 [五笔对齐 W02] 五笔 86 正式资源与候选对齐",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#296 [五笔对齐 W02] 五笔 86 正式资源与候选对齐"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 297
+              "ref": 296,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-297",
-          "next": "核对工单完成证据。",
+          "title": "#297 [五笔对齐 W03] 连打与上屏规则对齐",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#297 [五笔对齐 W03] 连打与上屏规则对齐"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 298
+              "ref": 297,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-298",
-          "next": "核对工单完成证据。",
+          "title": "#298 [五笔对齐 W04] 五笔拼音混输对齐",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#298 [五笔对齐 W04] 五笔拼音混输对齐"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 299
+              "ref": 298,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-299",
-          "next": "核对工单完成证据。",
+          "title": "#299 [五笔对齐 W05] z 反查、通配与编码提示",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#299 [五笔对齐 W05] z 反查、通配与编码提示"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 300
+              "ref": 299,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-300",
-          "next": "核对工单完成证据。",
+          "title": "#300 [五笔对齐 W06] 五笔 98 完整输入",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#300 [五笔对齐 W06] 五笔 98 完整输入"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 301
+              "ref": 300,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-301",
-          "next": "核对工单完成证据。",
+          "title": "#301 [五笔对齐 W07] 五笔学习与重启恢复",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#301 [五笔对齐 W07] 五笔学习与重启恢复"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 302
+              "ref": 301,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-302",
-          "next": "核对工单完成证据。",
+          "title": "#302 [五笔对齐 W08] Owltype 增强入口与普通五笔隔离",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：未指派；未关闭前置：无。",
-          "title": "#302 [五笔对齐 W08] Owltype 增强入口与普通五笔隔离"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 303
+              "ref": 302,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-303",
-          "next": "核对工单完成证据。",
+          "title": "#303 [五笔对齐 W09] 五笔资源更新与回退",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#303 [五笔对齐 W09] 五笔资源更新与回退"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 304
+              "ref": 303,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-304",
-          "next": "核对工单完成证据。",
+          "title": "#304 [五笔对齐 W10] 差异收口与交付一致性",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：semantic-craft；未关闭前置：无。",
-          "title": "#304 [五笔对齐 W10] 差异收口与交付一致性"
+          "next": "核对工单完成证据。",
+          "evidence": [
+            {
+              "kind": "issue",
+              "ref": 304,
+              "note": "范围、当前状态和证据原件"
+            }
+          ]
         }
-      ],
-      "title": "五笔对齐（本轮工单）"
+      ]
     },
     {
       "id": "followup",
+      "title": "发布后跟进",
       "items": [
         {
-          "evidence": [
-            {
-              "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 314
-            }
-          ],
           "id": "issue-314",
-          "next": "核对工单完成证据。",
+          "title": "#314 [上游跟进] 词库升到 dict-v2.0.39，并固化词库与引擎重钉流程",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：未指派；未关闭前置：无。",
-          "title": "#314 [上游跟进] 词库升到 dict-v2.0.39，并固化词库与引擎重钉流程"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 315
+              "ref": 314,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-315",
-          "next": "核对工单完成证据。",
+          "title": "#315 [设置] 精简键盘与快捷键设置页，默认值跟随水杉",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：未指派；未关闭前置：无。",
-          "title": "#315 [设置] 精简键盘与快捷键设置页，默认值跟随水杉"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 316
+              "ref": 315,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-316",
-          "next": "读取工单和开放 PR，核对本轮授权、负责人和文件范围后开工。",
+          "title": "#316 [性能考查] 端到端输入延迟测量（合并 #274–#277）",
           "status": "planned",
           "summary": "GitHub: open；负责人：未指派；未关闭前置：无。",
-          "title": "#316 [性能考查] 端到端输入延迟测量（合并 #274–#277）"
-        },
-        {
+          "next": "读取工单和开放 PR，核对本轮授权、负责人和文件范围后开工。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 317
+              "ref": 316,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-317",
-          "next": "核对工单完成证据。",
+          "title": "#317 [清理] 移除 Rime 残留子模块、构建路径与命名",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：未指派；未关闭前置：无。",
-          "title": "#317 [清理] 移除 Rime 残留子模块、构建路径与命名"
+          "next": "核对工单完成证据。",
+          "evidence": [
+            {
+              "kind": "issue",
+              "ref": 317,
+              "note": "范围、当前状态和证据原件"
+            }
+          ]
         }
-      ],
-      "title": "发布后跟进"
+      ]
     },
     {
       "id": "rust-business",
+      "title": "Rust 业务核心迁移",
       "items": [
         {
-          "evidence": [
-            {
-              "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 356
-            }
-          ],
           "id": "issue-356",
-          "next": "核对工单完成证据。",
+          "title": "#356 [目标] 业务核心全面迁入 Rust，Swift 仅保留 macOS 界面与系统适配",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：未指派；未关闭前置：无。",
-          "title": "#356 [目标] 业务核心全面迁入 Rust，Swift 仅保留 macOS 界面与系统适配"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 357
+              "ref": 356,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-357",
-          "next": "核对工单完成证据。",
+          "title": "#357 [Rust 业务核心] 阶段 0：建立业务归属、App FFI 与行为基线",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：未指派；未关闭前置：无。",
-          "title": "#357 [Rust 业务核心] 阶段 0：建立业务归属、App FFI 与行为基线"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 358
+              "ref": 357,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-358",
-          "next": "核对工单完成证据。",
+          "title": "#358 [Rust 业务核心] 阶段 1：设置规则与输入配置迁入 Rust",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：未指派；未关闭前置：无。",
-          "title": "#358 [Rust 业务核心] 阶段 1：设置规则与输入配置迁入 Rust"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 359
+              "ref": 358,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-359",
-          "next": "核对工单完成证据。",
+          "title": "#359 [Rust 业务核心] 阶段 2A：模板解析、参数校验与渲染迁入 Rust",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：未指派；未关闭前置：无。",
-          "title": "#359 [Rust 业务核心] 阶段 2A：模板解析、参数校验与渲染迁入 Rust"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 360
+              "ref": 359,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-360",
-          "next": "核对工单完成证据。",
+          "title": "#360 [Rust 业务核心] 阶段 2B：模板库、导入导出与恢复事务迁入 Rust",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：未指派；未关闭前置：无。",
-          "title": "#360 [Rust 业务核心] 阶段 2B：模板库、导入导出与恢复事务迁入 Rust"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 361
+              "ref": 360,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-361",
-          "next": "核对工单完成证据。",
+          "title": "#361 [Rust 业务核心] 阶段 2C：自动展开与模板调用业务状态迁入 Rust",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：未指派；未关闭前置：无。",
-          "title": "#361 [Rust 业务核心] 阶段 2C：自动展开与模板调用业务状态迁入 Rust"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 362
+              "ref": 361,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-362",
-          "next": "核对工单完成证据。",
+          "title": "#362 [Rust 业务核心] 阶段 3：交付状态机迁 Rust 并完成 Chrome 能力适配",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：未指派；未关闭前置：无。",
-          "title": "#362 [Rust 业务核心] 阶段 3：交付状态机迁 Rust 并完成 Chrome 能力适配"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 363
+              "ref": 362,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-363",
-          "next": "核对工单完成证据。",
+          "title": "#363 [Rust 业务核心] 阶段 4A：AI 供应商、请求协议和流解析迁入 Rust",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：未指派；未关闭前置：无。",
-          "title": "#363 [Rust 业务核心] 阶段 4A：AI 供应商、请求协议和流解析迁入 Rust"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 364
+              "ref": 363,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-364",
-          "next": "核对工单完成证据。",
+          "title": "#364 [Rust 业务核心] 阶段 4B：AI 搜索、写作与聊天业务状态迁入 Rust",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：未指派；未关闭前置：无。",
-          "title": "#364 [Rust 业务核心] 阶段 4B：AI 搜索、写作与聊天业务状态迁入 Rust"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 365
+              "ref": 364,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-365",
-          "next": "核对工单完成证据。",
+          "title": "#365 [Rust 业务核心] 阶段 5：资源代次与用户数据事务迁入 Rust",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：未指派；未关闭前置：无。",
-          "title": "#365 [Rust 业务核心] 阶段 5：资源代次与用户数据事务迁入 Rust"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 366
+              "ref": 365,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-366",
-          "next": "核对工单完成证据。",
+          "title": "#366 [Rust 业务核心] 阶段 6：Agent App 侧业务、去重与交付调度迁入 Rust",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：未指派；未关闭前置：无。",
-          "title": "#366 [Rust 业务核心] 阶段 6：Agent App 侧业务、去重与交付调度迁入 Rust"
-        },
-        {
+          "next": "核对工单完成证据。",
           "evidence": [
             {
               "kind": "issue",
-              "note": "范围、当前状态和证据原件",
-              "ref": 367
+              "ref": 366,
+              "note": "范围、当前状态和证据原件"
             }
-          ],
+          ]
+        },
+        {
           "id": "issue-367",
-          "next": "核对工单完成证据。",
+          "title": "#367 [Rust 业务核心] 阶段 7：生命周期收尾与 Swift 业务残留审计",
           "status": "unverified",
           "summary": "GitHub: closed；负责人：未指派；未关闭前置：无。",
-          "title": "#367 [Rust 业务核心] 阶段 7：生命周期收尾与 Swift 业务残留审计"
+          "next": "核对工单完成证据。",
+          "evidence": [
+            {
+              "kind": "issue",
+              "ref": 367,
+              "note": "范围、当前状态和证据原件"
+            }
+          ]
         }
-      ],
-      "title": "Rust 业务核心迁移"
+      ]
     }
   ],
   "title": "法墨输入法 · 项目进度与剩余工作",
@@ -2059,7 +2207,12 @@
       438,
       439,
       440,
-      441
+      441,
+      442,
+      443,
+      444,
+      445,
+      446
     ]
   }
 }
