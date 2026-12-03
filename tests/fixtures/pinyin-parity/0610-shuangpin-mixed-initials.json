@@ -1,0 +1,20 @@
+{
+  "description": "0.61.0 Xiaohe sentence lattice: a single initial between complete pairs across explicit apostrophes, then an unseparated trailing initial. Both selections consume all raw keys.",
+  "events": [
+    {"op": "schema", "profile": "xiaohe", "schema": "double_pinyin_flypy"},
+    {"op": "character", "value": "n"},
+    {"op": "character", "value": "i"},
+    {"op": "character", "value": "'"},
+    {"op": "character", "value": "h"},
+    {"op": "character", "value": "'"},
+    {"op": "character", "value": "t"},
+    {"op": "character", "value": "m", "expect": {"preedit": "ni'h'tm"}},
+    {"op": "select", "index": 0, "expect": {"commit": "你好天", "input": ""}},
+    {"op": "character", "value": "n"},
+    {"op": "character", "value": "i"},
+    {"op": "character", "value": "h"},
+    {"op": "character", "value": "c"},
+    {"op": "character", "value": "t", "expect": {"preedit": "nihct"}},
+    {"op": "select", "index": 0, "expect": {"commit": "你好他", "input": ""}}
+  ]
+}

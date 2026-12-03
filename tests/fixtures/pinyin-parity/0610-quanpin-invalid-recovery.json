@@ -1,0 +1,17 @@
+{
+  "description": "0.61.0 Quanpin recovery yields a recovered syllable for nihzhao, then keeps the non-top canonical abbreviation 中国 selectable from zhg.",
+  "events": [
+    {"op": "character", "value": "n"},
+    {"op": "character", "value": "i"},
+    {"op": "character", "value": "h"},
+    {"op": "character", "value": "z"},
+    {"op": "character", "value": "h"},
+    {"op": "character", "value": "a"},
+    {"op": "character", "value": "o", "expect": {"preedit": "nih'zhao"}},
+    {"op": "select", "index": 0, "expect": {"commit": "您找", "input": ""}},
+    {"op": "character", "value": "z"},
+    {"op": "character", "value": "h"},
+    {"op": "character", "value": "g", "expect": {"preedit": "zh'g"}},
+    {"op": "select", "index": 1, "expect": {"commit": "中国", "input": ""}}
+  ]
+}
