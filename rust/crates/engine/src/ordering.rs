@@ -49,6 +49,34 @@ pub trait CandidateScorer: Send {
     /// 每个候选在 `context` 之后的逐字平均自然对数概率，顺序同 `candidates`。
     fn log_probabilities(&mut self, context: &str, candidates: &[&str]) -> Vec<f32>;
 
+    /// Backends that can interrupt a batch override this for settled scoring.
+    fn log_probabilities_cancellable(
+        &mut self,
+        context: &str,
+        candidates: &[&str],
+        cancelled: &dyn Fn() -> bool,
+    ) -> Option<Vec<f32>> {
+        if cancelled() {
+            return None;
+        }
+        let scores = self.log_probabilities(context, candidates);
+        (!cancelled()).then_some(scores)
+    }
+
+    fn best_where_cancellable(
+        &mut self,
+        context: &str,
+        texts: &[&str],
+        facts: &dyn Fn(usize) -> CandidateFacts,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Option<usize> {
+        if cancelled() {
+            return None;
+        }
+        let best = self.best_where(context, texts, facts);
+        best.filter(|_| !cancelled())
+    }
+
     /// 在上屏的那一次派发里同步给一整池联想续写（[`prediction_order`]，最多 32 条）打分，是否仍在逐键 p95 ≤ 10 ms 的预算之内。上屏也是一次按键，守同一条线。是的话 runtime 才打开引擎的联想候选池、让它排上屏后联想；不是的话联想与没挂打分器时逐行相同。
     ///
     /// 默认 `false`，后端要在这台机器上量过才报 `true`。随包的 [`Reranker`]（`model-v1`，纯 Rust 参考实现）不报：Pixel 3 XL 上它让每次上屏多花 p50 约 50 ms、p95 约 100–120 ms。ONNX Runtime 后端只在大模型过了宿主的自测预算时报（见 `OnnxScorer::fits_keystroke_budget`）：Mac 上 8x448 多花 p95 约 5 ms；退到 6x256 的老手机不报，Pixel 3 XL 上 6x256 多花 p95 13–14 ms。见 `.agents/notes/implemented/feature/2026-11-02-next-word-prediction-rerank.md`。
@@ -145,6 +173,25 @@ impl CandidateScorer for Reranker {
         facts: &dyn Fn(usize) -> CandidateFacts,
     ) -> Option<usize> {
         Reranker::best_where(self, context, texts, facts)
+    }
+
+    fn log_probabilities_cancellable(
+        &mut self,
+        context: &str,
+        candidates: &[&str],
+        cancelled: &dyn Fn() -> bool,
+    ) -> Option<Vec<f32>> {
+        Reranker::log_probabilities_cancellable(self, context, candidates, cancelled)
+    }
+
+    fn best_where_cancellable(
+        &mut self,
+        context: &str,
+        texts: &[&str],
+        facts: &dyn Fn(usize) -> CandidateFacts,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Option<usize> {
+        Reranker::best_where_cancellable(self, context, texts, facts, cancelled)
     }
 }
 
@@ -618,6 +665,27 @@ pub fn rerank_pick<'a, R: OrderRowSource<'a> + ?Sized>(
     )
 }
 
+/// Run the settled decision without publishing a partially scored batch.
+pub fn rerank_pick_cancellable<'a, R: OrderRowSource<'a> + ?Sized>(
+    reranker: &mut dyn CandidateScorer,
+    context: &str,
+    scheme: u8,
+    answered_by_pinyin_fallback: bool,
+    rows: &'a R,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<usize> {
+    let pool = reranker.sentence_pool();
+    rerank_pick_inner(
+        reranker,
+        context,
+        scheme,
+        answered_by_pinyin_fallback,
+        rows,
+        pool,
+        Some(cancelled),
+    )
+}
+
 /// 同 [`rerank_pick`]，但静态证据分支比较几条由调用方给（`pool`，取它与九条中较大的那个，最多 [`MAX_SENTENCE_POOL`]）。引擎只在 26 键全拼上多解读法（`Session::set_sentence_pool`）；键位网格使用打分器单独给出的比较上限。
 pub fn rerank_pick_within<'a, R: OrderRowSource<'a> + ?Sized>(
     reranker: &mut dyn CandidateScorer,
@@ -627,12 +695,39 @@ pub fn rerank_pick_within<'a, R: OrderRowSource<'a> + ?Sized>(
     rows: &'a R,
     pool: usize,
 ) -> Option<usize> {
+    rerank_pick_inner(
+        reranker,
+        context,
+        scheme,
+        answered_by_pinyin_fallback,
+        rows,
+        pool,
+        None,
+    )
+}
+
+fn rerank_pick_inner<'a, R: OrderRowSource<'a> + ?Sized>(
+    reranker: &mut dyn CandidateScorer,
+    context: &str,
+    scheme: u8,
+    answered_by_pinyin_fallback: bool,
+    rows: &'a R,
+    pool: usize,
+    cancelled: Option<&dyn Fn() -> bool>,
+) -> Option<usize> {
     if !rerank_needs_model(scheme, answered_by_pinyin_fallback, rows) {
         return None;
     }
     let mut contested = [0; CONTEST_LIMIT];
     if let Some((count, margin)) = contest_rows(scheme, rows, &mut contested) {
-        return pick_contest(reranker, context, rows, &contested[..count], margin);
+        return pick_contest(
+            reranker,
+            context,
+            rows,
+            &contested[..count],
+            margin,
+            cancelled,
+        );
     }
     let beside_literal = typo_sentence_beside_literal(scheme, rows);
     let answers_key = |row: OrderRow<'a>| row_answers_key(scheme, row);
@@ -655,7 +750,7 @@ pub fn rerank_pick_within<'a, R: OrderRowSource<'a> + ?Sized>(
             &mut subset[..limit],
         ) {
             let weight = reranker.static_evidence_weight();
-            let neural = reranker.log_probabilities(context, &subset[..count]);
+            let neural = score_rerank_batch(reranker, context, &subset[..count], cancelled)?;
             if neural.len() == count {
                 // 词网格逐字分与模型逐字分按打分器给的权重混合，两侧均为自然对数。
                 let combined = |index: usize| {
@@ -692,11 +787,15 @@ pub fn rerank_pick_within<'a, R: OrderRowSource<'a> + ?Sized>(
         }
     }
     with_row_texts(rows, |texts| {
-        reranker.best_where(context, texts, &|index| CandidateFacts {
+        let facts = |index| CandidateFacts {
             answers_key: literal_answers_key(rows.get(index)),
             trusted_dictionary_hit: DICTIONARY_SOURCES.contains(&rows.get(index).source)
                 && !corrected_key,
-        })
+        };
+        match cancelled {
+            Some(check) => reranker.best_where_cancellable(context, texts, &facts, check),
+            None => reranker.best_where(context, texts, &facts),
+        }
     })
 }
 
@@ -831,6 +930,18 @@ fn contest_rows<'a, R: OrderRowSource<'a> + ?Sized>(
     (count >= 2 && out[0] == 0).then_some((count, margin))
 }
 
+fn score_rerank_batch(
+    reranker: &mut dyn CandidateScorer,
+    context: &str,
+    texts: &[&str],
+    cancelled: Option<&dyn Fn() -> bool>,
+) -> Option<Vec<f32>> {
+    match cancelled {
+        Some(check) => reranker.log_probabilities_cancellable(context, texts, check),
+        None => Some(reranker.log_probabilities(context, texts)),
+    }
+}
+
 /// 只在被标记的几行之间让模型挑：挑战者的逐字平均对数概率比首行高出 `margin` 才提到首位。
 fn pick_contest<'a, R: OrderRowSource<'a> + ?Sized>(
     reranker: &mut dyn CandidateScorer,
@@ -838,6 +949,7 @@ fn pick_contest<'a, R: OrderRowSource<'a> + ?Sized>(
     rows: &'a R,
     contested: &[usize],
     margin: f32,
+    cancelled: Option<&dyn Fn() -> bool>,
 ) -> Option<usize> {
     let mut texts = [""; CONTEST_LIMIT];
     let mut longest = 0;
@@ -847,7 +959,7 @@ fn pick_contest<'a, R: OrderRowSource<'a> + ?Sized>(
     }
     let texts = &texts[..contested.len()];
     let context = rerank_context(context, reranker.context_length(), longest);
-    let scores = reranker.log_probabilities(context, texts);
+    let scores = score_rerank_batch(reranker, context, texts, cancelled)?;
     if scores.len() != texts.len() {
         return None;
     }

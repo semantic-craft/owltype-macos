@@ -147,6 +147,7 @@ const BOS: u32 = 2;
 
 #[cfg(test)]
 std::thread_local! {
+    static FORWARD_LAYERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static FORWARD_POSITIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     // 记录最近一次候选编码的缓冲地址，验证评分时直接转移所有权。
     static LAST_ENCODED_POINTER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -630,12 +631,24 @@ impl SentenceModel {
 
     /// Runs the prefix and keeps every layer's keys and values.
     fn run_prefix(&self, tokens: &[u32]) -> Prefix<'static> {
+        self.run_prefix_cancellable(tokens, &|| false)
+            .expect("uncancellable prefix")
+    }
+
+    fn run_prefix_cancellable(
+        &self,
+        tokens: &[u32],
+        cancelled: &(impl Fn() -> bool + ?Sized),
+    ) -> Option<Prefix<'static>> {
         let n_embd = self.config.n_embd;
         let mut x = self.embed(tokens, 0);
         let mut feed_forward = FeedForwardScratch::default();
         let mut keys = Vec::with_capacity(self.blocks.len());
         let mut values = Vec::with_capacity(self.blocks.len());
         for (layer, block) in self.blocks.iter().enumerate() {
+            if cancelled() {
+                return None;
+            }
             self.normalize_attention_into(&x, block, &mut feed_forward);
             self.qkv_into(block, &mut feed_forward);
             let (k, v) = split_qkv_with_suffix_into(
@@ -679,13 +692,13 @@ impl SentenceModel {
             &mut feed_forward.normalized,
         );
         let last_hidden = Arc::new(HiddenState::new(feed_forward.normalized));
-        Prefix {
+        Some(Prefix {
             length: tokens.len(),
             keys: Cow::Owned(keys),
             values: Cow::Owned(values),
             terminal: None,
             last_hidden,
-        }
+        })
     }
 
     /// Runs a candidate against a cached prefix and returns its total log-probability.
@@ -698,21 +711,41 @@ impl SentenceModel {
     ///
     /// 分段累计仍沿用既有分组：carried + rest，不改变 token 的先后顺序。
     fn run_tail(&self, prefix: &Prefix<'_>, tail: &[u32]) -> TailRun {
-        let states = self.run_tail_states(
+        self.run_tail_cancellable(prefix, tail, &|| false)
+            .expect("uncancellable tail")
+    }
+
+    fn run_tail_cancellable(
+        &self,
+        prefix: &Prefix<'_>,
+        tail: &[u32],
+        cancelled: &(impl Fn() -> bool + ?Sized),
+    ) -> Option<TailRun> {
+        if cancelled() {
+            return None;
+        }
+        let states = self.run_tail_states_cancellable(
             prefix.length,
             &prefix.keys,
             &prefix.values,
             prefix.terminal,
             &tail[..tail.len() - 1],
-        );
+            cancelled,
+        )?;
+        if cancelled() {
+            return None;
+        }
         let mut running = self.log_probability(&prefix.last_hidden, tail[0]);
         let mut cumulative = Vec::with_capacity(tail.len());
         cumulative.push(running);
         for (state, &next) in states.hidden.iter().zip(&tail[1..]) {
+            if cancelled() {
+                return None;
+            }
             running += self.log_probability(state, next);
             cumulative.push(running);
         }
-        TailRun {
+        Some(TailRun {
             base: prefix.length,
             keys: states.keys,
             values: states.values,
@@ -720,7 +753,7 @@ impl SentenceModel {
             cumulative,
             pending: *tail.last().expect("候选至少有一个 token"),
             terminal: OnceLock::new(),
-        }
+        })
     }
 
     /// 仅计算需要的因果位置；空段只保留上文 KV，单字评分无需前向。
@@ -732,6 +765,26 @@ impl SentenceModel {
         terminal: Option<&TerminalState>,
         tokens: &[u32],
     ) -> TailStates {
+        self.run_tail_states_cancellable(
+            length,
+            prefix_keys,
+            prefix_values,
+            terminal,
+            tokens,
+            &|| false,
+        )
+        .expect("uncancellable tail states")
+    }
+
+    fn run_tail_states_cancellable(
+        &self,
+        length: usize,
+        prefix_keys: &[Vec<f32>],
+        prefix_values: &[Vec<f32>],
+        terminal: Option<&TerminalState>,
+        tokens: &[u32],
+        cancelled: &(impl Fn() -> bool + ?Sized),
+    ) -> Option<TailStates> {
         // 借用的旧 KV 可能更长，只复制本次续跑可见的位置。
         let n_embd = self.config.n_embd;
         let prefix_width = (length - usize::from(terminal.is_some())) * n_embd;
@@ -749,17 +802,20 @@ impl SentenceModel {
                     })
                     .collect()
             };
-            return TailStates {
+            return Some(TailStates {
                 keys: copy(prefix_keys, terminal.map(|last| last.keys.as_slice())),
                 values: copy(prefix_values, terminal.map(|last| last.values.as_slice())),
                 hidden: Vec::new(),
-            };
+            });
         }
         let mut x = self.embed(tokens, length);
         let mut feed_forward = FeedForwardScratch::default();
         let mut keys_out = Vec::with_capacity(self.blocks.len());
         let mut values_out = Vec::with_capacity(self.blocks.len());
         for (layer, block) in self.blocks.iter().enumerate() {
+            if cancelled() {
+                return None;
+            }
             self.normalize_attention_into(&x, block, &mut feed_forward);
             self.qkv_into(block, &mut feed_forward);
             let (keys, values) = split_qkv_with_suffix_into(
@@ -795,7 +851,7 @@ impl SentenceModel {
             &mut feed_forward.normalized,
         );
 
-        TailStates {
+        Some(TailStates {
             keys: keys_out,
             values: values_out,
             hidden: feed_forward
@@ -803,7 +859,7 @@ impl SentenceModel {
                 .chunks_exact(n_embd)
                 .map(|row| Arc::new(HiddenState::new(row.to_vec())))
                 .collect(),
-        }
+        })
     }
 
     fn project_attention_into(
@@ -848,6 +904,8 @@ impl SentenceModel {
     }
 
     fn feed_forward(&self, x: &mut [f32], block: &Block, scratch: &mut FeedForwardScratch) {
+        #[cfg(test)]
+        FORWARD_LAYERS.with(|count| count.set(count.get() + 1));
         let n_embd = self.config.n_embd;
         scratch.normalized.resize(x.len(), 0.0);
         layer_norm_into(
@@ -1084,13 +1142,25 @@ impl Reranker {
         texts: &[&str],
         facts: impl Fn(usize) -> CandidateFacts,
     ) -> Option<usize> {
+        self.best_where_cancellable(context, texts, facts, &|| false)
+    }
+
+    /// The same selection, abandoning the entire comparison if a worker is cancelled.
+    pub fn best_where_cancellable(
+        &mut self,
+        context: &str,
+        texts: &[&str],
+        facts: impl Fn(usize) -> CandidateFacts,
+        cancelled: &(impl Fn() -> bool + ?Sized),
+    ) -> Option<usize> {
         let considered = comparable(texts.len(), &facts)?;
         let mut scores = std::mem::take(&mut self.scores_scratch);
-        self.score_indices_into(
+        let complete = self.score_indices_into(
             context,
             texts,
             considered.as_slice().iter().copied(),
             &mut scores,
+            cancelled,
         );
         let mut best = 0;
         for (index, score) in scores.iter().enumerate() {
@@ -1098,7 +1168,7 @@ impl Reranker {
                 best = index;
             }
         }
-        let promoted = (best != 0).then(|| considered.as_slice()[best]);
+        let promoted = (complete && best != 0).then(|| considered.as_slice()[best]);
         self.scores_scratch = scores;
         promoted
     }
@@ -1113,18 +1183,40 @@ impl Reranker {
     }
 
     fn score(&mut self, context: &str, candidates: &[&str]) -> Vec<f32> {
+        self.log_probabilities_cancellable(context, candidates, &|| false)
+            .expect("uncancellable score")
+    }
+
+    /// Returns no scores on cancellation, never a partial batch.
+    pub fn log_probabilities_cancellable(
+        &mut self,
+        context: &str,
+        candidates: &[&str],
+        cancelled: &(impl Fn() -> bool + ?Sized),
+    ) -> Option<Vec<f32>> {
         let mut scores = Vec::new();
-        self.score_indices_into(context, candidates, 0..candidates.len(), &mut scores);
-        scores
+        self.score_indices_into(
+            context,
+            candidates,
+            0..candidates.len(),
+            &mut scores,
+            cancelled,
+        )
+        .then_some(scores)
     }
 
     fn score_indices_into(
         &mut self,
         context: &str,
         candidates: &[&str],
-        indices: impl Iterator<Item = usize> + Clone,
+        mut indices: impl Iterator<Item = usize> + Clone,
         scores: &mut Vec<f32>,
-    ) {
+        cancelled: &(impl Fn() -> bool + ?Sized),
+    ) -> bool {
+        scores.clear();
+        if cancelled() {
+            return false;
+        }
         let longest = indices
             .clone()
             .map(|index| candidates[index].chars().count())
@@ -1137,20 +1229,21 @@ impl Reranker {
             .cached
             .as_ref()
             .is_some_and(|(cached, _)| *cached == tokens);
-        if !matched {
-            let prefix = self.model.run_prefix(&tokens);
-            self.cached = Some((tokens, prefix));
-        }
+        let old_prefix = if matched {
+            None
+        } else {
+            let Some(prefix) = self.model.run_prefix_cancellable(&tokens, cancelled) else {
+                return false;
+            };
+            self.cached.replace((tokens, prefix))
+        };
         let (_, prefix) = self.cached.as_ref().expect("prefix was just computed");
         let capacity = indices.size_hint().0;
         let mut previous =
             std::mem::replace(&mut self.resume, std::mem::take(&mut self.resume_scratch));
         self.resume.clear();
         // Every resume point hangs off the old prefix and means nothing against a new one.
-        if !matched {
-            previous.clear();
-        }
-        scores.clear();
+        let reusable = if matched { previous.as_slice() } else { &[] };
         scores.reserve_exact(capacity);
         let limit = self
             .model
@@ -1158,14 +1251,17 @@ impl Reranker {
             .context
             .saturating_sub(prefix.length)
             .max(1);
-        for index in indices {
+        let complete = indices.try_for_each(|index| {
+            if cancelled() {
+                return None;
+            }
             let tail = self.model.encode_limited(candidates[index], limit);
             if tail.is_empty() {
                 scores.push(f32::NEG_INFINITY);
-                continue;
+                return Some(());
             }
             // 完全命中优先保留旧轮状态，再复用本轮已有结果；两组状态都供后续候选借用。
-            if let Some((_, run)) = previous
+            if let Some((_, run)) = reusable
                 .iter()
                 .chain(&self.resume)
                 .find(|(tokens, _)| tokens == &tail)
@@ -1173,14 +1269,14 @@ impl Reranker {
                 let total = run.cumulative[tail.len() - 1];
                 scores.push(total / tail.len() as f32);
                 self.resume.push((tail, Arc::clone(run)));
-                continue;
+                return Some(());
             }
 
             // 选两轮的最长共享前缀；max_by_key 取最后一个同长项，旧轮顺序和优先级保持。
             let shared = self
                 .resume
                 .iter()
-                .chain(&previous)
+                .chain(reusable)
                 .map(|(tokens, run)| {
                     let agreed = tokens
                         .iter()
@@ -1194,17 +1290,30 @@ impl Reranker {
             let run = match shared {
                 Some((previous, agreed)) if agreed > 0 => {
                     let (from, carried) = previous.resume(agreed, &self.model);
-                    let rest = self.model.run_tail(&from, &tail[agreed..]);
+                    let rest =
+                        self.model
+                            .run_tail_cancellable(&from, &tail[agreed..], cancelled)?;
                     previous.joined(agreed, carried, rest)
                 }
-                _ => self.model.run_tail(prefix, &tail),
+                _ => self.model.run_tail_cancellable(prefix, &tail, cancelled)?,
             };
             let total = run.cumulative[run.cumulative.len() - 1];
             scores.push(total / tail.len() as f32);
             self.resume.push((tail, Arc::new(run)));
+            Some(())
+        });
+        let complete = complete.is_some() && !cancelled();
+        if !complete {
+            // Retain only the previous complete comparison for the next job.
+            if !matched {
+                self.cached = old_prefix;
+            }
+            std::mem::swap(&mut self.resume, &mut previous);
+            scores.clear();
         }
         previous.clear();
         self.resume_scratch = previous;
+        complete
     }
 }
 
@@ -1477,6 +1586,68 @@ mod tests {
             attribution: String::new(),
             license: String::new(),
         })
+    }
+
+    #[test]
+    fn cancellation_stops_within_batched_prefix_and_candidate_layers() {
+        let mut model = cache_test_model();
+        let mut second = std::sync::Arc::try_unwrap(cache_test_model()).unwrap();
+        std::sync::Arc::get_mut(&mut model)
+            .unwrap()
+            .blocks
+            .append(&mut second.blocks);
+        let mut scorer = super::Reranker::new(model);
+        let candidates = ["你好我很", "你吗我"];
+
+        let layers = || super::FORWARD_LAYERS.with(std::cell::Cell::get);
+        for layers_before_cancel in [1, 3] {
+            // The two-layer prefix is checked first, then the two-layer candidate tail.
+            let before = layers();
+            assert!(scorer
+                .log_probabilities_cancellable("我", &candidates, &|| {
+                    layers() - before >= layers_before_cancel
+                })
+                .is_none());
+            assert_eq!(layers() - before, layers_before_cancel);
+        }
+    }
+
+    #[test]
+    fn cancellation_stops_token_scoring_and_preserves_the_last_complete_batch() {
+        let model = cache_test_model();
+        let mut baseline = super::Reranker::new(model.clone());
+        let mut reranker = super::Reranker::new(model);
+        let old = ["你好", "你吗"];
+        let next = ["你好我很", "你吗我", "我很好"];
+        baseline.log_probabilities("我", &old);
+        reranker.log_probabilities("我", &old);
+
+        let projections = || super::VOCABULARY_PROJECTIONS.with(std::cell::Cell::get);
+        let before = projections();
+        assert!(reranker
+            .log_probabilities_cancellable("很", &next, &|| projections() > before)
+            .is_none());
+        // The first token projected, but neither its remaining tokens nor later rows did.
+        assert_eq!(projections() - before, 1);
+        let bits = |scores: Vec<f32>| scores.into_iter().map(f32::to_bits).collect::<Vec<_>>();
+        let before = projections();
+        assert_eq!(
+            bits(reranker.log_probabilities("我", &old)),
+            bits(baseline.log_probabilities("我", &old)),
+        );
+        assert_eq!(
+            projections(),
+            before,
+            "previous complete batch should still be cached"
+        );
+        assert_eq!(
+            bits(
+                reranker
+                    .log_probabilities_cancellable("很", &next, &|| false)
+                    .unwrap()
+            ),
+            bits(baseline.log_probabilities("很", &next)),
+        );
     }
 
     #[test]

@@ -9,12 +9,13 @@ use std::fs;
 use std::io::Read;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock, Weak};
 
 use msime_engine::host::Session as EngineSession;
 use msime_input_runtime::{
-    score_settled_rerank, Reranker, Runtime, SentenceModel, SettledRerankScore,
+    score_settled_rerank_cancellable, Reranker, Runtime, SentenceModel, SettledRerankRequest,
+    SettledRerankScore,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -153,6 +154,7 @@ struct ModelStatus {
 struct SettledJob {
     token: u64,
     presentation_epoch: u64,
+    cancelled: Arc<AtomicBool>,
     inner: Mutex<SettledPhase>,
 }
 
@@ -168,8 +170,21 @@ impl SettledJob {
         Self {
             token,
             presentation_epoch,
+            cancelled: Arc::new(AtomicBool::new(false)),
             inner: Mutex::new(SettledPhase::Running),
         }
+    }
+
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+
+    fn score(&self, request: SettledRerankRequest) {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            score_settled_rerank_cancellable(request, &|| self.cancelled.load(Ordering::Acquire))
+        }))
+        .map_err(|_| "settled rerank worker panicked".to_owned());
+        self.finish(result);
     }
 
     fn take(&self) -> SettledPhase {
@@ -199,6 +214,7 @@ pub(super) struct RerankState {
 impl Drop for RerankState {
     fn drop(&mut self) {
         if let Some(job) = self.job.take() {
+            job.cancel();
             if let SettledPhase::Ready(score) = job.take() {
                 drop(score);
             }
@@ -250,6 +266,7 @@ impl RerankState {
         let Some(job) = self.job.as_ref() else {
             return;
         };
+        job.cancel();
         let mut phase = job.inner.lock().unwrap_or_else(|error| error.into_inner());
         match &*phase {
             SettledPhase::Running => {
@@ -289,9 +306,7 @@ impl RerankState {
                 let Ok(request) = receiver.recv() else {
                     return;
                 };
-                let result = catch_unwind(AssertUnwindSafe(|| score_settled_rerank(request)))
-                    .map_err(|_| "settled rerank worker panicked".to_owned());
-                worker.finish(result);
+                worker.score(request);
             });
         if spawned.is_err() {
             drop(request);
@@ -317,7 +332,12 @@ impl RerankState {
         let Some(job) = self.job.as_ref().filter(|job| job.token == token) else {
             return json!({"status": "done", "current": false, "moved": false});
         };
-        let accept = accept && job.presentation_epoch == self.presentation_epoch;
+        let accept = accept
+            && job.presentation_epoch == self.presentation_epoch
+            && !job.cancelled.load(Ordering::Acquire);
+        if !accept {
+            job.cancel();
+        }
         match job.take() {
             SettledPhase::Running => {
                 let mut guard = job.inner.lock().unwrap_or_else(|error| error.into_inner());
@@ -435,7 +455,7 @@ impl RerankState {
     }
 
     fn attach(&mut self, kind: ModelKind, runtime: &mut OwlRuntime) -> Result<(), String> {
-        let preference = self.preference_mut(kind);
+        let preference = self.preference(kind);
         if !preference.setting.enabled || preference.attached {
             return Ok(());
         }
@@ -444,8 +464,10 @@ impl RerankState {
         };
         match kind {
             ModelKind::Keyboard => {
+                let model = Arc::clone(&model.model);
+                self.invalidate(runtime);
                 runtime
-                    .set_live_reranker(Some(Reranker::new(Arc::clone(&model.model))))
+                    .set_live_reranker(Some(Reranker::new(model)))
                     .map_err(|error| error.to_string())?;
             }
             ModelKind::Settled => {
@@ -453,7 +475,7 @@ impl RerankState {
                 runtime.set_settled_rerank_enabled(true);
             }
         }
-        preference.attached = true;
+        self.preference_mut(kind).attached = true;
         Ok(())
     }
 
@@ -696,6 +718,82 @@ mod tests {
         assert_eq!(model.size, 4_486_280);
         assert_eq!(model.license, "Apache-2.0");
         assert!(model.attribution.contains("LCCC"));
+    }
+
+    #[test]
+    fn settled_job_stops_on_foreground_invalidation_without_losing_its_model() {
+        use crate::ffi_tests::support::{
+            build_minimal_test_pinyin_db, call_action, create_with_explicit_roots,
+        };
+        use crate::{owl_msime_session_destroy, sessions::with_session};
+        use msime_input_runtime::CandidateScorer;
+        use rusqlite::Connection;
+
+        struct Scorer(Arc<AtomicUsize>);
+        impl CandidateScorer for Scorer {
+            fn context_length(&self) -> usize {
+                32
+            }
+            fn log_probabilities(&mut self, _: &str, candidates: &[&str]) -> Vec<f32> {
+                self.0.fetch_add(candidates.len(), Ordering::Relaxed);
+                (0..candidates.len()).map(|index| -(index as f32)).collect()
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let pinyin = root.path().join("pinyin.db");
+        build_minimal_test_pinyin_db(&pinyin);
+        Connection::open(&pinyin)
+            .unwrap()
+            .execute("DELETE FROM tbl_2_n", [])
+            .unwrap();
+        let (handle, error) = create_with_explicit_roots(
+            &pinyin,
+            &root.path().join("resources"),
+            &root.path().join("user"),
+            &root.path().join("cache"),
+            &root.path().join("dictionaries"),
+        );
+        assert!(error.is_none(), "{error:?}");
+        for ch in "nihao".chars() {
+            assert!(call_action(handle, &format!(r#"{{"op":"insert","ch":"{ch}"}}"#)).ok);
+        }
+
+        // Hold a request before scoring to control the race without wall-clock sleeps.
+        let evaluations = Arc::new(AtomicUsize::new(0));
+        let (job, request) = with_session(handle, |session| {
+            session
+                .runtime
+                .set_settled_candidate_scorer(Some(Box::new(Scorer(Arc::clone(&evaluations)))));
+            let request = session.runtime.begin_settled_rerank().unwrap();
+            let job = Arc::new(SettledJob::new(1, session.rerank.presentation_epoch));
+            session.rerank.job = Some(Arc::clone(&job));
+            (job, request)
+        })
+        .unwrap();
+        assert!(call_action(handle, r#"{"op":"peek_candidates","start":0,"count":1}"#).ok);
+        assert!(!job.cancelled.load(Ordering::Acquire));
+        assert!(call_action(handle, r#"{"op":"insert","ch":"a"}"#).ok);
+        assert!(job.cancelled.load(Ordering::Acquire));
+        with_session(handle, |session| {
+            assert_eq!(session.start_settled_rerank()["token"], 1);
+            job.score(request);
+            assert_eq!(evaluations.load(Ordering::Relaxed), 0);
+            let discarded = session.poll_settled_rerank(1, true);
+            assert_eq!(discarded["current"], false);
+            assert_eq!(discarded["moved"], false);
+
+            // The next job needs the returned runtime model, not a preference-based reload.
+            assert!(session.handle_action_json(r#"{"op":"backspace"}"#).ok);
+            let request = session.runtime.begin_settled_rerank().unwrap();
+            let applied = session
+                .runtime
+                .apply_settled_rerank(msime_input_runtime::score_settled_rerank(request));
+            assert!(applied.current);
+            assert!(evaluations.load(Ordering::Relaxed) >= 2);
+        })
+        .unwrap();
+        owl_msime_session_destroy(handle);
     }
 
     #[test]
