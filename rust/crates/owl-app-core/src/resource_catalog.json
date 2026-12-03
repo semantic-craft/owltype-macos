@@ -1,7 +1,7 @@
 {
-  "packageVersion": 5,
-  "configurationVersion": "msime-macos-v0.59.1-native-input-v1",
-  "wubiDictionaryDigest": "sha256:2e1ff8eaaa4a6dee7fc0947c17c4bf58f5bf5fc5c8a2f87c2ed7ccbf9926b146",
+  "packageVersion": 6,
+  "configurationVersion": "msime-macos-v0.61.0-native-input-v1",
+  "wubiDictionaryDigest": "sha256:4e2cbf9143c67a9c19f700770a659decebdec8408072f0ffed368fe65077a3f6",
   "requiredFiles": [
     "msime-pinyin.db",
     "msime-wubi.db",

@@ -52,6 +52,27 @@ class DifferentialTests(unittest.TestCase):
         self.assertTrue(parity.differences({'steps': [{}]}, {'steps': []}))
 
 
+class ReferenceProfileTests(unittest.TestCase):
+    def test_native_profile_matches_owl_model_preferences_and_raw_keeps_defaults(self):
+        for profile, expected in [('native-mac-host', False), ('raw-host-api', True)]:
+            with self.subTest(profile=profile):
+                reference = object.__new__(parity.Reference)
+
+                def call(name, _types, *args):
+                    if name == 'prepare_host':
+                        return {'preferences': {'sentence_association': {
+                            'word_lattice': True, 'neural_keyboard': True, 'neural_desktop': True}}}
+                    if name == 'create':
+                        effective = json.loads(args[0])['preferences']['sentence_association']
+                        self.assertEqual(effective, {'word_lattice': True,
+                                         'neural_keyboard': expected, 'neural_desktop': expected})
+                        return {'session': 1}
+                    self.assertIn(name, ('focus', 'destroy'))
+
+                with patch.object(reference, 'call', side_effect=call):
+                    reference.replay(Path('resources'), Path('state'), [], profile)
+
+
 class ExportTransportTests(unittest.TestCase):
     def test_stale_export_is_removed_and_missing_export_fails(self):
         with tempfile.TemporaryDirectory() as directory:

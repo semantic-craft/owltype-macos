@@ -43,12 +43,15 @@ fn options(root: &Path) -> EngineOptions {
         wubi_mixed_pinyin: false,
         wubi_z_wildcard: false,
         wubi_reverse_code: true,
+        wubi_phrase_placement: 0,
         wubi_profile: 0,
         helpcode: false,
         strict_quanpin_helpcode: false,
+        component_filter_backtick: false,
         show_helpcode: true,
         shuangpin_helpcode_modes: crate::types::ShuangpinHelpcodeModes::default(),
         grid_helpcode: false,
+        precise_nine_key: false,
         helpcode_schema: "ziranma".into(),
         helpcode_trigger_key: None,
         chinese_punctuation: true,
@@ -58,6 +61,7 @@ fn options(root: &Path) -> EngineOptions {
         hollow_brackets: false,
         enumeration_comma_backslash: true,
         enumeration_comma_slash: false,
+        preserve_english_punctuation: crate::punctuation::PreservedEnglish::NONE,
         frequency_mode: "promote".into(),
         frequency_trigger_count: 1,
         frequency_linear_step: 1,
@@ -95,6 +99,7 @@ fn options(root: &Path) -> EngineOptions {
         quick_phrase_table_in_candidates: true,
         quick_phrase_candidates: false,
         quick_phrase_frequency: true,
+        quick_phrase_first: false,
         helpcode_table: None,
         helpcode_fallback_resources: None,
         custom_helpcode_root: None,
@@ -1124,9 +1129,9 @@ fn the_carried_jiajia_table_parses_the_way_the_engine_reads_it() {
     for (character, code) in [("好", "nz"), ("你", "de"), ("中", "ks"), ("国", "ky")] {
         assert_eq!(keymap.code(character), Some(code));
     }
-    // The notice records 7968 entries; one per line, so a line the parser dropped shows as a shortfall.
-    assert_eq!(keymap.len(), 7968);
-    assert_eq!(text.lines().filter(|line| !line.is_empty()).count(), 7968);
+    // 来源声明记录 21327 条，每行一条；解析器漏掉任何一行都会使总数不足。
+    assert_eq!(keymap.len(), 21327);
+    assert_eq!(text.lines().filter(|line| !line.is_empty()).count(), 21327);
 }
 
 #[test]
@@ -3690,6 +3695,7 @@ pub(super) fn generated_mode_options(root: &Path) -> EngineOptions {
     value.quick_phrase_table = vec![QuickPhraseEntry {
         key: "dh".into(),
         text: "电话".into(),
+        position: None,
     }];
     value
 }

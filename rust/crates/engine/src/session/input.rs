@@ -66,6 +66,8 @@ pub(super) struct InputSession {
     pub quick_phrase_candidates: bool,
     /// 快捷短语参与调频（`SessionOptions::quick_phrase_frequency`）：追加进普通候选的整组短语有槽位，越过它选普通候选让整组后退、选中组内短语让整组前移。
     pub quick_phrase_frequency: bool,
+    /// 用户选择把混输的快捷短语组放在普通候选最前面。
+    pub quick_phrase_first: bool,
     /// 宿主的每页候选数（`SessionOptions::first_page_rows`），0 归一成 1；快捷短语组调频的后退封顶（首页末位）用它算。
     pub first_page_rows: usize,
     pub clock: Clock,
@@ -159,7 +161,9 @@ pub(super) struct InputSession {
 
 impl InputSession {
     /// Everything `Session::new` applies, in the reference order.
-    pub fn new(options: &SessionOptions) -> Result<Self> {
+    ///
+    /// 直接在堆上构造：`Box::new` 把结构体字面量放进那块分配，调用方不必先在栈上摆一份 16 KiB 的临时值。宿主在小栈的输入线程上激活输入法时（见 `host_options_small_stack`），这份临时值就是压垮线程栈的那一步。
+    pub fn new(options: &SessionOptions) -> Result<Box<Self>> {
         if options
             .helpcode_trigger_key
             .is_some_and(|key| !b";/\\`=".contains(&key))
@@ -188,16 +192,18 @@ impl InputSession {
         engine.set_autocorrect_types(0);
         engine.set_quanpin_helpcode_enabled(true);
         engine.set_strict_quanpin_helpcode(options.strict_quanpin_helpcode);
+        engine.set_component_filter_backtick(options.component_filter_backtick);
         engine.set_shuangpin_helpcode_enabled(true);
         engine.set_korean_layout(options.korean_layout);
         engine.set_vietnamese_options(
             options.vietnamese_input_method,
             options.vietnamese_tone_style,
         );
-        let mut session = Self {
+        let mut session = Box::new(Self {
             queries: CandidateQueries::new(&paths, profile),
             quick_phrase_candidates: options.quick_phrase_candidates,
             quick_phrase_frequency: options.quick_phrase_frequency,
+            quick_phrase_first: options.quick_phrase_first,
             first_page_rows: FirstPageRows::new(options.first_page_rows).get(),
             engine,
             clock: Clock::default(),
@@ -278,7 +284,7 @@ impl InputSession {
             pending_touch: None,
             journal_path: journal,
             paths,
-        };
+        });
 
         // session.cpp:15-29.
         session.shuangpin_preedit_uses_raw = options.shuangpin_preedit_uses_raw;
@@ -456,6 +462,8 @@ impl InputSession {
         // 双拼辅助码的间接触发键（`event_listener_keys.cpp` 的对应物）：`;` 先让给 `ing` 韵母，
         // 再看它当前归句中还是末尾；反引号同理。返回写进输入串的标记字符。
         let helpcode_marker = self.shuangpin_helpcode_marker(value);
+        // 全拼组字末尾的反引号打开部件辅助段（`component_filter.rs`）。
+        let component_marker = value == b'`' && self.component_filter_backtick_ready();
         let microsoft_final = value == b';'
             && scheme == SchemeType::Shuangpin
             && self.profile.uses_semicolon_key()
@@ -477,6 +485,7 @@ impl InputSession {
             && !cantonese_final
             && !japanese_long_vowel
             && helpcode_marker.is_none()
+            && !component_marker
         {
             // With nothing composed the host inserts the key itself (a digit, a space, a capital), so the next word no longer follows the last one.
             if !self.has_composition() {
@@ -501,6 +510,8 @@ impl InputSession {
         } else if let Some(marker) = helpcode_marker {
             // 触发键在输入串里一律记成标记字符（反引号或 '|'），与用户敲的键无关。
             SchemeKey::Symbol(marker)
+        } else if component_marker {
+            SchemeKey::Symbol(crate::quanpin::scheme::COMPONENT_FILTER_MARKER)
         } else if microsoft_final || cantonese_final {
             SchemeKey::Semicolon
         } else if japanese_long_vowel {
@@ -1011,6 +1022,10 @@ impl InputSession {
                 _ => self.punctuation.clear_quote_undo(),
             }
             // With nothing composed every command is left to the host, which edits the text, moves the caret or inserts a newline, so the chain no longer ends where the host's text does.
+            // 组字已经空了（词刚上屏、宿主随后收尾）也是打开的五笔累积段的关闭点：先关闭计数再重置。退格和向后删除是在删刚上屏的字，这段不是用户要的文字，直接丢弃不计数。
+            if !matches!(command, Command::Backspace | Command::DeleteForward) {
+                self.close_open_wubi_run();
+            }
             self.chain.reset();
             return KeyResult::unhandled();
         }
@@ -1256,6 +1271,10 @@ impl InputSession {
         if self.url_entry(value).is_some() {
             return self.handle_character(value, false);
         }
+        // 全拼的部件辅助段反引号同理（`component_filter.rs`）。
+        if value == b'`' && self.component_filter_backtick_ready() {
+            return self.handle_character(value, false);
+        }
         // 双拼组字末尾转超级简拼的 `/`、以及转出来之后撤回用的第二个 `/` 同理：直接调用方（golden、单测）也走字符入口。
         if value == b'/'
             && (self.super_jianpin_slash_ready() || self.super_jianpin_slash_escape_ready())
@@ -1298,7 +1317,13 @@ impl InputSession {
         } else {
             !self.engine.current_scheme_type().uses_chinese_punctuation()
         };
-        if ascii_marks && self.local_mode == LocalInputMode::None {
+        // 设成保留英文的键（契约第 7 版）在中文标点下同样是半角 ASCII：组字中先上屏组字再跟这个键，空闲时交回宿主。日文表和「始终英文标点」锁不看这个集合。
+        let preserved = !ascii_marks
+            && self.chinese_punctuation_enabled
+            && self.punctuation_lock != 2
+            && !self.is_japanese()
+            && self.punctuation.marks().preserve_english.contains(value);
+        if (ascii_marks || preserved) && self.local_mode == LocalInputMode::None {
             if !self.has_composition() {
                 self.reset_commit_context();
                 return KeyResult::unhandled();
@@ -1313,8 +1338,13 @@ impl InputSession {
             return result;
         }
         // Lock 1 forces Chinese, which is what an enabled session does anyway; only lock 2 changes anything here (core-session.md §15.8).
+        // 日语走契约里的日文标点表，键面画什么就上屏什么；中文引号样式、顿号和书名号嵌套都不作用于日语。
         let mark = if self.chinese_punctuation_enabled && self.punctuation_lock != 2 {
-            self.punctuation.translate(value)
+            if self.is_japanese() {
+                crate::punctuation::japanese_mark(value)
+            } else {
+                self.punctuation.translate(value)
+            }
         } else {
             None
         };
@@ -1445,6 +1475,10 @@ impl InputSession {
             if self.shuangpin_helpcode_marker(key).is_some() && !symbols.contains(char::from(key)) {
                 symbols.push(char::from(key));
             }
+        }
+        // 全拼组字末尾的反引号要打开部件辅助段时同样发布。
+        if self.component_filter_backtick_ready() && !symbols.contains('`') {
+            symbols.push('`');
         }
         // 双拼组字末尾的 `/` 要转超级简拼、或转出来之后要撤回时同样发布：发布的键必须正是 `dispatch_character` 接受的键。
         if (self.super_jianpin_slash_ready() || self.super_jianpin_slash_escape_ready())
@@ -1756,12 +1790,6 @@ impl InputSession {
         self.local_candidates.retain(|row| !row.source.is_online());
     }
 
-    /// Update the keyboard lattice scorer using the host's validated model.
-    pub fn set_keyboard_model(&mut self, model: Option<crate::types::LoadedKeyboardModel>) {
-        self.engine.set_keyboard_model(model);
-        self.update_mixed_candidates();
-    }
-
     pub fn set_rescoring_context(&mut self, context: &str) {
         self.engine.set_rescoring_context(context);
     }
@@ -1882,8 +1910,8 @@ impl InputSession {
 
     /// input_session_composition.cpp:379-385. While a caret prefix is decoded the prefix list is the one on screen, so it is the one widened; the reference's caret-prefix overlay widened only the hidden whole-input list and reported growth the host could not see.
     pub(super) fn expand_initial_candidates(&mut self) -> bool {
-        self.exit_date_time_menu();
-        if self.conversion.is_some() {
+        // 读取或翻页日期格式列表时没有暂扣词库行，保留当前页，避免显示快照与选中目标错位。
+        if self.conversion.is_some() || self.date_time_menu_page.is_some() {
             return false;
         }
         self.refresh_prefix_candidates();
@@ -2352,7 +2380,7 @@ impl InputSession {
         continues.then(|| item.word.to_string())
     }
 
-    fn enter_local_mode(&mut self, mode: LocalInputMode, letter: u8) -> Option<String> {
+    pub(super) fn enter_local_mode(&mut self, mode: LocalInputMode, letter: u8) -> Option<String> {
         if mode == LocalInputMode::TemporaryJapanese {
             self.temporary_original_scheme = Some(self.scheme());
             // Japanese reads no language dictionary, so the switch cannot fail.
@@ -2448,14 +2476,15 @@ impl InputSession {
         }
     }
 
-    /// 手动辅助码的 Tab 标记与辅码不属于原文；无候选回退和回车使用同一份拼写。
+    /// 手动辅助码的 Tab 标记与辅码不属于原文，全拼的部件辅助段也不属于；无候选回退和回车使用同一份拼写。
     pub(super) fn raw_commit_text(&self) -> String {
         let request = self.engine.request();
-        if self.scheme() == SchemeType::Shuangpin
-            && self.local_mode == LocalInputMode::None
-            && !self.dedicated_english
-            && request.shuangpin_helpcode_modes.manual_tab
-            && request.raw_input_with_helpcode_marks.contains('|')
+        if self.component_filter_open()
+            || (self.scheme() == SchemeType::Shuangpin
+                && self.local_mode == LocalInputMode::None
+                && !self.dedicated_english
+                && request.shuangpin_helpcode_modes.manual_tab
+                && request.raw_input_with_helpcode_marks.contains('|'))
         {
             request.raw_input_with_cases.clone()
         } else if self.local_mode != LocalInputMode::None && !self.dedicated_english {
@@ -2498,6 +2527,8 @@ impl InputSession {
             diagnostic = self.learn_rejected_correction();
         }
         self.reset_composition();
+        // 回车原文上屏同样收尾打开的五笔累积段，不能跟着 `chain.reset()` 一起无声消失。
+        self.close_open_wubi_run();
         self.chain.reset();
         KeyResult::committed(raw).with_diagnostic(diagnostic)
     }

@@ -6,43 +6,40 @@ Owltype. This includes Swift configuration and candidate handling. It does not
 launch or install either input method, load personal preferences, or read a
 personal dictionary. Every replay creates new temporary learning state.
 
-The reference source is `macos-v0.59.1`, commit
-`d72bf12105469f4faeb94213404d9abc84ff799f`. The machine's installed MSIME was
-confirmed as version 0.59.1; the selected reference is a source-built Host API,
-not the installed IMK executable. The resource manifest and every file used
+The reference source is `macos-v0.61.0`, commit
+`e445bc5a59683db56fb4919b9e210451da080527`. The reference is a source-built Host API. The resource manifest and every file used
 from the selected public desktop resource bundle are pinned by SHA-256 in
 [baseline.json](../../tests/fixtures/pinyin-parity/baseline.json), including the
 bigram/trigram and sentence models. The manifest identifies dictionary release
-`dict-v2.1.2`, builder commit `24852caa38e76f316cac69fd3fdba0d428d4d249` and
-custom dictionary commit `c239ba1a584511d15d33ff9c1c520897993f2013`.
+`dict-v2.1.19`, builder commit `5f7301e765ca39b7a7fabddf1beda985139dded6` and
+custom dictionary commit `864af0c905534cedc4643e21c9f7f69c085d0499`.
 
-The default `native-mac-host` profile preserves `prepare_host` preferences and
-adds the three boolean capabilities requested by the pinned macOS
-`MSIMESessionOptions` (`platforms/macos/src/input/InputController.mm:6050-6070`):
+The default `native-mac-host` profile starts from `prepare_host` preferences and
+sets the three input capabilities requested by the pinned macOS
+`MSIMESessionOptions` (`platforms/macos/src/input/InputController.mm:7015-7033`):
 `phrase_preedit=true`, `korean_romaja=true`, and `quick_phrase_candidates=true`.
-These are host capabilities, not persisted preferences. The sound-pack and
-helpcode fallback paths in that function are resource locators; this pinyin
-replay uses the pinned complete resource set and does not test sounds/helpcode.
-`--reference-profile raw-host-api` reproduces the original bare API contract.
+The ordinary replay explicitly disables `neural_keyboard` and `neural_desktop`
+on the reference side to match Owltype's fresh test preferences. Upstream
+defaults `neural_keyboard` to enabled and attaches its scorer asynchronously.
+`--reference-profile raw-host-api` retains the bare API's model preferences.
 Every evidence file names the profile, source commit, overrides and complete
 effective options; the comparator applies the same strict fields to both.
 
 The Owl test starts with empty isolated preferences and sets only the same page
 size (upstream default 6) and full-pinyin schema. It records persisted preferences
 and effective rerank configuration. Rust options remain source-bound by a fresh
-build. Ordinary pinyin uses pinned 0.55.0 engine/runtime and official resources;
+build. Ordinary pinyin uses the pinned engine/runtime and official resources;
 Wubi uses the pinned native sentence-alternative, distinct-code-row and phrase-preedit selection semantics. Native macOS exposes quick-phrase
 capability, but the pinned fresh-install `preferences.mixed_input.quick_phrase`
 default is false. These are separate controls: ordinary Pinyin and Wubi candidates
 default OFF; explicit ON uses the pinned pre-mixing insertion/counting path for both.
 The shared Owl setting “普通候选中显示快捷短语” retains the original persisted key,
 and K browsing stays available. Owl AI/template invocation is a separate host feature.
-Model switches default off on both.
 
 ## Run
 
 Choose an external directory for the reference checkout/build and the evidence.
-Install Rust 1.98.1 and its `aarch64-apple-darwin` target if needed. Build the
+Install Rust 1.100.0 and its `aarch64-apple-darwin` target if needed. Build the
 reference from its pinned public commit:
 
 ```sh
@@ -156,15 +153,13 @@ production resource notice.
 
 This seam does not prove IMK event delivery, installed-app rendering, installed
 resource activation, asynchronous pause-phase model behavior, or private
-learned-state parity. Model files and defaults are pinned; this initial trace
-uses the upstream default model settings. Those limitations do not change the
-observable synchronous differences reported by this runner.
+learned-state parity. The replay records the matched model settings alongside
+the observable synchronous behavior.
 
 ## Keyboard model control
 
-The ordinary differential replay leaves both neural switches off, as upstream does.
-Use the explicit official-resource C ABI regression to compare keyboard scoring with
-its pinned Host API oracle. Prepare the normal seed and locked models first, then run:
+The official-resource C ABI regression compares keyboard scoring with its
+pinned Host API oracle. Prepare the normal seed and locked models first.
 
 ```sh
 python3 scripts/fetch-rerank-models.py --check
@@ -172,20 +167,17 @@ OWL_MODEL_PARITY_RESOURCES="$PWD/data/owl-rime/msime" \
   cargo test --manifest-path rust/Cargo.toml -p owl-msime-ffi --test model_parity -- --ignored --nocapture
 ```
 
-The opt-in test fails when the requested resources are absent. It compares all six
-visible `tadefangjian` rows with model-off and model-on orders captured through
-macOS 0.55.0's Host API, checks cold and shared-cache sessions, selection identity,
-engine replacement, disabling during composition, and missing/corrupt/digest-error
-fallback. It prints measured loading and typing time without treating a machine's
-latency as a portable pass threshold. On the pinned dictionary model-on keeps `他的房间`
-first and replaces rows two to six with sentence and completion rows; checking only the
-first row would miss a disconnected engine lattice scorer.
+The opt-in test compares all six visible rows at `tadefangji` and `tadefangjian`
+against the pinned Host API with its bundled scorer attached at idle. On
+`dict-v2.1.19`, the model promotes `他的房基` at the prefix. The complete input
+has the same six rows with the model on and off. The test also checks cold and
+shared-cache sessions, selection identity, engine replacement, disabling during
+composition, and missing, corrupt, or mismatched model files.
 
-The host passes its already validated worker-loaded keyboard weights into the
-existing upstream lattice scorer and runtime reranker. This avoids a second file
-lookup under the engine's canonical filename and keeps candidate identity tied to
-the refreshed view. The model algorithms and default switches remain upstream's.
-Desktop pause scheduling and installed IMK behavior require their own acceptance.
+The Owltype worker validates and loads the weights. The upstream runtime scorer
+uses those weights and publishes a fresh candidate generation on model changes.
+Loading and typing timings are diagnostic. Desktop pause scheduling and installed
+IMK behavior have separate acceptance.
 
 ## Learning and process restart
 
@@ -224,7 +216,7 @@ and re-entry. Built-in tables are reused from the pinned engine; custom tables
 are explicit public test configuration. Invalid/unknown profile rejection and
 changed-table rebuild behavior remain covered by the existing Swift/FFI tests.
 
-For `left_right=false`, pinned macOS `InputController.mm:7703-7717` sends
+For `left_right=false`, pinned macOS `InputController.mm:8938-8945` sends
 `MSIME_MOVE_LEFT_SEGMENT` / `MSIME_MOVE_RIGHT_SEGMENT` for shuangpin, including
 positions inside a two-key syllable. The reference transport applies that native
 routing; Owl's existing `.linear=false` caret-editing path forwards the same
@@ -233,7 +225,7 @@ trace records this explicit configuration; full-pinyin default observations are
 unchanged. This does not add an arbitrary custom-table editor to Settings.
 
 The same segment action also handles native Ctrl/Shift+Left/Right and
-Ctrl+Backspace while composing (InputController.mm:7551-7576). The corpus checks
+Ctrl+Backspace while composing (InputController.mm:8789-8812). The corpus checks
 both full and double pinyin, starting inside a spelling unit, then compares
 remaining input and complete candidates after deletion. Empty compositions keep
 these chords available to the host. This is a shared runtime action, so the
@@ -287,10 +279,11 @@ and rollback transactions; no additional downloader or failure matrix is used.
 
 `native-quick-phrases.json` covers all seven official codes (eight rows) with
 untouched fresh native preferences. `native-quick-phrases-on.json` explicitly
-turns `mixed_input.quick_phrase` on, selects every official row through its visible
-identity, checks paging and deduplication, then queues the preference during an active composition and applies it after
-the composition becomes idle, matching the native host preference contract. The `yyds` row already exists in the dictionary and must not
-appear twice. The reference capability remains enabled in both groups.
+turns `mixed_input.quick_phrase` on, checks paging and the commit from each of
+the eight official rows, then queues a preference change during composition and
+checks that it takes effect at idle. On `dict-v2.1.19`, both `addr` expansions
+appear on the first page, and `yyds` offers `永远滴神` on the second page.
+The reference capability remains enabled in both groups.
 
 Repeat `--trace` to replay several corpora with one fresh owned build. Every
 corpus still receives separate empty preferences/learning roots; learning restart

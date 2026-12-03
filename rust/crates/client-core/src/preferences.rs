@@ -13,6 +13,7 @@ pub enum TouchKeyboardLayout {
     Handwriting,
     FourteenKey,
     NineKeyShuangpin,
+    EighteenKey,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

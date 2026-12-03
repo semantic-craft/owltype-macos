@@ -24,7 +24,9 @@ impl OwlMsimeSession {
         if let Err(error) = self.apply_quick_phrase_preference_if_idle() {
             return error_response(error);
         }
-        self.rerank.apply_pending(&mut self.runtime);
+        if let Err(error) = self.rerank.apply_pending(&mut self.runtime) {
+            return error_response(error);
+        }
         if payload.op != "peek_candidates" {
             self.rerank.invalidate(&mut self.runtime);
         }
@@ -673,6 +675,7 @@ impl OwlMsimeSession {
                         .map(|(code, text, _)| QuickPhraseEntry {
                             key: code.clone(),
                             text: text.clone(),
+                            position: None,
                         })
                         .collect(),
                 );

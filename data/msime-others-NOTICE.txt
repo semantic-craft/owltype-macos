@@ -5,19 +5,19 @@ Runtime file:
 
 Owltype derives this database at seed time from the pinned release artifact:
 
-  https://github.com/metasequoiaime/msime-dictionary/releases/download/dict-v2.1.2/msime-others.db
+  https://github.com/metasequoiaime/msime-dictionary/releases/download/dict-v2.1.19/msime-others.db
   Size: 1323008 bytes
-  SHA-256: 2a53f91302928c47a45eb2f91aac02d17f0c21c354f0c838eaf1584f702d4206
+  SHA-256: 417571659f167d202a57725a409ec0430bcbcb822604b0cdc0294bf299b766a8
 
 Release manifest:
-  https://github.com/metasequoiaime/msime-dictionary/releases/download/dict-v2.1.2/msime-dictionary-manifest.json
-  Size: 5394 bytes
-  SHA-256: 473f0eb4b6c6d7d2f6fba0935d026f5139ef45a666a3d7e467fd6298728eb6ec
+  https://github.com/metasequoiaime/msime-dictionary/releases/download/dict-v2.1.19/msime-dictionary-manifest.json
+  Size: 5399 bytes
+  SHA-256: 290ea22f9b55a246550077b0ddf6a67301ea5ad55dfd1d6645eeff47421db0cc
   source.repository: metasequoiaime/msime
   source.path: resources/dictionary-sources
-  source.commit: 24852caa38e76f316cac69fd3fdba0d428d4d249
+  source.commit: 5f7301e765ca39b7a7fabddf1beda985139dded6
   source.dirty: false
-  custom_dictionary_commit: c239ba1a584511d15d33ff9c1c520897993f2013
+  custom_dictionary_commit: 864af0c905534cedc4643e21c9f7f69c085d0499
   references.rime-ice.commit: 9e66b0729083b37d217312294f6d516c8d7234be
 
 The release artifact is a multi-source database whose overall licensing is not
@@ -33,9 +33,9 @@ All other tables in the release artifact, including symbol_catalog, are excluded
 
 The pinned builder code reads the emoji inputs in the Emoji stage here:
 
-  https://github.com/metasequoiaime/msime/blob/24852caa38e76f316cac69fd3fdba0d428d4d249/crates/dict-builder/src/main.rs
-  https://github.com/metasequoiaime/msime/blob/24852caa38e76f316cac69fd3fdba0d428d4d249/crates/dict-builder/src/others.rs
-  https://github.com/metasequoiaime/msime/blob/24852caa38e76f316cac69fd3fdba0d428d4d249/crates/dict-builder/src/pinyin.rs
+  https://github.com/metasequoiaime/msime/blob/5f7301e765ca39b7a7fabddf1beda985139dded6/crates/dict-builder/src/main.rs
+  https://github.com/metasequoiaime/msime/blob/5f7301e765ca39b7a7fabddf1beda985139dded6/crates/dict-builder/src/others.rs
+  https://github.com/metasequoiaime/msime/blob/5f7301e765ca39b7a7fabddf1beda985139dded6/crates/dict-builder/src/pinyin.rs
 
 Sources for the retained tables at the builder commit:
 

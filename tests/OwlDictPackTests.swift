@@ -9,7 +9,7 @@ import XCTest
 final class OwlDictPackTests: XCTestCase {
 
   func testCompatibleResourcesCatalogExposesBundledMetadataAndModels() {
-    XCTAssertEqual(OwlRustCompatibleResources.packageVersion, 5)
+    XCTAssertEqual(OwlRustCompatibleResources.packageVersion, 6)
     XCTAssertFalse(OwlRustCompatibleResources.configurationVersion.isEmpty)
     XCTAssertTrue(OwlRustCompatibleResources.requiredFiles.contains("msime-pinyin.db"))
     XCTAssertTrue(OwlRustCompatibleResources.requiredFiles.contains("msime-wubi.db"))

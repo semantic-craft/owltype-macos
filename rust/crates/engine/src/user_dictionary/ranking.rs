@@ -5,11 +5,16 @@ use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use super::journal::{
-    open_dictionary_for_writing, open_journal, pinyin_segments, pinyin_table, write_upsert,
-    MISSING_ROW, UNSTORABLE_ENTRY,
+    open_dictionary_for_writing, open_existing_read_only, open_journal, pinyin_segments,
+    pinyin_table, write_upsert, MISSING_ROW, UNSTORABLE_ENTRY,
 };
+use super::learning_clock::{ranking_timestamp, write_weight_at};
 use super::positions::is_fixed;
 use crate::error::{EngineError, Result};
+use crate::pinyin::jianpin::{
+    build_key_like_pattern, extract_initial_token, key_prefix_upper_bound,
+};
+use crate::pinyin::syllables::is_intact;
 use crate::types::{
     CandidateSource, FrequencyAdjustmentMode, FrequencyAdjustmentOptions, PersonalDictionaryKind,
     WordItem,
@@ -258,13 +263,14 @@ pub fn learn_quick_phrase_bypass(
     Ok(transaction.commit()?)
 }
 
-/// J:251-262. Does not check that a row changed: the reference journals the weight either way, and replay then inserts the row.
+/// J:251-262。不要求工作词库已有此行；日志保留权重，之后回放可补回。
 fn update_pinyin_weight(
     main: &Connection,
     journal: &Connection,
     key: &str,
     value: &str,
     weight: i64,
+    timestamp: i64,
 ) -> Result<()> {
     let weight = clamp_managed_weight(weight);
     let table = pinyin_table(key).ok_or_else(|| EngineError::invalid(UNSTORABLE_ENTRY))?;
@@ -272,17 +278,17 @@ fn update_pinyin_weight(
         "UPDATE \"{table}\" SET weight=?1 WHERE key=?2 AND value=?3"
     ))?
     .execute(params![weight, key, value])?;
-    write_upsert(
+    Ok(write_weight_at(
         journal,
         PersonalDictionaryKind::Pinyin,
         key,
         value,
         weight,
-        "",
-    )
+        timestamp,
+    )?)
 }
 
-/// J:264-274. Unlike pinyin, the row must exist before it is journaled.
+/// J:264-274。五笔行必须已存在，才能写日志。
 fn update_wubi_weight(
     main: &Connection,
     journal: &Connection,
@@ -290,6 +296,7 @@ fn update_wubi_weight(
     key: &str,
     value: &str,
     weight: i64,
+    timestamp: i64,
 ) -> Result<()> {
     let weight = clamp_managed_weight(weight);
     let Some(table) = kind.wubi_table() else {
@@ -306,7 +313,9 @@ fn update_wubi_weight(
     if changed == 0 {
         return Err(EngineError::failed(MISSING_ROW));
     }
-    write_upsert(journal, kind, key, value, weight, "")
+    Ok(write_weight_at(
+        journal, kind, key, value, weight, timestamp,
+    )?)
 }
 
 fn update_ranked_weight(
@@ -316,11 +325,12 @@ fn update_ranked_weight(
     key: &str,
     value: &str,
     weight: i64,
+    timestamp: i64,
 ) -> Result<()> {
     if kind.is_wubi() {
-        update_wubi_weight(main, journal, kind, key, value, weight)
+        update_wubi_weight(main, journal, kind, key, value, weight, timestamp)
     } else {
-        update_pinyin_weight(main, journal, key, value, weight)
+        update_pinyin_weight(main, journal, key, value, weight, timestamp)
     }
 }
 
@@ -433,7 +443,7 @@ fn plan_weights(
     }
 }
 
-/// J:1348-1640. `Ok(true)` when a dictionary weight changed, so the caller resets its caches. A fixed candidate, empty key or value, or any write failure is an error the caller reports as `FREQUENCY_NOT_PERSISTED`.
+/// J:1348-1640。词频或影响排序的学习记录变化时返回 `Ok(true)`，调用方据此清除缓存；固定候选、空键值和写入失败由调用方报告为 `FREQUENCY_NOT_PERSISTED`。
 pub fn adjust_candidate_ranking(request: &RankingRequest<'_>) -> Result<bool> {
     check_request(request)?;
     if !request.force_top && request.mode == FrequencyAdjustmentMode::Disabled {
@@ -469,16 +479,42 @@ pub fn adjust_candidate_ranking(request: &RankingRequest<'_>) -> Result<bool> {
         .position(|item| item.word == request.value)
         .ok_or_else(|| EngineError::failed(MISSING_ROW))?;
     if rank == 0 {
-        // Already the heaviest: the counter has done its job and no weight moves.
+        // 模糊行可能权重最高却仍在字面组之后；达到选择次数阈值时也要记下学习，查询才能让它跨组。原权重保持，不为制造记录再加权或压到托管上限。
+        let selected = database_candidates[rank];
+        let record_fuzzy = request.kind == PersonalDictionaryKind::Pinyin
+            && selected.fuzzy
+            && request
+                .ordered
+                .first()
+                .is_some_and(|row| row.word != selected.word);
+        if record_fuzzy {
+            write_upsert(
+                &transaction,
+                request.kind,
+                request.entry_key,
+                request.value,
+                selected.weight,
+                "",
+            )?;
+        }
         reset_selection(&transaction, request)?;
         transaction.commit()?;
-        return Ok(false);
+        return Ok(record_fuzzy);
     }
     let target = ranking_target(rank, request.mode, request.linear_step, request.force_top);
     let mut main = open_dictionary_for_writing(request.main_db)?;
     let main_transaction = main.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let weights: Vec<i64> = database_candidates.iter().map(|item| item.weight).collect();
     let plan = plan_weights(&weights, owns_entry_key, target);
+    let timestamp = ranking_timestamp(
+        &transaction,
+        request.kind,
+        request.entry_key,
+        plan.staircase
+            .iter()
+            .map(|(index, _)| database_candidates[*index].word.as_str())
+            .chain(std::iter::once(request.value)),
+    )?;
     for (index, weight) in plan.staircase {
         update_ranked_weight(
             &main_transaction,
@@ -487,6 +523,7 @@ pub fn adjust_candidate_ranking(request: &RankingRequest<'_>) -> Result<bool> {
             request.entry_key,
             &database_candidates[index].word,
             weight,
+            timestamp,
         )?;
     }
     update_ranked_weight(
@@ -496,12 +533,104 @@ pub fn adjust_candidate_ranking(request: &RankingRequest<'_>) -> Result<bool> {
         request.entry_key,
         request.value,
         plan.selected,
+        timestamp,
     )?;
     reset_selection(&transaction, request)?;
     // The journal commits first: a journal row one step ahead of the dictionary is recoverable by replay, a dictionary weight the journal never saw is lost at the next upgrade. A failed dictionary commit rolls back the dictionary only.
     transaction.commit()?;
     main_transaction.commit()?;
     Ok(true)
+}
+
+/// #11955：默认上屏（第 0 条）也记一次使用。这一行在它自己完整编码里已经是最重的一行，[`adjust_candidate_ranking`] 的座位算术没有目标可挪；这条记录处理的是同一个词在更短编码里的位置：把末段换成它的首字母，得到下次能覆盖到它的那一组（`ci'ku` → `ci'k`），把它抬到组内最高权重之上，下次打这个短编码时它排第一位。
+///
+/// 只在两音节及以上的词上生效：单音节的「那一组」是首字母表，一行首字母覆盖成百上千个单字，抬到那组之上会让每次单字母查询的首选都跟着最近一次上屏变，不是这次要改的行为。选中行已经是这一组里最重（或这一组只有它自己）时什么也不写，所以高频词和已经抬过的词不会每次上屏都写一条记录。
+pub fn promote_default_above_prefix_group(request: &RankingRequest<'_>) -> Result<bool> {
+    if request.kind != PersonalDictionaryKind::Pinyin
+        || request.mode == FrequencyAdjustmentMode::Disabled
+    {
+        return Ok(false);
+    }
+    let Some(group) = prefix_group_segments(request.entry_key) else {
+        return Ok(false);
+    };
+    let Some(table) = pinyin_table(request.entry_key) else {
+        return Ok(false);
+    };
+    // 先用只读连接看要不要写，默认上屏远多于调频，不能让每次空格都开一个写事务。
+    let Some(dictionary) = open_existing_read_only(request.main_db)? else {
+        return Ok(false);
+    };
+    let current: Option<i64> = dictionary
+        .prepare_cached(&format!(
+            "SELECT \"weight\" FROM \"{table}\" WHERE \"key\"=?1 AND \"value\"=?2"
+        ))?
+        .query_row(params![request.entry_key, request.value], |row| row.get(0))
+        .optional()?;
+    let Some(current) = current else {
+        return Ok(false);
+    };
+    let pattern = build_key_like_pattern(&group);
+    let prefix = &pattern[..pattern.len().saturating_sub(1)];
+    let upper = key_prefix_upper_bound(prefix);
+    let ceiling: Option<i64> = dictionary
+        .prepare_cached(&format!(
+            "SELECT MAX(\"weight\") FROM \"{table}\" WHERE \"key\">=?1 AND \"key\"<?2"
+        ))?
+        .query_row(params![prefix, upper], |row| row.get(0))?;
+    let Some(ceiling) = ceiling else {
+        return Ok(false);
+    };
+    // 这一行已经是这一组里最重的（或与最重并列）就不用写：再抬一次只会让每次默认上屏都追加一条记录。抬不过组内最高的那一行时同样不写，留给调频的既有算术处理。
+    if current >= ceiling {
+        return Ok(false);
+    }
+    let weight = clamp_managed_weight(ceiling.saturating_add(REBALANCE_GAP));
+    if weight <= ceiling {
+        return Ok(false);
+    }
+    drop(dictionary);
+    let mut main = open_dictionary_for_writing(request.main_db)?;
+    let main_transaction = main.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let journal = open_journal(request.user_db)?;
+    let transaction = Transaction::new_unchecked(&journal, TransactionBehavior::Immediate)?;
+    let timestamp = ranking_timestamp(
+        &transaction,
+        request.kind,
+        request.entry_key,
+        std::iter::once(request.value),
+    )?;
+    update_ranked_weight(
+        &main_transaction,
+        &transaction,
+        request.kind,
+        request.entry_key,
+        request.value,
+        weight,
+        timestamp,
+    )?;
+    transaction.commit()?;
+    main_transaction.commit()?;
+    Ok(true)
+}
+
+/// 「末段换成首字母」的那一组切分（`ci'ku` → `ci'k`）。单音节、末段不是完整音节、首字母就是整段时返回 `None`。
+fn prefix_group_segments(entry_key: &str) -> Option<Vec<String>> {
+    let segments = pinyin_segments(entry_key);
+    if segments.len() < 2 {
+        return None;
+    }
+    let (last, leading) = segments.split_last()?;
+    if !is_intact(last) {
+        return None;
+    }
+    let initial = extract_initial_token(last);
+    if initial.is_empty() || initial == last {
+        return None;
+    }
+    let mut group = leading.to_vec();
+    group.push(initial.to_owned());
+    Some(group)
 }
 
 /// J:929-1101；`ordered` 可混有临时英文模式的生成行，`kind` 不参与英文排序。

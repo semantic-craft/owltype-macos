@@ -70,6 +70,11 @@ impl CandidateSource {
         self == Self::CloudPending
     }
 
+    /// 宿主不画的占位席位：云候选的占位行（固定云候选位置用的「☁」）和已退役的 AI 占位行。桌面端和移动端画候选、编号时都跳过它们，见 `SelectionFact::visible_position`。
+    pub fn is_placeholder_seat(self) -> bool {
+        matches!(self, Self::AiPending | Self::CloudPending)
+    }
+
     /// AI 行：AI 候选和已退役的占位行。
     pub fn holds_ai_seat(self) -> bool {
         matches!(self, Self::AiSuggestion | Self::AiPending)
@@ -628,6 +633,10 @@ pub enum ShuangpinProfileKind {
     /// 用户自定义的键位，表在 [`ShuangpinCustomTable`] 里（`EngineOptions::shuangpin_custom_profile`、`SessionOptions::shuangpin_custom_profile`），没有内置的表。
     Custom = 4,
     SmartAbc = 5,
+    Sogou = 6,
+    Jiajia = 7,
+    Ziguang = 8,
+    Guobiao = 9,
 }
 
 impl ShuangpinProfileKind {
@@ -639,6 +648,10 @@ impl ShuangpinProfileKind {
             3 => Self::Microsoft,
             4 => Self::Custom,
             5 => Self::SmartAbc,
+            6 => Self::Sogou,
+            7 => Self::Jiajia,
+            8 => Self::Ziguang,
+            9 => Self::Guobiao,
             _ => return None,
         })
     }
@@ -652,6 +665,10 @@ impl ShuangpinProfileKind {
             "microsoft" => Self::Microsoft,
             "custom" => Self::Custom,
             "smart_abc" => Self::SmartAbc,
+            "sogou" => Self::Sogou,
+            "jiajia" => Self::Jiajia,
+            "ziguang" => Self::Ziguang,
+            "guobiao" => Self::Guobiao,
             _ => return None,
         })
     }
@@ -664,6 +681,10 @@ impl ShuangpinProfileKind {
             Self::Microsoft => "microsoft",
             Self::Custom => "custom",
             Self::SmartAbc => "smart_abc",
+            Self::Sogou => "sogou",
+            Self::Jiajia => "jiajia",
+            Self::Ziguang => "ziguang",
+            Self::Guobiao => "guobiao",
         }
     }
 }
@@ -876,8 +897,9 @@ pub mod fuzzy_rule {
     pub const IN_ING: u32 = 1 << 8;
     pub const IAN_IANG: u32 = 1 << 9;
     pub const UAN_UANG: u32 = 1 << 10;
+    pub const UN_ONG: u32 = 1 << 11;
     /// Every defined rule; the host masks its preference with this.
-    pub const ALL: u32 = 0x7ff;
+    pub const ALL: u32 = 0xfff;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -918,31 +940,12 @@ pub fn request_autocorrect_mask(transposition: bool, neighbor: bool) -> u32 {
     }
 }
 
-/// A model already validated and loaded by a host worker. Equality follows the shared model
-/// identity, so changing weights invalidates dictionary caches without comparing model tensors.
-#[derive(Clone)]
-pub struct LoadedKeyboardModel(pub std::sync::Arc<chinese_ime_lm::SentenceModel>);
-impl std::fmt::Debug for LoadedKeyboardModel {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("LoadedKeyboardModel")
-            .field(&std::sync::Arc::as_ptr(&self.0))
-            .finish()
-    }
-}
-impl PartialEq for LoadedKeyboardModel {
-    fn eq(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
 /// Neural sentence association switches. The desktop-model switch is not among them: that model runs only as the input runtime's settled reranker, which the host gates on the preference.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SentenceAssociationOptions {
     pub word_lattice: bool,
     /// The Engine's own keyboard-model rerank: nine-key reranks once across its segmentations, the quanpin and shuangpin dictionaries rerank inside the lattice, and the model's pick becomes a `NeuralKeyboard` row after the lattice best. Hosts leave it off: 整句联想「增强」 (the `neural_keyboard` preference) mounts the input runtime's per-keystroke reranker instead (host-api `keyboard_reranker_enabled`). It stays for evals and experiments that build the options directly (`convert_eval --keyboard-neural`).
     pub neural_keyboard: bool,
-    /// Optional host-loaded weights; absent keeps the upstream bundle loader.
-    pub keyboard_model: Option<LoadedKeyboardModel>,
     pub show_next_on_duplicate: bool,
     /// octagram `.gram` 语法模型的路径（宿主按模型包解析好后传入）；空 = 关闭。
     /// 路径无效时词典静默退回无搭配打分，与 `msime-bigram.bin` 缺失的回退一致。
@@ -960,7 +963,6 @@ impl Default for SentenceAssociationOptions {
         Self {
             word_lattice: true,
             neural_keyboard: false,
-            keyboard_model: None,
             show_next_on_duplicate: false,
             collocation_model: std::path::PathBuf::new(),
             collocation_weight: 1.0,
@@ -1055,8 +1057,7 @@ pub struct QueryRequest {
     /// Lowercased, apostrophes kept.
     pub raw_input: String,
     pub raw_input_with_cases: String,
-    /// 输入串里带辅助码段（'`' 句中、'|' 末尾）时，`raw_input` / `raw_input_with_cases` 是每段换成
-    /// `'`（末尾的末尾段去掉）的去段串，原串（用户敲的原样）在这里。没有段时为空。
+    /// 输入串里带辅助码段（双拼 '`' 句中、'|' 末尾）时，`raw_input` / `raw_input_with_cases` 是每段换成 `'`（末尾的末尾段去掉）的去段串，原串（用户敲的原样）在这里。全拼的部件辅助段（反引号起到末尾）同样只留在这里，去段串是反引号前的拼音。没有段时为空。
     pub raw_input_with_helpcode_marks: String,
     /// 句中辅助码约束；段敲进串里就带着，是否参与筛查看 `shuangpin_helpcode_modes.mid_sentence`。
     pub syllable_helpcodes: Vec<SyllableHelpcode>,
@@ -1078,6 +1079,8 @@ pub struct QueryRequest {
     pub enable_quanpin_helpcode: bool,
     /// 一码辅助码是否严格排除未命中的候选；默认关闭以保持历史排序。
     pub strict_quanpin_helpcode: bool,
+    /// 全拼的部件辅助段：输入串里反引号后面的部件全拼（小写，`'` 原样保留），候选按 [`crate::local::chaizi::component_filter`] 筛。反引号和这一段不进 `raw_input` 及其派生字段，原串在 `raw_input_with_helpcode_marks`；会话没打开 `SessionOptions::component_filter_backtick` 时为空。
+    pub component_filter_parts: String,
     /// 会话的「拼音纠错」开关。名字带 quanpin 是历史原因：双拼也按它决定是否给纠错整句。
     pub enable_quanpin_autocorrect_transposition: bool,
     pub enable_quanpin_autocorrect_neighbor: bool,
@@ -1501,6 +1504,8 @@ pub struct QuickPhraseEntry {
     pub key: String,
     /// 上屏的文本。
     pub text: String,
+    /// 普通候选中的一基位置；K 模式不采用此字段。
+    pub position: Option<u8>,
 }
 
 /// One name or place of the host's mention list (`@` mode).
@@ -1573,8 +1578,31 @@ pub struct WubiInputOptions {
     ///
     /// 与混输无关：混输里 `z` 是普通拼音字母，这里它是未知码位。两者都关时 `z` 不进码。
     pub z_wildcard: bool,
+    /// 五笔自造词落库时的初始权重档（`input.wubi_phrase_placement`）：`Bottom` 沉底（默认，同码
+    /// 已有行最小权重 −1，clamp 到 0..=9）、`Top` 置顶（同码已有行最大权重 + 1，各表独立算；之后照常参与调频，不是永远浮顶）。
+    pub wubi_phrase_placement: WubiPhrasePlacement,
     /// 纯五笔且未开启通配时，`z` 是否打开临时拼音反查（默认开启）。
     pub z_pinyin_lookup: bool,
+}
+
+/// 五笔自造词落库时的初始权重档；缺省 `Bottom`（现状语义）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WubiPhrasePlacement {
+    /// 沉底：同码已有行最小权重 −1，clamp 到 0..=9。
+    #[default]
+    Bottom,
+    /// 置顶：同码已有行最大权重 + 1（各表独立算），只管入库这一次，之后照常参与调频。
+    Top,
+}
+
+impl WubiPhrasePlacement {
+    /// `EngineOptions::wubi_phrase_placement` 的编码；不认识的值回退默认（`Bottom`）。
+    pub fn from_u8(value: u8) -> Self {
+        match value {
+            1 => Self::Top,
+            _ => Self::Bottom,
+        }
+    }
 }
 
 impl Default for WubiInputOptions {
@@ -1583,10 +1611,12 @@ impl Default for WubiInputOptions {
             mixed_pinyin: false,
             profile: WubiProfileKind::default(),
             z_wildcard: false,
+            wubi_phrase_placement: WubiPhrasePlacement::default(),
             z_pinyin_lookup: true,
         }
     }
 }
+
 
 /// 在线请求的输入语义；缺省沿用原有的拼音及方案转换路径。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]

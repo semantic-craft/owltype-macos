@@ -37,7 +37,7 @@ EXPECTED_ROW_HASHES = {
 LICENSE_EXPRESSION = "GPL-3.0-only AND Unicode-3.0 AND MIT"
 REQUIRED_NOTICE_HASHES = {
     "rime-kaomoji.LICENSE": "bc4f44c16c8a6ea28e30ac4e1e9a737e8711ba3140f241fea9c8404a86f3ffe1",
-    "msime-others-NOTICE.txt": "1f68c5e9935a91f5ad494e05e61cb48e19250bba68de1eeb6b240367feef5b6c",
+    "msime-others-NOTICE.txt": "1f239594e402feea351936d01c85746fbcd54ed3fadce06291bb458552fcb347",
 }
 TABLE_ORDER = {
     "kaomoji": ("pinyin", "jianpin", "kaomoji"),

@@ -1175,6 +1175,50 @@ fn typo_sentence_follows_the_literal_sentence() {
     assert_eq!(correct[0].word, "没关系");
 }
 
+/// `xianzia` 是 `xianzai` 的乱序，整串读得成 xian'zi'a，没有一个音节能单独换掉，只有把 zi'a 合回一个音节才读得通。
+fn resegmented_typo_fixture() -> Fixture {
+    let fixture = Fixture::new();
+    fixture
+        .insert("xian", "先", 1000)
+        .insert("xian'zi", "仙子", 800)
+        .insert("zi", "子", 1000)
+        .insert("a", "啊", 1000)
+        .insert("wo", "我", 1000)
+        .insert("zai", "在", 1000)
+        .insert("xian'zai", "现在", 100_000)
+        .insert("zai'wo", "在我", 100);
+    fixture.table("xian'zai'wo");
+    fixture
+}
+
+#[test]
+fn a_typo_that_splits_one_syllable_into_legal_ones_gets_a_typo_sentence() {
+    let fixture = resegmented_typo_fixture();
+    let mut dictionary = QuanpinDictionary::new(&fixture.paths);
+    dictionary.set_sentence_alternatives(true);
+
+    let off = query(&mut dictionary, "xianziawo", "xian'zi'a'wo", NONE);
+    assert_eq!(typo_row(&off), None);
+
+    let listed = query(&mut dictionary, "xianziawo", "xian'zi'a'wo", BOTH);
+    let row = typo_row(&listed).expect("the re-segmented typo sentence appears");
+    let item = &listed[row];
+    assert_eq!(item.word, "现在我");
+    assert_eq!(item.corrected_from, "xianziawo");
+    assert_eq!(item.canonical_pinyin, "xian'zai'wo");
+    // 纠错句远胜字面整句（现在 100000 对 仙子 800），坐第一条整句后面，不排到整句块之后。
+    assert_eq!(
+        row,
+        position(&listed, "仙子啊我") + 1,
+        "{:?}",
+        words(&listed)
+    );
+
+    let correct = query(&mut dictionary, "xianzaiwo", "xian'zai'wo", BOTH);
+    assert_eq!(typo_row(&correct), None);
+    assert_eq!(correct[0].word, "现在我");
+}
+
 #[test]
 fn typo_sentence_never_leads_a_strong_literal_phrase() {
     let fixture = typo_fixture(true);
@@ -1183,6 +1227,69 @@ fn typo_sentence_never_leads_a_strong_literal_phrase() {
     let listed = query(&mut dictionary, "meiganxi", "mei'gan'xi", ALL_FOUR);
     assert_eq!(listed[0].word, "没干系");
     assert_ne!(typo_row(&listed), Some(0));
+}
+
+/// 错键后整串仍是合法拼音、字面最优路径又全是多字词时（`juntiantianqi` 读成「均田」「天气」），纠错整句也要生成：非弱位置照样规划一换一替换（u/i 邻键给出 jin'tian）。最后一个多字母音节单独成字时（`juntianxi` 读成「均田」「系」），前面那个词同样要规划。
+#[test]
+fn legal_pinyin_typo_gets_a_typo_sentence_when_the_literal_path_is_all_phrases() {
+    let fixture = Fixture::new();
+    fixture
+        .insert("jun", "均", 1000)
+        .insert("jin", "今", 1000)
+        .insert("tian", "田", 1000)
+        .insert("xi", "系", 1000)
+        .insert("qi", "气", 1000)
+        .insert("jun'tian", "均田", 100)
+        .insert("jin'tian", "今天", 100_000)
+        .insert("tian'qi", "天气", 100_000);
+    fixture.table("jin'tian'xi");
+    fixture.table("jin'tian'tian'qi");
+    let mut dictionary = QuanpinDictionary::new(&fixture.paths);
+    dictionary.set_sentence_alternatives(true);
+
+    let off = query(&mut dictionary, "juntiantianqi", "jun'tian'tian'qi", NONE);
+    assert_eq!(typo_row(&off), None, "{:?}", words(&off));
+
+    for (raw, segmentation, expected) in [
+        ("juntiantianqi", "jun'tian'tian'qi", "今天天气"),
+        ("juntianxi", "jun'tian'xi", "今天系"),
+    ] {
+        let listed = query(&mut dictionary, raw, segmentation, ALL_FOUR);
+        let row =
+            typo_row(&listed).unwrap_or_else(|| panic!("{raw} 缺纠错整句：{:?}", words(&listed)));
+        assert_eq!(listed[row].word, expected, "{:?}", words(&listed));
+        assert_eq!(listed[row].corrected_from, raw);
+    }
+}
+
+/// 拼写纠错后的输入里，4 个音节以上的更贵读法也要按完整系列查询：它自己的前缀词（`gau` 换成 `gai` 那一档的「该你」）要留在候选里，不能只剩整串恰好是一行词条的结果。
+#[test]
+fn costlier_corrected_cut_of_four_syllables_keeps_its_prefix_rows() {
+    let fixture = Fixture::new();
+    fixture
+        .insert("gua", "瓜", 1000)
+        .insert("gai", "该", 1000)
+        .insert("gai'ni", "该你", 5000)
+        .insert("ni", "你", 1000)
+        .insert("hao", "好", 1000)
+        .insert("ma", "吗", 1000)
+        .insert("ni'hao", "你好", 100_000);
+    fixture.table("gai'ni'hao'ma");
+    let raw = "gaunihaoma";
+    let resolution = crate::quanpin::series::resolve_series_query(raw, &[], BOTH);
+    assert!(resolution.corrected_input, "{resolution:?}");
+    assert_eq!(resolution.corrected, ["gua", "ni", "hao", "ma"]);
+    assert!(
+        resolution
+            .costlier_corrected_cuts
+            .iter()
+            .any(|cut| cut == &["gai", "ni", "hao", "ma"]),
+        "{resolution:?}"
+    );
+
+    let mut dictionary = QuanpinDictionary::new(&fixture.paths);
+    let listed = dictionary.query(raw, "", BOTH, NO_FUZZY);
+    assert!(contains(&listed, "该你"), "{:?}", words(&listed));
 }
 
 #[test]
@@ -1693,7 +1800,8 @@ fn fuzzy_candidate_rows_reuse_the_first_typed_reading_string() {
     let (_, allocations) = crate::ime::personal_rerank::allocations::count(|| {
         let _ = dictionary.fuzzy_candidates("zong'guo", options);
     });
-    assert_eq!(skipped, 12, "两个前缀展开路径要申请的次数");
+    // un-ong 让 zong 多出 zun 一条展开路径，路径数随之翻倍。
+    assert_eq!(skipped, 24, "两个前缀展开路径要申请的次数");
     assert_eq!(
         allocations, 7,
         "模糊候选重复复制了读音、文字字段或查询键: {allocations}"

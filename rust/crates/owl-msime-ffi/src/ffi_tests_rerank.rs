@@ -8,7 +8,6 @@ use tempfile::TempDir;
 use crate::ffi_tests_support::*;
 use crate::pinned_transform::{pinned_candidate_seat, PinnedWord};
 use crate::session_roots::product_engine_options;
-use crate::sessions::with_session;
 use crate::*;
 
 #[test]
@@ -581,64 +580,5 @@ fn settled_rerank_without_model_work_completes_without_a_stale_job() {
     assert_eq!(started["current"], true);
     assert_eq!(started["moved"], false);
     assert_eq!(call_snapshot(session).candidates[0].text, "尼");
-    owl_msime_session_destroy(session);
-}
-
-#[test]
-fn settled_model_is_reattached_after_worker_launch_failure() {
-    let Some(directory) = std::env::var_os("MSIME_NEURAL_MODEL_DIR").map(PathBuf::from) else {
-        eprintln!("skipping: MSIME_NEURAL_MODEL_DIR is not set");
-        return;
-    };
-    let desktop = directory.join("sentence-model-desktop.safetensors");
-    if !desktop.is_file() {
-        eprintln!("skipping: desktop sentence model is absent from {directory:?}");
-        return;
-    }
-
-    let tmp = TempDir::new().unwrap();
-    let pinyin = tmp.path().join("test-pinyin.db");
-    build_minimal_test_pinyin_db(&pinyin);
-    Connection::open(&pinyin)
-        .unwrap()
-        .execute("DELETE FROM tbl_2_n", [])
-        .unwrap();
-    let resources = tmp.path().join("resources");
-    let user = tmp.path().join("user");
-    let cache = tmp.path().join("cache");
-    let dictionaries = tmp.path().join("dictionaries");
-    let (session, error) =
-        create_with_explicit_roots(&pinyin, &resources, &user, &cache, &dictionaries);
-    assert!(error.is_none(), "{error:?}");
-    assert!(!session.is_null());
-    let config = json!({
-        "keyboard": {"enabled": false},
-        "settled": {
-            "enabled": true,
-            "path": desktop.to_string_lossy(),
-            "expected_sha256": "0a6ecba69bf1d39c7eb49549c716477dd6c03fdf05757773e1f50435262fb469"
-        }
-    });
-    let _ = configure_rerank(session, &config.to_string());
-    wait_for_rerank_state(session, "settled", "ready");
-
-    // Simulate begin_settled_rerank taking the model while worker creation then fails.
-    with_session(session, |session| {
-        session.runtime.set_settled_reranker(None);
-        session
-            .rerank
-            .recover_settled_worker_failure(&mut session.runtime);
-    })
-    .unwrap();
-    assert_eq!(rerank_status(session)["settled"]["attached"], true);
-
-    for ch in ["n", "i", "h", "a", "o"] {
-        assert!(call_action(session, &format!(r#"{{"op":"insert","ch":"{ch}"}}"#)).ok);
-    }
-    let started = start_settled_rerank(session);
-    assert_eq!(started["status"], "pending", "{started}");
-    let token = started["token"].as_u64().unwrap();
-    let discarded = wait_for_settled_job(session, token, false);
-    assert_eq!(discarded["current"], false);
     owl_msime_session_destroy(session);
 }

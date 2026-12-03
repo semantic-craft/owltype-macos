@@ -2,12 +2,14 @@
 //!
 //! The setters the product only sets at construction (`switch_scheme`, `set_helpcode_schema`, `set_helpcode_enabled`, `set_wubi_mixed_pinyin`, `set_personal_context_enabled`) and `candidate_key` stay public because the golden scenarios drive them. Learning undo (`set_learning_undo_enabled`, `forget_recent_commits`) is dropped.
 
+mod candidate_answers;
 mod candidates;
 mod cantonese_learning;
 mod caret_edit;
 mod chain;
 mod clock;
 mod commit;
+mod component_filter;
 mod composition;
 mod conversion;
 mod editing;
@@ -22,6 +24,7 @@ mod online;
 pub mod options;
 mod plugin_commands;
 mod prediction;
+mod quick_phrase_entry;
 mod raw_commit;
 #[cfg(test)]
 mod tests;
@@ -50,7 +53,8 @@ use input::InputSession;
 pub use options::{HelpcodeTrigger, SessionOptions, SessionSnapshot};
 
 pub struct Session {
-    input: InputSession,
+    // 输入会话包含多套提供者和候选状态；嵌套构造时只移动堆指针，保留编辑器的小栈。
+    input: Box<InputSession>,
     nine_key: NineKeySession,
     /// 触屏的组码网格：九键的数字从 `character` 进来，14 键的字母从 `grid_key` 进来；`None` 是不用网格。
     key_grid: Option<KeyGrid>,
@@ -93,6 +97,7 @@ impl Session {
             options.single_character_only,
         );
         nine_key.set_stroke_dictionary(options.stroke_dictionary.clone());
+        nine_key.set_precise_nine_key(options.precise_nine_key);
         nine_key.set_mixed_expressive(options.expressive);
         nine_key.set_mixed_candidates_enabled(options.mixed_candidates);
         nine_key.set_inline_date_time(
@@ -282,7 +287,7 @@ impl Session {
         self.input.set_zhuyin_nine_key(nine_key);
     }
 
-    /// 字母网格的一键：小写字母由 `KeyGrid::code_of` 归成整组，十八键双拼另收大写 ASCII 标记精确字母。标记保留在组码里，不复用硬件键盘的 `character`。全拼和双拼分别使用自己的分组表，五笔在 14 键下按组展开码表（`wubi::grid`）；本地模式、专用英文或已有 26 键组字时不处理，状态不变。
+    /// 字母网格的一键：小写字母由 `KeyGrid::code_of` 归成整组，十四键和十八键的全拼与双拼另收大写 ASCII 标记精确字母（五笔十四键不收）。标记保留在组码里，不复用硬件键盘的 `character`。全拼和双拼分别使用自己的分组表，五笔在 14 键下按组展开码表（`wubi::grid`）；本地模式、专用英文或已有 26 键组字时不处理，状态不变。
     pub fn grid_key(&mut self, letter: u8) -> KeyResult {
         self.candidates_may_change();
         self.prediction.clear();
@@ -830,11 +835,6 @@ impl Session {
         self.input.set_english_online_candidates_enabled(enabled);
     }
 
-    /// Update the keyboard lattice scorer using the host's validated model.
-    pub fn set_keyboard_model(&mut self, model: Option<crate::types::LoadedKeyboardModel>) {
-        self.input.set_keyboard_model(model);
-    }
-
     /// The committed text the neural sentence models condition on, updated without rebuilding the session. Only the last 64 characters matter.
     pub fn set_rescoring_context(&mut self, context: &str) {
         self.input.set_rescoring_context(context);
@@ -1033,7 +1033,7 @@ impl Session {
                 .then(|| input.multilingual_conversion.clone())
                 .flatten(),
             candidate_annotations: input.candidate_annotations(hide_helpcode),
-            // 纠错候选按原始按键长度消费；普通候选仍按 `pinyin`，两者都由组字推进判断。
+            // 重排只比较回答整段输入的候选；选择后会结束组字的补全词另行排除。
             candidate_answers_key: candidates
                 .iter()
                 .map(|item| {
@@ -1044,6 +1044,8 @@ impl Session {
                             | CandidateSource::CloudPending
                             | CandidateSource::Contact
                     ) && !input.is_url_completion(item)
+                        && !crate::local::date_time::is_date_time_menu_item(item)
+                        && !candidate_answers::is_longer_pinyin_completion(item)
                         && input.selection_completes_composition(item)
                 })
                 .collect(),
@@ -1250,6 +1252,9 @@ impl Session {
 /// The C++ registered `PersonalNgramStore::flush_all` with `atexit` (personal_ngram_store.cpp:255), so context learned in the last ~2 s reached the journal when the host quit. Rust runs no destructors for statics and `atexit` needs unsafe, so the session writes its journal's queue as it ends, which hosts do on deactivation and shutdown. A host that can exit without dropping its sessions (macOS `[NSApp terminate:]` runs `exit()`) calls [`crate::flush_personal_learning`] (host-api's `msime_client_flush_all`) or [`crate::shutdown`] from its will-terminate hook instead.
 impl Drop for Session {
     fn drop(&mut self) {
+        // 会话结束是打开的五笔累积段的最后一个关闭点：先关闭计数（凑满阈值即落库），learn 写进
+        // 队列的记录随下面的刷盘一起持久化。
+        self.input.close_open_wubi_run();
         // Nobody is left to report to: a failed write stays queued and flagged in the store, and the next record reports it and schedules another try.
         let _ = flush_journal(&self.journal);
         // A host thread whose sessions are gone (a quiesced IME, a closed window) holds no journal handle.

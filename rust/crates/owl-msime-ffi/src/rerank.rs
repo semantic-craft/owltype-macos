@@ -227,19 +227,20 @@ impl RerankState {
         let keyboard = validated(config.keyboard)?;
         let settled = validated(config.settled)?;
         self.invalidate(runtime);
-        self.reconfigure(ModelKind::Keyboard, keyboard, runtime);
-        self.reconfigure(ModelKind::Settled, settled, runtime);
-        self.apply_pending(runtime);
-        Ok(())
+        self.reconfigure(ModelKind::Keyboard, keyboard, runtime)?;
+        self.reconfigure(ModelKind::Settled, settled, runtime)?;
+        self.apply_pending(runtime)
     }
 
-    pub(super) fn engine_replaced(&mut self, runtime: &mut OwlRuntime) {
+    pub(super) fn engine_replaced(&mut self, runtime: &mut OwlRuntime) -> Result<(), String> {
         self.keyboard.attached = false;
-        self.attach(ModelKind::Keyboard, runtime);
+        self.attach(ModelKind::Keyboard, runtime)
     }
 
     pub(super) fn status(&mut self, runtime: &mut OwlRuntime) -> Value {
-        self.apply_pending(runtime);
+        if let Err(error) = self.apply_pending(runtime) {
+            return json!({"ok": false, "error": error});
+        }
         json!({
             "ok": true,
             "keyboard": self.preference(ModelKind::Keyboard).status(),
@@ -247,11 +248,11 @@ impl RerankState {
         })
     }
 
-    pub(super) fn apply_pending(&mut self, runtime: &mut OwlRuntime) {
+    pub(super) fn apply_pending(&mut self, runtime: &mut OwlRuntime) -> Result<(), String> {
         self.collect(ModelKind::Keyboard);
         self.collect(ModelKind::Settled);
-        self.attach(ModelKind::Keyboard, runtime);
-        self.attach(ModelKind::Settled, runtime);
+        self.attach(ModelKind::Keyboard, runtime)?;
+        self.attach(ModelKind::Settled, runtime)
     }
 
     pub(super) fn invalidate(&mut self, runtime: &mut OwlRuntime) {
@@ -277,7 +278,9 @@ impl RerankState {
     }
 
     pub(super) fn start_settled(&mut self, runtime: &mut OwlRuntime) -> Value {
-        self.apply_pending(runtime);
+        if let Err(error) = self.apply_pending(runtime) {
+            return json!({"status": "done", "current": false, "moved": false, "error": error});
+        }
         self.invalidate_done();
         if let Some(job) = &self.job {
             return json!({"status": "pending", "token": job.token});
@@ -302,21 +305,11 @@ impl RerankState {
             });
         if spawned.is_err() {
             drop(request);
-            self.recover_settled_worker_failure(runtime);
-            return json!({
-                "status": "done",
-                "current": false,
-                "error": "cannot start settled rerank worker"
-            });
+            return self.settled_worker_failure(runtime, "cannot start settled rerank worker");
         }
         if let Err(error) = sender.send(request) {
             drop(error.0);
-            self.recover_settled_worker_failure(runtime);
-            return json!({
-                "status": "done",
-                "current": false,
-                "error": "settled rerank worker exited"
-            });
+            return self.settled_worker_failure(runtime, "settled rerank worker exited");
         }
         self.job = Some(job);
         json!({"status": "pending", "token": token})
@@ -328,7 +321,9 @@ impl RerankState {
         token: u64,
         accept: bool,
     ) -> Value {
-        self.apply_pending(runtime);
+        if let Err(error) = self.apply_pending(runtime) {
+            return json!({"status": "done", "current": false, "moved": false, "error": error});
+        }
         let Some(job) = self.job.as_ref().filter(|job| job.token == token) else {
             return json!({"status": "done", "current": false, "moved": false});
         };
@@ -378,23 +373,28 @@ impl RerankState {
         }
     }
 
-    fn reconfigure(&mut self, kind: ModelKind, setting: ModelSetting, runtime: &mut OwlRuntime) {
+    fn reconfigure(
+        &mut self,
+        kind: ModelKind,
+        setting: ModelSetting,
+        runtime: &mut OwlRuntime,
+    ) -> Result<(), String> {
+        detach(kind, runtime)?;
         let preference = self.preference_mut(kind);
         let reload = preference.setting.enabled != setting.enabled
             || preference.setting.path != setting.path
             || preference.setting.expected_sha256 != setting.expected_sha256;
         preference.setting = setting.clone();
         preference.attached = false;
-        detach(kind, runtime);
 
         if !setting.enabled {
             preference.loading = None;
             preference.ready = None;
             preference.failure = None;
-            return;
+            return Ok(());
         }
         if !reload && (preference.loading.is_some() || preference.ready.is_some()) {
-            return;
+            return Ok(());
         }
 
         preference.ready = None;
@@ -418,6 +418,7 @@ impl RerankState {
                 "cannot start rerank model loader worker",
             ));
         }
+        Ok(())
     }
 
     fn collect(&mut self, kind: ModelKind) {
@@ -443,20 +444,19 @@ impl RerankState {
         }
     }
 
-    fn attach(&mut self, kind: ModelKind, runtime: &mut OwlRuntime) {
+    fn attach(&mut self, kind: ModelKind, runtime: &mut OwlRuntime) -> Result<(), String> {
         let preference = self.preference_mut(kind);
         if !preference.setting.enabled || preference.attached {
-            return;
+            return Ok(());
         }
         let Some(model) = preference.ready.as_ref() else {
-            return;
+            return Ok(());
         };
         match kind {
             ModelKind::Keyboard => {
-                let _ = runtime.set_keyboard_model(Some(msime_engine::LoadedKeyboardModel(
-                    Arc::clone(&model.model),
-                )));
-                runtime.set_reranker(Some(Reranker::new(Arc::clone(&model.model))));
+                runtime
+                    .set_live_reranker(Some(Reranker::new(Arc::clone(&model.model))))
+                    .map_err(|error| error.to_string())?;
             }
             ModelKind::Settled => {
                 runtime.set_settled_reranker(Some(Reranker::new(Arc::clone(&model.model))));
@@ -464,13 +464,16 @@ impl RerankState {
             }
         }
         preference.attached = true;
+        Ok(())
     }
 
-    pub(super) fn recover_settled_worker_failure(&mut self, runtime: &mut OwlRuntime) {
-        // begin_settled_rerank takes the model out of the runtime. Reattach the already-loaded
-        // model after dropping a request that never reached its worker.
+    fn settled_worker_failure(&mut self, runtime: &mut OwlRuntime, reason: &str) -> Value {
         self.settled.attached = false;
-        self.attach(ModelKind::Settled, runtime);
+        let error = match self.attach(ModelKind::Settled, runtime) {
+            Ok(()) => reason.to_owned(),
+            Err(error) => format!("{reason}: {error}"),
+        };
+        json!({"status": "done", "current": false, "error": error})
     }
 
     fn preference(&self, kind: ModelKind) -> &Preference {
@@ -525,12 +528,13 @@ impl Preference {
     }
 }
 
-fn detach(kind: ModelKind, runtime: &mut OwlRuntime) {
+fn detach(kind: ModelKind, runtime: &mut OwlRuntime) -> Result<(), String> {
     match kind {
         ModelKind::Keyboard => {
             if runtime.has_reranker() {
-                runtime.set_reranker(None);
-                let _ = runtime.set_keyboard_model(None);
+                runtime
+                    .set_live_reranker(None)
+                    .map_err(|error| error.to_string())?;
             }
         }
         ModelKind::Settled => {
@@ -538,6 +542,7 @@ fn detach(kind: ModelKind, runtime: &mut OwlRuntime) {
             runtime.set_settled_rerank_enabled(false);
         }
     }
+    Ok(())
 }
 
 fn validated(mut setting: ModelSetting) -> Result<ModelSetting, String> {
@@ -701,5 +706,76 @@ mod tests {
         assert_eq!(model.size, 4_486_280);
         assert_eq!(model.license, "Apache-2.0");
         assert!(model.attribution.contains("LCCC"));
+    }
+
+    #[test]
+    fn settled_model_is_reattached_after_worker_launch_failure() {
+        use crate::ffi_tests_support::{
+            build_minimal_test_pinyin_db, call_action, configure_rerank, create_with_explicit_roots,
+            rerank_status, start_settled_rerank, wait_for_rerank_state, wait_for_settled_job,
+        };
+        use crate::{owl_msime_session_destroy, sessions::with_session};
+        use rusqlite::Connection;
+        use tempfile::TempDir;
+
+        let Some(directory) = std::env::var_os("MSIME_NEURAL_MODEL_DIR").map(PathBuf::from) else {
+            eprintln!("skipping: MSIME_NEURAL_MODEL_DIR is not set");
+            return;
+        };
+        let desktop = directory.join("sentence-model-desktop.safetensors");
+        if !desktop.is_file() {
+            eprintln!("skipping: desktop sentence model is absent from {directory:?}");
+            return;
+        }
+
+        let tmp = TempDir::new().unwrap();
+        let pinyin = tmp.path().join("test-pinyin.db");
+        build_minimal_test_pinyin_db(&pinyin);
+        Connection::open(&pinyin)
+            .unwrap()
+            .execute("DELETE FROM tbl_2_n", [])
+            .unwrap();
+        let resources = tmp.path().join("resources");
+        let user = tmp.path().join("user");
+        let cache = tmp.path().join("cache");
+        let dictionaries = tmp.path().join("dictionaries");
+        let (session, error) =
+            create_with_explicit_roots(&pinyin, &resources, &user, &cache, &dictionaries);
+        assert!(error.is_none(), "{error:?}");
+        assert!(!session.is_null());
+        let config = json!({
+            "keyboard": {"enabled": false},
+            "settled": {
+                "enabled": true,
+                "path": desktop.to_string_lossy(),
+                "expected_sha256": "0a6ecba69bf1d39c7eb49549c716477dd6c03fdf05757773e1f50435262fb469"
+            }
+        });
+        let configured = configure_rerank(session, &config.to_string());
+        assert_eq!(configured["ok"], true, "{configured}");
+        wait_for_rerank_state(session, "settled", "ready");
+
+        // Simulate begin_settled_rerank taking the model while worker creation then fails.
+        with_session(session, |session| {
+            session.runtime.set_settled_reranker(None);
+            let failure = session
+                .rerank
+                .settled_worker_failure(&mut session.runtime, "cannot start settled rerank worker");
+            assert_eq!(failure["status"], "done");
+            assert_eq!(failure["current"], false);
+            assert_eq!(failure["error"], "cannot start settled rerank worker");
+        })
+        .unwrap();
+        assert_eq!(rerank_status(session)["settled"]["attached"], true);
+
+        for ch in ["n", "i", "h", "a", "o"] {
+            assert!(call_action(session, &format!(r#"{{"op":"insert","ch":"{ch}"}}"#)).ok);
+        }
+        let started = start_settled_rerank(session);
+        assert_eq!(started["status"], "pending", "{started}");
+        let token = started["token"].as_u64().unwrap();
+        let discarded = wait_for_settled_job(session, token, false);
+        assert_eq!(discarded["current"], false);
+        owl_msime_session_destroy(session);
     }
 }

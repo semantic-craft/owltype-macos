@@ -1,23 +1,23 @@
 # Production dictionary resource provenance
 
 Owltype pins the public desktop release
-[metasequoiaime/msime-dictionary dict-v2.1.2](https://github.com/metasequoiaime/msime-dictionary/releases/tag/dict-v2.1.2).
-The verbatim release manifest is `msime-dictionary-manifest.json` (5,394 bytes,
-SHA-256 `473f0eb4b6c6d7d2f6fba0935d026f5139ef45a666a3d7e467fd6298728eb6ec`).
-Its builder/format-contract revision is `24852caa38e76f316cac69fd3fdba0d428d4d249`
-and dictionary source revision is `c239ba1a584511d15d33ff9c1c520897993f2013`.
+[metasequoiaime/msime-dictionary dict-v2.1.19](https://github.com/metasequoiaime/msime-dictionary/releases/tag/dict-v2.1.19).
+The verbatim release manifest is `msime-dictionary-manifest.json` (5,399 bytes,
+SHA-256 `290ea22f9b55a246550077b0ddf6a67301ea5ad55dfd1d6645eeff47421db0cc`).
+Its builder/format-contract revision is `5f7301e765ca39b7a7fabddf1beda985139dded6`
+and dictionary source revision is `864af0c905534cedc4643e21c9f7f69c085d0499`.
 The manifest records `includes_unlicensed_inputs: false` and the four excluded
 unlicensed inputs. That flag covers the builder inputs; it does not erase the
 separately documented symbol redistribution gap below.
 
 | Release member | Bytes | SHA-256 | Production handling |
 | --- | ---: | --- | --- |
-| msime-pinyin.db | 73891840 | 69a09c58978b402399c241a5553ca2beff1b8cb756e3ec635184178ccb1c140d | Verbatim; no Owl Wubi overlay |
-| msime-wubi.db | 142508032 | 2e1ff8eaaa4a6dee7fc0947c17c4bf58f5bf5fc5c8a2f87c2ed7ccbf9926b146 | Verbatim; official 86 and 98 base tables plus supplements |
-| msime-english.db | 4485120 | 4e9e96e7cc764d05b5b1b434c7065bc9a754b9f8b941cf99e4d9190321cb2210 | Verbatim |
-| msime-bigram.bin | 12000016 | 53c1561cead0314a12c37e5ad2656b064b6e87891ce5e180b602b68b5a57f0d5 | Verbatim |
-| msime-trigram.bin | 12000016 | 8b0a51720e3f836ff7576ea330e9b14e2912218f8edf52dfd80a703991e8b601 | Verbatim |
-| msime-others.db | 1323008 | 2a53f91302928c47a45eb2f91aac02d17f0c21c354f0c838eaf1584f702d4206 | Complete file in build cache; audited emoji derivative in product |
+| msime-pinyin.db | 73945088 | 917c0c31ca7027cfbbd5fdf4638b00f8ec74fe1f95db00926f7f4be6ec72e637 | Verbatim; no Owl Wubi overlay |
+| msime-wubi.db | 142065664 | 4e2cbf9143c67a9c19f700770a659decebdec8408072f0ffed368fe65077a3f6 | Verbatim; official 86 and 98 base tables plus supplements |
+| msime-english.db | 4485120 | 4a2247d4524880b2b4039e499e2a4cccc78ab6495c0e3cb865ecb802be247ce6 | Verbatim |
+| msime-bigram.bin | 12000016 | a7ac7cec43f32f21ccb805f68dbe12b65ccc71e63661c71fe6cd64cbb13b6e11 | Verbatim |
+| msime-trigram.bin | 12000016 | a8da831327f4e4a4210a324843ea4415236d95dc70e42a7ab20cbee6b5ae2b95 | Verbatim |
+| msime-others.db | 1323008 | 417571659f167d202a57725a409ec0430bcbcb822604b0cdc0294bf299b766a8 | Complete file in build cache; audited emoji derivative in product |
 
 `fetch-msime-resources.py` downloads every file named by the pinned manifest into
 the build cache and verifies every byte size and digest before publishing any
@@ -37,9 +37,9 @@ names, following the original version's single-character codes. The full
 upstream notice below records each input. The original Apache text remains
 `wubi86-jidian.LICENSE`; GPL-3.0, Unlicense and WTFPL texts accompany the seed.
 
-The verbatim upstream notice from msime source revision
-`d72bf12105469f4faeb94213404d9abc84ff799f` is included as
-`msime-upstream-licensing-NOTICE.md`. It distinguishes GPL-3.0 rime-ice,
+`msime-upstream-licensing-NOTICE.md` includes the verbatim dictionary source
+notice and the build appendix carried by MSIME
+`e445bc5a59683db56fb4919b9e210451da080527`. It distinguishes GPL-3.0 rime-ice,
 MIT pinyin corrections/translations, SCOWL, and the Chinese Wikipedia context
 statistics. Owl retains the GPL/MIT/Unicode license texts and the release's exact
 `msime-scowl_Copyright.txt`, which must accompany its SCOWL-derived word list.

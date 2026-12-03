@@ -205,12 +205,12 @@ def lob_test_identifier(finding: Finding) -> bool:
     return in_test_directory or is_selftest_source
 
 
-# Public dict-v2.1.2 msime-english.db is shipped byte-for-byte from the
+# Public dict-v2.1.19 msime-english.db is shipped byte-for-byte from the
 # SHA-pinned official manifest. Eraser matches one serialized word/display
 # pair and TravisCI matches one serialized word/display/weight record rather
 # than credentials. Pin these single raw matches as well as the complete
 # public file; do not exempt a path, table, detector or generic shape.
-PUBLIC_ENGLISH_DB_SHA256 = "4e9e96e7cc764d05b5b1b434c7065bc9a754b9f8b941cf99e4d9190321cb2210"
+PUBLIC_ENGLISH_DB_SHA256 = "4a2247d4524880b2b4039e499e2a4cccc78ab6495c0e3cb865ecb802be247ce6"
 PUBLIC_ENGLISH_PAIR_SHA256 = "0765860a9a46aa632108905db5870971f1e74c377435cf6df910651abd976298"
 PUBLIC_ENGLISH_TRAVIS_RAW_SHA256 = "71cd9c16d9681405dd48e8a2e6a18fa9744bc8583bb438c5d6c5607552ebb2f1"
 UPSTREAM_NOTICE_OCC_DIGEST_SHA256 = "2a94ef08e0bd47079e3e946441a98f7236bdcab093b1018548f2834fb2563f9d"
