@@ -21,9 +21,9 @@ mod tests {
         let mut modes = HashMap::new();
         modes.insert("com.apple.Safari".to_string(), true);
 
-        assert_eq!(initial_mode("com.apple.Safari", false, true, &modes), true);
-        assert_eq!(initial_mode("com.apple.Safari", false, false, &modes), false);
-        assert_eq!(initial_mode("com.apple.Terminal", false, true, &modes), false);
+        assert!(initial_mode("com.apple.Safari", false, true, &modes));
+        assert!(!initial_mode("com.apple.Safari", false, false, &modes));
+        assert!(!initial_mode("com.apple.Terminal", false, true, &modes));
 
         assert!(should_remember("com.apple.Terminal", true, true, None));
         assert!(!should_remember("UnknownApp", true, true, None));

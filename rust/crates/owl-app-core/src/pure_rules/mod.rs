@@ -142,10 +142,8 @@ pub fn dispatch(rule: &str, args: Value) -> Result<Value, String> {
                                 None
                             }
                         }).collect())
-                    } else if let Ok(map) = serde_json::from_value::<HashMap<String, (u32, u32)>>(v.clone()) {
-                        Some(map)
                     } else {
-                        None
+                        serde_json::from_value::<HashMap<String, (u32, u32)>>(v.clone()).ok()
                     }
                 })
                 .unwrap_or_default();

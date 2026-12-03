@@ -213,7 +213,7 @@ pub fn classify_tis_diagnosis(
     }
 
     // 5. menuVisible
-    let primary_enabled = primary.map_or(false, |p| p.enabled);
+    let primary_enabled = primary.is_some_and(|p| p.enabled);
     layers.push(LayerResult {
         layer: "menuVisible".into(),
         ok: None,
@@ -268,7 +268,7 @@ pub fn classify_ls_claims(bundle_id: &str, claims: &[LsBundleClaim]) -> LsClaimR
     let claim_count = claims.len();
     let unsigned_count = claims
         .iter()
-        .filter(|c| c.team_id.as_deref().map_or(true, |t| t.is_empty()))
+        .filter(|c| c.team_id.as_deref().is_none_or(str::is_empty))
         .count();
     let (code, detail) = if unsigned_count > 0 {
         (

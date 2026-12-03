@@ -188,22 +188,12 @@ impl SettledJob {
     }
 }
 
+#[derive(Default)]
 pub(super) struct RerankState {
     keyboard: Preference,
     settled: Preference,
     job: Option<Arc<SettledJob>>,
     presentation_epoch: u64,
-}
-
-impl Default for RerankState {
-    fn default() -> Self {
-        Self {
-            keyboard: Preference::default(),
-            settled: Preference::default(),
-            job: None,
-            presentation_epoch: 0,
-        }
-    }
 }
 
 impl Drop for RerankState {

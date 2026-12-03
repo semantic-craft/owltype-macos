@@ -76,14 +76,13 @@ impl OwlMsimeSession {
                 self.wubi_user_dict_learning = value;
                 let _ = self.rebuild_engine_if_needed();
             }
-            "pinyin_autocorrect" => {
+            "pinyin_autocorrect"
                 if self.options.autocorrect_transposition != value
-                    || self.options.autocorrect_neighbor != value
-                {
-                    self.options.autocorrect_transposition = value;
-                    self.options.autocorrect_neighbor = value;
-                    self.force_rebuild_engine()?;
-                }
+                    || self.options.autocorrect_neighbor != value =>
+            {
+                self.options.autocorrect_transposition = value;
+                self.options.autocorrect_neighbor = value;
+                self.force_rebuild_engine()?;
             }
             _ => {}
         }

@@ -2,6 +2,7 @@
 use crate::foundation_text::{is_whitespace_and_newline, trim, trim_spaces};
 use regex::Regex;
 use serde_json::{json, Value};
+use std::sync::LazyLock;
 use unicode_segmentation::UnicodeSegmentation;
 fn s<'a>(a: &'a Value, k: &str) -> &'a str {
     a[k].as_str().unwrap_or("")
@@ -72,11 +73,20 @@ fn route(q: &str, source: &str) -> Value {
     json!({"kind":if source=="qwenSearch"{"modelSearch"}else if source=="manual"{"copyOnly"}else{"deepLink"},"source":source,"query":q,"url":url})
 }
 fn anchors(t: &str) -> Value {
-    let rules: Value = serde_json::from_str(include_str!("verification_rules.json")).unwrap();
+    static RULES: LazyLock<Vec<(Value, Regex)>> = LazyLock::new(|| {
+        serde_json::from_str::<Vec<Value>>(include_str!("verification_rules.json"))
+            .unwrap()
+            .into_iter()
+            .map(|rule| {
+                let pattern = Regex::new(s(&rule, "pattern")).unwrap();
+                (rule, pattern)
+            })
+            .collect()
+    });
     let mut seen = std::collections::HashSet::new();
     let mut out = vec![];
-    for r in rules.as_array().unwrap() {
-        for m in Regex::new(s(r, "pattern")).unwrap().find_iter(t) {
+    for (r, pattern) in RULES.iter() {
+        for m in pattern.find_iter(t) {
             let n = normalize(m.as_str());
             let label = if r["kind"] == "officialDocument" {
                 strip(&n)
@@ -94,27 +104,37 @@ fn anchors(t: &str) -> Value {
     json!(out)
 }
 fn case_number(t: &str, year: i64) -> Value {
+    static LIBRARY_NUMBER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"入库编号(\d{4})-\d{2}-\d-\d{3}-\d{3}").unwrap());
+    static PARTIAL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\p{Han}+\d+(刑初|刑终|民初|民终|行初|执)|入库编号\d").unwrap());
+    static FABRICATED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[（(]\d{4}[）)][^\s。，、；：（）()]{1,18}号").unwrap());
     let mut shapes = vec![];
-    for c in Regex::new(r"入库编号(\d{4})-\d{2}-\d-\d{3}-\d{3}")
-        .unwrap()
-        .captures_iter(t)
-    {
+    for c in LIBRARY_NUMBER.captures_iter(t) {
         if let Ok(y) = c[1].parse::<i64>() {
             shapes.push(
                 json!({"raw":&c[0],"year":y,"courtCode":"","caseType":"caseLibrary","sequence":0}),
             );
         }
     }
-    for (marker, kind) in [
-        ("刑初", "criminalFirstInstance"),
-        ("刑终", "criminalSecondInstance"),
-        ("民初", "civilFirstInstance"),
-        ("民终", "civilSecondInstance"),
-        ("行初", "administrativeFirstInstance"),
-        ("执", "execution"),
-    ] {
-        let pattern = format!(r"[（(](\d{{4}})[）)]([^（）()号]*?){marker}(\d+)号");
-        for c in Regex::new(&pattern).unwrap().captures_iter(t) {
+    // Keep the per-kind scan order: it decides which valid case is returned first.
+    static COURT_NUMBERS: LazyLock<[(Regex, &str); 6]> = LazyLock::new(|| {
+        [
+            ("刑初", "criminalFirstInstance"),
+            ("刑终", "criminalSecondInstance"),
+            ("民初", "civilFirstInstance"),
+            ("民终", "civilSecondInstance"),
+            ("行初", "administrativeFirstInstance"),
+            ("执", "execution"),
+        ]
+        .map(|(marker, kind)| {
+            let pattern = format!(r"[（(](\d{{4}})[）)]([^（）()号]*?){marker}(\d+)号");
+            (Regex::new(&pattern).unwrap(), kind)
+        })
+    });
+    for (pattern, kind) in COURT_NUMBERS.iter() {
+        for c in pattern.captures_iter(t) {
             if let (Ok(y), Ok(n)) = (c[1].parse::<i64>(), c[3].parse::<i64>()) {
                 if !c[2].is_empty() {
                     shapes.push(json!({"raw":&c[0],"year":y,"courtCode":&c[2],"caseType":kind,"sequence":n}));
@@ -130,15 +150,9 @@ fn case_number(t: &str, year: i64) -> Value {
     }
     let status = if !shapes.is_empty() {
         "suspectedFabricated"
-    } else if Regex::new(r"\p{Han}+\d+(刑初|刑终|民初|民终|行初|执)|入库编号\d")
-        .unwrap()
-        .is_match(t)
-    {
+    } else if PARTIAL.is_match(t) {
         "partial"
-    } else if Regex::new(r"[（(]\d{4}[）)][^\s。，、；：（）()]{1,18}号")
-        .unwrap()
-        .is_match(t)
-    {
+    } else if FABRICATED.is_match(t) {
         "suspectedFabricated"
     } else {
         "missing"

@@ -2,6 +2,7 @@
 use crate::foundation_text::trim;
 use regex::Regex;
 use serde_json::{json, Value};
+use std::sync::LazyLock;
 use unicode_segmentation::UnicodeSegmentation;
 fn s<'a>(a: &'a Value, k: &str) -> &'a str {
     a[k].as_str().unwrap_or("")
@@ -11,8 +12,8 @@ fn cjk(c: &str) -> bool {
         .any(|c| matches!(c as u32,0x4e00..=0x9fff|0x3400..=0x4dbf|0xf900..=0xfaff|0x3040..=0x30ff))
 }
 fn script(c: &str) -> bool {
-    static PATTERN: std::sync::LazyLock<Regex> =
-        std::sync::LazyLock::new(|| Regex::new(r"[\p{Han}\p{Hiragana}\p{Katakana}]").unwrap());
+    static PATTERN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[\p{Han}\p{Hiragana}\p{Katakana}]").unwrap());
     PATTERN.is_match(c)
 }
 fn numbers(c: &str) -> bool {
@@ -25,27 +26,33 @@ fn fingerprint(t: &str) -> String {
 }
 fn preclean(t: &str) -> String {
     let t = t.replace("\r\n", "\n").replace('\r', "\n");
-    let line = Regex::new("[ \\t　]+$").unwrap();
+    static TRAILING_SPACES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("[ \\t　]+$").unwrap());
+    static BLANK_LINES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("\n{3,}").unwrap());
     let t = t
         .split('\n')
-        .map(|s| line.replace_all(s, ""))
+        .map(|s| TRAILING_SPACES.replace_all(s, ""))
         .collect::<Vec<_>>()
         .join("\n");
-    Regex::new("\n{3,}")
-        .unwrap()
+    BLANK_LINES
         .replace_all(&t, "\n\n")
         .into_owned()
 }
 fn ellipsis(t: &str) -> String {
+    static REPLACEMENTS: LazyLock<[(Regex, &str); 5]> = LazyLock::new(|| {
+        [
+            (r"\.{3,}", "……"),
+            ("。{3,}", "……"),
+            ("…+", "……"),
+            ("-{2,}", "——"),
+            ("—+", "——"),
+        ]
+        .map(|(pattern, replacement)| (Regex::new(pattern).unwrap(), replacement))
+    });
     let mut t = t.to_string();
-    for (p, r) in [
-        (r"\.{3,}", "……"),
-        ("。{3,}", "……"),
-        ("…+", "……"),
-        ("-{2,}", "——"),
-        ("—+", "——"),
-    ] {
-        t = Regex::new(p).unwrap().replace_all(&t, r).into_owned();
+    for (pattern, replacement) in REPLACEMENTS.iter() {
+        t = pattern.replace_all(&t, *replacement).into_owned();
     }
     t
 }
@@ -126,8 +133,9 @@ fn spaces(t: &str) -> String {
             i += 1;
         }
     }
-    Regex::new("[ ]{2,}")
-        .unwrap()
+    static REPEATED_SPACES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("[ ]{2,}").unwrap());
+    REPEATED_SPACES
         .replace_all(&out, " ")
         .into_owned()
 }

@@ -1,3 +1,4 @@
+use crate::session_runtime::into_c_string_ptr;
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -381,6 +382,11 @@ pub extern "C" fn owl_app_abi_version() -> u32 {
     APP_ABI
 }
 
+/// Dispatch an app request and return an owned JSON string for `owl_msime_string_free`.
+///
+/// # Safety
+/// A non-null `request` must name `length` initialized, readable bytes within a single
+/// allocation, not mutated for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn owl_app_call(
     version: u32,
@@ -397,9 +403,7 @@ pub unsafe extern "C" fn owl_app_call(
         app_dispatch(unsafe { std::slice::from_raw_parts(request, length) })
     }))
     .unwrap_or_else(|_| app_error("internal_error"));
-    CString::new(response.to_string())
-        .expect("JSON has no literal NUL")
-        .into_raw()
+    into_c_string_ptr(&response)
 }
 
 type HostCallback = unsafe extern "C" fn(*mut std::ffi::c_void, *const c_char) -> *const c_char;
@@ -428,6 +432,15 @@ impl host::Host for NativeHost {
     }
 }
 
+/// Run an app operation using a synchronous native effect callback.
+///
+/// # Safety
+/// A non-null `request` must name `length` initialized, readable bytes within a single
+/// allocation, not mutated for the duration of the call. If supplied, `callback` must
+/// be callable with `context` and must not unwind or retain the borrowed request string.
+/// A non-null callback result must be a readable, immutable NUL-terminated string
+/// until the next callback starts or this call returns, whichever comes first.
+/// Free the returned JSON with `owl_msime_string_free`.
 #[no_mangle]
 pub unsafe extern "C" fn owl_msime_host_effect_call(
     version: u32,
@@ -470,11 +483,16 @@ pub unsafe extern "C" fn owl_msime_host_effect_call(
         }
     }))
     .unwrap_or_else(|_| app_error("internal_error"));
-    CString::new(response.to_string())
-        .expect("JSON has no literal NUL")
-        .into_raw()
+    into_c_string_ptr(&response)
 }
 
+/// Create a session; a non-null `output` receives separately owned JSON.
+///
+/// # Safety
+/// A non-null `request` must name `length` initialized, readable bytes within a single
+/// allocation, not mutated for the duration of the call. A non-null `output` must be
+/// aligned and writable for one pointer, with exclusive access. Release the session
+/// with `owl_app_session_free` and the output string with `owl_msime_string_free`.
 #[no_mangle]
 pub unsafe extern "C" fn owl_app_session_new(
     version: u32,
@@ -507,12 +525,19 @@ pub unsafe extern "C" fn owl_app_session_new(
     };
     if !output.is_null() {
         unsafe {
-            *output = CString::new(response.to_string()).unwrap().into_raw();
+            *output = into_c_string_ptr(&response);
         }
     }
     session
 }
 
+/// Dispatch a session event and return an owned JSON string for `owl_msime_string_free`.
+///
+/// # Safety
+/// A non-null `session` must be a live handle from `owl_app_session_new` with exclusive
+/// access for this call. A non-null `index` different from `session` must be a live
+/// session kept immutable during the call. A non-null `request` must name `length` initialized,
+/// readable bytes within a single allocation, not mutated for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn owl_app_session_call(
     session: *mut AppSession,
@@ -552,9 +577,14 @@ pub unsafe extern "C" fn owl_app_session_call(
         }
     }))
     .unwrap_or_else(|_| app_error("internal_error"));
-    CString::new(response.to_string()).unwrap().into_raw()
+    into_c_string_ptr(&response)
 }
 
+/// Destroy an app session.
+///
+/// # Safety
+/// A non-null `session` must be a live handle from `owl_app_session_new`, with no
+/// calls or other accesses in progress. It can be freed only once.
 #[no_mangle]
 pub unsafe extern "C" fn owl_app_session_free(session: *mut AppSession) {
     if !session.is_null() {
