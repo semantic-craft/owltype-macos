@@ -185,19 +185,18 @@ mod tests {
     use std::io::Cursor;
     use tokio::io::AsyncReadExt;
 
-    async fn buffered_answer(bytes: &[u8]) -> BufReader<tokio::net::unix::OwnedReadHalf> {
+    async fn buffered_answer(bytes: &[u8]) -> (BufReader<UnixStream>, UnixStream) {
         let (mut sender, receiver) = UnixStream::pair().unwrap();
         sender.write_all(bytes).await.unwrap();
         sender.shutdown().await.unwrap();
-        let (receiver, _) = receiver.into_split();
         let mut reader = BufReader::with_capacity(bytes.len(), receiver);
         assert_eq!(reader.fill_buf().await.unwrap(), bytes);
-        reader
+        (reader, sender)
     }
 
     #[tokio::test]
     async fn rejects_oversized_answer_when_newline_arrives_with_final_byte() {
-        let tail = buffered_answer(b"a\n").await;
+        let (tail, _peer) = buffered_answer(b"a\n").await;
         let mut reader = Cursor::new(vec![b'a'; MAX_LINE_BYTES]).chain(tail);
         let result = read_line(&mut reader).await;
         assert!(
@@ -209,25 +208,47 @@ mod tests {
 
     #[tokio::test]
     async fn accepts_maximum_sized_answer_with_newline() {
-        let tail = buffered_answer(b"\n").await;
+        let (tail, _peer) = buffered_answer(b"\n").await;
         let mut reader = Cursor::new(vec![b'a'; MAX_LINE_BYTES]).chain(tail);
         assert_eq!(read_line(&mut reader).await.unwrap(), vec![b'a'; MAX_LINE_BYTES]);
     }
 
     #[tokio::test]
     async fn rejects_oversized_unterminated_answer() {
-        let tail = buffered_answer(b"a").await;
+        let (tail, _peer) = buffered_answer(b"a").await;
         let mut reader = Cursor::new(vec![b'a'; MAX_LINE_BYTES]).chain(tail);
         assert!(matches!(read_line(&mut reader).await, Err(BridgeError::Protocol(_))));
     }
 
     #[tokio::test]
-    async fn preserves_utf8_and_following_lines_and_reports_eof() {
-        let mut reader = buffered_answer("测试文本\nnext\npartial".as_bytes()).await;
+    async fn preserves_complete_lines_but_rejects_unterminated_json_after_half_close() {
+        let bytes = concat!(
+            "测试文本\nnext\n",
+            r#"{"jsonrpc":"2.0","id":1,"result":{"templates":[]}}"#
+        );
+        let (mut reader, mut peer) = buffered_answer(bytes.as_bytes()).await;
         assert_eq!(read_line(&mut reader).await.unwrap(), "测试文本".as_bytes());
         assert_eq!(read_line(&mut reader).await.unwrap(), b"next");
         assert!(matches!(read_line(&mut reader).await, Err(BridgeError::Io(_))));
         assert!(matches!(read_line(&mut reader).await, Err(BridgeError::Io(_))));
+        // The peer's read side stays open after its write-side shutdown.
+        reader.get_mut().write_all(b"x").await.unwrap();
+        assert_eq!(peer.read_u8().await.unwrap(), b'x');
+    }
+
+    #[test]
+    fn rejects_malformed_or_mismatched_json_rpc_answers() {
+        let valid = br#"{"jsonrpc":"2.0","id":1,"result":{"templates":[]}}"#;
+        let mut length_prefixed = (valid.len() as u32).to_be_bytes().to_vec();
+        length_prefixed.extend(valid);
+        for line in [
+            length_prefixed.as_slice(),
+            br#"{"jsonrpc":"1.0","id":1,"result":{"templates":[]}}"#.as_slice(),
+            br#"{"jsonrpc":"2.0","id":1,"result":{"templates":[]},"error":{"code":-32600,"message":"invalid"}}"#,
+            br#"{"jsonrpc":"2.0","id":2,"result":{"templates":[]}}"#,
+        ] {
+            assert!(matches!(decode_answer(Method::TemplatesList, 1, line), Err(BridgeError::Protocol(_))));
+        }
+        assert!(matches!(decode_answer(Method::TemplatesList, 1, valid), Ok(Outcome::TemplateList(v)) if v.templates.is_empty()));
     }
 }
-

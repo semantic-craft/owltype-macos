@@ -38,7 +38,8 @@ status in that order.
 
 The product-test stage requires `deslop-please` (`cargo install deslop-please`) in
 both modes. It checks `owl-app-core`, `owl-agent-mcp`, and `owl-msime-ffi` against
-the [Rust architecture boundary](../agents/business-core.md#rust-architecture-boundary).
+the [Rust architecture boundary](../agents/business-core.md#rust-architecture-boundary),
+and enforces `cargo clippy --no-deps --all-targets -- -D warnings` on those three crates.
 
 ## Focused feedback and retained evidence
 

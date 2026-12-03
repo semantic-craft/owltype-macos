@@ -17,6 +17,8 @@ const INSTRUCTIONS: &str = "Owltype is a macOS Chinese input method. These tools
 status and the templates the user chose to expose, preview them, and offer text for the user to \
 confirm into the field they are typing in. They never return what the user is typing.";
 
+type BuildCall = fn(Map<String, Value>) -> Result<(Call, Duration), String>;
+
 /// One MCP tool and the bridge call it makes.
 struct ToolSpec {
     name: &'static str,
@@ -24,7 +26,7 @@ struct ToolSpec {
     description: &'static str,
     read_only: bool,
     input_schema: fn() -> Value,
-    call: fn(Map<String, Value>) -> Result<(Call, Duration), String>,
+    call: BuildCall,
 }
 
 fn no_arguments() -> Value {

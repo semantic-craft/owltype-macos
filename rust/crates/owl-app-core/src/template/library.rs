@@ -1,17 +1,19 @@
 //! The shared template model, validation and indexes. All UI and Agent consumers cross
 //! this module; Unicode NFC collation and matching live in `foundation_text`.
 use super::parser;
+use std::sync::LazyLock;
 pub use crate::foundation_text::nfc;
 use crate::foundation_text::{
     case_contains, is_whitespace_and_newline, localized_contains, title_ranks, trim,
 };
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, String>;
 pub fn valid_id(value: &str) -> bool {
-    regex::Regex::new(r"^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$")
-        .unwrap()
-        .is_match(value)
+    static ENTRY_ID: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$").unwrap());
+    ENTRY_ID.is_match(value)
 }
 pub fn decode_id<'de, D: serde::Deserializer<'de>>(
     decoder: D,

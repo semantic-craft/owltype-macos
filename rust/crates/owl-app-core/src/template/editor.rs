@@ -3,7 +3,9 @@
 use crate::foundation_text::{case_contains, trim};
 use crate::storage::host::{decode, Result};
 use super::{library::*, parser};
+use regex::Regex;
 use serde_json::{json, Value};
+use std::sync::LazyLock;
 fn options(s: &str) -> Vec<String> {
     if s.is_empty() {
         vec![]
@@ -34,12 +36,10 @@ pub fn dispatch(operation: &str, args: Value) -> Result<Value> {
         if args["remove"] == true {
             values.retain(|value| !case_contains(std::slice::from_ref(value), text));
         } else {
+            static BUNDLE_ID: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9.-]*$").unwrap());
             let value = trim(text).to_lowercase();
-            if !value.contains('.')
-                || !regex::Regex::new(r"^[a-z0-9][a-z0-9.-]*$")
-                    .unwrap()
-                    .is_match(&value)
-            {
+            if !value.contains('.') || !BUNDLE_ID.is_match(&value) {
                 return Err("请输入应用的完整 bundle ID，例如 com.apple.TextEdit。".into());
             }
             if !case_contains(&values, &value) {

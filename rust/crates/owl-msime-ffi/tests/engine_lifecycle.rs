@@ -1,3 +1,5 @@
+#![allow(unsafe_code)] // These tests exercise the native ABI.
+
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
 

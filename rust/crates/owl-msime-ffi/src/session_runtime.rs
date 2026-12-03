@@ -313,11 +313,8 @@ pub(crate) fn snapshot_from_view(
         view.editing_text.clone()
     };
     let input_len = raw_input.len();
-    let caret_position = if is_temp_eng {
-        view.caret_position.min(input_len)
-    } else {
-        view.caret_position.min(input_len)
-    };
+    // The temporary-English display replaces one ASCII byte ('Y') with another.
+    let caret_position = view.caret_position.min(input_len);
     let preedit = if is_temp_eng {
         raw_input.clone()
     } else if view.phrase_prefix.is_empty() {
@@ -894,8 +891,7 @@ impl OwlMsimeSession {
             .runtime
             .set_wubi_z_pinyin_lookup(self.wubi_z_reverse_lookup);
         let dedicated_english = self.input_mode == "english";
-        let _ = self
-            .runtime
+        self.runtime
             .set_dedicated_english(dedicated_english)
             .map_err(|e| e.to_string())?;
         let view = self.runtime.view();

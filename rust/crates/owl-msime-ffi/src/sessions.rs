@@ -45,10 +45,16 @@ impl Drop for ThreadSessions {
 pub(super) fn register_session(session: OwlMsimeSession) -> *mut OwlMsimeSession {
     static NEXT: AtomicUsize = AtomicUsize::new(1);
     // Exhaustion fails closed; wrapping would let a stale handle target a new session.
-    let Ok(id) = NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-    else {
-        return std::ptr::null_mut();
-    };
+    let mut id = NEXT.load(Ordering::Relaxed);
+    loop {
+        let Some(next) = id.checked_add(1) else {
+            return std::ptr::null_mut();
+        };
+        match NEXT.compare_exchange_weak(id, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => break,
+            Err(current) => id = current,
+        }
+    }
     SESSIONS.with(|sessions| sessions.borrow_mut().0.insert(id, session));
     live_sessions()
         .lock()

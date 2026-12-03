@@ -1,6 +1,8 @@
 //! Template semantics. Native services supply calendar arithmetic and formatted facts only.
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 use unicode_segmentation::UnicodeSegmentation;
 
 type Map = BTreeMap<String, String>;
@@ -416,8 +418,9 @@ pub fn parse(
         return p;
     }
     // ICU dot excludes all line terminators, not just LF.
-    let re = regex::Regex::new(r"\{\{([^\n\r\x0B\x0C\u{85}\u{2028}\u{2029}]*?)\}\}").unwrap();
-    let matches: BTreeMap<usize, (usize, &str)> = re
+    static LEGACY_PARAMETER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\{\{([^\n\r\x0B\x0C\u{85}\u{2028}\u{2029}]*?)\}\}").unwrap());
+    let matches: BTreeMap<usize, (usize, &str)> = LEGACY_PARAMETER
         .captures_iter(body)
         .map(|c| {
             let m = c.get(0).unwrap();

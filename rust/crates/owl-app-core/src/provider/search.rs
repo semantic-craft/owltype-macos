@@ -1,7 +1,9 @@
 //! Search provider wire and grounding, shared by explicit Ask and source verification.
 use super::model::s;
 use crate::foundation_text::trim;
+use regex::Regex;
 use serde_json::{json, Value};
+use std::sync::LazyLock;
 use unicode_segmentation::UnicodeSegmentation;
 fn query(text: &str) -> String {
     text.split_whitespace()
@@ -112,10 +114,11 @@ pub(crate) fn numbered(results: &[Value]) -> String {
         .join("\n\n")
 }
 fn cited(results: &[Value], answer: &str) -> Vec<Value> {
-    let re = regex::Regex::new(r"\[(\d{1,2})\]").expect("fixed regex");
+    static CITATION: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\[(\d{1,2})\]").unwrap());
     let mut seen = vec![];
     let mut values = vec![];
-    for m in re.captures_iter(answer) {
+    for m in CITATION.captures_iter(answer) {
         if let Ok(n) = m[1].parse::<usize>() {
             if n > 0 && n <= results.len() && !seen.contains(&n) {
                 seen.push(n);

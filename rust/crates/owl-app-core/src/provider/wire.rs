@@ -1,6 +1,8 @@
 //! Provider protocol decisions. All inputs are explicit AI calls; this module does no I/O.
 use crate::foundation_text::{trim, trim_spaces};
+use regex::Regex;
 use serde_json::{json, Value};
+use std::sync::LazyLock;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::model::s;
@@ -175,7 +177,7 @@ pub fn responses(root: &Value) -> Value {
     let raw = &root["usage"];
     let n = |key: &str| raw[key].as_i64().unwrap_or(0);
     let usage = if raw.is_object() {
-        json!({"inputTokens":n("input_tokens"),"outputTokens":n("output_tokens"),"totalTokens":raw["total_tokens"].as_i64().unwrap_or(n("input_tokens")+n("output_tokens")),"cachedTokens":raw["input_tokens_details"]["cached_tokens"].as_i64().unwrap_or(0)})
+        json!({"inputTokens":n("input_tokens"),"outputTokens":n("output_tokens"),"totalTokens":raw["total_tokens"].as_i64().unwrap_or_else(|| n("input_tokens").saturating_add(n("output_tokens"))),"cachedTokens":raw["input_tokens_details"]["cached_tokens"].as_i64().unwrap_or(0)})
     } else {
         Value::Null
     };
@@ -290,12 +292,12 @@ pub(super) fn rule(op: &str, a: Value) -> Value {
             let status = a["status"].as_i64();
             let bytes: Vec<u8> = serde_json::from_value(a["bytes"].clone()).unwrap_or_default();
             let root: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-            if status.is_none() {
-                json!({"kind":"malformed"})
-            } else if !(200..=299).contains(&status.unwrap()) {
-                json!({"kind":"rejected","detail":error_detail(&root)})
-            } else {
-                json!({"kind":if root.get("choices").is_some()||root.get("output").is_some(){"ok"}else{"malformed"}})
+            match status {
+                None => json!({"kind":"malformed"}),
+                Some(200..=299) => {
+                    json!({"kind":if root.get("choices").is_some()||root.get("output").is_some(){"ok"}else{"malformed"}})
+                }
+                Some(_) => json!({"kind":"rejected","detail":error_detail(&root)}),
             }
         }
         "completionParse" => {
@@ -339,7 +341,7 @@ pub(super) fn rule(op: &str, a: Value) -> Value {
             }
             let usage = if u.is_object() {
                 if d {
-                    json!({"model":model,"completionTokens":n("outputTokens"),"promptTokens":n("inputTokens"),"promptCacheHitTokens":n("cachedTokens"),"promptCacheMissTokens":(n("inputTokens")-n("cachedTokens")).max(0),"totalTokens":n("totalTokens")})
+                    json!({"model":model,"completionTokens":n("outputTokens"),"promptTokens":n("inputTokens"),"promptCacheHitTokens":n("cachedTokens"),"promptCacheMissTokens":n("inputTokens").saturating_sub(n("cachedTokens")).max(0),"totalTokens":n("totalTokens")})
                 } else {
                     json!({"model":model,"completionTokens":n("completion_tokens"),"promptTokens":n("prompt_tokens"),"promptCacheHitTokens":u["prompt_cache_hit_tokens"].as_i64(),"promptCacheMissTokens":u["prompt_cache_miss_tokens"].as_i64(),"totalTokens":n("total_tokens")})
                 }
@@ -448,9 +450,10 @@ pub(super) fn rule(op: &str, a: Value) -> Value {
             if key.graphemes(true).count() >= 8 {
                 t = t.replace(key, "***");
             }
-            let regex =
-                regex::Regex::new(r"(?i)\b(sk|ak|key)-[A-Za-z0-9*._-]{4,}").expect("fixed regex");
-            t = regex.replace_all(&t, "***").into_owned();
+            // A Unicode word boundary is absent when a key follows CJK text.
+            static SECRET: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"(?i)(?-u:\b)(sk|ak|key)-[A-Za-z0-9*._-]{4,}").unwrap());
+            t = SECRET.replace_all(&t, "***").into_owned();
             t = t.split_whitespace().collect::<Vec<_>>().join(" ");
             let limit = a["limit"].as_u64().unwrap_or(160) as usize;
             json!(if t.graphemes(true).count() > limit {
@@ -582,10 +585,8 @@ impl Stream {
         Ok(json!({"deltas":deltas,"isFinished":self.finished,"failure":self.failure}))
     }
     fn line(&mut self, bytes: &[u8]) -> Option<String> {
-        let line = std::str::from_utf8(bytes)
-            .ok()?
-            .strip_suffix('\r')
-            .unwrap_or(std::str::from_utf8(bytes).ok()?);
+        let line = std::str::from_utf8(bytes).ok()?;
+        let line = line.strip_suffix('\r').unwrap_or(line);
         let payload = trim_spaces(line).strip_prefix("data:")?;
         let payload = payload.strip_prefix(' ').unwrap_or(payload);
         if payload == "[DONE]" {

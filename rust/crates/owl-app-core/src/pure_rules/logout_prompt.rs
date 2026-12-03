@@ -13,7 +13,7 @@ pub enum RecheckDecision {
 }
 
 pub fn recheck_decision(unmet: Option<&[String]>, error: Option<&str>) -> RecheckDecision {
-    if error.is_none() && unmet.map_or(false, |u| u.is_empty()) {
+    if error.is_none() && unmet.is_some_and(|u| u.is_empty()) {
         RecheckDecision::Recovered
     } else {
         RecheckDecision::Present

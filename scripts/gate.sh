@@ -155,6 +155,10 @@ product_tests() {
     echo "deslop-please is not installed (cargo install deslop-please); rust architecture boundary check skipped." >&2
     exit 1
   fi
+  stage "cargo clippy (Owltype-owned Rust crates)"
+  cargo clippy --locked --no-deps --manifest-path rust/Cargo.toml \
+    --package owl-app-core --package owl-msime-ffi --package owl-agent-mcp \
+    --all-targets -- -D warnings
   stage "cargo test (owl-agent-mcp) and helper crate licenses"
   python3 scripts/owl-agent-mcp-licenses.py --check
   cargo test --locked --manifest-path rust/Cargo.toml --package owl-agent-mcp
