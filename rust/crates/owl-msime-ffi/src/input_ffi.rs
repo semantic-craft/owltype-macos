@@ -41,8 +41,11 @@ pub extern "C" fn owl_msime_session_create(
     .unwrap_or(ptr::null_mut())
 }
 
+/// # Safety
+/// Each non-null string pointer must be readable through its terminating NUL.
+/// A non-null `error_out` must point to writable storage for one pointer.
 #[no_mangle]
-pub extern "C" fn owl_msime_session_create_with_roots(
+pub unsafe extern "C" fn owl_msime_session_create_with_roots(
     pinyin_db_path: *const c_char,
     english_db_path: *const c_char,
     resources_dir: *const c_char,
@@ -92,8 +95,11 @@ pub extern "C" fn owl_msime_session_create_with_roots(
     session
 }
 
+/// # Safety
+/// Each non-null string pointer must be readable through its terminating NUL.
+/// A non-null `error_out` must point to writable storage for one pointer.
 #[no_mangle]
-pub extern "C" fn owl_msime_session_create_with_generation(
+pub unsafe extern "C" fn owl_msime_session_create_with_generation(
     resources_dir: *const c_char,
     user_data_dir: *const c_char,
     cache_dir: *const c_char,
@@ -101,19 +107,24 @@ pub extern "C" fn owl_msime_session_create_with_generation(
     page_size: u32,
     error_out: *mut *mut c_char,
 ) -> *mut OwlMsimeSession {
-    owl_msime_session_create_with_auxiliary_resources(
-        resources_dir,
-        resources_dir,
-        user_data_dir,
-        cache_dir,
-        content_id,
-        page_size,
-        error_out,
-    )
+    unsafe {
+        owl_msime_session_create_with_auxiliary_resources(
+            resources_dir,
+            resources_dir,
+            user_data_dir,
+            cache_dir,
+            content_id,
+            page_size,
+            error_out,
+        )
+    }
 }
 
+/// # Safety
+/// Each non-null string pointer must be readable through its terminating NUL.
+/// A non-null `error_out` must point to writable storage for one pointer.
 #[no_mangle]
-pub extern "C" fn owl_msime_session_create_with_auxiliary_resources(
+pub unsafe extern "C" fn owl_msime_session_create_with_auxiliary_resources(
     resources_dir: *const c_char,
     auxiliary_resources_dir: *const c_char,
     user_data_dir: *const c_char,
@@ -278,8 +289,11 @@ pub extern "C" fn owl_msime_session_poll_settled_rerank_json(
 }
 
 /// Stateless transport for the pinned host punctuation policy.
+///
+/// # Safety
+/// A non-null `request` must point to a readable NUL-terminated string.
 #[no_mangle]
-pub extern "C" fn owl_msime_smart_punctuation_json(request: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn owl_msime_smart_punctuation_json(request: *const c_char) -> *mut c_char {
     catch_unwind(AssertUnwindSafe(|| {
         if request.is_null() {
             return std::ptr::null_mut();
@@ -297,8 +311,11 @@ pub extern "C" fn owl_msime_smart_punctuation_json(request: *const c_char) -> *m
 
 /// Convert a JSON string using the pinned upstream OpenCC standard configuration.
 /// Returns an owned UTF-8 string, or null for invalid input/panic.
+///
+/// # Safety
+/// A non-null `text` must point to a readable NUL-terminated string.
 #[no_mangle]
-pub extern "C" fn owl_msime_simplified_to_traditional_json(text: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn owl_msime_simplified_to_traditional_json(text: *const c_char) -> *mut c_char {
     catch_unwind(AssertUnwindSafe(|| {
         if text.is_null() {
             return std::ptr::null_mut();
@@ -314,8 +331,10 @@ pub extern "C" fn owl_msime_simplified_to_traditional_json(text: *const c_char) 
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// # Safety
+/// A non-null `ptr` must be a live string returned by this library and may only be freed once.
 #[no_mangle]
-pub extern "C" fn owl_msime_string_free(ptr: *mut c_char) {
+pub unsafe extern "C" fn owl_msime_string_free(ptr: *mut c_char) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if !ptr.is_null() {
             unsafe {

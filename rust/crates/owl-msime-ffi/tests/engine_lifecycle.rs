@@ -18,7 +18,7 @@ fn call_json(session: *mut owl_msime_ffi::OwlMsimeSession, request: &str) -> Val
     let raw = owl_msime_session_handle_action_json(session, request.as_ptr());
     assert!(!raw.is_null());
     let text = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_owned();
-    owl_msime_string_free(raw);
+    unsafe { owl_msime_string_free(raw) };
     serde_json::from_str(&text).unwrap()
 }
 
@@ -53,21 +53,23 @@ fn create_session(
     let cache_c = c_path(&root.join("cache"));
     let dictionaries_c = c_path(&root.join("dictionaries"));
     let mut error: *mut c_char = ptr::null_mut();
-    let session = owl_msime_session_create_with_roots(
-        pinyin_c.as_ptr(),
-        empty.as_ptr(),
-        resources_c.as_ptr(),
-        user_c.as_ptr(),
-        cache_c.as_ptr(),
-        dictionaries_c.as_ptr(),
-        5,
-        &mut error,
-    );
+    let session = unsafe {
+        owl_msime_session_create_with_roots(
+            pinyin_c.as_ptr(),
+            empty.as_ptr(),
+            resources_c.as_ptr(),
+            user_c.as_ptr(),
+            cache_c.as_ptr(),
+            dictionaries_c.as_ptr(),
+            5,
+            &mut error,
+        )
+    };
     if !error.is_null() {
         let message = unsafe { CStr::from_ptr(error) }
             .to_string_lossy()
             .into_owned();
-        owl_msime_string_free(error);
+        unsafe { owl_msime_string_free(error) };
         panic!("{message}");
     }
     assert!(!session.is_null());
