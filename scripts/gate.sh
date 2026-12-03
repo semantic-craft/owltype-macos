@@ -177,48 +177,94 @@ builds() {
 
 # A single batch of up to four isolated checks, listed in reporting order.
 parallel_checks() {
-  # Use a separate Bash so signal traps can interrupt wait on macOS Bash 3.2.
-  bash -euo pipefail -c '
-  if (( $# > 4 )); then
-    echo "ERROR: parallel_checks accepts at most four jobs" >&2
-    exit 2
-  fi
-  work="" interrupted=0 i=0 result=0 pids=()
-  cleanup_parallel_checks() {
-    trap "" INT TERM
-    local i
-    for i in "${!pids[@]}"; do
-      kill -KILL -- "-${pids[i]}" 2>/dev/null || true
-    done
-    wait 2>/dev/null || true
-    [[ -z "$work" ]] || rm -rf -- "$work"
-  }
-  trap cleanup_parallel_checks EXIT
-  # Defer exit until the temporary directory and any started PID are recorded.
-  trap "interrupted=130" INT
-  trap "interrupted=143" TERM
-  work="$(trap "" INT TERM; exec mktemp -d "${TMPDIR:-/tmp}/owl-gate-release.XXXXXX")"
-  # Give each job a process group so interruption also stops its descendants.
-  set -m
-  export TMPDIR="$work" PYTHONDONTWRITEBYTECODE=1
-  for job in "$@"; do
-    (( interrupted == 0 )) || exit "$interrupted"
-    bash -euo pipefail -c "$job" </dev/null >"$work/$i.log" 2>&1 &
-    pids+=("$!")
-    i=$((i + 1))
-  done
-  set +m  # Keep the process groups without printing job-control notices.
-  trap "exit 130" INT
-  trap "exit 143" TERM
-  (( interrupted == 0 )) || exit "$interrupted"
-  for i in "${!pids[@]}"; do
-    status=0
-    wait "${pids[i]}" || status=$?
-    cat "$work/$i.log"
-    if (( result == 0 )); then result=$status; fi
-  done
-  exit "$result"
-  ' parallel-checks "$@"
+  # Isolate each job with POSIX_SPAWN_SETSID via Python rather than Bash 3.2 `set -m`,
+  # which races with fast-exiting children and emits `child setpgid: Operation not permitted`.
+  python3 - "$@" <<'PY'
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+
+class Interrupted(BaseException):
+    def __init__(self, code: int) -> None:
+        self.code = code
+
+
+def main(jobs: list[str]) -> int:
+    if len(jobs) > 4:
+        sys.stderr.write("ERROR: parallel_checks accepts at most four jobs\n")
+        return 2
+
+    interrupted = 0
+    in_wait = False
+
+    def on_signal(signum: int, _frame) -> None:
+        nonlocal interrupted
+        if interrupted == 0:
+            interrupted = 128 + signum
+        if in_wait:
+            raise Interrupted(interrupted)
+
+    signal.signal(signal.SIGINT, on_signal)
+    signal.signal(signal.SIGTERM, on_signal)
+
+    work = None
+    procs: list[subprocess.Popen[bytes]] = []
+    log_paths: list[str] = []
+    try:
+        work = tempfile.mkdtemp(prefix="owl-gate-release.", dir=os.environ.get("TMPDIR") or "/tmp")
+        env = dict(os.environ, TMPDIR=work, PYTHONDONTWRITEBYTECODE="1")
+        for idx, job in enumerate(jobs):
+            if interrupted:
+                raise Interrupted(interrupted)
+            log_path = os.path.join(work, f"{idx}.log")
+            log_paths.append(log_path)
+            with open(log_path, "wb") as log_file:
+                procs.append(subprocess.Popen(
+                    ["bash", "-euo", "pipefail", "-c", job],
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_file,
+                    stderr=subprocess.STDOUT,
+                    env=env,
+                    start_new_session=True,
+                ))
+        in_wait = True
+        if interrupted:
+            raise Interrupted(interrupted)
+        result = 0
+        for proc, log_path in zip(procs, log_paths):
+            status = proc.wait()
+            with open(log_path, "rb") as reader:
+                shutil.copyfileobj(reader, sys.stdout.buffer)
+            sys.stdout.buffer.flush()
+            if result == 0:
+                result = status
+        return result
+    except Interrupted as exc:
+        return exc.code
+    finally:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        for proc in procs:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+        for proc in procs:
+            if proc.returncode is None:
+                try:
+                    proc.wait()
+                except OSError:
+                    pass
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+sys.exit(main(sys.argv[1:]))
+PY
 }
 
 release_checks() {

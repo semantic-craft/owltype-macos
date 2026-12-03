@@ -206,6 +206,66 @@ class VerificationTests(unittest.TestCase):
         ])
         self.assertEqual(list(scratch.iterdir()), [])
 
+    def test_parallel_gate_interrupt_stops_descendants_and_cleans_scratch(self):
+        gate = Path(__file__).with_name('gate.sh').read_text()
+        definitions = Path(self.temp.name) / 'gate-functions.sh'
+        definitions.write_text(gate.split('\nfor gate_step in ', 1)[0])
+        scratch = Path(self.temp.name) / 'scratch'
+        scratch.mkdir()
+        exited_leader_pidfile = Path(self.temp.name) / 'exited-leader-child.pid'
+        running_pidfile = Path(self.temp.name) / 'parallel-child.pid'
+        def child_script(pidfile):
+            return (
+                'import os,signal,time; from pathlib import Path; '
+                'signal.signal(signal.SIGTERM,signal.SIG_IGN); '
+                f'Path({str(pidfile)!r}).write_text(str(os.getpid())); time.sleep(60)'
+            )
+        process = subprocess.Popen(
+            ['bash', '-c', 'source "$1" --quick; parallel_checks "$2" "$3"',
+             'parallel interrupt fixture', str(definitions),
+             f'{sys.executable} -c {child_script(exited_leader_pidfile)!r} & echo "leader-done"',
+             f'{sys.executable} -c {child_script(running_pidfile)!r}'],
+            cwd=self.root, env={**os.environ, 'OWL_VERIFICATION_ACTIVE': '1', 'TMPDIR': str(scratch)},
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        pids = []
+        try:
+            deadline = time.monotonic() + 10
+            while (not exited_leader_pidfile.exists() or not running_pidfile.exists()) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(exited_leader_pidfile.exists())
+            self.assertTrue(running_pidfile.exists())
+            pids = [int(exited_leader_pidfile.read_text()), int(running_pidfile.read_text())]
+            # Wait for job 0's shell to exit and be reaped (replaying its log) before interrupting job 1.
+            self.assertEqual(process.stdout.readline().strip(), 'leader-done')
+            os.killpg(process.pid, signal.SIGTERM)
+            process.communicate(timeout=10)
+            self.assertIn(process.returncode, (-signal.SIGTERM, 143))
+            self.assertEqual(list(scratch.iterdir()), [])
+            deadline = time.monotonic() + 3
+            for pid in pids:
+                while time.monotonic() < deadline:
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(0.05)
+                else:
+                    self.fail(f'parallel check descendant {pid} survived interruption')
+        finally:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.communicate()
+            elif process.stdout is not None:
+                process.stdout.close()
+            for pid in pids:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
     def test_interrupt_stops_descendants_even_when_leader_exits_first(self):
         pidfile = Path(self.temp.name) / 'child.pid'
         child = ('import os,signal,time; from pathlib import Path; '
