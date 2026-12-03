@@ -3,8 +3,39 @@
 <title>法墨输入法 · 项目进度与剩余工作</title>
 <style>body{font:16px system-ui;max-width:960px;margin:3rem auto;padding:0 1rem;color:#202936;background:#f7f8fb}article,section{padding:1rem;margin:1rem 0;background:white;border-radius:12px}a{color:#1555ac}.badge{padding:.25rem .6rem;border-radius:20px;background:#e9edf5}small{color:#566}</style>
 <h1>法墨输入法 · 项目进度与剩余工作</h1>
-<p>Observed: 2026-12-03T06:22:49Z</p>
-<p>Main: <code>main: 61c63b29e15d00739154f8e6218f35efdaecf575</code></p>
+<p>Observed: 2026-12-03T12:12:57Z</p>
+<p>Main: <code>main: 12d0229e8848c630e4192ab5d7ed90accd6300f0</code></p>
+<section id="backend-hardening-h2-concurrency-2026-12"><h2>后端加固、#316 实测与 H2 取消、Swift 并发修复（2026-12）</h2>
+<article id="gate-speedup-2026-12"><h3>本地门禁去重、release_checks 四路并行提速与并行进程组竞态消除</h3><span class="badge">done</span><p>PR #448（a553d053）在不删减检查项的前提下移除重复秘密策略自测、优化历史扫描与 Cargo 去重并将 release_checks 改为四路并行（Karios 对照 Cargo 74.7 s -&gt; 23.9 s、历史扫描 23.2 s -&gt; 7.0 s、release_checks 185.7 s -&gt; 73.5 s、重复自测 104.5 s -&gt; 0 s；Helios 15/15 回执 20261203T094839Z-full-o_rby47a）。随后 PR #453（12d0229e）将 parallel_checks 由 macOS Bash 3.2 set -m 改为 Python start_new_session=True（POSIX_SPAWN_SETSID），彻底消除 fast-exit 子进程触发的 child setpgid: Operation not permitted 偶发竞态，并确保组长先行退出后仍清理其后台子进程（Karios 100/100 顺序压测与 20/20 中断压测全绿；Helios 15/15 回执 20261203T115555Z-full-3yyk5y6t，745.99 s）。</p><ul>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/448">pull 448: PR #448 门禁去重与四路并行，Helios 15/15（20261203T094839Z-full-o_rby47a），合入 main（a553d053）。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/commit/a553d053908de0c1d3545ef2e611eb7db22d51ed">commit a553d053908de0c1d3545ef2e611eb7db22d51ed: PR #448 合并至 main 的精确提交。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/453">pull 453: PR #453 消除 parallel_checks setpgid 竞态并补齐组长先行退出后子进程清理，Helios 15/15（20261203T115555Z-full-3yyk5y6t），合入 main（12d0229e）。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/commit/12d0229e8848c630e4192ab5d7ed90accd6300f0">commit 12d0229e8848c630e4192ab5d7ed90accd6300f0: PR #453 合并至 main 的精确提交。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/scripts/gate.sh">file scripts/gate.sh: 去重门禁调用并采用 POSIX_SPAWN_SETSID 四路并行执行 release_checks。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/scripts/verify.selftest.py">file scripts/verify.selftest.py: 补充并行日志顺序与组长先行退出中断清理回归自测。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/docs/operations/ci.md">file docs/operations/ci.md: 同步门禁并行结构与阶段说明。</a></li>
+</ul><p>Next: 无需额外动作；后续在 Karios 与 Helios 继续以单次 scripts/gate.sh 作为发布前门禁。</p></article>
+<article id="rust-hardening-clippy-parity-2026-12"><h3>Rust 边界加固、热路径 Regex 缓存、严格 Clippy 门禁与 0.61.0 差分补充</h3><span class="badge">unverified</span><p>PR #449 已合入 main（e5abb4f5），将 18 处热路径 Regex::new 改为 LazyLock&lt;Regex&gt;（模板 25.1x、选区 23.7x、校验 375.7x 提速），修复中文环境下密钥脱敏绕过与 Responses token 上溢两处真实边界缺陷，清零 81 条 Clippy 警告并在 scripts/gate.sh 锁定 cargo clippy --no-deps --all-targets -- -D warnings，新增 11 项边界回归测试与 3 组 macos-v0.61.0 差分语料（63 步 0 差异）。精确提交通过 Helios 15 阶段完整门禁（20261203T101617Z-full-hmrqstrv，Rust 134 通过，Swift 1,493 通过 0 失败 1 跳过，Periphery 0 发现）。</p><ul>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/449">pull 449: PR #449 已通过 Helios 15 阶段完整门禁（20261203T101617Z-full-hmrqstrv）并合入 main（e5abb4f5）。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/commit/e5abb4f5b2ea307c2de3feeed26ed0942e6fecd0">commit e5abb4f5b2ea307c2de3feeed26ed0942e6fecd0: PR #449 合并至 main 的精确提交。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/scripts/gate.sh">file scripts/gate.sh: 在 product_tests 锁定严格 Clippy 门禁（--no-deps --all-targets -- -D warnings）。</a></li>
+</ul><p>Next: 随下一版本完成真机安装与模板、脱敏、AI 链路人工回归验收。</p></article>
+<article id="issue-316-h2-rerank-cancel-2026-12"><h3>#316 无界面四轮基准与 H2 过期停顿重排协作取消</h3><span class="badge">unverified</span><p>PR #450 已合入 main（ae9cac6d）。先完成 #316 四轮 160 进程无界面基准矩阵（51,720 步与原生 macos-v0.61.0 dylib 逐事件 0 差异，Owltype 整体 P95 3.927 ms 对原生 4.379 ms）：H1 保留现状（FFI 传输仅占 3.41%），H3 与 H4 待真实宿主数据后定，仅 H2 达标。随后在 owl-msime-ffi、input-runtime、engine 与 chinese-ime-lm 落地每任务 Arc&lt;AtomicBool&gt; 协作取消（记录为 rust/msime-source.json 第 12 条适配）。实测失效停顿任务提前取消由 0/324 提升至 324/324，失效后后台 CPU 下界由 53.51 s 降至 2.94 s（降低 94.51%），总作废 CPU 降低 80.95%，正常重排与 H2 语料 0 差异。精确提交 9d7655a5 通过 Helios 15 阶段完整门禁（20261203T104956Z-full-ny1kcvpe，798.82 s，Rust 135 通过，Swift 1,493 通过 0 失败 1 跳过，Periphery 0 发现）。</p><ul>
+<li><a href="https://github.com/semantic-craft/owltype-macos/issues/316">issue 316: 端到端性能考查工单与 H1 至 H4 判定上下文。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/450">pull 450: PR #450 已通过 Helios 15 阶段完整门禁（20261203T104956Z-full-ny1kcvpe）并合入 main（ae9cac6d）。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/commit/ae9cac6dff6c8216871989c90de90d40ca0d9960">commit ae9cac6dff6c8216871989c90de90d40ca0d9960: PR #450 合并至 main 的精确提交。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/rust/crates/owl-msime-ffi/src/rerank.rs">file rust/crates/owl-msime-ffi/src/rerank.rs: 为 SettledJob 绑定每任务 Arc&lt;AtomicBool&gt; 取消标记并在失效路径触发。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/rust/msime-source.json">file rust/msime-source.json: 登记第 12 条适配：settled neural rerank 协作取消钩子。</a></li>
+</ul><p>Next: 下次公开发版前完成真机宿主应用打字验收；后续按需补充真实宿主 H3 帧率与 H4 内存归因测量。</p></article>
+<article id="swift-concurrency-ownership-2026-12"><h3>Swift 并发摸底与三处回调、缓存及 Agent 取消线程所有权修复</h3><span class="badge">unverified</span><p>PR #451 已合入 main（0b1c813f）。只读 SWIFT_STRICT_CONCURRENCY=complete 摸底检出 268 条告警（其中 157/268 为 AppKit/IMK 主线程标注噪音，OwlRustEngine.swift 为 0 告警），据此保持 targeted 级别且不拆分 OwlRustEngine.swift，转而以红变绿单测与 Thread Sanitizer 实证修复 3 处真实并发缺陷：录音跨代回调串扰、后台线程通知观察者与无锁热路径静态缓存竞争（OwlAppCore 与 OwlKeyboardPreferences，TSan 修复前报错、修复后全绿）、以及 Agent 断连取消后继续触碰输入或投递状态。精确提交 5775153b 通过 Helios 15 阶段完整门禁（20261203T110852Z-full-slj057d5，817.84 s，Rust 135 通过，Swift 1,497 通过含全部 4 项新增并发回归用例，Periphery 0 发现）。</p><ul>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/451">pull 451: PR #451 已通过 Helios 15 阶段完整门禁（20261203T110852Z-full-slj057d5）并合入 main（0b1c813f）。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/commit/0b1c813fe2ba54db0b2816913ba94f252a39e4f2">commit 0b1c813fe2ba54db0b2816913ba94f252a39e4f2: PR #451 合并至 main 的精确提交。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/sources/Voice/OwlVoiceAudioRecorder.swift">file sources/Voice/OwlVoiceAudioRecorder.swift: 按录音代际令牌与处理器快照隔离旧录音的异步主线程回调。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/sources/Engine/OwlAppCore.swift">file sources/Engine/OwlAppCore.swift: 使用 OSAllocatedUnfairLock 保护热路径静态引擎缓存。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/sources/Agent/OwlAgentBridge.swift">file sources/Agent/OwlAgentBridge.swift: 主线程执行前复查取消标记并收紧 @MainActor 闭包所有权。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/LESSONS.md">file LESSONS.md: 记录本次 Swift 并发与 TSan 回归教训。</a></li>
+</ul><p>Next: 下次公开发版前完成真机麦克风连续录音、多宿主输入切换与 Agent 断连人工回归验收。</p></article>
+</section>
 <section id="backend-repin-dag-2026-12"><h2>MSIME 0.61.0 引擎重钉、Rust 架构收口与门禁修复（2026-12）</h2>
 <article id="msime-0610-dict-2119"><h3>上游 MSIME 重钉至 macos-v0.61.0 与词库 dict-v2.1.19</h3><span class="badge">unverified</span><p>PR #444 已合入 main（6c937c8b），按 docs/operations/msime-repin.md 将上游引擎从 macos-v0.59.1 重钉至 macos-v0.61.0、6 份词库与模型资源从 dict-v2.1.2 升级至 dict-v2.1.19（packageVersion 5 -&gt; 6，rusqlite 0.41 -&gt; 0.43），重放全部 11 条适配补丁并在 native-mac-host 差分基线显式固定神经模型开关。17 组拼音与五笔双端差分轨迹 2,397 步 0 差异，model_parity.rs 与 msime-others.db 四表核验通过，精确提交 43d6a240 通过 Helios 15 阶段完整门禁（20261203T052636Z-full-oydpv4jp，Swift 1,493 通过 0 失败 1 跳过，Rust 123 通过，Periphery 0 发现）。真机安装、跨包版本升级与回滚验收尚待下次发布前完成。</p><ul>
 <li><a href="https://github.com/semantic-craft/owltype-macos/pull/444">pull 444: PR #444 已通过 Helios 15 阶段完整门禁（20261203T052636Z-full-oydpv4jp）并合入 main（6c937c8b）。</a></li>
@@ -186,9 +217,10 @@
 <article id="review-269"><h3>#269 [UI] 改善原生设置的字段与状态可读性</h3><span class="badge">planned</span><p>未启动的设置可读性改进提案，不是已确认缺陷；现有原生设置、皮肤及资源状态功能已存在。</p><ul>
 <li><a href="https://github.com/semantic-craft/owltype-macos/issues/269">issue 269: 原始验收标准、后续范围决定和交付记录</a></li>
 </ul><p>Next: 低优先级可选：只做固定标签/焦点/错误说明的窄范围对比，有明确收益再接入，不整体改版。</p></article>
-<article id="review-316"><h3>#316 [性能考查] 端到端输入延迟测量（合并 #274–#277）</h3><span class="badge">planned</span><p>仅后端热路径已有同机基准，完整端到端矩阵尚未做；用户此前决定不阻塞发布。#352 已将全局热键 event tap 移到独立线程，修复已包含于后续 2.4.1；历史“尚未在安装版”不是当前待发布任务。</p><ul>
+<article id="review-316"><h3>#316 [性能考查] 端到端输入延迟测量（合并 #274–#277）</h3><span class="badge">in_progress</span><p>已完成无界面四轮基准矩阵（51,720 步与原生 0.61.0 0 差异，Owltype 整体 P95 3.927 ms 对原生 4.379 ms）：H1 保留现状（FFI 传输占 3.41%），H2 经 PR #450 落地协作取消并实测降低失效后后台 CPU 下界 94.51%（324/324 提前取消），H3 与 H4 待真实宿主与长程内存归因数据后定。真机宿主视觉帧率与能耗测量尚未执行。</p><ul>
 <li><a href="https://github.com/semantic-craft/owltype-macos/issues/316">issue 316: 原始验收标准、后续范围决定和交付记录</a></li>
-</ul><p>Next: 暂不安排全矩阵；出现具体卡顿或需要性能取舍时，针对该路径与水杉对照，再决定是否优化。</p></article>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/450">pull 450: 落地 #316 H2 过期停顿重排协作取消，合入 main（ae9cac6d）。</a></li>
+</ul><p>Next: 需要进一步优化时再补充签名安装版在真实宿主应用的 H3 帧率与 H4 内存归因测量，不阻塞当前交付。</p></article>
 </section>
 <section id="historical-evidence"><h2>已交付实现的历史证据缺口（按实际问题跟踪）</h2>
 <article id="review-207"><h3>#207 2.0.14 可正常打字时仍出现安装会话自检失败提示</h3><span class="badge">unverified</span><p>失败诊断、弹窗前重探与恢复抑制已实现并发布；正常升级路径有证据。</p><ul>
