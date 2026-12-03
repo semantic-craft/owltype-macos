@@ -358,7 +358,9 @@ final class OwlInputController: IMKInputController {
       forName: OwlAutomaticExpansionRuntime.willChange,
       object: OwlAutomaticExpansionRuntime.shared,
       queue: nil
-    ) { [weak self] _ in self?.finishAutomaticExpansion(replaySemicolon: true) })
+    ) { [weak self] _ in
+      Self.handleInputNotificationOnMain { [weak self] in self?.finishAutomaticExpansion(replaySemicolon: true) }
+    })
 
     // Listen for ASCII mode toggle notifications
     notificationTokens.append(NotificationCenter.default.addObserver(
@@ -366,7 +368,8 @@ final class OwlInputController: IMKInputController {
       object: nil,
       queue: nil
     ) { [weak self] notification in
-      self?.handleASCIIModeToggle(notification)
+      guard let enabled = notification.object as? Bool else { return }
+      Self.handleInputNotificationOnMain { [weak self] in self?.handleASCIIModeToggle(enabled) }
     })
 
     // Listen for ASCII mode status requests
@@ -374,8 +377,8 @@ final class OwlInputController: IMKInputController {
       forName: .init("OwlReportASCIIModeNotification"),
       object: nil,
       queue: nil
-    ) { [weak self] notification in
-      self?.reportASCIIMode(notification)
+    ) { [weak self] _ in
+      Self.handleInputNotificationOnMain { [weak self] in self?.reportASCIIMode() }
     })
     notificationTokens.append(NotificationCenter.default.addObserver(
       forName: .owlRerankPreferencesDidChange,
@@ -389,6 +392,15 @@ final class OwlInputController: IMKInputController {
         DispatchQueue.main.async { [weak self] in self?.rerankPreferencesDidChange() }
       }
     })
+  }
+
+  private static func handleInputNotificationOnMain(_ action: @escaping @MainActor () -> Void) {
+    // Main-thread publishers rely on willChange finishing before they replace the index.
+    if Thread.isMainThread {
+      MainActor.assumeIsolated { action() }
+    } else {
+      DispatchQueue.main.async { action() }
+    }
   }
 
   func processKey(_ engineKeycode: UInt32, modifiers engineModifiers: UInt32) -> Bool {

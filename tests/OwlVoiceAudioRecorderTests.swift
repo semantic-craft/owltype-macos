@@ -4,10 +4,57 @@
 //
 
 import AVFoundation
+import os
 import XCTest
 @testable import Owltype
 
 final class OwlVoiceAudioRecorderTests: XCTestCase {
+
+  @MainActor
+  func testRetiredRecordingEventsCannotReachTheNextRecording() throws {
+    let recorder = OwlVoiceAudioRecorder()
+    defer { recorder.discardRecording() }
+    recorder.audioLevelHandler = { _ in XCTFail("retired level callback") }
+    recorder.autoStopHandler = { XCTFail("retired auto-stop callback") }
+    let fullBuffer = Data(count: OwlVoiceAudioRecorder.maxPCMBytes)
+    let first = try recorder.beginRecording()
+    let produced = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+      recorder.enqueueAudioLevel(0.25, recording: first)
+      recorder.appendPCMData(fullBuffer, rms: 0.1, recording: first)
+      produced.signal()
+    }
+    guard produced.wait(timeout: .now() + 2) == .success else { return XCTFail("tap did not produce events") }
+
+    // Both old callbacks are queued, but main cannot run them until this test yields.
+    recorder.discardRecording()
+    let level = expectation(description: "new recording level")
+    let autoStop = expectation(description: "new recording auto-stop")
+    let drained = expectation(description: "retired callbacks drained")
+    recorder.audioLevelHandler = { value in
+      XCTAssertEqual(value, 0.75)
+      if value == 0.75 { level.fulfill() }
+    }
+    let stopCount = OSAllocatedUnfairLock(initialState: 0)
+    recorder.autoStopHandler = {
+      let first = stopCount.withLock { count in
+        count += 1
+        return count == 1
+      }
+      if first { autoStop.fulfill() }
+    }
+    let second = try recorder.beginRecording()
+    DispatchQueue.main.async { drained.fulfill() }
+    wait(for: [drained], timeout: 2)
+    XCTAssertEqual(stopCount.withLock { $0 }, 0, "retired audio reached the new auto-stop handler")
+
+    DispatchQueue.global().async {
+      recorder.enqueueAudioLevel(0.75, recording: second)
+      recorder.appendPCMData(fullBuffer, rms: 0.1, recording: second)
+    }
+    wait(for: [level, autoStop], timeout: 2)
+    XCTAssertEqual(stopCount.withLock { $0 }, 1)
+  }
 
   // MARK: - 1. Canonical 44-byte WAV Header Layout & Endianness
 
@@ -118,15 +165,15 @@ final class OwlVoiceAudioRecorderTests: XCTestCase {
     XCTAssertTrue(mock.isRecording)
     XCTAssertEqual(mock.startRecordingCallCount, 1)
 
-    var receivedLevel: Float = 0
-    mock.audioLevelHandler = { receivedLevel = $0 }
+    let receivedLevel = OSAllocatedUnfairLock(initialState: Float(0))
+    mock.audioLevelHandler = { level in receivedLevel.withLock { $0 = level } }
     mock.emitLevel(0.75)
-    XCTAssertEqual(receivedLevel, 0.75)
+    XCTAssertEqual(receivedLevel.withLock { $0 }, 0.75)
 
-    var autoStopFired = false
-    mock.autoStopHandler = { autoStopFired = true }
+    let autoStopFired = OSAllocatedUnfairLock(initialState: false)
+    mock.autoStopHandler = { autoStopFired.withLock { $0 = true } }
     mock.triggerAutoStop()
-    XCTAssertTrue(autoStopFired)
+    XCTAssertTrue(autoStopFired.withLock { $0 })
 
     let wav = try mock.stopRecording()
     XCTAssertFalse(mock.isRecording)

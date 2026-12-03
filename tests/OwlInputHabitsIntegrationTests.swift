@@ -7,6 +7,36 @@ import XCTest
 /// The IMK IPC transport and TIS source detection are the only substituted boundaries.
 final class OwlInputHabitsIntegrationTests: XCTestCase {
   @MainActor
+  func testInputNotificationsPostedFromWorkerWaitForMain() throws {
+    let runtime = NSApp.owlAppDelegate.runtime
+    let previousEngine = runtime.engine
+    runtime.engine = FakeInputEngine()
+    defer { runtime.engine = previousEngine }
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    controller.destroySession()
+    controller.currentApp = ""
+    let center = NotificationCenter.default
+    let asciiToggle = Notification.Name("OwlSetASCIIModeNotification")
+    let epoch = controller.automaticEpoch
+    let posted = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+      // These notifications both flush pending automatic expansion.
+      center.post(name: OwlAutomaticExpansionRuntime.willChange, object: OwlAutomaticExpansionRuntime.shared)
+      center.post(name: asciiToggle, object: true)
+      posted.signal()
+    }
+    guard posted.wait(timeout: .now() + 2) == .success else { return XCTFail("worker could not finish posting") }
+    XCTAssertEqual(controller.automaticEpoch, epoch, "the worker must not mutate the controller")
+    let drained = expectation(description: "main queue handled both notifications")
+    DispatchQueue.main.async { drained.fulfill() }
+    wait(for: [drained], timeout: 2)
+    XCTAssertEqual(controller.automaticEpoch, epoch + 2)
+    center.post(name: OwlAutomaticExpansionRuntime.willChange, object: OwlAutomaticExpansionRuntime.shared)
+    center.post(name: asciiToggle, object: false)
+    XCTAssertEqual(controller.automaticEpoch, epoch + 4, "main thread posts must still be synchronous")
+  }
+
+  @MainActor
   func testNativeApplicationChordsFinishCompositionBeforePassthrough() throws {
     for flags: NSEvent.ModifierFlags in [.command, .control, .option] {
       let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-finish-chord-\(UUID())")

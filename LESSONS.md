@@ -1593,3 +1593,17 @@ fails `OwlSettingsUITests`; the suite is not in the gate, so both drifted unnoti
   regression, hold `BEGIN IMMEDIATE` on the repository seed while running only
   `ffi_tests_roots::pure_wubi_fifth_key_tops_an_ambiguous_four_code`; the private
   resource copy must still construct and pass its original typing assertions.
+
+## Queue handoffs must preserve the recording or request that created them
+
+- Seen 1x (2026-12-03): queued audio events reached the next recording's handlers;
+  worker-posted input notifications changed controller state before main ran;
+  cancelled Agent requests still reached main-thread input and delivery code.
+- Keep the audio tap's recording identity and handlers together, and discard retired
+  events. Handle main-thread input notifications inline and forward worker posts to
+  main. Recheck cancellation before entering Agent UI/input code and keep cancellation
+  handlers off the socket queue when touching the coordinator.
+- Verify: the recording, notification and Agent handoff regressions reproduce their
+  old behavior in the isolated app test host. Run the keyboard-cache stress case with
+  Thread Sanitizer to catch unprotected snapshot or flag access that can pass an
+  ordinary stress run. No live microphone or installed IMK acceptance is implied.

@@ -13,6 +13,45 @@ final class OwlKeyboardSettingsApplicationTests: XCTestCase {
     try FileManager.default.removeItem(at: directory)
   }
 
+  func testKeyboardCachesUnderConcurrentReadsAndWrites() {
+    let defaults = OwlDefaults.standard
+    let pageSizeKey = "OwlKeyboardPageSize"
+    let savedPageSize = defaults.object(forKey: pageSizeKey)
+    let savedSlashMenu = OwlKeyboardPreferences.slashSymbolMenu
+    defer {
+      defaults.set(savedPageSize, forKey: pageSizeKey)
+      OwlKeyboardPreferences.refreshCache(.slashSymbolMenu, savedSlashMenu)
+    }
+    defaults.set(5, forKey: pageSizeKey)
+
+    let snapshots = [false, true].map { enabled in
+      OwlFuzzySnapshot(zhz: enabled, chc: enabled, shs: enabled, nl: enabled, rl: enabled,
+                       fh: enabled, anang: enabled, eneng: enabled, ining: enabled)
+    }
+    let masks = snapshots.map(OwlAppCore.fuzzyMask)
+    XCTAssertNotEqual(masks[0], masks[1])
+
+    DispatchQueue.concurrentPerform(iterations: 8) { worker in
+      for round in 0..<2_000 {
+        let index = (worker + round) % snapshots.count
+        let pageSize = 5 + index
+        if worker == 0 {
+          OwlDefaults.standard.set(pageSize, forKey: pageSizeKey)
+          OwlKeyboardPreferences.refreshCache(.slashSymbolMenu, index == 1)
+          XCTAssertEqual(OwlKeyboardPreferences.slashSymbolMenu, index == 1)
+          XCTAssertEqual(OwlKeyboardPreferences.pageSize, pageSize)
+        } else {
+          _ = OwlKeyboardPreferences.slashSymbolMenu
+          XCTAssertTrue((5...6).contains(OwlKeyboardPreferences.pageSize))
+        }
+        let actual = OwlAppCore.fuzzyMask(snapshots[index])
+        guard actual == masks[index] else {
+          return XCTFail("snapshot \(index) returned mask \(actual), expected \(masks[index])")
+        }
+      }
+    }
+  }
+
   func testFuzzyWaitsForPrismBeforeRefreshing() throws {
     let engine = FakeInputEngine()
     var refreshed = false
