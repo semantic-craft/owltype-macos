@@ -787,7 +787,7 @@ struct OwlKeyboardPage: View {
           palette: palette,
           onToggle: { toggle(.autoPairBrackets) }
         )
-        Text("拼音输入括号或引号时补全闭合符，闭合符随当前组合一起提交。五笔保留原有配对方式。")
+        Text("输入中文括号或引号时补全闭合符，闭合符随当前组合一起提交。默认关闭；关闭后引号保持正常前后交替。")
           .font(.system(size: 12))
           .foregroundStyle(palette.ink3)
           .frame(maxWidth: .infinity, alignment: .leading)

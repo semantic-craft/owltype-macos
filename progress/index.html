@@ -3,9 +3,16 @@
 <title>法墨输入法 · 项目进度与剩余工作</title>
 <style>body{font:16px system-ui;max-width:960px;margin:3rem auto;padding:0 1rem;color:#202936;background:#f7f8fb}article,section{padding:1rem;margin:1rem 0;background:white;border-radius:12px}a{color:#1555ac}.badge{padding:.25rem .6rem;border-radius:20px;background:#e9edf5}small{color:#566}</style>
 <h1>法墨输入法 · 项目进度与剩余工作</h1>
-<p>Observed: 2026-12-03T18:28:42Z</p>
-<p>Main: <code>main: 213e9cfda933b92bddabbdd06935d78907611d18</code></p>
+<p>Observed: 2026-12-03T20:07:39.122962Z</p>
+<p>Main: <code>main: 0327ede77a9866ce9a40e5ecdd70a9fe272411f9</code></p>
 <section id="backend-hardening-h2-concurrency-2026-12"><h2>后端加固、#316 实测与 H2 取消、Swift 并发修复（2026-12）</h2>
+<article id="release-2-5-9-prep"><h3>2.5.9 成对输入默认关闭与发版准备</h3><span class="badge">in_progress</span><p>在 main（0327ede）基础上将成对输入默认关闭，已有偏好不变；保留手动开启的配对行为与关闭后的引号交替，更新设置说明、默认值对照文档及回归测试。全部 12 处版本号与 CHANGELOG.md 更新至 2.5.9（2026-12-04）。</p><ul>
+<li><a href="https://github.com/semantic-craft/owltype-macos/commit/0327ede77a9866ce9a40e5ecdd70a9fe272411f9">commit 0327ede77a9866ce9a40e5ecdd70a9fe272411f9: 当前发版准备的 main 基线。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/rust/crates/owl-app-core/assets/keyboard_catalog.json">file rust/crates/owl-app-core/assets/keyboard_catalog.json: 成对输入默认值改为 false。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/tests/OwlInputHabitsIntegrationTests.swift">file tests/OwlInputHabitsIntegrationTests.swift: 验证默认关闭时拼音与五笔引号交替及手动开启的配对回归。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/Owltype.xcodeproj/project.pbxproj">file Owltype.xcodeproj/project.pbxproj: 全部 12 处版本号更新至 2.5.9。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/CHANGELOG.md">file CHANGELOG.md: 新增 2.5.9 中英文更新说明。</a></li>
+</ul><p>Next: 本地定向验证通过后提交并开启 PR（不合并）；由 Helios 完成 15 阶段完整门禁及后续合入、签名公证、发布与升级。</p></article>
 <article id="release-2-5-8-prep"><h3>2.5.8 正式发版准备、公证队列与双机升级</h3><span class="badge">in_progress</span><p>在 main（213e9cfd）基础上将 Owltype.xcodeproj/project.pbxproj 全部 12 处 MARKETING_VERSION 与 CURRENT_PROJECT_VERSION 更新为 2.5.8，并在 CHANGELOG.md 新增 2.5.8（2026-12-04）中英文更新说明，覆盖 MSIME 0.61.0 + dict-v2.1.19（#444）、owl-app-core 架构重构与边界加固（#445、#449）、#316 H2 协作取消（#450）、Swift 并发修复（#451）与门禁提速修复（#443、#446、#448、#453）。待合入 main 后在 Helios 运行 scripts/release.sh 完成签名公证、执行公开发布并升级 Helios 与 Karios。</p><ul>
 <li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/Owltype.xcodeproj/project.pbxproj">file Owltype.xcodeproj/project.pbxproj: 全部 12 处 MARKETING_VERSION 与 CURRENT_PROJECT_VERSION 更新为 2.5.8。</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/CHANGELOG.md">file CHANGELOG.md: 新增 2.5.8（2026-12-04）中英文更新说明。</a></li>

@@ -202,7 +202,7 @@ final class OwlSettingsState {
   var keyboardCJKEnglishSpacing = OwlKeyboardSwitch.cjkEnglishSpacing.defaultValue
   /// 中文与数字自动空格 legacy mirror.
   var keyboardCJKNumberSpacing = OwlKeyboardSwitch.cjkNumberSpacing.defaultValue
-  /// 自动配对括号 (mirror of `OwlKeyboardPreferences.autoPairBrackets`); native input defaults on.
+  /// 成对输入 (mirror of `OwlKeyboardPreferences.autoPairBrackets`); defaults off for all schemes.
   var keyboardAutoPairBrackets = OwlKeyboardSwitch.autoPairBrackets.defaultValue
   var keyboardSmartPunctuation = OwlKeyboardSwitch.smartPunctuation.defaultValue
   var keyboardSmartPunctuationRepeat = OwlKeyboardSwitch.smartPunctuationRepeat.defaultValue
