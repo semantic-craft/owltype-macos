@@ -1,6 +1,6 @@
 //! User-owned pins and user-data transactions. Native adapters provide raw effects only.
-use crate::storage::*;
-use crate::template_library::nfc;
+use crate::storage::host::*;
+use crate::foundation_text::nfc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use unicode_segmentation::UnicodeSegmentation;
@@ -109,7 +109,7 @@ pub fn rule(rule: &str, args: Value) -> Value {
                 })
                 && syllables.len() == candidate.graphemes(true).count()
                 && syllables.iter().all(|s| {
-                    include_str!("pin_syllables.txt")
+                    include_str!("../assets/pin_syllables.txt")
                         .split_whitespace()
                         .any(|v| v == s)
                 })

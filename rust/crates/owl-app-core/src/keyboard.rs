@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 fn source_catalog() -> &'static Value {
     static CATALOG: OnceLock<Value> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        serde_json::from_str(include_str!("keyboard_catalog.json")).expect("keyboard catalog")
+        serde_json::from_str(include_str!("../assets/keyboard_catalog.json")).expect("keyboard catalog")
     })
 }
 

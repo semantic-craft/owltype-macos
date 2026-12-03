@@ -1,57 +1,13 @@
 //! Provider profile storage and staged credential transactions. Secret values remain native;
 //! only per-call references and digest facts cross the effect boundary.
+use super::model::{
+    inferred, known, normalize, prepare_workspace, s, secret_name, workspace_endpoint,
+};
 use crate::{
     foundation_text::trim,
-    provider_wire::{prepare_workspace, s, workspace_endpoint},
-    storage::{self, Host, Result},
+    storage::host::{self, effect, Host, Result},
 };
 use serde_json::{json, Value};
-fn effect<H: Host>(h: &mut H, op: &str, a: Value) -> Result<Value> {
-    storage::effect(h, op, a)
-}
-pub fn secret_name(id: &str) -> String {
-    format!("owltype.provider.{id}.apiKey")
-}
-pub fn inferred(p: &Value) -> String {
-    if p.is_null() {
-        return "deepseek".into();
-    }
-    if !s(p, "providerID").is_empty() {
-        return s(p, "providerID").into();
-    }
-    let host = url::Url::parse(s(p, "endpoint"))
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_owned))
-        .unwrap_or_default()
-        .to_lowercase();
-    let name = s(p, "displayName").to_lowercase();
-    for (id, hosts, names) in [
-        ("qwen", vec!["dashscope", "aliyuncs"], vec!["百炼", "qwen"]),
-        ("doubao", vec!["volces", "volcengine"], vec!["豆包"]),
-        ("deepseek", vec!["deepseek"], vec!["deepseek"]),
-        ("minimax", vec!["minimax"], vec!["minimax"]),
-        ("gemini", vec!["generativelanguage"], vec!["gemini"]),
-        ("openai", vec!["api.openai.com"], vec!["openai"]),
-    ] {
-        if hosts.iter().any(|v| {
-            if id == "openai" {
-                host == *v
-            } else {
-                host.contains(v)
-            }
-        }) || names.iter().any(|v| name.contains(v))
-        {
-            return id.into();
-        }
-    }
-    "custom".into()
-}
-pub fn known(id: &str) -> bool {
-    matches!(
-        id,
-        "qwen" | "doubao" | "deepseek" | "minimax" | "gemini" | "openai" | "custom"
-    )
-}
 fn sorted(mut p: Vec<Value>) -> Vec<Value> {
     p.sort_by(|a, b| {
         a["createdAt"]
@@ -62,59 +18,12 @@ fn sorted(mut p: Vec<Value>) -> Vec<Value> {
     });
     p
 }
-pub fn normalize(raw: Value) -> Result<Value> {
-    let mut p = raw.as_object().cloned().ok_or("malformed_profile")?;
-    for key in ["id", "endpoint"] {
-        if !p.get(key).is_some_and(Value::is_string) {
-            return Err("malformed_profile".into());
-        }
-    }
-    let id = p["id"].as_str().unwrap().to_owned();
-    for (k, v) in [
-        ("displayName", json!("Provider")),
-        ("kind", json!("openai_compatible")),
-        ("model", json!("")),
-        ("secretName", json!(secret_name(&id))),
-        ("isDefault", json!(false)),
-        ("createdAt", json!(-978307200.0)),
-    ] {
-        if p.get(k).is_none_or(Value::is_null) {
-            p.insert(k.into(), v);
-        }
-    }
-    if p["kind"] != "openai_compatible"
-        || !p["isDefault"].is_boolean()
-        || !p["createdAt"].is_number()
-        || ["displayName", "model", "secretName"]
-            .iter()
-            .any(|k| !p[*k].is_string())
-        || p.get("providerID")
-            .is_some_and(|v| !v.is_null() && !v.is_string())
-    {
-        return Err("malformed_profile".into());
-    }
-    p.retain(|k, _| {
-        [
-            "id",
-            "endpoint",
-            "displayName",
-            "kind",
-            "model",
-            "secretName",
-            "isDefault",
-            "createdAt",
-            "providerID",
-        ]
-        .contains(&k.as_str())
-    });
-    Ok(Value::Object(p))
-}
 fn read_file<H: Host>(h: &mut H) -> Result<Value> {
     let data = effect(h, "provider_read", json!({}))?;
     if data.is_null() {
         return Ok(json!({"schemaVersion":1,"profiles":[]}));
     }
-    let bytes: Vec<u8> = storage::decode(data)?;
+    let bytes: Vec<u8> = host::decode(data)?;
     let file: Value = serde_json::from_slice(&bytes).map_err(|_| "malformed_profile")?;
     if !file.is_object()
         || file
@@ -466,7 +375,7 @@ pub fn dispatch<H: Host>(h: &mut H, op: &str, a: Value) -> Result<Value> {
             } else {
                 None
             };
-            let id = storage::next_uuid_v4();
+            let id = host::next_uuid_v4();
             let p = json!({"id":id,"displayName":name,"kind":"openai_compatible","endpoint":facts(h,url)["absolute"],"model":trim(s(form,"model")),"providerID":if s(form,"providerID").is_empty(){Value::Null}else{form["providerID"].clone()},"secretName":secret_name(&id),"isDefault":a["makeDefault"],"createdAt":effect(h,"now",json!({}))?});
             let key_empty = a["keyEmpty"] == true;
             let v = vendor(h, s(form, "providerID"), url);
@@ -513,9 +422,7 @@ pub fn dispatch<H: Host>(h: &mut H, op: &str, a: Value) -> Result<Value> {
             if s(&f, "scheme").to_lowercase() != "https" {
                 return Ok(change(h, "insecureEndpoint", Value::Null));
             }
-            let ws = a["qwenWorkspace"]
-                .as_str()
-                .and_then(prepare_workspace);
+            let ws = a["qwenWorkspace"].as_str().and_then(prepare_workspace);
             let mut next = current.clone();
             if !known(&inferred(&current)) {
                 next["providerID"] = json!("custom");
@@ -524,7 +431,7 @@ pub fn dispatch<H: Host>(h: &mut H, op: &str, a: Value) -> Result<Value> {
             next["model"] = json!(trim(s(&a, "model")));
             let mut staged = vec![];
             if !empty {
-                next["secretName"] = json!(secret_name(&storage::next_uuid_v4()));
+                next["secretName"] = json!(secret_name(&host::next_uuid_v4()));
                 staged.push(s(&next, "secretName").into());
             }
             let replaced = if empty { vec![] } else { vec![current] };
@@ -570,7 +477,7 @@ pub fn dispatch<H: Host>(h: &mut H, op: &str, a: Value) -> Result<Value> {
             for mut p in qwen {
                 p["endpoint"] = json!(url);
                 if changing.iter().any(|old| old["id"] == p["id"]) {
-                    p["secretName"] = json!(secret_name(&storage::next_uuid_v4()));
+                    p["secretName"] = json!(secret_name(&host::next_uuid_v4()));
                     staging.push(s(&p, "secretName").into());
                 }
                 updated.push(p);

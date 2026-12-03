@@ -9,7 +9,7 @@ ViewModel or Adapter is not exempt from this boundary.
 [Ownership inventory](business-ownership.json) assigns every production Swift file
 its final owner. It is an architecture map, not a progress ledger:
 GitHub goal #356 and its native dependencies own implementation/acceptance
-history. `scripts/check-business-boundary.py` checks coverage, not semantic purity.
+history. [`scripts/check-business-boundary.py`](../../scripts/check-business-boundary.py) checks coverage, not semantic purity.
 Split entries retain only their native parts.
 
 ## ABI contract
@@ -66,13 +66,13 @@ Use existing synthetic fixtures and the real Swift/FFI seam; do not copy persona
 
 | Domain | Existing regression entry | Preserved contract |
 | --- | --- | --- |
-| Input/configuration | `tests/OwlRustEngineTests.swift`, `tests/OwlKeyboardSettingsCatalogTests.swift`, parity fixture baseline | Effective settings, candidate identity/order, composition preserved across live preference changes |
-| Templates | `tests/OwlTemplateEngineTests.swift`, `tests/OwlTemplateClipboardTests.swift`, `tests/OwlTemplateCursorTests.swift` | Standard/legacy grammar, frozen context, UTF-16 diagnostics, no recursive expansion |
-| Template storage | `sources/Settings/OwlTemplateStore.swift` and `tests/OwlTemplateStoreTests.swift` | Existing Codable keys, IDs, paths, atomic save and expected-library compare-and-swap |
-| Automatic expansion | `tests/OwlDynamicAutomaticTests.swift` and automatic-expansion suites | Prefix conflict rules, delimiter keep/drop, Esc/interrupt restoration, no per-key parsing |
-| AI | `tests/OwlLLMGatewayTests.swift`, `tests/OwlLLMStreamingRecordingTests.swift`, `tests/OwlAIConversationModelTests.swift` | Provider payloads, stream splitting, history, cancellation, explicit-action privacy |
-| Resources | `tests/OwlRustResourceTransactionTests.swift`, `tests/OwlUserDictResetTests.swift` | Generation format/activation/rollback, journal replay, and atomic user dictionary reset |
-| Agent/host | `tests/OwlAgentDeliveryTests.swift`, `tests/OwlAgentBridgeContractTests.swift` | Wire compatibility, one write, replay, cancellation, secure-input refusal |
+| Input/configuration | [`tests/OwlRustEngineTests.swift`](../../tests/OwlRustEngineTests.swift), [`tests/OwlKeyboardSettingsCatalogTests.swift`](../../tests/OwlKeyboardSettingsCatalogTests.swift), parity fixture baseline | Effective settings, candidate identity/order, composition preserved across live preference changes |
+| Templates | [`tests/OwlTemplateEngineTests.swift`](../../tests/OwlTemplateEngineTests.swift), [`tests/OwlTemplateClipboardTests.swift`](../../tests/OwlTemplateClipboardTests.swift), [`tests/OwlTemplateCursorTests.swift`](../../tests/OwlTemplateCursorTests.swift) | Standard/legacy grammar, frozen context, UTF-16 diagnostics, no recursive expansion |
+| Template storage | [`sources/Settings/OwlTemplateStore.swift`](../../sources/Settings/OwlTemplateStore.swift) and [`tests/OwlTemplateStoreTests.swift`](../../tests/OwlTemplateStoreTests.swift) | Existing Codable keys, IDs, paths, atomic save and expected-library compare-and-swap |
+| Automatic expansion | [`tests/OwlDynamicAutomaticTests.swift`](../../tests/OwlDynamicAutomaticTests.swift) and automatic-expansion suites | Prefix conflict rules, delimiter keep/drop, Esc/interrupt restoration, no per-key parsing |
+| AI | [`tests/OwlLLMGatewayTests.swift`](../../tests/OwlLLMGatewayTests.swift), [`tests/OwlLLMStreamingRecordingTests.swift`](../../tests/OwlLLMStreamingRecordingTests.swift), [`tests/OwlAIConversationModelTests.swift`](../../tests/OwlAIConversationModelTests.swift) | Provider payloads, stream splitting, history, cancellation, explicit-action privacy |
+| Resources | [`tests/OwlDictPackTests.swift`](../../tests/OwlDictPackTests.swift), [`tests/OwlUserDictResetTests.swift`](../../tests/OwlUserDictResetTests.swift) | Bundled SQLite validation, journal replay, and atomic user dictionary reset |
+| Agent/host | [`tests/OwlAgentDeliveryTests.swift`](../../tests/OwlAgentDeliveryTests.swift), [`tests/OwlAgentBridgeContractTests.swift`](../../tests/OwlAgentBridgeContractTests.swift) | Wire compatibility, one write, replay, cancellation, secure-input refusal |
 
 Inspect the owning implementation before each migration for exact serialized versions
 and keys. Keep the existing format during the implementation switch; a format change
@@ -86,7 +86,7 @@ installed-host and published-artifact evidence remain separate.
 
 ## Template semantics
 
-[`template.rs`](../../rust/crates/owl-app-core/src/template.rs) owns both grammars,
+[`template/parser.rs`](../../rust/crates/owl-app-core/src/template/parser.rs) owns both grammars,
 UTF-16 token/diagnostic ranges, parameter identity/defaults/options, context requirements,
 initial values, nonrecursive expansion, clipboard decisions, cursor grapheme boundaries
 and final readiness. `OwlTemplateEngine` retains the existing App interface as Codable DTOs.
@@ -113,7 +113,7 @@ can cross back without serializing it. Domain validation still returns user-faci
 No callback/context is retained or sent to a worker thread. These storage operations preserve
 the existing callers' scheduling; ordinary keys do not invoke filesystem effects.
 
-`template_library`, `template_editor`, `picker`, and `template_import`
+[`template/library.rs`](../../rust/crates/owl-app-core/src/template/library.rs), [`template/editor.rs`](../../rust/crates/owl-app-core/src/template/editor.rs), [`template/picker.rs`](../../rust/crates/owl-app-core/src/template/picker.rs), and [`template/import.rs`](../../rust/crates/owl-app-core/src/template/import.rs)
 own their models and decisions. UI projections remain Codable
 DTOs. `foundation_text` computes Unicode NFC title ranks, case comparison and localized
 substring containment natively in Rust; Rust chooses pin priority, deduplication representatives and ordering. `foundation_text` preserves
@@ -121,7 +121,7 @@ Foundation whitespaces/newlines (including U+200B) without normalizing authored 
 The automatic trie and conflict validation are built once by Rust; per-key recognition
 consumes immutable native-decoded nodes via the session ABI below.
 
-`template_transaction` serializes public mode/load/current reads with the process lock,
+[`template/transaction.rs`](../../rust/crates/owl-app-core/src/template/transaction.rs) reads and validates the library to report storage mode. Library loads take the process lock
 without creating files. Writes also hold the original nonblocking per-directory flock.
 The native call tracks acquired canonical keys and both recursive lock depths and releases
 unbalanced acquisitions after an ABI-caught panic. Pure template queries take neither lock.
@@ -131,7 +131,7 @@ and rename before publishing the native commit notification.
 
 ## Automatic recognition and invocation sessions
 
-`template_session.rs` owns the ephemeral runtime, recognizer, binding and invocation state.
+[`template/session.rs`](../../rust/crates/owl-app-core/src/template/session.rs) owns the ephemeral runtime, recognizer, binding and invocation state.
 `owl_app_session_new` (ABI 1) returns an owned opaque handle and an owned JSON status buffer;
 `owl_app_session_call` borrows it synchronously; `owl_app_session_free` consumes it once.
 Swift serializes calls/destruction on its owner thread. An optional index handle is distinct,
@@ -233,11 +233,11 @@ field change during native text queries from authorizing a write into the new ta
 
 ## Providers, requests and streaming
 
-`provider_store.rs` owns profile defaults, catalog inference, active/default selection and CRUD,
-legacy migration, scheme/host/default-port origin checks, Qwen Workspace rules and registry
-transactions. The native provider host supplies raw atomic file writes, ISO-8601 formatting,
-Foundation URL facts, timestamps, preferences and the unchanged Keychain APIs. `providers.json`
-keeps schema 1, its existing path, optional-field omission and secret-name convention. Keys never
+[`provider/model.rs`](../../rust/crates/owl-app-core/src/provider/model.rs) owns profile defaults, catalog inference and Qwen Workspace rules.
+[`provider/store.rs`](../../rust/crates/owl-app-core/src/provider/store.rs) owns active/default selection, CRUD,
+legacy migration, scheme/host/default-port origin checks and registry transactions. The native provider host supplies raw atomic file writes, ISO-8601 formatting,
+Foundation URL facts, timestamps, preferences and the unchanged Keychain APIs. The
+providers.json file keeps schema 1, its existing path, optional-field omission and secret-name convention. Keys never
 enter that file or telemetry. The synchronous storage ABI carries explicit provider operations;
 callback errors retain opaque tokens so public store failures preserve their native Error values.
 
@@ -248,9 +248,10 @@ retain the original failure outcome. Native `OwlProviderProbeState` holds only t
 probe digest for the registry instance; native per-call key references supply digest facts and perform Keychain effects.
 Fresh references do not inherit verification markers. Optional session facts use object envelopes.
 
-`provider_wire.rs`, `provider_search.rs` and `provider_catalog.json` own capabilities, payloads,
-Chat/Responses decoding, SSE dialects, retry policy, error classification/sanitization, model lists,
-search results and grounding. Native code encodes the returned body plan with the original codec;
+[`provider/wire.rs`](../../rust/crates/owl-app-core/src/provider/wire.rs) owns capabilities, payloads,
+Chat/Responses decoding, SSE dialects, retry policy and error classification/sanitization.
+[`provider/search.rs`](../../rust/crates/owl-app-core/src/provider/search.rs) owns search results and grounding.
+[`provider_catalog.json`](../../rust/crates/owl-app-core/src/provider/provider_catalog.json) supplies model lists. Native code encodes the returned body plan with the original codec;
 this preserves both canonical request bodies and historical numeric wire representations.
 Provider request/response rules use storage-sized synchronous envelopes because network replies
 and explicit AI payloads are not limited by the input-session request bound. Pure rules do no I/O.

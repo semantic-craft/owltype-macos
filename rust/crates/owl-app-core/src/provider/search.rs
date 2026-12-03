@@ -1,5 +1,6 @@
 //! Search provider wire and grounding, shared by explicit Ask and source verification.
-use crate::{foundation_text::trim, provider_wire::s};
+use super::model::s;
+use crate::foundation_text::trim;
 use serde_json::{json, Value};
 use unicode_segmentation::UnicodeSegmentation;
 fn query(text: &str) -> String {
@@ -124,9 +125,22 @@ fn cited(results: &[Value], answer: &str) -> Vec<Value> {
     }
     values
 }
-pub fn rule(op: &str, a: &Value) -> Value {
-    let results = a["results"].as_array().cloned().unwrap_or_default();
+pub(super) fn rule(op: &str, a: &Value) -> Value {
+    let results = || {
+        a["results"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    };
     match op {
+        "searchPath" => json!("/v1/tools/search"),
+        "searchChannel" => json!(if s(a, "providerID").to_lowercase() == "deepseek"
+            || s(a, "host").to_lowercase().contains("deepseek")
+        {
+            "deepSeek"
+        } else {
+            "none"
+        }),
         "searchBody" => {
             let limit = a["limit"].as_i64().unwrap_or(1);
             if a["doubao"] == true {
@@ -149,18 +163,20 @@ pub fn rule(op: &str, a: &Value) -> Value {
             parse(&root, a["doubao"] == true)
         }
         "groundingPrompt" => {
+            let results = results();
             let header=format!("已为用户的最后一个问题联网检索（{}）。依据检索结果作答，涉及事实处用 [序号] 标注出处；优先采信一手官方来源；结果不足以回答时如实说明，不要凭记忆补来源或编造网址。",s(a,"day"));
             json!(if results.is_empty() {
                 header + "\n\n检索结果：无（未检索到相关网页）。"
             } else {
-                header + "\n\n检索结果：\n" + &numbered(&results)
+                header + "\n\n检索结果：\n" + &numbered(results)
             })
         }
         "footer" => {
+            let results = results();
             if results.is_empty() {
                 return json!("");
             }
-            let c = cited(&results, s(a, "answer"));
+            let c = cited(results, s(a, "answer"));
             let empty = c.is_empty();
             let listed = if empty {
                 results.iter().take(3).cloned().collect()

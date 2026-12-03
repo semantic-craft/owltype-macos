@@ -3,9 +3,8 @@ use crate::foundation_text::{trim, trim_spaces};
 use serde_json::{json, Value};
 use unicode_segmentation::UnicodeSegmentation;
 
-pub fn s<'a>(v: &'a Value, key: &str) -> &'a str {
-    v[key].as_str().unwrap_or("")
-}
+use super::model::s;
+
 fn nonempty(v: &Value) -> Option<&str> {
     v.as_str().filter(|v| !v.is_empty())
 }
@@ -32,7 +31,7 @@ pub fn dialect(id: &str, model: &str, host: &str) -> Option<&'static str> {
         None
     }
 }
-pub fn thinking(id: &str, model: &str) -> Value {
+pub(crate) fn thinking(id: &str, model: &str) -> Value {
     let (id, m) = (id.to_lowercase(), model.to_lowercase());
     match id.as_str() {
         "deepseek" | "doubao" => return json!({"thinking":{"type":"disabled"}}),
@@ -240,89 +239,8 @@ pub(crate) fn effective_temperature(model: &str, value: Value) -> Value {
     }
 }
 
-pub fn workspace_host(raw: &str) -> Option<String> {
-    let t = trim(raw).to_lowercase();
-    if t.is_empty() {
-        return None;
-    }
-    let suffix = ".cn-beijing.maas.aliyuncs.com";
-    let host = if t.contains("://") {
-        if t.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\') {
-            return None;
-        }
-        let rest = t.strip_prefix("https://")?;
-        let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
-        // Foundation URL rejects userinfo/ports differently from url::Url, which strips :443.
-        if auth.is_empty() || auth.contains('@') || auth.contains(':') {
-            return None;
-        }
-        let parsed = url::Url::parse(&t).ok()?;
-        parsed.host_str()?.to_owned()
-    } else {
-        if t.contains(['/', '@', ':', '?', '#']) {
-            return None;
-        }
-        if t.contains('.') {
-            t
-        } else {
-            format!("{t}{suffix}")
-        }
-    };
-    if !host.starts_with("ws-") || !host.ends_with(suffix) {
-        return None;
-    }
-    let id = &host[..host.len() - suffix.len()];
-    if id.len() > 3 && id.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-') {
-        Some(host)
-    } else {
-        None
-    }
-}
-
-pub fn prepare_workspace(raw: &str) -> Option<String> {
-    if trim(raw).is_empty() {
-        Some(String::new())
-    } else {
-        workspace_host(raw)
-    }
-}
-
-pub fn workspace_endpoint(host: &str) -> String {
-    if host.is_empty() {
-        "https://dashscope.aliyuncs.com/compatible-mode/v1/responses".into()
-    } else {
-        format!("https://{host}/compatible-mode/v1/responses")
-    }
-}
-
-pub fn rule(op: &str, a: Value) -> Value {
+pub(super) fn rule(op: &str, a: Value) -> Value {
     match op {
-        "curatedModels" => {
-            let catalog: Value =
-                serde_json::from_str(include_str!("provider_catalog.json")).expect("catalog");
-            let mut values = match s(&a, "providerID") {
-                "deepseek" => vec![json!("deepseek-flash"), json!("deepseek-v4-pro")],
-                "qwen" => catalog["qwenModels"].as_array().unwrap().clone(),
-                "minimax" => catalog["minimaxModels"].as_array().unwrap().clone(),
-                id => catalog["presets"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|p| s(p, "id") == id)
-                    .map(|p| vec![p["model"].clone()])
-                    .unwrap_or_default(),
-            };
-            if !s(&a, "current").is_empty() {
-                values.retain(|v| v != &a["current"]);
-                values.insert(0, a["current"].clone());
-            }
-            json!(values)
-        }
-
-        "routing" => {
-            let p = &a["profile"];
-            json!({"providerID":crate::provider_store::inferred(p),"endpoint":if p.is_null(){&a["legacyEndpoint"]}else{&p["endpoint"]},"model":if s(p,"model").is_empty(){&a["legacyModel"]}else{&p["model"]},"secretName":p["secretName"],"authHeaderStyle":"bearer"})
-        }
         "authPlan" => {
             json!({"source":if a["secretName"].is_string(){"profile"}else if a["hasLegacy"]==true{"legacy"}else{"none"},"missing":if a["hasProfile"]==true{"missingKey"}else{"unconfigured"}})
         }
@@ -430,12 +348,6 @@ pub fn rule(op: &str, a: Value) -> Value {
             };
             json!({"text":text,"usage":usage,"error":if text.is_none()||(d&&text==Some("")){Some("empty")}else{None}})
         }
-        "catalog" => serde_json::from_str(include_str!("provider_catalog.json"))
-            .expect("checked provider catalog"),
-        "profileDefaults" => {
-            crate::provider_store::normalize(a["profile"].clone()).unwrap_or(Value::Null)
-        }
-        "secretName" => json!(crate::provider_store::secret_name(s(&a, "id"))),
         "isHTTPS" => json!(s(&a, "scheme").to_lowercase() == "https"),
         "numberedRewrite" => {
             let text = trim(s(&a, "text"));
@@ -484,26 +396,9 @@ pub fn rule(op: &str, a: Value) -> Value {
             }
             json!(out)
         }
-        "searchPath" => json!("/v1/tools/search"),
-        "formProvider" => {
-            let id = crate::provider_store::inferred(&a["profile"]);
-            json!(if crate::provider_store::known(&id) {
-                id
-            } else {
-                "custom".into()
-            })
-        }
         "trim" => json!(trim(s(&a, "text"))),
-        "inferred" => json!(crate::provider_store::inferred(&a["profile"])),
         "dialect" => json!(dialect(s(&a, "providerID"), s(&a, "model"), s(&a, "host"))),
         "thinking" => thinking(s(&a, "providerID"), s(&a, "model")),
-        "searchChannel" => json!(if s(&a, "providerID").to_lowercase() == "deepseek"
-            || s(&a, "host").to_lowercase().contains("deepseek")
-        {
-            "deepSeek"
-        } else {
-            "none"
-        }),
         "responsesBody" => body(&a),
         "responsesPath" => {
             let p = s(&a, "path");
@@ -636,17 +531,7 @@ pub fn rule(op: &str, a: Value) -> Value {
                 .extend(extra.as_object().unwrap().clone());
             out
         }
-        "workspace" => json!(workspace_host(s(&a, "input"))),
-        "workspaceEndpoint" => workspace_host(s(&a, "input"))
-            .map(|v| json!(workspace_endpoint(&v)))
-            .unwrap_or(Value::Null),
-        "storedWorkspaceEndpoint" => json!(workspace_endpoint(
-            &workspace_host(s(&a, "input")).unwrap_or_default()
-        )),
-        "resolvedWorkspace" => prepare_workspace(s(&a, "input"))
-            .map(|v| json!(workspace_endpoint(&v)))
-            .unwrap_or(Value::Null),
-        _ => crate::provider_search::rule(op, &a),
+        _ => Value::Null,
     }
 }
 
@@ -766,12 +651,21 @@ mod tests {
             parsed_bailian["text"].as_str(),
             Some("{\"status\":\"ready\",\"result\":\"改写后的提示词\"}")
         );
-        assert_eq!(parsed_bailian["usage"]["model"].as_str(), Some("qwen3.6-flash"));
+        assert_eq!(
+            parsed_bailian["usage"]["model"].as_str(),
+            Some("qwen3.6-flash")
+        );
         assert_eq!(parsed_bailian["usage"]["promptTokens"].as_i64(), Some(383));
-        assert_eq!(parsed_bailian["usage"]["completionTokens"].as_i64(), Some(2953));
+        assert_eq!(
+            parsed_bailian["usage"]["completionTokens"].as_i64(),
+            Some(2953)
+        );
         assert_eq!(parsed_bailian["usage"]["totalTokens"].as_i64(), Some(3336));
         assert_eq!(parsed_bailian["usage"]["promptCacheHitTokens"], Value::Null);
-        assert_eq!(parsed_bailian["usage"]["promptCacheMissTokens"], Value::Null);
+        assert_eq!(
+            parsed_bailian["usage"]["promptCacheMissTokens"],
+            Value::Null
+        );
 
         let deepseek = serde_json::json!({
             "choices": [{
@@ -795,73 +689,23 @@ mod tests {
             json!({"bytes": deepseek_bytes, "dashscope": false, "model": "deepseek-v4-flash"}),
         );
         assert_eq!(parsed_deepseek["text"].as_str(), Some("hi"));
-        assert_eq!(parsed_deepseek["usage"]["model"].as_str(), Some("deepseek-v4-flash"));
+        assert_eq!(
+            parsed_deepseek["usage"]["model"].as_str(),
+            Some("deepseek-v4-flash")
+        );
         assert_eq!(parsed_deepseek["usage"]["promptTokens"].as_i64(), Some(10));
-        assert_eq!(parsed_deepseek["usage"]["completionTokens"].as_i64(), Some(5));
+        assert_eq!(
+            parsed_deepseek["usage"]["completionTokens"].as_i64(),
+            Some(5)
+        );
         assert_eq!(parsed_deepseek["usage"]["totalTokens"].as_i64(), Some(15));
-        assert_eq!(parsed_deepseek["usage"]["promptCacheHitTokens"].as_i64(), Some(7));
-        assert_eq!(parsed_deepseek["usage"]["promptCacheMissTokens"].as_i64(), Some(3));
-    }
-
-    #[test]
-    fn workspace_normalization_and_rules_match_constraints() {
-        let host = "ws-abc123.cn-beijing.maas.aliyuncs.com";
-        let endpoint = "https://ws-abc123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/responses";
-        let default_endpoint = "https://dashscope.aliyuncs.com/compatible-mode/v1/responses";
-
-        assert_eq!(workspace_host("  WS-ABC123  "), Some(host.into()));
-        assert_eq!(workspace_host(host), Some(host.into()));
         assert_eq!(
-            workspace_host(&format!("https://{host}/compatible-mode/v1/responses?x=1#y")),
-            Some(host.into())
-        );
-        assert_eq!(workspace_host(""), None);
-        assert_eq!(workspace_host("ws-"), None);
-        assert_eq!(workspace_host(&format!("http://{host}")), None);
-        assert_eq!(workspace_host(&format!("https://user@{host}")), None);
-        assert_eq!(workspace_host(&format!("https://{host}:443/v1")), None);
-        assert_eq!(
-            workspace_host("ws-abc123.cn-shanghai.maas.aliyuncs.com"),
-            None
-        );
-        assert_eq!(workspace_host(&format!("https://{host}/a\\b")), None);
-
-        assert_eq!(prepare_workspace("  \t "), Some(String::new()));
-        assert_eq!(prepare_workspace("ws-abc123"), Some(host.into()));
-        assert_eq!(prepare_workspace("http://ws-abc123"), None);
-
-        assert_eq!(workspace_endpoint(""), default_endpoint);
-        assert_eq!(workspace_endpoint(host), endpoint);
-
-        assert_eq!(rule("workspace", json!({"input": "ws-abc123"})), json!(host));
-        assert_eq!(rule("workspace", json!({"input": "   "})), Value::Null);
-        assert_eq!(
-            rule("workspaceEndpoint", json!({"input": host})),
-            json!(endpoint)
+            parsed_deepseek["usage"]["promptCacheHitTokens"].as_i64(),
+            Some(7)
         );
         assert_eq!(
-            rule("workspaceEndpoint", json!({"input": format!("https://{host}:443")})),
-            Value::Null
-        );
-        assert_eq!(
-            rule("storedWorkspaceEndpoint", json!({"input": ""})),
-            json!(default_endpoint)
-        );
-        assert_eq!(
-            rule("storedWorkspaceEndpoint", json!({"input": host})),
-            json!(endpoint)
-        );
-        assert_eq!(
-            rule("resolvedWorkspace", json!({"input": "  "})),
-            json!(default_endpoint)
-        );
-        assert_eq!(
-            rule("resolvedWorkspace", json!({"input": host})),
-            json!(endpoint)
-        );
-        assert_eq!(
-            rule("resolvedWorkspace", json!({"input": format!("http://{host}")})),
-            Value::Null
+            parsed_deepseek["usage"]["promptCacheMissTokens"].as_i64(),
+            Some(3)
         );
     }
 }

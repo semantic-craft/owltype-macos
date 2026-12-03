@@ -1,5 +1,6 @@
 //! Raycast schema conversion and review decisions, sharing the library and parser owners.
-use crate::{storage::*, template, template_library::*, template_transaction as tx};
+use super::{library::*, parser, transaction as tx};
+use crate::storage::host::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,7 +42,7 @@ pub fn fingerprint(s: &ImportSource) -> String {
     }
     hash(&bytes)
 }
-fn parameter(p: template::Parameter) -> Parameter {
+fn parameter(p: parser::Parameter) -> Parameter {
     Parameter {
         key: p.key,
         name: p.name,
@@ -49,26 +50,6 @@ fn parameter(p: template::Parameter) -> Parameter {
         default_value: p.default_value,
         options: p.options,
     }
-}
-pub fn compatibility(e: &Entry) -> Vec<template::Diagnostic> {
-    if e.body_type != BodyType::Template {
-        return vec![];
-    }
-    let parsed = e.parsed(false);
-    let mut issues = parsed.diagnostics;
-    for d in &mut issues {
-        if d.message == "未支持的字段将原样插入。" {
-            d.message = "含尚未支持的字段，保留待处理，不能执行。".into()
-        }
-    }
-    for p in parsed.parameters.into_iter().filter(|p| p.legacy) {
-        issues.push(template::Diagnostic {
-            severity: "error".into(),
-            range: p.ranges.first().cloned().unwrap_or_default(),
-            message: "双花括号与 Owltype 旧参数语法有歧义；请修正，或明确转为普通文本。".into(),
-        })
-    }
-    issues
 }
 pub fn plain(e: &mut Entry) {
     e.body_type = BodyType::PlainText;
@@ -133,7 +114,7 @@ fn row(v: &Value, number: usize) -> Result<Row> {
             let dynamic = parsed
                 .tokens
                 .iter()
-                .any(|t| !matches!(t.kind, template::Kind::Literal));
+                .any(|t| !matches!(t.kind, parser::Kind::Literal));
             e.parameters = parsed
                 .parameters
                 .into_iter()
@@ -143,7 +124,7 @@ fn row(v: &Value, number: usize) -> Result<Row> {
                     p
                 })
                 .collect();
-            if !compatibility(&e).is_empty() {
+            if !e.import_compatibility().is_empty() {
                 e.review_state = Some(Review::Pending)
             } else if !dynamic {
                 e.body_type = BodyType::PlainText;
@@ -258,7 +239,7 @@ impl Preview {
             if row
                 .entry
                 .as_ref()
-                .is_some_and(|e| e.review_state.is_none() && !compatibility(e).is_empty())
+                .is_some_and(|e| e.review_state.is_none() && !e.import_compatibility().is_empty())
             {
                 return Some(format!("第 {} 项语法需要处理。", row.number));
             }
@@ -270,7 +251,7 @@ pub fn preview<H: Host>(host: &mut H, bytes: &[u8]) -> Result<Preview> {
     let v: Value =
         serde_json::from_slice(bytes).map_err(|_| "JSON 无法读取，请保留原文件并检查格式。")?;
     let objects = v.as_array().ok_or("Raycast 基础 JSON 须为条目数组。")?;
-    let baseline = tx::current(host)?;
+    let baseline = tx::load(host)?;
     let mut rows = vec![];
     for (i, v) in objects.iter().enumerate() {
         let mut r = row(v, i + 1)?;
@@ -296,7 +277,7 @@ pub fn dispatch_rule(operation: &str, args: Value) -> Result<Value> {
         }
         "import_compatibility" => {
             let e: Entry = decode(args["entry"].clone())?;
-            Ok(json!(compatibility(&e)))
+            Ok(json!(e.import_compatibility()))
         }
         "import_plain" => {
             let mut e: Entry = decode(args["entry"].clone())?;
@@ -319,7 +300,7 @@ pub fn dispatch_rule(operation: &str, args: Value) -> Result<Value> {
                         e.parameters.push(p)
                     }
                 }
-                if compatibility(&e).is_empty() {
+                if e.import_compatibility().is_empty() {
                     enabled = true;
                     e.review_state = None
                 }

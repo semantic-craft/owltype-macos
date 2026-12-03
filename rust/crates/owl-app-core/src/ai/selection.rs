@@ -174,8 +174,8 @@ pub fn rule(name: &str, a: Value) -> Value {
                 String::new()
             } else {
                 finalize(
-                    if crate::template_library::nfc(&fingerprint(original))
-                        == crate::template_library::nfc(&fingerprint(reflow))
+                    if crate::foundation_text::nfc(&fingerprint(original))
+                        == crate::foundation_text::nfc(&fingerprint(reflow))
                     {
                         reflow
                     } else {

@@ -125,10 +125,10 @@ fn copy_recursive(src: &Path, dst: &Path) -> Result<()> {
     }
 }
 
-pub struct FilesystemHost {
-    pub data_dir: PathBuf,
-    pub fail_checkpoint: Option<String>,
-    pub committed_library: bool,
+pub(crate) struct FilesystemHost {
+    data_dir: PathBuf,
+    fail_checkpoint: Option<String>,
+    committed_library: bool,
 }
 
 impl FilesystemHost {
@@ -138,6 +138,10 @@ impl FilesystemHost {
             fail_checkpoint,
             committed_library: false,
         }
+    }
+
+    pub(crate) fn committed_library(&self) -> bool {
+        self.committed_library
     }
 
     fn resolve(&self, name: &str) -> PathBuf {
@@ -307,26 +311,4 @@ impl Host for FilesystemHost {
             _ => Err("unknown_native_effect".into()),
         }
     }
-}
-
-pub fn dispatch_storage(
-    data_dir: &str,
-    operation: &str,
-    args: Value,
-    fail_checkpoint: Option<String>,
-) -> std::result::Result<(Value, bool), String> {
-    let mut host = FilesystemHost::new(PathBuf::from(data_dir), fail_checkpoint);
-    let result = if operation.starts_with("user_") {
-        crate::user_data::dispatch(&mut host, operation, args)
-    } else if matches!(operation, "import_preview" | "import_commit") {
-        crate::template_import::dispatch_storage(&mut host, operation, args)
-    } else if matches!(
-        operation,
-        "library_mode" | "library_load" | "library_save" | "library_delete"
-    ) {
-        crate::template_library::dispatch_storage(&mut host, operation, args)
-    } else {
-        Err("invalid_storage_operation".into())
-    };
-    result.map(|v| (v, host.committed_library))
 }

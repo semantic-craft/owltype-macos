@@ -1,14 +1,13 @@
 //! The shared template model, validation and indexes. All UI and Agent consumers cross
 //! this module; Unicode NFC collation and matching live in `foundation_text`.
+use super::parser;
+pub use crate::foundation_text::nfc;
 use crate::foundation_text::{
     case_contains, is_whitespace_and_newline, localized_contains, title_ranks, trim,
 };
-pub use crate::foundation_text::nfc;
-use crate::{storage::*, template};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-pub const FILE: &str = "owl_templates.json";
+type Result<T> = std::result::Result<T, String>;
 pub fn valid_id(value: &str) -> bool {
     regex::Regex::new(r"^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$")
         .unwrap()
@@ -43,8 +42,8 @@ pub struct Parameter {
     pub options: Vec<String>,
 }
 impl Parameter {
-    pub fn parser(&self) -> template::Parameter {
-        template::Parameter {
+    pub fn parser(&self) -> parser::Parameter {
+        parser::Parameter {
             key: self.key.clone(),
             name: self.name.clone(),
             is_required: self.is_required,
@@ -158,8 +157,8 @@ impl Entry {
         copy.review_state = self.review_state;
         copy
     }
-    pub fn parsed(&self, review: bool) -> template::Parsed {
-        template::parse(
+    pub fn parsed(&self, review: bool) -> parser::Parsed {
+        parser::parse(
             &self.body,
             self.body_type == BodyType::PlainText,
             self.syntax == Syntax::LegacyDoubleBraces,
@@ -167,6 +166,27 @@ impl Entry {
             self.parameters.iter().map(Parameter::parser).collect(),
         )
     }
+    pub(super) fn import_compatibility(&self) -> Vec<parser::Diagnostic> {
+        if self.body_type != BodyType::Template {
+            return vec![];
+        }
+        let parsed = self.parsed(false);
+        let mut issues = parsed.diagnostics;
+        for d in &mut issues {
+            if d.message == "未支持的字段将原样插入。" {
+                d.message = "含尚未支持的字段，保留待处理，不能执行。".into()
+            }
+        }
+        for p in parsed.parameters.into_iter().filter(|p| p.legacy) {
+            issues.push(parser::Diagnostic {
+                severity: "error".into(),
+                range: p.ranges.first().cloned().unwrap_or_default(),
+                message: "双花括号与 Owltype 旧参数语法有歧义；请修正，或明确转为普通文本。".into(),
+            })
+        }
+        issues
+    }
+
     pub fn execution_issue(&self) -> Option<String> {
         self.parsed(true)
             .diagnostics
@@ -378,80 +398,57 @@ pub fn search_text(e: &Entry) -> String {
     parts.extend(e.candidate_aliases.clone());
     parts.join("\n")
 }
-pub fn dispatch_rule(operation: &str, args: Value) -> Result<Value> {
-    let library = || decode::<Library>(args["library"].clone());
-    let entries = || decode::<Vec<Entry>>(args["entries"].clone());
-    let entry = || decode::<Entry>(args["entry"].clone());
-    match operation {
-        "library_sorted" => Ok(json!(sorted(&entries()?))),
-        "library_filtered" => {
-            let query = trim(args["query"].as_str().unwrap_or(""));
-            let tag = args["tag"].as_str();
-            let prompt = args["promptOnly"].as_bool().unwrap_or(false);
-            let output: Vec<_> = sorted(&entries()?)
-                .into_iter()
-                .filter(|e| {
-                    (!prompt || e.category == Category::Prompt)
-                        && tag.is_none_or(|t| case_contains(&e.tags, t))
-                        && (query.is_empty() || localized_contains(&search_text(e), query))
-                })
-                .collect();
-            Ok(json!(output))
-        }
-        "library_tags" => {
-            let entries = entries()?;
-            let mut tags: Vec<String> = vec![];
-            for tag in entries.iter().flat_map(|e| &e.tags) {
-                if !case_contains(&tags, tag) {
-                    tags.push(tag.clone());
-                }
-            }
-            let ranks = title_ranks(&tags);
-            let mut indices: Vec<_> = (0..tags.len()).collect();
-            indices.sort_by_key(|i| ranks[*i]);
-            Ok(json!(indices
-                .into_iter()
-                .map(|i| tags[i].clone())
-                .collect::<Vec<_>>()))
-        }
-        "library_search_text" => Ok(json!(search_text(&entry()?))),
-        "library_candidate_id" => {
-            let text = args["text"].as_str().unwrap_or("");
-            let id = text
-                .strip_prefix("🦉[")
-                .and_then(|v| v.split_once(']'))
-                .map(|v| v.0);
-            let id = id.filter(|v| valid_id(v));
-            Ok(json!({"id":id}))
-        }
-        "library_resolve" => {
-            let text = args["text"].as_str().unwrap_or("");
-            let code = args["code"].as_str().unwrap_or("");
-            let code = code.strip_prefix('K').unwrap_or(code);
-            Ok(
-                json!({"entry":library()?.entries.into_iter().find(|e|e.review_state.is_none()&&e.invocation_mode==Invocation::Candidate&&(e.trigger.as_deref()==Some(code)||e.candidate_aliases.iter().any(|a|nfc(a)==nfc(code)))&&nfc(&e.candidate())==nfc(text))}),
-            )
-        }
-        "library_projection" => Ok(json!(projection(&library()?))),
-        _ => Err("unknown_operation".into()),
-    }
+
+pub(super) fn filtered(
+    entries: &[Entry],
+    query: &str,
+    tag: Option<&str>,
+    prompt: bool,
+) -> Vec<Entry> {
+    let query = trim(query);
+    sorted(entries)
+        .into_iter()
+        .filter(|entry| {
+            (!prompt || entry.category == Category::Prompt)
+                && tag.is_none_or(|tag| case_contains(&entry.tags, tag))
+                && (query.is_empty() || localized_contains(&search_text(entry), query))
+        })
+        .collect()
 }
-pub fn dispatch_storage<H: Host>(host: &mut H, operation: &str, args: Value) -> Result<Value> {
-    use crate::template_transaction as tx;
-    let library = || decode::<Library>(args["library"].clone());
-    match operation {
-        "library_mode" => Ok(tx::mode(host)),
-        "library_load" => Ok(json!(tx::load(host)?)),
-        "library_save" => {
-            let expected: Option<Library> = decode(args["expected"].clone())?;
-            tx::save(host, &library()?, expected.as_ref())?;
-            Ok(json!(true))
+
+pub(super) fn tags(entries: &[Entry]) -> Vec<String> {
+    let mut tags: Vec<String> = vec![];
+    for tag in entries.iter().flat_map(|entry| &entry.tags) {
+        if !case_contains(&tags, tag) {
+            tags.push(tag.clone());
         }
-        "library_delete" => {
-            let id = args["id"].as_str().ok_or("invalid_payload")?;
-            let expected: Library = decode(args["expected"].clone())?;
-            Ok(json!(tx::delete(host, id, &expected)?))
-        }
-        _ => Err("unknown_operation".into()),
     }
+    let ranks = title_ranks(&tags);
+    let mut indices: Vec<_> = (0..tags.len()).collect();
+    indices.sort_by_key(|index| ranks[*index]);
+    indices
+        .into_iter()
+        .map(|index| tags[index].clone())
+        .collect()
+}
+
+pub(super) fn candidate_id(text: &str) -> Option<&str> {
+    text.strip_prefix("🦉[")
+        .and_then(|rest| rest.split_once(']'))
+        .map(|(id, _)| id)
+        .filter(|id| valid_id(id))
+}
+
+pub(super) fn resolve<'a>(library: &'a Library, text: &str, code: &str) -> Option<&'a Entry> {
+    let code = code.strip_prefix('K').unwrap_or(code);
+    library.entries.iter().find(|entry| {
+        entry.review_state.is_none()
+            && entry.invocation_mode == Invocation::Candidate
+            && (entry.trigger.as_deref() == Some(code)
+                || entry
+                    .candidate_aliases
+                    .iter()
+                    .any(|alias| nfc(alias) == nfc(code)))
+            && nfc(&entry.candidate()) == nfc(text)
+    })
 }

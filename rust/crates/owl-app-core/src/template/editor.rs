@@ -1,8 +1,8 @@
 //! Draft mutation policy. Native view state is an editable projection; Rust returns accepted
 //! drafts and commit plans, and failed persistence never publishes that plan to readers.
 use crate::foundation_text::{case_contains, trim};
-use crate::storage::{decode, Result};
-use crate::{template, template_import, template_library::*};
+use crate::storage::host::{decode, Result};
+use super::{library::*, parser};
 use serde_json::{json, Value};
 fn options(s: &str) -> Vec<String> {
     if s.is_empty() {
@@ -14,15 +14,15 @@ fn options(s: &str) -> Vec<String> {
 fn field(p: &Parameter, anonymous: bool) -> String {
     let mut text = "{argument".to_owned();
     if !anonymous {
-        text.push_str(&format!(" name={}", template::quoted(&p.name)))
+        text.push_str(&format!(" name={}", parser::quoted(&p.name)))
     }
     if let Some(v) = &p.default_value {
-        text.push_str(&format!(" default={}", template::quoted(v)))
+        text.push_str(&format!(" default={}", parser::quoted(v)))
     }
     if !p.options.is_empty() {
         text.push_str(&format!(
             " options={}",
-            template::quoted(&p.options.join(", "))
+            parser::quoted(&p.options.join(", "))
         ))
     }
     text + "}"
@@ -76,7 +76,7 @@ pub fn dispatch(operation: &str, args: Value) -> Result<Value> {
                 return Err(d.message.clone());
             }
         }
-        if draft.import_source.is_some() && !template_import::compatibility(&draft).is_empty() {
+        if draft.import_source.is_some() && !draft.import_compatibility().is_empty() {
             draft.review_state = Some(Review::Pending)
         }
         if draft.trigger.as_ref().is_some_and(|s| s.is_empty()) {
@@ -135,10 +135,10 @@ pub fn dispatch(operation: &str, args: Value) -> Result<Value> {
                 let format = args["format"].as_str().unwrap_or("");
                 let offset = args["offset"].as_str().unwrap_or("");
                 if !format.is_empty() {
-                    text.push_str(&format!(" format={}", template::quoted(format)))
+                    text.push_str(&format!(" format={}", parser::quoted(format)))
                 }
                 if !trim(offset).is_empty() {
-                    text.push_str(&format!(" offset={}", template::quoted(offset)))
+                    text.push_str(&format!(" offset={}", parser::quoted(offset)))
                 }
                 text + "}"
             } else {
@@ -185,7 +185,7 @@ pub fn dispatch(operation: &str, args: Value) -> Result<Value> {
                     name.is_empty(),
                 )
             } else {
-                let p: template::Parameter = decode(args["parameter"].clone())?;
+                let p: parser::Parameter = decode(args["parameter"].clone())?;
                 let anonymous = p.key.starts_with("a:");
                 (
                     Parameter {
@@ -201,7 +201,7 @@ pub fn dispatch(operation: &str, args: Value) -> Result<Value> {
             if insert {
                 draft.body.push_str(&field(&definition, anonymous))
             } else {
-                let p: template::Parameter = decode(args["parameter"].clone())?;
+                let p: parser::Parameter = decode(args["parameter"].clone())?;
                 if !p.legacy {
                     for range in p.ranges.iter().rev() {
                         let bytes = crate::utf16_range(&draft.body, range.location, range.length)
