@@ -1,6 +1,11 @@
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+use owl_app_core::{
+    storage::host,
+    template::{self, library, parser, session},
+    AppSession,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -76,18 +81,18 @@ enum AppRequest {
         plain: bool,
         legacy: bool,
         pending: bool,
-        definitions: Vec<owl_app_core::template::Parameter>,
+        definitions: Vec<parser::Parameter>,
     },
     TemplateRender {
-        parsed: owl_app_core::template::Parsed,
+        parsed: parser::Parsed,
         values: std::collections::BTreeMap<String, String>,
         clipboard: String,
         clipboard_text: Option<String>,
         allow_empty: bool,
-        temporal: std::collections::BTreeMap<String, owl_app_core::template::TemporalFact>,
+        temporal: std::collections::BTreeMap<String, parser::TemporalFact>,
     },
     TemplateDatePlan {
-        field: owl_app_core::template::TemporalField,
+        field: parser::TemporalField,
         default_pattern: Option<String>,
         date: Option<f64>,
     },
@@ -167,7 +172,7 @@ fn app_dispatch(bytes: &[u8]) -> Value {
             storage_op,
             args,
             fail_checkpoint,
-        } => match owl_app_core::storage::dispatch_storage(
+        } => match owl_app_core::storage_dispatch::dispatch_storage(
             &data_dir,
             &storage_op,
             args,
@@ -183,55 +188,41 @@ fn app_dispatch(bytes: &[u8]) -> Value {
         }
         AppRequest::UserDataRule { rule, args } => owl_app_core::user_data::rule(&rule, args),
         AppRequest::TemplateSessionRule { rule, args } => {
-            owl_app_core::template_session::rule(&rule, args)
+            session::rule(&rule, args)
         }
         AppRequest::AgentRule { rule, args } => match owl_app_core::agent::rule(&rule, args) {
             Ok(value) => value,
             Err(code) => return app_error(&code),
         },
-        AppRequest::AiRule { rule, args } => owl_app_core::ai_business::rule(&rule, args),
+        AppRequest::AiRule { rule, args } => owl_app_core::ai::business::rule(&rule, args),
         AppRequest::PureRule { rule, args } => {
             match owl_app_core::pure_rules::dispatch(&rule, args) {
                 Ok(value) => value,
                 Err(code) => return app_error(&code),
             }
         }
-        AppRequest::ProviderRule { rule, args } => owl_app_core::provider_wire::rule(&rule, args),
+        AppRequest::ProviderRule { rule, args } => owl_app_core::provider::rule(&rule, args),
         AppRequest::TemplateDuplicate { entry, new_id } => {
-            let e = match owl_app_core::storage::decode::<owl_app_core::template_library::Entry>(
-                entry,
-            ) {
+            let e = match host::decode::<library::Entry>(entry) {
                 Ok(e) => e,
                 Err(code) => return app_error(&code),
             };
-            let id = new_id.unwrap_or_else(owl_app_core::storage::next_uuid_v4);
+            let id = new_id.unwrap_or_else(host::next_uuid_v4);
             let copy = e.duplicated(id);
             json!(copy)
         }
         AppRequest::TemplateEncode { library } => {
-            let lib = match owl_app_core::storage::decode::<
-                owl_app_core::template_library::Library,
-            >(library)
-            {
+            let lib = match host::decode::<library::Library>(library) {
                 Ok(l) => l,
                 Err(code) => return app_error(&code),
             };
-            match owl_app_core::template_library::encoded(&lib) {
+            match library::encoded(&lib) {
                 Ok(bytes) => json!(bytes),
                 Err(code) => return app_error(&code),
             }
         }
         AppRequest::TemplateRule { rule, args } => {
-            let result = if rule.starts_with("picker_") {
-                owl_app_core::picker::dispatch(&rule, args)
-            } else if rule.starts_with("editor_") {
-                owl_app_core::template_editor::dispatch(&rule, args)
-            } else if rule.starts_with("import_") {
-                owl_app_core::template_import::dispatch_rule(&rule, args)
-            } else {
-                owl_app_core::template_library::dispatch_rule(&rule, args)
-            };
-            match result {
+            match template::rule(&rule, args) {
                 Ok(value) => value,
                 Err(code) => return app_error(&code),
             }
@@ -241,13 +232,13 @@ fn app_dispatch(bytes: &[u8]) -> Value {
             severities,
             missing_count,
             needs_empty,
-        } => json!(owl_app_core::template::ready(
+        } => json!(parser::ready(
             &severities,
             missing_count,
             needs_empty
         )),
         AppRequest::TemplateLocation { body, location } => {
-            json!(owl_app_core::template::location(&body, location))
+            json!(parser::location(&body, location))
         }
         AppRequest::TemplateParse {
             body,
@@ -259,7 +250,7 @@ fn app_dispatch(bytes: &[u8]) -> Value {
             if body.len() > 4 * 1024 * 1024 {
                 return app_error("invalid_request");
             }
-            json!(owl_app_core::template::parse(
+            json!(parser::parse(
                 &body,
                 plain,
                 legacy,
@@ -282,7 +273,7 @@ fn app_dispatch(bytes: &[u8]) -> Value {
             {
                 return app_error("invalid_request");
             }
-            json!(owl_app_core::template::render(
+            json!(parser::render(
                 &parsed,
                 &values,
                 &clipboard,
@@ -295,7 +286,7 @@ fn app_dispatch(bytes: &[u8]) -> Value {
             field,
             default_pattern,
             date,
-        } => json!(owl_app_core::template::date_plan(
+        } => json!(parser::date_plan(
             &field,
             default_pattern.as_deref(),
             date
@@ -304,9 +295,9 @@ fn app_dispatch(bytes: &[u8]) -> Value {
             current,
             next,
             value,
-        } => json!({"error":owl_app_core::template::date_offset(current,next,value)}),
+        } => json!({"error":parser::date_offset(current,next,value)}),
         AppRequest::TemplateDatePattern { pattern, values } => {
-            json!(owl_app_core::template::date_pattern(&pattern, &values))
+            json!(parser::date_pattern(&pattern, &values))
         }
         AppRequest::KeyboardSelection { changed, raw } => {
             owl_app_core::keyboard::selection(&changed, &raw)
@@ -416,7 +407,7 @@ struct NativeHost {
     context: *mut std::ffi::c_void,
     callback: HostCallback,
 }
-impl owl_app_core::storage::Host for NativeHost {
+impl host::Host for NativeHost {
     fn effect(&mut self, value: Value) -> Result<Value, String> {
         let request = CString::new(value.to_string()).map_err(|_| "invalid_payload")?;
         let pointer = unsafe { (self.callback)(self.context, request.as_ptr()) };
@@ -468,7 +459,7 @@ pub unsafe extern "C" fn owl_msime_host_effect_call(
         };
         let mut host = NativeHost { context, callback };
         let result = if request.operation.starts_with("provider_") {
-            owl_app_core::provider_store::dispatch(&mut host, &request.operation, request.args)
+            owl_app_core::provider::store::dispatch(&mut host, &request.operation, request.args)
                 .map(|v| json!({"result": v}))
         } else {
             Err("invalid_operation".into())
@@ -490,7 +481,7 @@ pub unsafe extern "C" fn owl_app_session_new(
     request: *const u8,
     length: usize,
     output: *mut *mut c_char,
-) -> *mut owl_app_core::template_session::Session {
+) -> *mut AppSession {
     let result = catch_unwind(AssertUnwindSafe(|| {
         if version != APP_ABI {
             return Err("abi_mismatch".to_string());
@@ -501,7 +492,7 @@ pub unsafe extern "C" fn owl_app_session_new(
         let value: Value =
             serde_json::from_slice(unsafe { std::slice::from_raw_parts(request, length) })
                 .map_err(|_| "invalid_request")?;
-        owl_app_core::template_session::Session::create(
+        AppSession::create(
             value["kind"].as_str().unwrap_or(""),
             value["args"].clone(),
         )
@@ -524,10 +515,10 @@ pub unsafe extern "C" fn owl_app_session_new(
 
 #[no_mangle]
 pub unsafe extern "C" fn owl_app_session_call(
-    session: *mut owl_app_core::template_session::Session,
+    session: *mut AppSession,
     request: *const u8,
     length: usize,
-    index: *const owl_app_core::template_session::Session,
+    index: *const AppSession,
 ) -> *mut c_char {
     let response = catch_unwind(AssertUnwindSafe(|| {
         if session.is_null()
@@ -539,8 +530,8 @@ pub unsafe extern "C" fn owl_app_session_call(
             return app_error("invalid_request");
         }
         let limit = match unsafe { &*session } {
-            owl_app_core::template_session::Session::Runtime(_) => usize::MAX,
-            owl_app_core::template_session::Session::Invocation(_) => 4 * 1024 * 1024,
+            AppSession::Template(session::Session::Runtime(_)) => usize::MAX,
+            AppSession::Template(session::Session::Invocation(_)) => 4 * 1024 * 1024,
             _ => APP_MAX_REQUEST,
         };
         if length > limit {
@@ -565,9 +556,7 @@ pub unsafe extern "C" fn owl_app_session_call(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn owl_app_session_free(
-    session: *mut owl_app_core::template_session::Session,
-) {
+pub unsafe extern "C" fn owl_app_session_free(session: *mut AppSession) {
     if !session.is_null() {
         drop(unsafe { Box::from_raw(session) });
     }
@@ -665,7 +654,7 @@ mod app_ffi_tests {
             assert_eq!(generated["ok"], true);
             let mut copy = generated["value"].clone();
             let id = copy["id"].as_str().unwrap();
-            assert!(owl_app_core::template_library::valid_id(id), "{generated}");
+            assert!(library::valid_id(id), "{generated}");
             assert_ne!(id, "ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF");
             copy["id"] = json!("supplied-id");
             assert_eq!(copy, expected);
@@ -842,7 +831,7 @@ mod app_ffi_tests {
         let id2 = second["value"]["id"].as_str().unwrap();
         assert_ne!(id1, id2);
         for id in [id1, id2] {
-            assert!(owl_app_core::template_library::valid_id(id), "{id}");
+            assert!(library::valid_id(id), "{id}");
             assert_eq!(id.as_bytes()[14], b'4', "{id}");
             assert!(
                 matches!(id.as_bytes()[19], b'8' | b'9' | b'A' | b'B'),

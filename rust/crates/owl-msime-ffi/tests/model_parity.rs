@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 fn response(raw: *mut c_char) -> Value {
     assert!(!raw.is_null());
     let text = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_owned();
-    owl_msime_string_free(raw);
+    unsafe { owl_msime_string_free(raw) };
     serde_json::from_str(&text).unwrap()
 }
 
@@ -26,19 +26,21 @@ impl Session {
         .map(|p| CString::new(p.to_str().unwrap()).unwrap())
         .collect();
         let mut error = std::ptr::null_mut();
-        let session = owl_msime_session_create_with_generation(
-            strings[0].as_ptr(),
-            strings[1].as_ptr(),
-            strings[2].as_ptr(),
-            strings[3].as_ptr(),
-            6,
-            &mut error,
-        );
+        let session = unsafe {
+            owl_msime_session_create_with_generation(
+                strings[0].as_ptr(),
+                strings[1].as_ptr(),
+                strings[2].as_ptr(),
+                strings[3].as_ptr(),
+                6,
+                &mut error,
+            )
+        };
         if !error.is_null() {
             let message = unsafe { CStr::from_ptr(error) }
                 .to_string_lossy()
                 .into_owned();
-            owl_msime_string_free(error);
+            unsafe { owl_msime_string_free(error) };
             panic!("{message}");
         }
         assert!(!session.is_null());

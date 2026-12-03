@@ -1,5 +1,8 @@
 //! Atomic single-file template library persistence (`owl_templates.json`).
-use crate::{storage::*, template_library::*};
+use super::library::{encoded, same, validate, Library};
+use crate::storage::host::{checkpoint, decode, effect, locked, read, write, Host, Result};
+
+const FILE: &str = "owl_templates.json";
 use serde_json::{json, Value};
 
 pub fn decode_valid_library(bytes: &[u8]) -> Result<Library> {
@@ -29,10 +32,6 @@ pub(crate) fn load_unlocked<H: Host>(host: &mut H) -> Result<Library> {
 
 pub fn load<H: Host>(host: &mut H) -> Result<Library> {
     locked(host, load_unlocked)
-}
-
-pub fn current<H: Host>(host: &mut H) -> Result<Library> {
-    load(host)
 }
 
 pub(crate) fn save_unlocked<H: Host>(
@@ -74,4 +73,23 @@ pub fn delete<H: Host>(host: &mut H, id: &str, expected: &Library) -> Result<Lib
         save_unlocked(host, &next, None)?;
         Ok(next)
     })
+}
+
+pub fn dispatch_storage<H: Host>(host: &mut H, operation: &str, args: Value) -> Result<Value> {
+    let library = || decode::<Library>(args["library"].clone());
+    match operation {
+        "library_mode" => Ok(mode(host)),
+        "library_load" => Ok(json!(load(host)?)),
+        "library_save" => {
+            let expected: Option<Library> = decode(args["expected"].clone())?;
+            save(host, &library()?, expected.as_ref())?;
+            Ok(json!(true))
+        }
+        "library_delete" => {
+            let id = args["id"].as_str().ok_or("invalid_payload")?;
+            let expected: Library = decode(args["expected"].clone())?;
+            Ok(json!(delete(host, id, &expected)?))
+        }
+        _ => Err("unknown_operation".into()),
+    }
 }

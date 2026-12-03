@@ -84,7 +84,7 @@ fn anchors(t: &str) -> Value {
                 &n
             };
             if label.graphemes(true).count() < r["minLength"].as_u64().unwrap() as usize
-                || !seen.insert(crate::template_library::nfc(label))
+                || !seen.insert(crate::foundation_text::nfc(label))
             {
                 continue;
             }
@@ -313,7 +313,7 @@ pub fn rule(name: &str, a: Value) -> Value {
             }
             json!(out)
         }
-        _ => crate::ai_selection::rule(name, a),
+        _ => super::selection::rule(name, a),
     }
 }
 

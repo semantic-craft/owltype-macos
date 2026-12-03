@@ -1,6 +1,6 @@
 //! Shared picker filtering/selection policy.
 use crate::foundation_text::{localized_contains, trim_spaces};
-use crate::storage::{decode, Result};
+use crate::storage::host::{decode, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 #[derive(Clone, Serialize, Deserialize)]

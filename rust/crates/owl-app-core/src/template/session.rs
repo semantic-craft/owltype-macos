@@ -1,87 +1,20 @@
 //! Ephemeral template sessions. No platform callbacks or storage on the event path.
-use crate::template_library::{automatic_index, AutomaticNode, Entry, Expansion};
+use super::library::{automatic_index, AutomaticNode, Entry, Expansion};
+use super::parser::{self, Diagnostic, Evaluation, Parsed, TemporalFact};
 use serde_json::{json, Value};
-
-#[cfg(test)]
-mod provider_call_tests {
-    use super::*;
-
-    #[test]
-    fn purpose_policy_and_call_budget_preserve_retry_and_cancellation() {
-        for (purpose, timeout, attempts) in [
-            ("interactiveRewrite", 8, 2),
-            ("drafting", 60, 1),
-            ("connectivityProbe", 20, 1),
-            ("unknown", 20, 1),
-        ] {
-            assert_eq!(
-                crate::provider_wire::rule("purpose", json!({"purpose":purpose})),
-                json!({"timeout":timeout,"maxAttempts":attempts})
-            );
-            let args = json!({"purpose":purpose});
-            let mut call = Session::create("providerCall", args.clone()).unwrap();
-            assert_eq!(call.event("next", Value::Null, None).unwrap(), true);
-            assert_eq!(call.event("retry", json!({"retryable":false}), None).unwrap(), false);
-            assert_eq!(call.event("retry", json!({"retryable":true}), None).unwrap(), attempts == 2);
-            assert_eq!(call.event("next", Value::Null, None).unwrap(), false);
-
-            let mut cancelled = Session::create("providerCall", args).unwrap();
-            assert_eq!(cancelled.event("cancel", Value::Null, None).unwrap(), false);
-            assert_eq!(cancelled.event("next", Value::Null, None).unwrap(), false);
-            assert_eq!(cancelled.event("retry", json!({"retryable":true}), None).unwrap(), false);
-        }
-    }
-}
+use std::collections::BTreeMap;
+use unicode_segmentation::UnicodeSegmentation;
 
 pub enum Session {
-    Pins(crate::user_data::Pins),
-    TextInserter(crate::host_delivery::Inserter),
-    SelectionGesture(crate::ai_selection::Gesture),
-    SelectionRewrite(crate::ai_selection::Rewrite),
-    Verification(crate::ai_business::Verification),
-    AskAttempts(crate::ai_business::Attempts),
-    Receipt(crate::ai_verification::Receipt),
-    Conversation(crate::ai_business::Conversation),
-    ProviderCall { remaining: usize, cancelled: bool },
-    ProviderStream(crate::provider_wire::Stream),
-    Delivery(crate::host_delivery::Delivery),
-    Focus(crate::host_delivery::Focus),
     Runtime(Runtime),
     Binding { expected: Value, valid: bool },
     Invocation(Box<Invocation>),
     Index(Vec<AutomaticNode>),
     Recognizer { buffer: String, path: Vec<usize> },
-    AgentDelivery(crate::agent::DeliveryCoordinatorCore),
 }
 impl Session {
     pub fn create(kind: &str, args: Value) -> Result<Self, String> {
         match kind {
-            "pins" => Ok(Self::Pins(crate::user_data::Pins::new(args))),
-            "textInserter" => Ok(Self::TextInserter(Default::default())),
-            "selectionGesture" => Ok(Self::SelectionGesture(Default::default())),
-            "selectionRewrite" => Ok(Self::SelectionRewrite(crate::ai_selection::Rewrite::new(
-                args,
-            ))),
-            "verification" => Ok(Self::Verification(crate::ai_business::Verification::new(
-                args,
-            ))),
-            "askAttempts" => Ok(Self::AskAttempts(crate::ai_business::Attempts::new(args))),
-            "verificationReceipt" => Ok(Self::Receipt(crate::ai_verification::Receipt::new(args))),
-            "conversation" => Ok(Self::Conversation(crate::ai_business::Conversation::new(
-                args,
-            ))),
-            "providerCall" => Ok(Self::ProviderCall {
-                remaining: crate::provider_wire::max_attempts(
-                    args["purpose"].as_str().unwrap_or(""),
-                ),
-                cancelled: false,
-            }),
-            "providerStream" => Ok(Self::ProviderStream(crate::provider_wire::Stream::new(
-                args["responses"] == true,
-            ))),
-            "focus" => Ok(Self::Focus(crate::host_delivery::Focus::default())),
-            "delivery" => Ok(Self::Delivery(crate::host_delivery::Delivery::new(args))),
-            "agentDelivery" => Ok(Self::AgentDelivery(crate::agent::DeliveryCoordinatorCore::new())),
             "runtime" => Ok(Self::Runtime(Runtime::default())),
             "binding" => Ok(Self::Binding {
                 expected: expected_binding(args),
@@ -105,43 +38,6 @@ impl Session {
         index: Option<&Session>,
     ) -> Result<Value, String> {
         match self {
-            Self::Pins(pins) => pins.event(event, args),
-            Self::TextInserter(state) => state.event(event, args),
-            Self::SelectionGesture(state) => state.event(event, args),
-            Self::SelectionRewrite(state) => state.event(event, args),
-            Self::Verification(state) => state.event(event, args),
-            Self::AskAttempts(state) => state.event(event, args),
-            Self::Receipt(state) => state.event(event, args),
-            Self::Conversation(state) => state.event(event, args),
-            Self::ProviderCall {
-                remaining,
-                cancelled,
-            } => {
-                if event == "cancel" {
-                    *cancelled = true;
-                }
-                let allowed = !*cancelled
-                    && *remaining > 0
-                    && (event == "next" || (event == "retry" && args["retryable"] == true));
-                if allowed {
-                    *remaining -= 1;
-                }
-                Ok(json!(allowed))
-            }
-            Self::ProviderStream(stream) => stream.event(event, args),
-            Self::Delivery(delivery) => delivery.event(event, args),
-            Self::AgentDelivery(coord) => match event {
-                "transition" | "event" => {
-                    let delivery_event: crate::agent::DeliveryEvent =
-                        serde_json::from_value(args["event"].clone())
-                            .map_err(|e| format!("invalid_delivery_event: {e}"))?;
-                    let now_secs = args["now_secs"].as_u64().unwrap_or(0);
-                    let actions = coord.handle_event(delivery_event, now_secs);
-                    serde_json::to_value(&actions).map_err(|e| e.to_string())
-                }
-                _ => Err("invalid_event".into()),
-            },
-            Self::Focus(focus) => focus.event(event, args),
             Self::Runtime(runtime) => runtime.event(event, args),
             Self::Binding { expected, valid } => {
                 if event != "valid" {
@@ -263,10 +159,6 @@ impl Session {
     }
 }
 
-use crate::template::{self, Diagnostic, Evaluation, Parsed, TemporalFact};
-use std::collections::BTreeMap;
-use unicode_segmentation::UnicodeSegmentation;
-
 pub struct Invocation {
     parsed: Parsed,
     legacy: bool,
@@ -355,7 +247,7 @@ impl Invocation {
         let context = self.context.as_ref().unwrap_or(&Value::Null);
         let temporal: BTreeMap<String, TemporalFact> =
             serde_json::from_value(context["temporal"].clone()).unwrap_or_default();
-        let mut result = template::render(
+        let mut result = parser::render(
             &self.parsed,
             &values,
             context["clipboard"].as_str().unwrap_or("notRequested"),
@@ -539,7 +431,7 @@ impl Invocation {
     }
 }
 fn is_ready(e: &Evaluation) -> bool {
-    template::ready(
+    parser::ready(
         &e.diagnostics
             .iter()
             .map(|d| d.severity.clone())
@@ -660,7 +552,7 @@ pub fn rule(operation: &str, args: Value) -> Value {
             if args["pending"] == true
                 || args["invocation"] != "automatic"
                 || args["entryTrigger"].as_str() != Some(trigger)
-                || !crate::template_library::automatic_valid(trigger)
+                || !super::library::automatic_valid(trigger)
                 || marked != expected
                 || (args["mode"] == "immediate") != delimiter.is_none()
                 || !start.is_some_and(|s| {

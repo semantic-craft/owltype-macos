@@ -111,7 +111,7 @@ pub(crate) fn call_action(session: *mut OwlMsimeSession, json: &str) -> Snapshot
     let raw = owl_msime_session_handle_action_json(session, c_req.as_ptr());
     assert!(!raw.is_null());
     let resp_str = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_owned();
-    owl_msime_string_free(raw);
+    unsafe { owl_msime_string_free(raw) };
     serde_json::from_str(&resp_str).expect("valid response json")
 }
 
@@ -119,14 +119,14 @@ pub(crate) fn call_snapshot(session: *const OwlMsimeSession) -> SnapshotResponse
     let raw = owl_msime_session_snapshot_json(session);
     assert!(!raw.is_null());
     let resp_str = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_owned();
-    owl_msime_string_free(raw);
+    unsafe { owl_msime_string_free(raw) };
     serde_json::from_str(&resp_str).expect("valid snapshot json")
 }
 
 pub(crate) fn call_json(raw: *mut c_char) -> Value {
     assert!(!raw.is_null());
     let text = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_owned();
-    owl_msime_string_free(raw);
+    unsafe { owl_msime_string_free(raw) };
     serde_json::from_str(&text).expect("valid rerank response json")
 }
 
@@ -264,23 +264,25 @@ pub(crate) fn create_with_explicit_roots(
     let c_cache = CString::new(cache.to_string_lossy().as_bytes()).unwrap();
     let c_dictionaries = CString::new(dictionaries.to_string_lossy().as_bytes()).unwrap();
     let mut error = ptr::null_mut();
-    let session = owl_msime_session_create_with_roots(
-        c_pinyin.as_ptr(),
-        c_empty.as_ptr(),
-        c_resources.as_ptr(),
-        c_user.as_ptr(),
-        c_cache.as_ptr(),
-        c_dictionaries.as_ptr(),
-        5,
-        &mut error,
-    );
+    let session = unsafe {
+        owl_msime_session_create_with_roots(
+            c_pinyin.as_ptr(),
+            c_empty.as_ptr(),
+            c_resources.as_ptr(),
+            c_user.as_ptr(),
+            c_cache.as_ptr(),
+            c_dictionaries.as_ptr(),
+            5,
+            &mut error,
+        )
+    };
     let message = if error.is_null() {
         None
     } else {
         let value = unsafe { CStr::from_ptr(error) }
             .to_string_lossy()
             .into_owned();
-        owl_msime_string_free(error);
+        unsafe { owl_msime_string_free(error) };
         Some(value)
     };
     (session, message)
@@ -297,21 +299,23 @@ pub(crate) fn create_with_generation(
     let c_cache = CString::new(cache.to_string_lossy().as_bytes()).unwrap();
     let c_content_id = CString::new(content_id).unwrap();
     let mut error = ptr::null_mut();
-    let session = owl_msime_session_create_with_generation(
-        c_resources.as_ptr(),
-        c_user.as_ptr(),
-        c_cache.as_ptr(),
-        c_content_id.as_ptr(),
-        5,
-        &mut error,
-    );
+    let session = unsafe {
+        owl_msime_session_create_with_generation(
+            c_resources.as_ptr(),
+            c_user.as_ptr(),
+            c_cache.as_ptr(),
+            c_content_id.as_ptr(),
+            5,
+            &mut error,
+        )
+    };
     let message = if error.is_null() {
         None
     } else {
         let value = unsafe { CStr::from_ptr(error) }
             .to_string_lossy()
             .into_owned();
-        owl_msime_string_free(error);
+        unsafe { owl_msime_string_free(error) };
         Some(value)
     };
     (session, message)

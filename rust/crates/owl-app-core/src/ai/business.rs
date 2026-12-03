@@ -137,7 +137,7 @@ fn merged_sources(first: &Value, second: &Value) -> Value {
         .into_iter()
         .flatten()
         .chain(second.as_array().into_iter().flatten())
-        .filter(|v| seen.insert(crate::template_library::nfc(s(v, "url"))))
+        .filter(|v| seen.insert(crate::foundation_text::nfc(s(v, "url"))))
         .collect::<Vec<_>>())
 }
 fn cited_sources(sources: &[Value], text: &str) -> Value {
@@ -187,11 +187,11 @@ pub fn rule(name: &str, a: Value) -> Value {
             } else {
                 structured_messages(&a)
             };
-            let mut out = crate::provider_wire::rule("thinking", a.clone());
+            let mut out = crate::provider::wire::thinking(s(&a, "providerID"), s(&a, "model"));
             out["model"] = a["model"].clone();
             out["messages"] = messages;
             out["stream"] = json!(false);
-            let temp = crate::provider_wire::effective_temperature(
+            let temp = crate::provider::wire::effective_temperature(
                 s(&a, "model"),
                 a["temperature"].clone(),
             );
@@ -226,7 +226,7 @@ pub fn rule(name: &str, a: Value) -> Value {
         } else {
             s(&a, "model")
         }),
-        _ => crate::ai_verification::rule(name, a),
+        _ => super::verification::rule(name, a),
     }
 }
 
@@ -530,6 +530,6 @@ fn verification_prompt() -> &'static str {
     "你是来源核验助手。只依据给出的检索结果核验选中文本，不要凭常识补来源；检索结果不足以判断时，直接说明需要人工确认。来源按权威优先：优先引用一手官方来源（发布机关、法院、政府官网或法规公报、标准原文页）；确无一手来源时才用权威媒体或数据库转载，并注明系转载。引用时用 [序号] 标注对应的检索结果。"
 }
 fn verification_user(text: &str, results: &Value) -> String {
-    let numbered = crate::provider_search::numbered(results.as_array().map(Vec::as_slice).unwrap_or(&[]));
+    let numbered = crate::provider::search::numbered(results.as_array().map(Vec::as_slice).unwrap_or(&[]));
     format!("请核验以下选中文本，给出判断、支持判断的来源序号和关键信息。\n\n选中文本：\n{text}\n\n检索结果：\n{numbered}")
 }

@@ -3,7 +3,7 @@ use std::ffi::CString;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
-use crate::ffi_tests_support::*;
+use super::support::*;
 use crate::*;
 
 #[test]
