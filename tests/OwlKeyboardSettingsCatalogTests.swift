@@ -28,8 +28,9 @@ final class OwlKeyboardSettingsCatalogTests: XCTestCase {
   }
 
   /// Keys and defaults that shipped before the catalog. They are user data: a row may be added,
-  /// but none of these may be renamed or change default.
-  /// The two paging rows moved to 水杉's defaults on purpose (#315); stored values are untouched.
+  /// but none of these may be renamed or change default unintentionally.
+  /// The two paging rows moved to 水杉's defaults on purpose (#315); 2.5.9 defaults pairing off.
+  /// Stored values are untouched.
   private let shipped: [String: Bool] = [
     "OwlKeyboardWubiAutoCommitUnique": true, "OwlKeyboardWubiFifthCodeTopCommit": true,
     "OwlKeyboardWubiCodeHint": false, "OwlKeyboardWubiZWildcard": false,
@@ -41,7 +42,7 @@ final class OwlKeyboardSettingsCatalogTests: XCTestCase {
     "OwlKeyboardPageCommaPeriod": true, "OwlKeyboardSelect23Semicolon": false,
     "OwlKeyboardSlashSymbolMenu": false, "OwlKeyboardAngleSymbolMenu": false,
     "OwlKeyboardTraditionalOutput": false, "OwlKeyboardDefaultAsciiMode": false,
-    "OwlKeyboardDefaultFullShape": false, "OwlKeyboardAutoPairBrackets": true,
+    "OwlKeyboardDefaultFullShape": false, "OwlKeyboardAutoPairBrackets": false,
     "OwlKeyboardSmartPunctuation": true, "OwlKeyboardSmartPunctuationRepeat": true,
     "OwlKeyboardSmartPunctuationSpace": false, "OwlKeyboardCJKEnglishSpacing": false,
     "OwlKeyboardCJKNumberSpacing": false,

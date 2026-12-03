@@ -65,18 +65,19 @@ final class OwlAutoPairTests: XCTestCase {
     defer {
       if let saved {
         OwlDefaults.standard.set(saved, forKey: key)
-        OwlKeyboardPreferences.autoPairBrackets = (saved as? NSNumber)?.boolValue ?? true
+        OwlKeyboardPreferences.autoPairBrackets = (saved as? NSNumber)?.boolValue ?? OwlKeyboardSwitch.autoPairBrackets.defaultValue
       } else {
-        OwlKeyboardPreferences.autoPairBrackets = true
+        OwlKeyboardPreferences.autoPairBrackets = OwlKeyboardSwitch.autoPairBrackets.defaultValue
         OwlDefaults.standard.removeObject(forKey: key)
       }
     }
 
     // Toggle ON via the exact action shape the 键盘输入 page uses — NO apply closure involved
     // (mirrors testCJKAlnumSpacingToggleIsLiveAndDoesNotTriggerAnyDeploy).
+    OwlDefaults.standard.removeObject(forKey: key)
+    XCTAssertFalse(OwlKeyboardPreferences.autoPairBrackets)
     let state = OwlSettingsState()
-    OwlKeyboardPreferences.autoPairBrackets = false
-    state.keyboardAutoPairBrackets = false
+    XCTAssertFalse(state.keyboardAutoPairBrackets)
     OwlSettingsActions.toggle(state: state, keyPath: \.keyboardAutoPairBrackets) {
       OwlKeyboardPreferences.autoPairBrackets = $0
     }

@@ -98,7 +98,7 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     let savedPair = defaults.object(forKey: pairKey)
     defer {
       restore()
-      OwlKeyboardPreferences.autoPairBrackets = (savedPair as? NSNumber)?.boolValue ?? true
+      OwlKeyboardPreferences.autoPairBrackets = (savedPair as? NSNumber)?.boolValue ?? OwlKeyboardSwitch.autoPairBrackets.defaultValue
       if let savedPair { defaults.set(savedPair, forKey: pairKey) } else { defaults.removeObject(forKey: pairKey) }
     }
     defaults.removeObject(forKey: pairKey)
@@ -116,7 +116,8 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     defer { controller.destroySession(); NSApp.owlAppDelegate.owlPanel?.hidePanel() }
     controller.engineSession?.setOption(.asciiMode, false)
     controller.engineSession?.setOption(.asciiPunct, false)
-    XCTAssertTrue(OwlKeyboardPreferences.autoPairBrackets)
+    try assertFactoryPairingOff(controller, client: client)
+    OwlKeyboardPreferences.autoPairBrackets = true
     XCTAssertTrue(controller.handle(try key("(", code: 25, flags: .shift), client: client))
     XCTAssertEqual(client.text.string, "（）")
     XCTAssertEqual(client.text.markedRange(), NSRange(location: 1, length: 1))
@@ -209,6 +210,14 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
 
   @MainActor
   func testNativePairedPunctuationHoldsClosingAndReopensQuotes() throws {
+    let defaults = OwlDefaults.standard
+    let pairKey = OwlKeyboardSwitch.autoPairBrackets.key
+    let savedPair = defaults.object(forKey: pairKey)
+    defer {
+      OwlKeyboardPreferences.autoPairBrackets = (savedPair as? NSNumber)?.boolValue ?? OwlKeyboardSwitch.autoPairBrackets.defaultValue
+      if let savedPair { defaults.set(savedPair, forKey: pairKey) } else { defaults.removeObject(forKey: pairKey) }
+    }
+    defaults.removeObject(forKey: pairKey)
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-native-pairs-\(UUID())")
     defer { try? FileManager.default.removeItem(at: root) }
     let engine = OwlRustEngine(sharedSupportURL: try XCTUnwrap(Bundle.main.sharedSupportURL),
@@ -220,9 +229,10 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     client.appID = "com.apple.TextEdit"
     controller.client = client
     defer { controller.destroySession(); NSApp.owlAppDelegate.owlPanel?.hidePanel() }
-    XCTAssertTrue(OwlKeyboardPreferences.autoPairBrackets, "pinned native default is paired punctuation on")
     controller.engineSession?.setOption(.asciiMode, false)
     controller.engineSession?.setOption(.asciiPunct, false)
+    try assertFactoryPairingOff(controller, client: client)
+    OwlKeyboardPreferences.autoPairBrackets = true
     XCTAssertTrue(controller.handle(try key("(", code: 25, flags: .shift), client: client))
     XCTAssertEqual(client.text.string, "（）")
     XCTAssertEqual(client.text.markedRange(), NSRange(location: 1, length: 1))
@@ -744,6 +754,21 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
         if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
       }
     }
+  }
+
+  @MainActor
+  private func assertFactoryPairingOff(_ controller: OwlInputController, client: HabitsTextClient) throws {
+    XCTAssertFalse(OwlKeyboardPreferences.autoPairBrackets)
+    XCTAssertTrue(controller.handle(try key("(", code: 25, flags: .shift), client: client))
+    XCTAssertEqual(client.text.string, "（")
+    XCTAssertFalse(client.text.hasMarkedText())
+    XCTAssertTrue(controller.handle(try key("\"", code: 39, flags: .shift), client: client))
+    XCTAssertEqual(client.text.string, "（“")
+    XCTAssertFalse(client.text.hasMarkedText())
+    XCTAssertTrue(controller.handle(try key("\"", code: 39, flags: .shift), client: client))
+    XCTAssertEqual(client.text.string, "（“”", "unpaired quotes retain normal engine alternation")
+    XCTAssertFalse(client.text.hasMarkedText())
+    clear(client)
   }
 
   private func clear(_ client: HabitsTextClient) {

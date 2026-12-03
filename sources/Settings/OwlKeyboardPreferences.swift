@@ -324,9 +324,6 @@ enum OwlKeyboardPreferences {
     set { catalog.set(.cjkNumberSpacing, newValue) }
   }
 
-  /// 自动配对括号 (task 07-02). Key `"OwlKeyboardAutoPairBrackets"`, native pinyin default `true`
-  /// Native pinyin keeps a marked closing tail; Wubi retains its original opt-in
-  /// pair decision. The setting applies immediately without an engine deployment.
   /// Shared native mixed_input.quick_phrase preference; retain the original persisted key.
   /// Fresh installs default off for all schemes; K browsing stays available.
   static var quickPhraseCandidates: Bool {
@@ -347,6 +344,9 @@ enum OwlKeyboardPreferences {
     set { catalog.set(.smartPunctuationSpace, newValue) }
   }
 
+  /// 成对输入. Key `"OwlKeyboardAutoPairBrackets"`, default `false` for all schemes.
+  /// Opt in to a marked closing tail; off preserves engine quote alternation.
+  /// The setting applies immediately without an engine deployment.
   static var autoPairBrackets: Bool {
     get {
       if OwlDefaults.standard.object(forKey: OwlKeyboardSwitch.autoPairBrackets.key) == nil {

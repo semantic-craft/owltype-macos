@@ -192,7 +192,7 @@
     {
       "id": "autoPairBrackets",
       "key": "OwlKeyboardAutoPairBrackets",
-      "defaultValue": true,
+      "defaultValue": false,
       "application": "host",
       "option": "",
       "reappliesConfiguration": false,

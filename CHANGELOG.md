@@ -1,3 +1,11 @@
+<a name="2.5.9"></a>
+## 2.5.9 (2026-12-04)
+
+- 「成对输入」改为默认关闭，保留设置开关及关闭时正常的引号前后交替；已设置的偏好不变。
+- 同步键盘设置说明与水杉默认值对照文档。
+- Default paired punctuation to off, retaining the settings toggle and normal quote alternation when disabled; existing preferences remain unchanged.
+- Update the keyboard settings description and MSIME defaults comparison.
+
 <a name="2.5.8"></a>
 ## 2.5.8 (2026-12-04)
 
