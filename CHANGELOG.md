@@ -1,3 +1,17 @@
+<a name="2.5.8"></a>
+## 2.5.8 (2026-12-04)
+
+- 上游水杉 `msime` 引擎升级至 `macos-v0.61.0`、官方 SQLite 词库与神经重排模型升级至 `dict-v2.1.19`（`packageVersion` 由 `5` 升至 `6`，`rusqlite` 升至 `0.43`），逐条重放全部 11 项适配补丁并通过 17 套拼音与五笔双端 2,397 步 0 差异回归与神经模型对照。（#444）
+- 重构 `owl-app-core` 为单向无环域模块并归拢 `owl-msime-ffi` 单元测试目录、补充裸指针 C FFI `unsafe` 与 `# Safety` 契约，缓存 18 处热路径正则表达式至 `LazyLock<Regex>`，修复中文语境下密钥脱敏绕过与 Responses token 计算上溢缺陷，并在本地门禁强制接入 `deslop-please` 架构门禁与严格 `cargo clippy` 检查。（#445, #449）
+- 为过期停顿神经重排后台任务落地每任务协作取消（`Arc<AtomicBool>`，记录为第 12 条上游适配），在新输入使任务失效后立即归还模型并削减 94.5% 失效后后台 CPU 消耗，同时保持候选排序与提交零差异。（#450）
+- 修复语音录音跨代回调串扰、后台线程通知观察者与无锁热路径静态缓存数据竞争（`OwlAppCore` 与 `OwlKeyboardPreferences`，经 Thread Sanitizer 实证修复），以及 Agent 断连取消后继续触碰输入或投递状态的线程所有权缺陷。（#451）
+- 统一 `cleanup-app-registrations` 清理入口、修复跨卷发布产物链自测硬链接问题，去重本地门禁并将 `release_checks` 改为四路并行且以 `POSIX_SPAWN_SETSID` 消除 macOS Bash `setpgid` 竞态。（#443, #446, #448, #453）
+- Repin upstream `msime` engine to `macos-v0.61.0` and official SQLite dictionaries and neural rerank models to `dict-v2.1.19` (`packageVersion` 5 to 6, `rusqlite` 0.43), replaying all 11 adaptations with zero-diff parity across 17 Pinyin/Wubi trajectories (2,397 events) and neural model parity checks (#444).
+- Refactor `owl-app-core` into acyclic domain modules, organize `owl-msime-ffi` unit tests under `ffi_tests/`, document `unsafe` raw-pointer C FFI boundaries, cache 18 hot-path regexes via `LazyLock<Regex>`, fix CJK secret-redaction bypass and Responses token overflow bugs, and enforce both `deslop-please` and strict `cargo clippy --no-deps --all-targets -- -D warnings` in the local gate (#445, #449).
+- Add per-job cooperative cancellation (`Arc<AtomicBool>`, Adaptation #12) for stale settled neural rerank workers, immediately returning the model on invalidation to cut post-invalidation worker CPU by 94.5% with zero candidate or commit diffs (#450).
+- Fix Swift concurrency thread-ownership bugs with red-then-green and Thread Sanitizer tests: cross-generation voice recorder callbacks, off-main notification observers and unlocked hot-path static caches (`OwlAppCore`, `OwlKeyboardPreferences`), and post-disconnect Agent cancellation races (#451).
+- Unify `cleanup-app-registrations`, avoid cross-device hardlinks in release artifact selftests, deduplicate local gate checks, and parallelize `release_checks` via `POSIX_SPAWN_SETSID` to eliminate macOS Bash `setpgid` races (#443, #446, #448, #453).
+
 <a name="2.5.7"></a>
 ## 2.5.7 (2026-11-28)
 
