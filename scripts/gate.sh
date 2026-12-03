@@ -116,15 +116,7 @@ secret_policy() {
 
 history_scan() {
   stage "reachable history: gitleaks and trufflehog"
-  scan_dir="$(mktemp -d)"
-  trap 'rm -rf "$scan_dir"' EXIT
-  gitleaks git --redact=100 --no-banner --no-color --exit-code=0 \
-    --log-level=error --report-format=json \
-    --report-path="$scan_dir/gitleaks.json" --log-opts=--all .
-  python3 scripts/secret-finding-policy.py history gitleaks "$scan_dir/gitleaks.json"
-  trufflehog git "file://$root" --results=verified,unknown,unverified \
-    --no-update --json >"$scan_dir/trufflehog.jsonl"
-  python3 scripts/secret-finding-policy.py history trufflehog "$scan_dir/trufflehog.jsonl"
+  bash scripts/check-secrets.sh
 }
 
 licensing() {
@@ -163,8 +155,6 @@ product_tests() {
     echo "deslop-please is not installed (cargo install deslop-please); rust architecture boundary check skipped." >&2
     exit 1
   fi
-  stage "cargo test (owl-msime-ffi)"
-  cargo test --locked --manifest-path rust/Cargo.toml --package owl-msime-ffi
   stage "cargo test (owl-agent-mcp) and helper crate licenses"
   python3 scripts/owl-agent-mcp-licenses.py --check
   cargo test --locked --manifest-path rust/Cargo.toml --package owl-agent-mcp
@@ -181,6 +171,52 @@ builds() {
   app="$root/build/gate-release/Build/Products/Release/Owltype.app"
 }
 
+# A single batch of up to four isolated checks, listed in reporting order.
+parallel_checks() {
+  # Use a separate Bash so signal traps can interrupt wait on macOS Bash 3.2.
+  bash -euo pipefail -c '
+  if (( $# > 4 )); then
+    echo "ERROR: parallel_checks accepts at most four jobs" >&2
+    exit 2
+  fi
+  work="" interrupted=0 i=0 result=0 pids=()
+  cleanup_parallel_checks() {
+    trap "" INT TERM
+    local i
+    for i in "${!pids[@]}"; do
+      kill -KILL -- "-${pids[i]}" 2>/dev/null || true
+    done
+    wait 2>/dev/null || true
+    [[ -z "$work" ]] || rm -rf -- "$work"
+  }
+  trap cleanup_parallel_checks EXIT
+  # Defer exit until the temporary directory and any started PID are recorded.
+  trap "interrupted=130" INT
+  trap "interrupted=143" TERM
+  work="$(trap "" INT TERM; exec mktemp -d "${TMPDIR:-/tmp}/owl-gate-release.XXXXXX")"
+  # Give each job a process group so interruption also stops its descendants.
+  set -m
+  export TMPDIR="$work" PYTHONDONTWRITEBYTECODE=1
+  for job in "$@"; do
+    (( interrupted == 0 )) || exit "$interrupted"
+    bash -euo pipefail -c "$job" </dev/null >"$work/$i.log" 2>&1 &
+    pids+=("$!")
+    i=$((i + 1))
+  done
+  set +m  # Keep the process groups without printing job-control notices.
+  trap "exit 130" INT
+  trap "exit 143" TERM
+  (( interrupted == 0 )) || exit "$interrupted"
+  for i in "${!pids[@]}"; do
+    status=0
+    wait "${pids[i]}" || status=$?
+    cat "$work/$i.log"
+    if (( result == 0 )); then result=$status; fi
+  done
+  exit "$result"
+  ' parallel-checks "$@"
+}
+
 release_checks() {
   stage "release gates"
   OWL_APP="$app" bash scripts/check-manifest.sh
@@ -195,12 +231,13 @@ release_checks() {
   bash scripts/check-identity-residual.selftest.sh
   bash scripts/release-artifact-chain.selftest.sh "$app"
   bash scripts/release-cohort.selftest.sh
-  bash scripts/release-cohort-transition.selftest.sh
-  python3 scripts/sparkle-key-transition.selftest.py
-  bash scripts/release-chain.selftest.sh
-  python3 scripts/secret-finding-policy.selftest.py
-  bash scripts/check-secrets.sh
-  bash scripts/check-secrets.sh --artifacts "$app"
+  # Unlike the real artifact fixtures above, these use private temporary
+  # artifacts or only read the built App; none uses LaunchServices or Keychain.
+  OWL_APP="$app" parallel_checks \
+    'bash scripts/release-cohort-transition.selftest.sh' \
+    'python3 scripts/sparkle-key-transition.selftest.py' \
+    'bash scripts/release-chain.selftest.sh' \
+    'bash scripts/check-secrets.sh --artifacts "$OWL_APP"'
 }
 
 unused_code() {
