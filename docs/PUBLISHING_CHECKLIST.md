@@ -105,6 +105,20 @@ gh auth status   # needs push access to semantic-craft/downloads
 python3 scripts/owl_distribution.py --publish --output-root build/release-<version>-<short-sha>
 ```
 
+When publishing a release requested by the maintainer on their own Mac, immediately install the
+verified, notarized release package onto `/Library/Input Methods/Owltype.app` instead of handing
+manual upgrade instructions back to the user:
+
+```sh
+bash scripts/install-release.sh --version <build-version>
+```
+
+[install-release.sh](../scripts/install-release.sh) verifies the published SHA-256 against
+`latest.json`, Gatekeeper notarization (`spctl -a -vv -t install`), and Developer ID Installer
+signature before invoking `/usr/sbin/installer` (via root, non-interactive `sudo -n`, or macOS
+native administrator/Touch ID prompt in an Aqua GUI session), then runs
+`scripts/check-installed-process.py` and `scripts/check-live-ime-version.sh`.
+
 Both publisher modes require the local publish-authorization receipt before constructing a remote
 plan. `downloads.responsay.com` is a Cloudflare Pages site deployed from the public
 `semantic-craft/downloads` repository; nothing is stored in R2. The publisher uploads the PKGs, DMG

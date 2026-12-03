@@ -452,6 +452,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"PASS: Owltype {version} (build {build_version}) published; "
         f"Sparkle feed mode {feed_mode} committed successfully"
     )
+    print(
+        f"NEXT: install on this Mac with: bash scripts/install-release.sh --version {build_version}"
+    )
     return 0
 
 

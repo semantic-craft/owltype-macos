@@ -5,6 +5,17 @@ that the lesson is in place: which file to read, which command to run, what resu
 and dates observed. Count distinct
 review dates, not retries. Keep deterministic checks in the local gate.
 
+## Published releases must be installed onto the local Mac via `scripts/install-release.sh` instead of stopping at "published"
+
+**After `scripts/owl_distribution.py --publish` succeeds for a user-requested release, immediately run `bash scripts/install-release.sh --version <build-version>` on the local Mac to verify SHA-256/Gatekeeper/signature, install to `/Library/Input Methods/Owltype.app` (using root, `sudo -n`, or native Aqua `osascript` administrator authorization), and confirm live process/version parity.**
+
+- Reason: across two consecutive releases (`2.5.8` on 2026-12-03/04 and `2.5.9` on 2026-12-04), agents completed `scripts/release.sh` and `owl_distribution.py --publish`, saved `/tmp/Owltype-<version>.pkg` on Helios, and stopped with manual upgrade instructions ("请自行点击检查更新或安装 PKG"), leaving Karios's `/Library/Input Methods/Owltype.app` stuck on `2.5.7`. The repo lacked a single sanctioned release-install script (`install-dev.sh` only installed dev builds to `~/Library/Input Methods`), `sudo -n` required a password, and `docs/operations/installation.md` warned to ask before native test installs without distinguishing authorized notarized releases.
+- Prevention: add [scripts/install-release.sh](scripts/install-release.sh) as the single sanctioned release-install entrypoint (fail-closed SHA-256, `spctl -a -vv -t install`, and `pkgutil --check-signature` checks; root / `sudo -n` / Aqua `osascript` elevation; post-install `check-installed-process.py` + `check-live-ime-version.sh`), emit `NEXT: install on this Mac with: bash scripts/install-release.sh --version <build>` from [scripts/owl_distribution.py](scripts/owl_distribution.py), enforce the script contract via [scripts/install-release.selftest.sh](scripts/install-release.selftest.sh) in [scripts/gate.sh](scripts/gate.sh), and document the rule in [AGENTS.md](AGENTS.md) and [docs/PUBLISHING_CHECKLIST.md](docs/PUBLISHING_CHECKLIST.md).
+- Regression: [scripts/install-release.selftest.sh](scripts/install-release.selftest.sh) proves fail-closed rejection of SHA-256 mismatch, unnotarized/unsigned packages, symlink paths, and version mismatch, plus Aqua `osascript` and `sudo -n` install + post-install live-verification propagation.
+- Scope: [scripts/install-release.sh](scripts/install-release.sh), [scripts/install-release.selftest.sh](scripts/install-release.selftest.sh), [scripts/owl_distribution.py](scripts/owl_distribution.py), [scripts/gate.sh](scripts/gate.sh), [AGENTS.md](AGENTS.md), and release/installation docs.
+- Verify (验证点): `bash scripts/install-release.selftest.sh` passes (`9 passed, 0 failed`), `python3 scripts/check-navigation.py` passes, and `bash scripts/install-release.sh --dry-run --version 2.5.9` prints `DRY_RUN_OK`.
+- Seen on 2 distinct dates: 2026-12-03 (`2.5.8`), 2026-12-04 (`2.5.9`).
+
 ## Agent delivery targets and callbacks must be owned by a monotonic `invocation_id`
 
 **Scope `OwlAgentDeliveryCoordinator` targets, previews, timers, and host-write receipts to the monotonic `invocation_id` and `target_id` admitted by `DeliveryCoordinatorCore`, never mutating active target state during host probes.**

@@ -101,6 +101,7 @@ portable_scripts() {
   bash scripts/check-live-ime-version.sh --self-test
   python3 scripts/smoke-live.selftest.py
   bash scripts/install-dev.selftest.sh
+  bash scripts/install-release.selftest.sh
   bash scripts/pkg-leftovers.selftest.sh
   bash scripts/uninstall-repair.selftest.sh
   bash scripts/live-test.selftest.sh
