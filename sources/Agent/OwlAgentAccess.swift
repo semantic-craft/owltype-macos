@@ -34,7 +34,7 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
   /// Every answered call, redacted, for 设置 → Agent 接入.
   let callLog: OwlAgentCallLog
   /// Reads the input state; called on the main thread.
-  var inputSnapshot: () -> OwlAgentInputSnapshot = {
+  var inputSnapshot: @MainActor () -> OwlAgentInputSnapshot = {
     let controller = NSApp.owlAppDelegate.runtime.activatedInputController
     let schema = controller.map(\.schemaId).flatMap { $0.isEmpty ? nil : $0 } ?? OwlKeyboardPreferences.preferredSchemaID
     return OwlAgentInputSnapshot(schemaID: schema, asciiMode: controller?.engineSession?.option(.asciiMode) ?? false)
@@ -48,13 +48,13 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
     OwlTemplateStore.mode() == .unified ? try OwlTemplateStore.load() : OwlTemplateLibrary()
   }
   /// Made on first use, on the main thread; tests supply their own.
-  var makeDeliveryCoordinator: () -> OwlAgentDeliveryCoordinator = {
+  var makeDeliveryCoordinator: @MainActor () -> OwlAgentDeliveryCoordinator = {
     let host = OwlAgentLiveDeliveryHost()
     let coordinator = OwlAgentDeliveryCoordinator(host: host, preview: { OwlAgentDeliveryPanel() })
     host.observe(for: coordinator)  // the coordinator keeps the host
     return coordinator
   }
-  private lazy var deliveryCoordinator = makeDeliveryCoordinator()
+  @MainActor private lazy var deliveryCoordinator = makeDeliveryCoordinator()
   private(set) var bridge: OwlAgentBridge?
   private var isFollowing = false
   private var makeBridge: (OwlAgentAccess) -> OwlAgentBridge = {
@@ -142,15 +142,17 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
     case .owltypeStatus:
       let generation = resourceGeneration()
       let exposedCount = (try? OwlAgentTemplates.exposed(loadLibrary()).count) ?? 0
+      let build = appBuild
       DispatchQueue.main.async {
+        guard !cancellation.isCancelled else { return }
         let snapshot = self.inputSnapshot()
         let name = OwlRustSchemaMap.supportedSchemas.first { $0.id == snapshot.schemaID }?.name ?? snapshot.schemaID
         let status: Wire.Status = OwlAppCore.required([
           "operation": "agent_rule",
           "rule": "status",
           "args": [
-            "app_version": self.appBuild.version,
-            "app_build": self.appBuild.build,
+            "app_version": build.version,
+            "app_build": build.build,
             "resource_generation": generation,
             "schema_id": snapshot.schemaID,
             "schema_name": name,
@@ -164,6 +166,7 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
       reply(answerTemplates(call))
     case .deliverText(let params):
       DispatchQueue.main.async {
+        guard !cancellation.isCancelled else { return }
         self.deliveryCoordinator.deliver(params, from: client, cancellation: cancellation, reply: reply)
       }
     case .hello:

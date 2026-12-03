@@ -356,6 +356,29 @@ final class OwlAgentAccessTests: XCTestCase {
     XCTAssertEqual(error.code, .agentAccessDisabled)
   }
 
+  @MainActor
+  func testDisconnectBeforeMainHandoffDoesNotTouchInputOrDelivery() {
+    OwlAgentAccessPreferences.setEnabled(true, defaults)
+    let access = access()
+    access.inputSnapshot = {
+      XCTFail("disconnected status request read input state")
+      return .init(schemaID: "", asciiMode: false)
+    }
+    access.makeDeliveryCoordinator = {
+      XCTFail("disconnected delivery request initialized delivery")
+      return OwlAgentDeliveryCoordinator(host: OwlAgentLiveDeliveryHost(), preview: { OwlAgentDeliveryPanel() })
+    }
+    let client = OwlAgentBridgeClient(helper: .init(name: "owltype-mcp", version: "0.1.0"), agentClient: nil, processID: 1)
+    let drained = expectation(description: "main handoffs drained")
+    for call: OwlAgentBridgeProtocol.Call in [.owltypeStatus, .deliverText(.init(requestId: "retired", text: "test"))] {
+      let cancellation = OwlAgentBridgeCancellation()
+      access.handle(call, from: client, cancellation: cancellation) { _ in XCTFail("disconnected request replied") }
+      cancellation.cancel()
+    }
+    DispatchQueue.main.async { drained.fulfill() }
+    wait(for: [drained], timeout: 2)
+  }
+
   func testStatusIsTheRedactedContractShape() throws {
     OwlAgentAccessPreferences.setEnabled(true, defaults)
     guard case .success(let value) = answer(access(), .owltypeStatus) else { return XCTFail("expected a status") }

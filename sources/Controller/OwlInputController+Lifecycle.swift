@@ -118,8 +118,7 @@ extension OwlInputController {
   // report (below) is active-only. Every LIVE controller must flip, or switching back to a
   // backgrounded app would resurrect the old mode. Menu/settings 中英 does NOT come through here —
   // it uses applyDefaultAsciiModeToLiveSession (active controller only).
-  func handleASCIIModeToggle(_ notification: Notification) {
-    guard let enableASCII = notification.object as? Bool else { return }
+  func handleASCIIModeToggle(_ enableASCII: Bool) {
     pendingTemplateDelivery?.invalidate()
     finishAutomaticExpansion(replaySemicolon: true)
     setEngineOption(.asciiMode, enableASCII)
@@ -128,7 +127,7 @@ extension OwlInputController {
   }
 
   // seam: was private; internal so OwlInputController.swift's init observer closure can reach it across files.
-  func reportASCIIMode(_: Notification) {
+  func reportASCIIMode() {
     // Only active input controller should respond
     guard client != nil else { return }
     guard let engineSession, engineSession.isValid else { return }

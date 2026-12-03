@@ -16,34 +16,40 @@
 
 import Darwin
 import Foundation
+import os
 
 /// What a request is answered with: a result for the contract's success message, or an error.
 typealias OwlAgentBridgeReply = Result<OwlJSONValue, OwlAgentBridgeProtocol.ErrorObject>
 
 /// Cancels a request whose connection went away. Calling it more than once is harmless.
-final class OwlAgentBridgeCancellation: @unchecked Sendable {
-  private let lock = NSLock()
-  private var handlers: [() -> Void] = []
-  private var cancelled = false
+final class OwlAgentBridgeCancellation: Sendable {
+  private typealias Handler = @Sendable () -> Void
 
-  var isCancelled: Bool { lock.withLock { cancelled } }
+  private struct State: Sendable {
+    var handlers: [Handler] = []
+    var cancelled = false
+  }
 
-  /// Runs `handler` on cancellation, at once when already cancelled.
-  func onCancel(_ handler: @escaping () -> Void) {
-    let runNow = lock.withLock { () -> Bool in
-      if cancelled { return true }
-      handlers.append(handler)
+  private let state = OSAllocatedUnfairLock(initialState: State())
+
+  var isCancelled: Bool { state.withLock { $0.cancelled } }
+
+  /// Runs on the cancelling thread, or on the registering thread if already cancelled.
+  func onCancel(_ handler: @escaping @Sendable () -> Void) {
+    let runNow = state.withLock { state in
+      if state.cancelled { return true }
+      state.handlers.append(handler)
       return false
     }
     if runNow { handler() }
   }
 
   func cancel() {
-    let pending = lock.withLock { () -> [() -> Void] in
-      guard !cancelled else { return [] }
-      cancelled = true
-      defer { handlers = [] }
-      return handlers
+    let pending = state.withLock { state -> [Handler] in
+      guard !state.cancelled else { return [] }
+      state.cancelled = true
+      defer { state.handlers = [] }
+      return state.handlers
     }
     pending.forEach { $0() }
   }
@@ -56,7 +62,7 @@ struct OwlAgentBridgeClient: Equatable, Sendable {
   var processID: pid_t
 }
 
-/// The App behind the bridge. Each method answers exactly once through `reply`, on any thread.
+/// The App behind the bridge. A live request answers once through `reply`, on any thread.
 protocol OwlAgentBridgeService: AnyObject {
   var appBuild: OwlAgentBridgeProtocol.AppBuild { get }
   func handle(_ call: OwlAgentBridgeProtocol.Call, from client: OwlAgentBridgeClient,
@@ -295,15 +301,15 @@ final class OwlAgentBridge {
       let cancellation = OwlAgentBridgeCancellation()
       inFlight[request.id] = cancellation
       let id = request.id
-      service.handle(call, from: client, cancellation: cancellation) { [weak self] reply in
-        guard let self else { return }
-        self.bridge.queue.async {
-          guard self.inFlight.removeValue(forKey: id) != nil, !self.isClosed else { return }
+      let queue = bridge.queue
+      service.handle(call, from: client, cancellation: cancellation) { [weak self, weak bridge] reply in
+        queue.async { [weak self, weak bridge] in
+          guard let self, let bridge, !self.isClosed, self.inFlight.removeValue(forKey: id) != nil else { return }
           switch reply {
           case .success(let result): self.send(.success(.init(id: id, result: result)))
           case .failure(let error): self.send(.failure(.init(id: id, error: error)))
           }
-          self.arm(self.bridge.idleTimeout)
+          self.arm(bridge.idleTimeout)
         }
       }
     }

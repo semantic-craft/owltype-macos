@@ -140,10 +140,9 @@ final class OwlAgentDeliveryCoordinator {
     nextWaiterID += 1
     waiters[waiterID] = (reply, cancellation)
 
-    cancellation.onCancel { [weak self] in
-      DispatchQueue.main.async {
-        self?.cancelWaiter(waiterID)
-      }
+    let cancelOnMain: @MainActor @Sendable () -> Void = { [weak self] in self?.cancelWaiter(waiterID) }
+    cancellation.onCancel {
+      DispatchQueue.main.async { cancelOnMain() }
     }
 
     let initialBindProbe: (payload: [String: Any], candidateID: UInt64?)?
@@ -267,6 +266,7 @@ final class OwlAgentDeliveryCoordinator {
     ])
   }
 
+  @MainActor
   private func cancelWaiter(_ waiterID: UInt64) {
     waiters.removeValue(forKey: waiterID)
     dispatch([

@@ -16,13 +16,20 @@ public final class OwlVoiceAudioRecorder: OwlAudioRecordingProtocol, @unchecked 
   public static let minDuration: TimeInterval = 0.30
   public static let silenceThresholdRMS: Float = 0.008
 
+  // The coordinator configures these on main before starting a recording.
   public var audioLevelHandler: (@Sendable (Float) -> Void)?
   public var autoStopHandler: (@Sendable () -> Void)?
 
   private let engine = AVAudioEngine()
-  private var converter: AVAudioConverter?
+
+  struct Recording: Sendable {
+    let generation: UInt64
+    let onLevel: (@Sendable (Float) -> Void)?
+    let onAutoStop: (@Sendable () -> Void)?
+  }
 
   struct RecorderState {
+    var generation: UInt64 = 0
     var isRecording: Bool = false
     var startTime: Date?
     var pcmData: Data = Data()
@@ -54,16 +61,7 @@ public final class OwlVoiceAudioRecorder: OwlAudioRecordingProtocol, @unchecked 
       throw OwlVoiceAudioError.microphonePermissionDenied
     }
 
-    try lock.withLock { state in
-      guard !state.isRecording else {
-        throw OwlVoiceAudioError.alreadyRecording
-      }
-      state.isRecording = true
-      state.startTime = Date()
-      state.pcmData = Data(capacity: 32000 * 5)
-      state.peakRMS = 0.0
-      state.autoStopTriggered = false
-    }
+    let recording = try beginRecording()
 
     let input = engine.inputNode
     let nativeFormat = input.outputFormat(forBus: 0)
@@ -82,11 +80,9 @@ public final class OwlVoiceAudioRecorder: OwlAudioRecordingProtocol, @unchecked 
       lock.withLock { $0.isRecording = false }
       throw OwlVoiceAudioError.converterCreationFailed
     }
-    self.converter = converter
-
     input.removeTap(onBus: 0)
     input.installTap(onBus: 0, bufferSize: 1024, format: nativeFormat) { [weak self] buffer, _ in
-      self?.processIncomingBuffer(buffer, targetFormat: targetFormat)
+      self?.processIncomingBuffer(buffer, converter: converter, targetFormat: targetFormat, recording: recording)
     }
 
     do {
@@ -96,6 +92,23 @@ public final class OwlVoiceAudioRecorder: OwlAudioRecordingProtocol, @unchecked 
       lock.withLock { $0.isRecording = false }
       throw OwlVoiceAudioError.engineFailedToStart(error.localizedDescription)
     }
+  }
+
+  // Recording state is also exercised without a microphone.
+  func beginRecording() throws -> Recording {
+    let generation = try lock.withLock { state in
+      guard !state.isRecording else {
+        throw OwlVoiceAudioError.alreadyRecording
+      }
+      state.generation &+= 1
+      state.isRecording = true
+      state.startTime = Date()
+      state.pcmData = Data(capacity: 32000 * 5)
+      state.peakRMS = 0.0
+      state.autoStopTriggered = false
+      return state.generation
+    }
+    return Recording(generation: generation, onLevel: audioLevelHandler, onAutoStop: autoStopHandler)
   }
 
   public func stopRecording() throws -> Data {
@@ -128,20 +141,25 @@ public final class OwlVoiceAudioRecorder: OwlAudioRecordingProtocol, @unchecked 
   }
 
   public func cancelRecording() {
-    let wasRecording = lock.withLock { state -> Bool in
+    guard discardRecording() else { return }
+    engine.stop()
+    engine.inputNode.removeTap(onBus: 0)
+  }
+
+  @discardableResult
+  func discardRecording() -> Bool {
+    lock.withLock { state in
       let prev = state.isRecording
       state.isRecording = false
       state.pcmData.removeAll(keepingCapacity: false)
       return prev
     }
-    guard wasRecording else { return }
-    engine.stop()
-    engine.inputNode.removeTap(onBus: 0)
   }
 
-  private func processIncomingBuffer(_ buffer: AVAudioPCMBuffer, targetFormat: AVAudioFormat) {
-    guard let converter = self.converter,
-          let channelData = buffer.floatChannelData else { return }
+  private func processIncomingBuffer(
+    _ buffer: AVAudioPCMBuffer, converter: AVAudioConverter, targetFormat: AVAudioFormat, recording: Recording
+  ) {
+    guard let channelData = buffer.floatChannelData else { return }
 
     // 1. RMS Calculation via Accelerate vDSP
     let frameLength = Int(buffer.frameLength)
@@ -151,10 +169,7 @@ public final class OwlVoiceAudioRecorder: OwlAudioRecordingProtocol, @unchecked 
     vDSP_rmsqv(channelData[0], 1, &rms, vDSP_Length(frameLength))
 
     // 2. Logarithmic dBFS normalization (-45dB to -5dB) -> 0.0...1.0
-    let level = Self.normalizedLevel(for: rms)
-    DispatchQueue.main.async { [weak self] in
-      self?.audioLevelHandler?(level)
-    }
+    enqueueAudioLevel(Self.normalizedLevel(for: rms), recording: recording)
 
     // 3. Resample & Convert to 16kHz Int16 Mono
     let sampleRatio = 16000.0 / buffer.format.sampleRate
@@ -181,18 +196,31 @@ public final class OwlVoiceAudioRecorder: OwlAudioRecordingProtocol, @unchecked 
     let rawData = Data(bytes: int16Ptr, count: byteCount)
 
     // 4. Thread-safe accumulation and 60s cap check
-    let shouldTriggerAutoStop = appendPCMData(rawData, rms: rms)
+    appendPCMData(rawData, rms: rms, recording: recording)
+  }
 
-    if shouldTriggerAutoStop {
-      DispatchQueue.main.async { [weak self] in
-        self?.autoStopHandler?()
-      }
+  private func isActive(_ recording: Recording) -> Bool {
+    lock.withLock { $0.isRecording && $0.generation == recording.generation }
+  }
+
+  func enqueueAudioLevel(_ level: Float, recording: Recording) {
+    guard let handler = recording.onLevel else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard self?.isActive(recording) == true else { return }
+      handler(level)
     }
   }
 
-  @discardableResult
-  private func appendPCMData(_ rawData: Data, rms: Float) -> Bool {
-    lock.withLock { $0.append(rawData, rms: rms) }
+  func appendPCMData(_ rawData: Data, rms: Float, recording: Recording) {
+    let shouldTriggerAutoStop = lock.withLock { state in
+      state.generation == recording.generation && state.append(rawData, rms: rms)
+    }
+    if shouldTriggerAutoStop, let handler = recording.onAutoStop {
+      DispatchQueue.main.async { [weak self] in
+        guard self?.isActive(recording) == true else { return }
+        handler()
+      }
+    }
   }
 
   public static func normalizedLevel(for rms: Float) -> Float {

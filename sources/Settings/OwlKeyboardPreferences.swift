@@ -21,6 +21,7 @@
 //
 
 import Foundation
+import os
 
 /// Input method family. These are the first-class local modes shown on the 键盘输入 page.
 /// Eventual Rime mapping: the active `schema_id` + mode-specific Rime patch.
@@ -285,7 +286,7 @@ enum OwlKeyboardPreferences {
   /// Runtime reads the cached value on the key-event hot path; the generated default patch supplies
   /// both half/full-shape candidate lists.
   static var slashSymbolMenu: Bool {
-    get { cachedSlashSymbolMenu }
+    get { cachedSlashSymbolMenu.withLock { $0 } }
     set { catalog.set(.slashSymbolMenu, newValue) }
   }
 
@@ -312,14 +313,14 @@ enum OwlKeyboardPreferences {
   /// 中英文自动空格. Key `"OwlKeyboardCJKEnglishSpacing"`, default `false`.
   /// Runtime mapping: cached flag + pure commit-text transform in `OwlCommitTransform`.
   static var cjkEnglishSpacing: Bool {
-    get { cachedCJKEnglishSpacing }
+    get { cachedCJKEnglishSpacing.withLock { $0 } }
     set { catalog.set(.cjkEnglishSpacing, newValue) }
   }
 
   /// 中文与数字自动空格. Key `"OwlKeyboardCJKNumberSpacing"`, default `false`.
   /// Runtime mapping: cached flag + pure commit-text transform in `OwlCommitTransform`.
   static var cjkNumberSpacing: Bool {
-    get { cachedCJKNumberSpacing }
+    get { cachedCJKNumberSpacing.withLock { $0 } }
     set { catalog.set(.cjkNumberSpacing, newValue) }
   }
 
@@ -351,7 +352,7 @@ enum OwlKeyboardPreferences {
       if OwlDefaults.standard.object(forKey: OwlKeyboardSwitch.autoPairBrackets.key) == nil {
         return OwlKeyboardSwitch.autoPairBrackets.defaultValue
       }
-      return cachedAutoPairBrackets
+      return cachedAutoPairBrackets.withLock { $0 }
     }
     set { catalog.set(.autoPairBrackets, newValue) }
   }
@@ -378,23 +379,21 @@ enum OwlKeyboardPreferences {
   private static var catalog: OwlKeyboardSettingsCatalog { .live }
 
   // Read on the key-event hot path, so they are cached rather than read from defaults.
-  private static var cachedCJKEnglishSpacing = catalog.load(.cjkEnglishSpacing)
-  private static var cachedCJKNumberSpacing = catalog.load(.cjkNumberSpacing)
-  private static var cachedAutoPairBrackets = catalog.load(.autoPairBrackets)
-  private static var cachedSlashSymbolMenu = catalog.load(.slashSymbolMenu)
+  private static let cachedCJKEnglishSpacing = OSAllocatedUnfairLock(initialState: catalog.load(.cjkEnglishSpacing))
+  private static let cachedCJKNumberSpacing = OSAllocatedUnfairLock(initialState: catalog.load(.cjkNumberSpacing))
+  private static let cachedAutoPairBrackets = OSAllocatedUnfairLock(initialState: catalog.load(.autoPairBrackets))
+  private static let cachedSlashSymbolMenu = OSAllocatedUnfairLock(initialState: catalog.load(.slashSymbolMenu))
 
   /// The live catalog calls this after every write so the hot-path caches follow defaults.
   static func refreshCache(_ toggle: OwlKeyboardSwitch, _ value: Bool) {
     switch toggle {
-    case .cjkEnglishSpacing: cachedCJKEnglishSpacing = value
-    case .cjkNumberSpacing: cachedCJKNumberSpacing = value
-    case .autoPairBrackets: cachedAutoPairBrackets = value
-    case .slashSymbolMenu: cachedSlashSymbolMenu = value
+    case .cjkEnglishSpacing: cachedCJKEnglishSpacing.withLock { $0 = value }
+    case .cjkNumberSpacing: cachedCJKNumberSpacing.withLock { $0 = value }
+    case .autoPairBrackets: cachedAutoPairBrackets.withLock { $0 = value }
+    case .slashSymbolMenu: cachedSlashSymbolMenu.withLock { $0 = value }
     default: break
     }
   }
-
-
 }
 
 enum OwlCommitTransform {
