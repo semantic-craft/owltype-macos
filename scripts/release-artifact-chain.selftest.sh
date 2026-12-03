@@ -97,7 +97,7 @@ local_git() {
 
 snapshot_caller_package_and_installer >"$caller_before"
 revision="$(git -C "$CALLER_ROOT" rev-parse HEAD)"
-local_git clone --quiet --no-checkout --local "$CALLER_ROOT" "$ROOT"
+local_git clone --quiet --no-checkout --local --no-hardlinks "$CALLER_ROOT" "$ROOT"
 local_git -C "$ROOT" checkout --quiet --detach "$revision"
 
 # Populate every pinned submodule from the already-initialized caller checkout. Direct local
@@ -122,7 +122,7 @@ while read -r submodule_revision submodule_path _; do
     exit 1
   }
   mkdir -p "$(dirname "$destination")"
-  local_git clone --quiet --no-checkout --local "$source_repo" "$destination"
+  local_git clone --quiet --no-checkout --local --no-hardlinks "$source_repo" "$destination"
   local_git -C "$destination" checkout --quiet --detach "$submodule_revision"
 done < <(git -C "$CALLER_ROOT" submodule status --recursive)
 
