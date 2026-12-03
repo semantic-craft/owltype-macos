@@ -30,6 +30,12 @@ the Swift test suite, Debug and Release builds, manifest, identity-residual,
 artifact-chain, cohort and release-chain gates, built-App secret checks, and Periphery.
 `--quick` stops after the test suite.
 
+Both modes run the strict reachable-history scan once. In the full gate, the
+real artifact-chain and DMG fixtures stay serial. Three isolated release
+self-tests run alongside the read-only built-App secret scan. Their logs
+appear in the original check order, and the batch returns the first nonzero
+status in that order.
+
 The product-test stage requires `deslop-please` (`cargo install deslop-please`) in
 both modes. It checks `owl-app-core`, `owl-agent-mcp`, and `owl-msime-ffi` against
 the [Rust architecture boundary](../agents/business-core.md#rust-architecture-boundary).

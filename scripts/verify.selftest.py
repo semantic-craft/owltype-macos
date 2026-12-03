@@ -185,6 +185,27 @@ class VerificationTests(unittest.TestCase):
         self.assertTrue(all(stage['status'] == 'not-run' for stage in stages[failed + 1:]))
         self.assertGreaterEqual(stages[failed]['elapsed_seconds'], 0)
 
+    def test_parallel_gate_replays_logs_in_order_and_returns_first_failure(self):
+        gate = Path(__file__).with_name('gate.sh').read_text()
+        definitions = Path(self.temp.name) / 'gate-functions.sh'
+        definitions.write_text(gate.split('\nfor gate_step in ', 1)[0])
+        scratch = Path(self.temp.name) / 'scratch'
+        scratch.mkdir()
+        result = subprocess.run(
+            ['bash', '-c', 'source "$1" --quick; parallel_checks "$2" "$3" "$4"',
+             'parallel fixture', str(definitions),
+             'for _ in {1..100}; do [[ ! -f peer-ready ]] || break; sleep 0.02; done; '
+             '[[ -f peer-ready ]]; echo "first check failed" >&2; exit 17',
+             'echo "second check stdout"; echo "second check failed" >&2; touch peer-ready; exit 23',
+             'echo "third check passed"'],
+            cwd=self.root, env={**os.environ, 'OWL_VERIFICATION_ACTIVE': '1', 'TMPDIR': str(scratch)},
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10)
+        self.assertEqual(result.returncode, 17, result.stdout)
+        self.assertEqual(result.stdout.splitlines(), [
+            'first check failed', 'second check stdout', 'second check failed', 'third check passed',
+        ])
+        self.assertEqual(list(scratch.iterdir()), [])
+
     def test_interrupt_stops_descendants_even_when_leader_exits_first(self):
         pidfile = Path(self.temp.name) / 'child.pid'
         child = ('import os,signal,time; from pathlib import Path; '
