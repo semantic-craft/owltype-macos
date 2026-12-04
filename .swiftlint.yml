@@ -92,3 +92,9 @@ custom_rules:
     excluded_match_kinds: [comment, doccomment, string]
     message: 'Host-facing floating panels must subclass OwlFloatingPanel (or explicitly opt out when key focus is required).'
     severity: error
+  no_status_panel_singleton_in_settings:
+    included: 'sources/Settings/.*\.swift'
+    regex: '\bOwlInputStatusPanel\.shared\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    message: 'Route status-panel refreshes from Settings through onPanelPreferencesChanged instead of calling OwlInputStatusPanel.shared directly.'
+    severity: error

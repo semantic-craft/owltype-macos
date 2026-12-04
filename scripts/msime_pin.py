@@ -162,7 +162,7 @@ STALE_TAG_EXEMPT = (
     'LESSONS.md', 'CHANGELOG.md', 'progress/', 'docs/operations/msime-repin.md',
 )
 STALE_ENGINE_TAG_EXEMPT = STALE_TAG_EXEMPT + (
-    'README.md', 'README.en.md', 'docs/settings-defaults-msime.md',
+    'README.md', 'README.en.md',
 )
 TAG = re.compile(r'dict-v\d+\.\d+\.\d+')
 ENGINE_TAG = re.compile(r'macos-v\d+\.\d+\.\d+')

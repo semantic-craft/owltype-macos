@@ -90,7 +90,6 @@ The project originally started on top of **[RIME / Squirrel (鼠须管)](https:/
 - **Generative AI Candidates (`[AI]`)**: When enabled, a 300 ms typing pause sends bounded pre-composition UTF-16 context and the current input code to append a cloud-generated candidate at the end of the first page.
 - **Discriminative Jev Reranking (`[Jev]`)**: Promotes the most contextually appropriate local candidate to the first slot on typing pause without inventing out-of-vocabulary words.
 - **AI writing panel and dual-candidate polishing**: Summon via `⇧K`, the status menu, or `/ai`. Includes 4 polishing styles (preserve meaning, formal, concise, expand) with side-by-side dual candidates (`[1]` / `[2]` quick commit) and 6 quick-reply templates, writing back via IMK direct insertion, Accessibility selection replacement, or clipboard fallback.
-- **Kotone selection reply suggestions (v1 contract)**: Optional integration with a local Kotone service ([setup guide](docs/operations/jev-replies.md)) for multi-style reply candidates with non-blocking deadline cancellation and explicit copy.
 
 ### 4. Selected-text toolbox (8 actions)
 

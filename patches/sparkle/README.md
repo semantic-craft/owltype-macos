@@ -17,7 +17,7 @@ permission is used by the product. This is a maintained source patch, not an unm
 upstream binary; remove it when adopting an upstream revision with equivalent behavior.
 
 `make sparkle` archives the committed pin, applies this patch in an isolated build
-folder and builds both architectures without Developer ID signing. The submodule is
+folder and builds `arm64` without Developer ID signing. The submodule is
 not edited. Published source archives use their included Sparkle tree without Git
 metadata; both paths verify the same pinned tree digest before applying the patch.
 A receipt binds the patch digest and Updater Mach-O UUIDs; bootstrap,

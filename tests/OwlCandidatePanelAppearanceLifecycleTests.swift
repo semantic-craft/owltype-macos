@@ -471,6 +471,25 @@ final class OwlInputStatusPanelGeometryTests: XCTestCase {
     let frame = NSRect(x: 1400, y: 20, width: 320, height: 48)
     XCTAssertTrue(visible.contains(OwlInputStatusPanel.reachableFrame(frame, screens: [visible])))
   }
+
+  func testRefreshPreferencesReturnsFalseWithoutActiveOwnerAndTrueWhenActivated() throws {
+    let panel = OwlInputStatusPanel.shared
+    let delegate = NSApp.owlAppDelegate
+    let previousEngine = delegate.runtime.engine
+    delegate.runtime.engine = FakeInputEngine()
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    defer {
+      panel.deactivate(controller)
+      panel.orderOut(nil)
+      controller.destroySession()
+      delegate.runtime.engine = previousEngine
+    }
+    XCTAssertFalse(panel.refreshPreferences())
+    panel.activate(controller)
+    XCTAssertTrue(panel.refreshPreferences())
+    panel.deactivate(controller)
+    XCTAssertFalse(panel.refreshPreferences())
+  }
 }
 
 @MainActor

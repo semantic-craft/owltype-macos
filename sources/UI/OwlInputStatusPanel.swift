@@ -62,9 +62,12 @@ final class OwlInputStatusPanel: OwlFloatingPanel {
     if isEnabled { activate(controller) } else { orderOut(nil) }
   }
 
-  func refreshPreferences() {
+  @discardableResult
+  func refreshPreferences() -> Bool {
     settings = OwlCandidatePanelSettings.live.snapshot()
-    if let owner { refresh(owner) }
+    guard let owner else { return false }
+    refresh(owner)
+    return true
   }
 
   func refresh(_ controller: OwlInputController) {
