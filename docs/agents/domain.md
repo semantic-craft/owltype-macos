@@ -21,7 +21,7 @@ are only needed when following an engine or third-party call.
 | Add or change a keyboard on/off switch | [Rust keyboard policy](../../rust/crates/owl-app-core/src/keyboard.rs) and [catalog](../../rust/crates/owl-app-core/assets/keyboard_catalog.json) own metadata; [native catalog](../../sources/Settings/OwlKeyboardSettingsCatalog.swift) binds key paths and raw preferences | [Catalog parity tests](../../tests/OwlKeyboardSettingsCatalogTests.swift) |
 | Apply keyboard settings | [Rust application/idle policy](../../rust/crates/owl-app-core/src/keyboard.rs) → [native effects](../../sources/Settings/OwlKeyboardSettingsApplication.swift) and [runtime](../../sources/Controller/EngineRuntime.swift) | [Settings application tests](../../tests/OwlKeyboardSettingsApplicationTests.swift) |
 | Chinese/English ranking or missing candidates | [Rust session ranking](../../sources/Engine/OwlRustEngine.swift); resource generations in [dict pack resources](../../sources/DictPack/OwlRustDictPackResource.swift); [seed generation](../../scripts/owl-seed.sh) | [Mixed ranking and typo tests](../../tests/OwlRustEngineTests.swift), [dict pack tests](../../tests/OwlDictPackTests.swift) |
-| Pinyin parity against pinned MSIME | [Differential runner](../../scripts/pinyin-parity.py), [baseline and replay guide](../operations/pinyin-parity.md) | `python3 scripts/pinyin-parity.selftest.py`; opt-in `OwlRustEngineTests/testExportPinyinParityTrace` |
+| Pinyin parity against pinned MSIME | [Differential runner](../../scripts/pinyin-parity.py) | `python3 scripts/pinyin-parity.selftest.py`; opt-in `OwlRustEngineTests/testExportPinyinParityTrace` |
 | Bundled dictionary resources | [Catalog and direct bundled SQLite validation](../../sources/DictPack/OwlRustDictPackResource.swift), [direct resource store](../../sources/DictPack/OwlRustResourceStore.swift), [Rust catalog](../../rust/crates/owl-app-core/src/resource_catalog.rs) and [catalog data](../../rust/crates/owl-app-core/src/resource_catalog.json) | [Dict pack tests](../../tests/OwlDictPackTests.swift), [Rust engine tests](../../tests/OwlRustEngineTests.swift) |
 | Rust user-data reset | [Reset transaction](../../rust/crates/owl-app-core/src/user_data.rs); native adapter retains [reset file effects](../../sources/Engine/OwlUserDictReset.swift) | [Reset tests](../../tests/OwlUserDictResetTests.swift), [candidate store tests](../../tests/CandidateStoreTests.swift) |
 | Voice recognition and polishing | [ASR catalog and shared keys](../../sources/Voice/OwlVoiceSettings.swift), [ASR client](../../sources/Voice/OwlVoiceASRClient.swift), [AI settings](../../sources/Settings/OwlAIPage.swift). OpenAI and Gemini accept model settings; DeepSeek uses file-only `POST /v1/tools/asr`, with no model or hotword parameter. The recorder supplies 16-bit mono WAV at 16 kHz, capped at 60 seconds. | `OwlVoiceASRClientTests`, `OwlAIVoiceTests`, `OwlVoiceDeepSeekPostProcessorTests`; live: `OwlSkillsLiveTests/testDeepSeekASRTranscribesSpokenAudio` via [live runner](../../scripts/live-test.sh) |
@@ -30,13 +30,13 @@ are only needed when following an engine or third-party call.
 | Verification coordinates, source links and receipt tasks | [Rust verification](../../rust/crates/owl-app-core/src/ai/verification.rs), [coordinate rules](../../rust/crates/owl-app-core/src/ai/verification_rules.json), [native receipt effects](../../sources/UI/OwlVerificationReceiptModel.swift) | `OwlVerificationAnchorsTests`, `OwlVerificationRoutingTests`, `OwlVerificationReceiptModelTests`, `OwlSourceVerificationServiceTests` |
 | Selection toolbox, rewrite confirmation, typesetting and insertion strategy | [Rust selection rules](../../rust/crates/owl-app-core/src/ai/selection.rs) and [unified host delivery](../../rust/crates/owl-app-core/src/host_delivery.rs), [native rewrite effects](../../sources/UI/OwlSelectionRewrite.swift), [unified host delivery service](../../sources/UI/OwlTemplateHostDelivery.swift) and [selection facade](../../sources/Lane/OwlTextInserter.swift) | `OwlSelectionRewriteTests`, `OwlTextInserterTests`, `OwlOptionDoubleTapDetectorTests`, `OwlChineseTypesettingTests`, `OwlSelectionPublishFormatterTests` |
 | Agent access (MCP helper, bridge socket, switch) | [bridge contract](../../rust/shared/contracts/agent-bridge/README.md), [Rust protocol types](../../rust/crates/owl-agent-mcp/src/bridge.rs) and [MCP server](../../rust/crates/owl-agent-mcp/src/server.rs), [Rust Agent rules](../../rust/crates/owl-app-core/src/agent/mod.rs), [Rust delivery coordinator](../../rust/crates/owl-app-core/src/agent/delivery.rs), [Swift protocol types](../../sources/Agent/OwlAgentBridgeProtocol.swift), [socket](../../sources/Agent/OwlAgentBridge.swift), [peer check](../../sources/Agent/OwlAgentPeerVerifier.swift), [switch and service](../../sources/Agent/OwlAgentAccess.swift), [template exposure](../../sources/Agent/OwlAgentTemplates.swift), [deliver_text](../../sources/Agent/OwlAgentDelivery.swift) and its [preview panel](../../sources/Agent/OwlAgentDeliveryPanel.swift), [call log](../../sources/Agent/OwlAgentCallLog.swift), [settings page](../../sources/Settings/OwlAgentPage.swift) | `cargo test -p owl-agent-mcp`, [contract tests](../../tests/OwlAgentBridgeContractTests.swift), [bridge and helper interop tests](../../tests/OwlAgentBridgeTests.swift), [template](../../tests/OwlAgentTemplatesTests.swift) [delivery](../../tests/OwlAgentDeliveryTests.swift) and [settings](../../tests/OwlAgentSettingsTests.swift) tests |
-| Installation, update or missing input method | [Installation constraints](../operations/installation.md), [release installer](../../scripts/install-release.sh), [app startup](../../sources/Main.swift), [session self-check](../../installer/Shared/OwlSessionRestart.swift), [recovery prompt and self-check record](../../sources/Controller/OwlUpdateLogoutPrompt.swift) | [Activation tests](../../tests/ActivationPolicyTests.swift), [installer policy tests](../../tests/InstallerActivationPolicyTests.swift), [session self-check tests](../../tests/OwlSessionRestartTests.swift), [install-release selftest](../../scripts/install-release.selftest.sh), [installed-process check](../../scripts/check-installed-process.py) |
+| Installation, update or missing input method | [release installer](../../scripts/install-release.sh), [app startup](../../sources/Main.swift), [session self-check](../../installer/Shared/OwlSessionRestart.swift), [recovery prompt and self-check record](../../sources/Controller/OwlUpdateLogoutPrompt.swift) | [Activation tests](../../tests/ActivationPolicyTests.swift), [installer policy tests](../../tests/InstallerActivationPolicyTests.swift), [session self-check tests](../../tests/OwlSessionRestartTests.swift), [install-release selftest](../../scripts/install-release.selftest.sh), [installed-process check](../../scripts/check-installed-process.py) |
 
 ## Build and validation
 
 For a new checkout or worktree, follow [development setup](../../CONTRIBUTING.md#set-up-and-verify-a-change).
 The [Makefile](../../Makefile) owns dependency setup and the product test command;
-[local gate operations](../operations/ci.md) explains merge checks and build cleanup.
+[gate.sh](../../scripts/gate.sh) runs merge checks and [clean-dev.sh](../../scripts/clean-dev.sh) handles build cleanup.
 The app project is [the checked-in Xcode project](../../Owltype.xcodeproj/project.pbxproj);
 only [the installer](../../installer/project.yml) uses XcodeGen.
 
@@ -48,7 +48,7 @@ Rust unit tests run from the
 [Rust workspace](../../rust/Cargo.toml) with `cargo test -p <crate>`. Use
 `navigation` for reference edits, `workflow` for verification-runner changes and
 `distribution` for publishing orchestration. See
-[focused checks and evidence](../operations/ci.md#focused-feedback-and-retained-evidence)
+[verify.py](../../scripts/verify.py)
 for setup, coverage limits and durable local receipts. Full merge validation remains
 [the local gate](../../scripts/gate.sh).
 
@@ -61,19 +61,3 @@ For a settings-only preview, the app's `--ui-test-show-settings` mode avoids IMK
 startup and uses isolated data, logs and preferences. Personal Keychain access is disabled. See [startup and CLI flags](../../sources/Main.swift).
 A development build cannot serve as the installed input method; use the installation
 workflow when actual typing must be tested.
-
-## Research and current acceptance
-
-- Current input behavior, pinyin/Wubi tickets and shared board: [MSIME alignment](../input-alignment.md).
-- Input habits, pinning and onboarding: [design](../input-habits-design.md).
-- Publishing and installation validation: [publishing checklist](../PUBLISHING_CHECKLIST.md).
-- Keyboard and shortcut setting defaults against pinned Metasequoia:
-  [defaults comparison](../settings-defaults-msime.md).
-
-Research describes its recorded revision and date. Confirm current source, generated
-schema and installed version before applying its conclusions; acceptance records state
-which real-host behaviour was tested. Historical plans are not current command recipes.
-
-Use the domain names in the linked implementation and records; shared terms are defined in
-[GLOSSARY.md](../../GLOSSARY.md). There is no ADR directory; creating an empty one is not a
-prerequisite.

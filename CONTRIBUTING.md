@@ -41,7 +41,7 @@ bash scripts/check-public-source.sh
 ```
 
 Run the narrowest additional test that exercises the changed behavior using the
-[focused check commands and retained verification evidence](docs/operations/ci.md#focused-feedback-and-retained-evidence).
+[scripts/verify.py](scripts/verify.py).
 For example, `python3 scripts/verify.py swift --test OwlKeyboardSettingsApplicationTests`
 runs the selected offline suite through the normal seeded test host. Pull requests are
 opened on GitHub. There is no hosted CI: `scripts/gate.sh` runs the portable
@@ -55,7 +55,7 @@ LaunchServices claim on the same bundle identifier — enough of them and macOS 
 launching a stale development build instead of the installed input method.
 `scripts/clean-dev.sh` clears both; it reports by default and deletes only with
 `--apply`. Run it after tearing down worktrees, or whenever a development machine's
-input method starts misbehaving. See [docs/operations/ci.md](docs/operations/ci.md).
+input method starts misbehaving.
 
 ## Public-source and licensing boundary
 
