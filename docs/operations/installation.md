@@ -189,7 +189,8 @@ Run a no-install rehearsal before another native update when changing this harne
 rehearsal as installation acceptance. Offline failure replays live in
 [host evidence tests](../../scripts/check-ime-host-evidence.selftest.py).
 
-Before native installation, obtain user execution/approval and identify a verified App backup.
+Before native installation of an unreleased or acceptance test build, obtain user execution/approval and identify a verified App backup.
+For an already-published, notarized release requested by the maintainer, run [install-release.sh](../../scripts/install-release.sh) directly so macOS prompts natively for administrator authorization (or uses non-interactive `sudo`) and verifies the live installed process immediately.
 On failure preserve the failed App and logs, restore the agreed App only, and recheck process mapping
 and typing. App rollback does not undo the package receipt or dictionary changes. Do not remove user
 data or log out as a test workaround. Source-built acceptance artifacts, signing constraints, clean
