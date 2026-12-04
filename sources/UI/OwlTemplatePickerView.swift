@@ -56,6 +56,8 @@ struct OwlPickerPanelModel: Equatable, Codable {
   mutating func setQuery(_ newQuery: String) { update("query", ["query": newQuery]) }
 }
 
+// Opts out of OwlFloatingPanel because the search field and arrow/number shortcuts require key focus.
+// swiftlint:disable:next owl_floating_panel_subclass
 final class OwlTemplatePickerPanel: NSPanel {
   var invocationHandler: ((OwlTemplateInvocation.Content, OwlPanelInsertionBroker, OwlTemplateInvocation.Intent) -> Void)?
   private var didPick = false

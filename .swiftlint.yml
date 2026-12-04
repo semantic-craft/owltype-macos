@@ -15,6 +15,7 @@ analyzer_rules: # rules run by `swiftlint analyze`
 
 included: # case-sensitive paths to include during linting. `--path` is ignored if present
   - sources
+  - installer
 excluded: # case-sensitive paths to ignore during linting. Takes precedence over `included`
 
 # If true, SwiftLint will not fail if no lintable files are found.
@@ -65,4 +66,29 @@ custom_rules:
     regex: '\.buttonStyle\s*\(\s*(\.plain\b|PlainButtonStyle\s*\()'
     excluded_match_kinds: [comment, doccomment, string]
     message: 'Use .buttonStyle(.owlPlain) and size the label to the intended hit area.'
+    severity: error
+  owl_isolated_user_defaults:
+    included: '(sources|installer)/.*\.swift'
+    regex: '\bUserDefaults\.standard\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    message: 'Use OwlDefaults.standard instead of UserDefaults.standard to preserve test-host isolation.'
+    severity: error
+  no_main_runloop_event_tap:
+    included: 'sources/.*\.swift'
+    regex: '\bCFRunLoopGetMain\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    message: 'Event taps must not attach to CFRunLoopGetMain; use a dedicated background run loop.'
+    severity: error
+  no_lsappinfo_probe:
+    included: '(sources|installer)/.*\.swift'
+    regex: '\blsappinfo\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    message: 'Do not probe processes via lsappinfo display text; use proc_pidpath or pgrep.'
+    severity: error
+  owl_floating_panel_subclass:
+    included: 'sources/UI/.*\.swift'
+    excluded: 'sources/UI/OwlFloatingPanel\.swift'
+    regex: ':\s*NSPanel\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    message: 'Host-facing floating panels must subclass OwlFloatingPanel (or explicitly opt out when key focus is required).'
     severity: error

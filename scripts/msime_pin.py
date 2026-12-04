@@ -151,15 +151,21 @@ def check_baseline(pin: Pin, root: Path) -> list[str]:
     return errors
 
 
-# A dict-v tag other than the pin is stale, except in vendored upstream code (its own test
-# fixtures), dated history, self-test fixtures, and the re-pin documents that name the previous
-# release on purpose.
+OPTIONAL_LITERAL_SITES = frozenset({'docs/operations/pinyin-parity.md'})
+
+# A dict-v or macos-v tag other than the pin is stale, except in vendored upstream code (its own
+# test fixtures), dated history, self-test fixtures, and the re-pin documents that name the
+# previous release on purpose.
 STALE_TAG_EXEMPT = (
     'rust/crates/engine/', 'rust/crates/input-runtime/', 'rust/crates/path-trust/',
     'rust/crates/client-core/', 'rust/resources/licenses/rime-wanxiang-CC-BY-4.0.txt',
     'LESSONS.md', 'CHANGELOG.md', 'progress/', 'docs/operations/msime-repin.md',
 )
+STALE_ENGINE_TAG_EXEMPT = STALE_TAG_EXEMPT + (
+    'README.md', 'README.en.md', 'docs/settings-defaults-msime.md',
+)
 TAG = re.compile(r'dict-v\d+\.\d+\.\d+')
+ENGINE_TAG = re.compile(r'macos-v\d+\.\d+\.\d+')
 
 
 def stale_tags(pin: Pin, root: Path) -> list[str]:
@@ -167,7 +173,11 @@ def stale_tags(pin: Pin, root: Path) -> list[str]:
                             capture_output=True).stdout.decode().split('\0')
     errors = []
     for relative in filter(None, listed):
-        if relative.startswith(STALE_TAG_EXEMPT) or relative.endswith('.selftest.py'):
+        if relative.endswith('.selftest.py'):
+            continue
+        check_dict = not relative.startswith(STALE_TAG_EXEMPT)
+        check_engine = not relative.startswith(STALE_ENGINE_TAG_EXEMPT)
+        if not check_dict and not check_engine:
             continue
         path = root / relative
         if path.is_symlink() or not path.is_file():
@@ -177,8 +187,12 @@ def stale_tags(pin: Pin, root: Path) -> list[str]:
         except (UnicodeDecodeError, OSError):
             continue
         for number, line in enumerate(text.splitlines(), 1):
-            for tag in set(TAG.findall(line)) - {pin.release}:
-                errors.append(f'{relative}:{number}: {tag} is not the pinned {pin.release}')
+            if check_dict:
+                for tag in sorted(set(TAG.findall(line)) - {pin.release}):
+                    errors.append(f'{relative}:{number}: {tag} is not the pinned {pin.release}')
+            if check_engine:
+                for tag in sorted(set(ENGINE_TAG.findall(line)) - {pin.engine_tag}):
+                    errors.append(f'{relative}:{number}: {tag} is not the pinned {pin.engine_tag}')
     return errors
 
 
@@ -186,7 +200,10 @@ def check(root: Path = ROOT) -> list[str]:
     pin = load(root)
     errors = []
     for relative, required in literal_sites(pin).items():
-        text = (root / relative).read_text()
+        path = root / relative
+        if relative in OPTIONAL_LITERAL_SITES and not path.exists():
+            continue
+        text = path.read_text()
         errors += [f'{relative}: missing pinned value {value!r}' for value in required if value not in text]
     errors += check_baseline(pin, root)
     errors += stale_tags(pin, root)

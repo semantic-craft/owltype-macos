@@ -5,18 +5,27 @@ import re
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-DEFAULT_FILES = (
+REQUIRED_FILES = (
     'AGENTS.md',
-    'docs/agents/domain.md',
-    'docs/agents/issue-tracker.md',
-    'docs/agents/triage-labels.md',
-    'docs/operations/installation.md',
     'installer/Sources/InstallerActivationPolicy.swift',
     'tests/InstallerActivationPolicyTests.swift',
     'sources/Activation/InputSource.swift',
     'scripts/preinstall',
     'scripts/postinstall',
 )
+OPTIONAL_DOCS = (
+    'CONTRIBUTING.md',
+    'GLOSSARY.md',
+    'docs/agents/domain.md',
+    'docs/agents/issue-tracker.md',
+    'docs/agents/triage-labels.md',
+    'docs/operations/installation.md',
+)
+
+
+def default_files(root: Path) -> tuple[str, ...]:
+    optional = tuple(name for name in OPTIONAL_DOCS if (root / name).is_file())
+    return (REQUIRED_FILES[0], *optional, *REQUIRED_FILES[1:])
 LINK = re.compile(r'!?\[[^\]\n]*\]\(\s*(<[^>]+>|[^\s)]+)(?:\s+"[^"\n]*")?\s*\)')
 
 INLINE = re.compile(r'`([^`\n]+)`')
@@ -64,13 +73,15 @@ def check(root, files):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parent.parent)
-    parser.add_argument('--files', nargs='+', default=DEFAULT_FILES)
+    parser.add_argument('--files', nargs='+')
     args = parser.parse_args()
-    errors = check(args.root.resolve(), args.files)
+    root = args.root.resolve()
+    files = tuple(args.files) if args.files is not None else default_files(root)
+    errors = check(root, files)
     for error in errors:
         print(error)
     if not errors:
-        print(f'navigation references: ok ({len(args.files)} files)')
+        print(f'navigation references: ok ({len(files)} files)')
     return 1 if errors else 0
 
 

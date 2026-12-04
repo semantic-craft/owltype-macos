@@ -74,28 +74,48 @@ fi
 test_trace="$work/test-trace"
 if make -C "$ROOT" --no-print-directory -n test DEPS_CHECK= \
     DERIVED_DATA_PATH="$work/test output" >"$test_trace" 2>&1 &&
-   python3 - "$test_trace" <<'PY'
+   python3 - "$test_trace" "$ROOT/tests" <<'PY'
+import re
 import sys
+from pathlib import Path
 
-text = open(sys.argv[1]).read()
-suites = (
-    "JEVReplyServiceLiveTests",
-    "OwlGoalBriefLiveTests",
-    "OwlPromptOptimizeLiveTests",
-    "OwlResponsesPromptEvaluationLiveTests",
-    "OwlSkillsLiveTests",
-    "OwlTriModelSelectionMatrixLiveTests",
+text = Path(sys.argv[1]).read_text()
+tests_dir = Path(sys.argv[2])
+pattern = re.compile(r"\bfinal\s+class\s+([A-Za-z0-9_]+LiveTests)\s*:\s*XCTestCase\b")
+discovered = sorted(
+    {
+        match.group(1)
+        for swift_file in tests_dir.glob("*.swift")
+        for match in pattern.finditer(swift_file.read_text())
+    }
+    - {"OwlLiveInputTraceTests"}
 )
-assert text.count("-skip-testing:OwltypeTests/") == len(suites), text
+assert len(discovered) >= 4, discovered
+skipped = re.findall(r"-skip-testing:OwltypeTests/([A-Za-z0-9_]+)", text)
+assert len(skipped) == len(set(skipped)), skipped
+assert sorted(skipped) == discovered, (sorted(skipped), discovered)
 assert "-skip-testing:OwltypeTests/OwlLiveInputTraceTests" not in text, text
-for suite in suites:
-    assert text.count(f"-skip-testing:OwltypeTests/{suite}") == 1, (suite, text)
 PY
 then
-  ok "product test entrypoint excludes only the six explicit-service or credential-gated Live suites"
+  ok "product test entrypoint excludes exactly the discovered credential-gated Live suites"
 else
   sed 's/^/     /' "$test_trace" >&2
-  bad "product test entrypoint must run offline privacy tests and exclude explicit-service or credential-gated Live suites"
+  bad "product test entrypoint must run offline privacy tests and exclude exactly the discovered Live suites"
+fi
+
+rust_ffi_trace="$work/rust-ffi-trace"
+rust_ffi_existing_dir="$work/rust-ffi-existing"
+mkdir -p "$rust_ffi_existing_dir/lib"
+cp "$ROOT/Makefile" "$rust_ffi_existing_dir/Makefile"
+printf 'stale archive\n' >"$rust_ffi_existing_dir/lib/libowl_msime_ffi.a"
+if make -C "$ROOT" --no-print-directory -n lib/libowl_msime_ffi.a >"$rust_ffi_trace" 2>&1 &&
+   grep -qF 'scripts/build-rust-ffi.sh' "$rust_ffi_trace" &&
+   make -C "$rust_ffi_existing_dir" --no-print-directory -n lib/libowl_msime_ffi.a >>"$rust_ffi_trace" 2>&1 &&
+   [[ "$(grep -cF 'scripts/build-rust-ffi.sh' "$rust_ffi_trace")" -eq 2 ]]; then
+  ok "Rust FFI target always invokes build-rust-ffi.sh even when libowl_msime_ffi.a already exists"
+else
+  sed 's/^/     /' "$rust_ffi_trace" >&2
+  bad "Rust FFI target must always invoke scripts/build-rust-ffi.sh even when lib/libowl_msime_ffi.a exists"
 fi
 
 source_mode_repo="$work/source-mode-repo"

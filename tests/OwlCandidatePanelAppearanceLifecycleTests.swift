@@ -27,7 +27,9 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
     let status = OwlInputStatusPanel.shared
     let voice = OwlVoiceCapsulePanel()
     let delivery = OwlAgentDeliveryPanel()
-    for panel in [candidate, status, voice, delivery] as [NSPanel] {
+    let emoji = OwlEmojiPanel()
+    let statusHUD = OwlStatusHUD()
+    for panel in [candidate, status, voice, delivery, emoji, statusHUD] as [NSPanel] {
       let name = String(describing: type(of: panel))
       XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel), name)
       XCTAssertFalse(panel.canBecomeKey, name)
@@ -37,6 +39,8 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
     XCTAssertFalse(candidate.ignoresMouseEvents)
     XCTAssertFalse(status.ignoresMouseEvents)
     XCTAssertFalse(delivery.ignoresMouseEvents)
+    XCTAssertFalse(emoji.ignoresMouseEvents)
+    XCTAssertFalse(statusHUD.ignoresMouseEvents)
   }
 
   func testAppearanceFieldsEditPersistReseedSnapshotAndApplyToObservablePanel() {
@@ -353,6 +357,83 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
     XCTAssertTrue(settings.restoreIfOpen(selectedPage: .keyboard))
     XCTAssertEqual(secondState.selectedPage, .keyboard)
     settings.close()
+  }
+
+  func testSettingsWindowIsMiniaturizableAndRestoresWithoutTeardown() throws {
+    let settings = OwlSettingsWindow()
+    let window = try XCTUnwrap(settings.window)
+    XCTAssertTrue(window.styleMask.contains(.miniaturizable))
+
+    let state = OwlSettingsState()
+    state.schemas = [SchemaItem(id: "rime_ice", name: "雾凇拼音")]
+    settings.show(
+      state: state,
+      onSelectSchema: { _ in },
+      onRedeploy: { true },
+      onTemplatesChanged: {},
+      onApplyKeyboardConfigFast: { .init(written: [], succeeded: true) },
+      onApplyFuzzyConfigFast: { .init(written: [], succeeded: true) },
+      userDataActions: .init(resetUserDict: {}),
+      onOpenDataFolder: {},
+      onOpenLog: {},
+      onShowOnboarding: {},
+      onPanelPreferencesChanged: {}
+    )
+    defer { settings.close() }
+
+    let initialContentView = try XCTUnwrap(window.contentView)
+    window.miniaturize(nil)
+    XCTAssertTrue(
+      window.contentView === initialContentView,
+      "minimizing settings must not tear down its hosted view"
+    )
+
+    XCTAssertTrue(settings.restoreIfOpen(selectedPage: .ai))
+    XCTAssertEqual(state.selectedPage, .ai)
+    XCTAssertFalse(window.isMiniaturized)
+    XCTAssertTrue(
+      window.contentView === initialContentView,
+      "restoring a minimized settings window must preserve its hosted view"
+    )
+  }
+
+  func testStatusPanelUsesIsolatedDefaults() throws {
+    let key = OwlInputStatusPanel.enabledKey
+    XCTAssertTrue(OwlDefaults.standard !== UserDefaults.standard, "tests must isolate OwlDefaults from UserDefaults.standard")
+
+    let delegate = NSApp.owlAppDelegate
+    let previousEngine = delegate.runtime.engine
+    let previousIsolated = OwlDefaults.standard.object(forKey: key)
+    let productionBefore = UserDefaults.standard.object(forKey: key) as? Bool
+    delegate.runtime.engine = FakeInputEngine()
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    defer {
+      OwlInputStatusPanel.shared.deactivate(controller)
+      OwlInputStatusPanel.shared.orderOut(nil)
+      controller.destroySession()
+      delegate.runtime.engine = previousEngine
+      if let previousIsolated {
+        OwlDefaults.standard.set(previousIsolated, forKey: key)
+      } else {
+        OwlDefaults.standard.removeObject(forKey: key)
+      }
+    }
+
+    OwlDefaults.standard.removeObject(forKey: key)
+    XCTAssertTrue(OwlInputStatusPanel.shared.isEnabled)
+
+    OwlInputStatusPanel.shared.toggleVisibility(controller)
+    XCTAssertFalse(OwlInputStatusPanel.shared.isEnabled)
+    XCTAssertEqual(OwlDefaults.standard.object(forKey: key) as? Bool, false)
+    XCTAssertEqual(UserDefaults.standard.object(forKey: key) as? Bool, productionBefore)
+
+    OwlInputStatusPanel.shared.toggleVisibility(controller)
+    XCTAssertTrue(OwlInputStatusPanel.shared.isEnabled)
+    XCTAssertEqual(OwlDefaults.standard.object(forKey: key) as? Bool, true)
+    XCTAssertEqual(UserDefaults.standard.object(forKey: key) as? Bool, productionBefore)
+
+    OwlDefaults.standard.set(false, forKey: key)
+    XCTAssertFalse(OwlInputStatusPanel.shared.isEnabled)
   }
 }
 

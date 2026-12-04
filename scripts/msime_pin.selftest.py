@@ -92,6 +92,23 @@ class PinCheckTests(unittest.TestCase):
             self.assertEqual(values['msime-wubi.db:size'], '1002')
             self.assertEqual(values['rime-ice-commit'], 'e' * 40)
 
+    def test_stale_engine_tag_fails_and_optional_parity_doc_may_be_absent(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.make_repository(root)
+            (root / 'docs/operations/pinyin-parity.md').unlink()
+            subprocess.run(['git', '-C', str(root), 'add', '-A'], check=True)
+            self.assertEqual(PIN.check(root), [])
+
+            guide = root / 'docs/guide.md'
+            guide.parent.mkdir(parents=True, exist_ok=True)
+            guide.write_text('pinned to macos-v0.55.0\n')
+            (root / 'README.md').write_text('release note mentions macos-v0.55.0\n')
+            subprocess.run(['git', '-C', str(root), 'add', '-A'], check=True)
+            errors = PIN.check(root)
+            self.assertIn('docs/guide.md:1: macos-v0.55.0 is not the pinned macos-v9.0.0', errors)
+            self.assertFalse(any(e.startswith('README.md') for e in errors), errors)
+
     def test_version_order_and_prerelease_filter(self) -> None:
         self.assertGreater(PIN.version_key('dict-v2.0.39'), PIN.version_key('dict-v2.0.4'))
         self.assertLess(PIN.version_key('macos-v0.9.9'), PIN.version_key('macos-v0.55.0'))
