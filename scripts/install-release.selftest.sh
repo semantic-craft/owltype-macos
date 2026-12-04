@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Behavior test for install-release.sh:
-# - fails closed on SHA-256 mismatch, Gatekeeper rejection, non-Developer-ID signature,
-#   symlink/unsafe package paths, and version mismatch against latest.json;
-# - installs via sudo -n when available and falls back to osascript in an Aqua session;
-# - verifies post-install live process and version checks and propagates their failures.
+# - rejects running as root/UID 0 before modifying the system;
+# - fails closed on missing expected SHA-256 for local --pkg, SHA-256 mismatch,
+#   Gatekeeper rejection, non-Developer-ID signature, symlink paths, and version mismatch;
+# - stages into a mode-0700 directory and re-verifies SHA-256/spctl/pkgutil inside the
+#   privileged helper so a post-check TOCTOU swap of the user-owned PKG is rejected;
+# - installs via sudo -n or Aqua osascript fallback and verifies live process/version.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -16,12 +18,12 @@ ok()  { printf 'ok   %s\n' "$1"; pass=$((pass + 1)); }
 bad() { printf 'FAIL %s\n' "$1" >&2; fail=$((fail + 1)); }
 
 mocks="$work/mocks"
-mkdir -p "$mocks"
+stage_parent="$work/priv-stage"
+mkdir -p "$mocks" "$stage_parent"
 log="$work/calls.log"
 
 fake_pkg="$work/Owltype-2.5.9.pkg"
 printf 'fake-notarized-pkg-bytes-2.5.9\n' >"$fake_pkg"
-fake_pkg_real="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$fake_pkg")"
 good_sha="$(shasum -a 256 "$fake_pkg" | awk '{print tolower($1)}')"
 bad_sha="0000000000000000000000000000000000000000000000000000000000000000"
 
@@ -71,14 +73,27 @@ cat >"$mocks/sudo" <<'EOF'
 if [ "$1" = "-n" ] && [ "$2" = "true" ]; then
   [ "${MOCK_SUDO_OK:-0}" = "1" ] && exit 0 || exit 1
 fi
-echo "sudo $*" >> "$MOCK_LOG"
+echo "sudo $1 $2" >> "$MOCK_LOG"
+# Simulate a hostile TOCTOU swap right after unprivileged checks and before privileged copy.
+if [ -n "${MOCK_TOCTOU_SWAP_TARGET:-}" ]; then
+  printf 'attacker-swapped-pkg-bytes\n' > "$MOCK_TOCTOU_SWAP_TARGET"
+fi
 shift
 exec "$@"
 EOF
 
 cat >"$mocks/installer" <<'EOF'
 #!/bin/sh
-echo "installer $*" >> "$MOCK_LOG"
+# Record installer invocation and verify the staged directory is mode 700.
+pkg=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "-pkg" ]; then pkg="$arg"; fi
+  prev="$arg"
+done
+dir_mode="$(stat -f '%Lp' "$(dirname "$pkg")")"
+file_mode="$(stat -f '%Lp' "$pkg")"
+echo "installer pkg=$pkg dir_mode=$dir_mode file_mode=$file_mode" >> "$MOCK_LOG"
 EOF
 
 cat >"$mocks/launchctl" <<'EOF'
@@ -88,9 +103,12 @@ EOF
 
 cat >"$mocks/osascript" <<'EOF'
 #!/bin/sh
-# Consume stdin AppleScript and record the argv passed after '-'
+# Consume stdin AppleScript and execute the privileged helper directly in offline test.
 cat >/dev/null
-echo "osascript $*" >> "$MOCK_LOG"
+shift # drop '-'
+helper="$1"; shift
+echo "osascript invoked" >> "$MOCK_LOG"
+exec /bin/sh -c "$helper" _ "$@"
 EOF
 
 cat >"$mocks/curl" <<'EOF'
@@ -165,7 +183,8 @@ run_install() {
   OWL_PROCESS_CHECK="$mocks/check-process.py" \
   OWL_LIVE_VERSION_CHECK="$mocks/check-live.sh" \
   OWL_INSTALL_VERIFY_TIMEOUT=1 \
-  OWL_FORCE_NONROOT=1 \
+  OWL_PRIVILEGED_STAGE_PARENT="$stage_parent" \
+  OWL_TEST_EUID="${OWL_TEST_EUID:-501}" \
   OWL_LATEST_JSON_URL="https://example.invalid/owltype/latest.json" \
   OWL_RELEASES_BASE_URL="https://example.invalid/owltype/releases" \
   MOCK_LOG="$log" \
@@ -174,7 +193,27 @@ run_install() {
   bash "$SCRIPT" "$@"
 }
 
-# 1. Fail closed on SHA-256 mismatch before invoking installer.
+# 1. Fail closed when invoked as root (UID 0).
+set +e
+out="$(OWL_TEST_EUID=0 run_install --pkg "$fake_pkg" --sha256 "$good_sha" 2>&1)"; rc=$?
+set -e
+if [[ $rc != 0 && "$out" == *"without sudo/root"* && ! -s "$log" ]]; then
+  ok "rejects root/UID 0 invocation before modifying system"
+else
+  bad "root rejection failed (rc=$rc out=$out)"
+fi
+
+# 2. Fail closed when local --pkg lacks --sha256 and sibling cohort.
+set +e
+out="$(run_install --pkg "$fake_pkg" 2>&1)"; rc=$?
+set -e
+if [[ $rc != 0 && "$out" == *"missing expected SHA-256"* && ! -s "$log" ]]; then
+  ok "rejects local --pkg without --sha256 or sibling cohort manifest"
+else
+  bad "missing-digest rejection failed (rc=$rc out=$out)"
+fi
+
+# 3. Fail closed on SHA-256 mismatch before invoking installer.
 set +e
 out="$(run_install --pkg "$fake_pkg" --sha256 "$bad_sha" 2>&1)"; rc=$?
 set -e
@@ -184,7 +223,7 @@ else
   bad "SHA-256 mismatch check failed (rc=$rc out=$out log=$(cat "$log"))"
 fi
 
-# 2. Fail closed on Gatekeeper rejection.
+# 4. Fail closed on Gatekeeper rejection.
 set +e
 out="$(MOCK_SPCTL_FAIL=1 run_install --pkg "$fake_pkg" --sha256 "$good_sha" 2>&1)"; rc=$?
 set -e
@@ -194,7 +233,7 @@ else
   bad "Gatekeeper rejection failed (rc=$rc out=$out)"
 fi
 
-# 3. Fail closed on unsigned / non-Developer-ID PKG.
+# 5. Fail closed on unsigned / non-Developer-ID PKG.
 set +e
 out="$(MOCK_PKGUTIL_UNSIGNED=1 run_install --pkg "$fake_pkg" --sha256 "$good_sha" 2>&1)"; rc=$?
 set -e
@@ -204,10 +243,10 @@ else
   bad "pkgutil signature rejection failed (rc=$rc out=$out)"
 fi
 
-# 4. Fail closed on symlink package path.
+# 6. Fail closed on symlink package path.
 ln -s "$fake_pkg" "$work/link.pkg"
 set +e
-out="$(run_install --pkg "$work/link.pkg" 2>&1)"; rc=$?
+out="$(run_install --pkg "$work/link.pkg" --sha256 "$good_sha" 2>&1)"; rc=$?
 set -e
 if [[ $rc != 0 && "$out" == *"symlink"* && ! -s "$log" ]]; then
   ok "rejects symlink package path"
@@ -215,7 +254,7 @@ else
   bad "symlink rejection failed (rc=$rc out=$out)"
 fi
 
-# 5. Fail closed on version mismatch against latest.json.
+# 7. Fail closed on version mismatch against latest.json.
 set +e
 out="$(run_install --version 2.5.10 2>&1)"; rc=$?
 set -e
@@ -225,31 +264,49 @@ else
   bad "version mismatch rejection failed (rc=$rc out=$out)"
 fi
 
-# 6. Aqua GUI elevation path via osascript when sudo -n is unavailable.
+# 8. TOCTOU protection: mutating user-owned PKG after pre-checks must be caught in privileged staging.
+race_pkg="$work/race-2.5.9.pkg"
+cp "$fake_pkg" "$race_pkg"
+set +e
+out="$(MOCK_SUDO_OK=1 MOCK_TOCTOU_SWAP_TARGET="$race_pkg" run_install --pkg "$race_pkg" --sha256 "$good_sha" --version 2.5.9 2>&1)"; rc=$?
+set -e
+if [[ $rc != 0 && "$out" == *"staged SHA-256 mismatch"* ]] \
+   && ! grep -q "^installer " "$log" \
+   && [[ -z "$(ls -A "$stage_parent")" ]]; then
+  ok "blocks TOCTOU package swap inside privileged staging and cleans stage dir"
+else
+  bad "TOCTOU swap protection failed (rc=$rc out=$out log=$(cat "$log") leftover=$(ls -A "$stage_parent"))"
+fi
+
+# 9. Aqua GUI elevation path via osascript stages mode-700 copy, verifies, installs, and cleans up.
 set +e
 out="$(MOCK_SUDO_OK=0 MOCK_MANAGERNAME=Aqua run_install --version 2.5.9 2>&1)"; rc=$?
 set -e
 if [[ $rc == 0 && "$out" == *"PASS: installed Owltype 2.5.9"* ]] \
-   && grep -q "^osascript - .*Owltype-2.5.9.pkg " "$log" \
-   && grep -q "^live-check --target-version 2.5.9 " "$log"; then
-  ok "downloads, verifies, installs via Aqua osascript fallback, and verifies live process"
+   && grep -q "^osascript invoked" "$log" \
+   && grep -q "installer pkg=$stage_parent/.owl-install-release-stage..*/Owltype.pkg dir_mode=700 file_mode=600" "$log" \
+   && grep -q "^live-check --target-version 2.5.9 " "$log" \
+   && [[ -z "$(ls -A "$stage_parent")" ]]; then
+  ok "downloads, stages mode-700 copy via Aqua osascript, installs, verifies live process, and cleans up"
 else
-  bad "Aqua osascript happy path failed (rc=$rc out=$out log=$(cat "$log"))"
+  bad "Aqua osascript happy path failed (rc=$rc out=$out log=$(cat "$log") leftover=$(ls -A "$stage_parent"))"
 fi
 
-# 7. Non-interactive sudo path when sudo -n succeeds.
+# 10. Non-interactive sudo path stages mode-700 copy, verifies, installs, and cleans up.
 set +e
 out="$(MOCK_SUDO_OK=1 run_install --pkg "$fake_pkg" --sha256 "$good_sha" --version 2.5.9 2>&1)"; rc=$?
 set -e
 if [[ $rc == 0 && "$out" == *"PASS: installed Owltype 2.5.9"* ]] \
-   && grep -qF "sudo -n $mocks/installer -pkg $fake_pkg_real -target /" "$log" \
-   && grep -q "^live-check --target-version 2.5.9 " "$log"; then
-  ok "installs local verified PKG via non-interactive sudo and runs live verification"
+   && grep -q "^sudo -n /bin/sh" "$log" \
+   && grep -q "installer pkg=$stage_parent/.owl-install-release-stage..*/Owltype.pkg dir_mode=700 file_mode=600" "$log" \
+   && grep -q "^live-check --target-version 2.5.9 " "$log" \
+   && [[ -z "$(ls -A "$stage_parent")" ]]; then
+  ok "installs local verified PKG via non-interactive sudo with mode-700 staging and cleans up"
 else
-  bad "sudo happy path failed (rc=$rc out=$out log=$(cat "$log"))"
+  bad "sudo happy path failed (rc=$rc out=$out log=$(cat "$log") leftover=$(ls -A "$stage_parent"))"
 fi
 
-# 8. Headless session without sudo -n fails closed with actionable command.
+# 11. Headless session without sudo -n fails closed with actionable command.
 set +e
 out="$(MOCK_SUDO_OK=0 MOCK_MANAGERNAME=Background run_install --pkg "$fake_pkg" --sha256 "$good_sha" 2>&1)"; rc=$?
 set -e
@@ -259,7 +316,7 @@ else
   bad "headless failure check failed (rc=$rc out=$out)"
 fi
 
-# 9. Post-install live verification failure must fail the script.
+# 12. Post-install live verification failure must fail the script.
 set +e
 out="$(MOCK_SUDO_OK=1 MOCK_LIVE_FAIL=1 run_install --pkg "$fake_pkg" --sha256 "$good_sha" --version 2.5.9 2>&1)"; rc=$?
 set -e

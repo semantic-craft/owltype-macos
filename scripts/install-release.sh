@@ -2,15 +2,20 @@
 # install-release.sh — verify and install a notarized Owltype release PKG to
 # /Library/Input Methods/Owltype.app, then verify the live installed IME process.
 #
+# Run as the logged-in macOS user (never under sudo/root), because post-install
+# verification inspects the logged-in user's IMK server and input source.
+#
 # Usage:
 #   bash scripts/install-release.sh [--version VERSION] [--latest-url URL] [--dry-run]
-#   bash scripts/install-release.sh --pkg /path/to/Owltype.pkg [--sha256 HEX] [--version VERSION] [--dry-run]
+#   bash scripts/install-release.sh --pkg /path/to/Owltype.pkg --sha256 HEX [--version VERSION] [--dry-run]
 #
-# Privilege path:
-#   1) Direct /usr/sbin/installer when already root.
-#   2) Non-interactive `sudo -n` when available.
-#   3) Native macOS administrator/Touch ID prompt via `osascript` in an Aqua GUI session.
-#   4) Fail closed with the exact command otherwise.
+# Privilege & TOCTOU boundary:
+#   1) Pre-verify SHA-256, Gatekeeper, and Developer ID Installer before prompting.
+#   2) Elevate ONLY the staging + install step via `sudo -n` or Aqua `osascript`.
+#   3) Inside the privileged context, copy the PKG into a mode-0700 root-owned
+#      staging directory and re-verify SHA-256, Gatekeeper, and pkgutil signature
+#      on that immutable copy before invoking `/usr/sbin/installer`.
+#   4) Verify the installed version and live IME process as the logged-in user.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -27,6 +32,7 @@ APP_PATH="${OWL_INSTALLED_APP:-/Library/Input Methods/Owltype.app}"
 PROCESS_CHECK="${OWL_PROCESS_CHECK:-$ROOT/scripts/check-installed-process.py}"
 LIVE_VERSION_CHECK="${OWL_LIVE_VERSION_CHECK:-$ROOT/scripts/check-live-ime-version.sh}"
 VERIFY_TIMEOUT_SECONDS="${OWL_INSTALL_VERIFY_TIMEOUT:-20}"
+PRIVILEGED_STAGE_PARENT="${OWL_PRIVILEGED_STAGE_PARENT:-/private/var/root}"
 
 pkg_arg=""
 expected_sha256=""
@@ -80,6 +86,11 @@ while (($#)); do
   esac
 done
 
+effective_uid="${OWL_TEST_EUID:-${EUID:-$(id -u)}}"
+if [[ "$effective_uid" -eq 0 ]]; then
+  die "run as the logged-in macOS user without sudo/root (live IME verification requires the user session)"
+fi
+
 if [[ -n "$expected_sha256" ]] && ! [[ "$expected_sha256" =~ ^[0-9a-f]{64}$ ]]; then
   die "invalid --sha256 digest: expected 64 hex characters"
 fi
@@ -122,6 +133,12 @@ PY
       fi
     fi
   fi
+  if [[ -z "$expected_sha256" ]]; then
+    die "missing expected SHA-256 for $pkg_path; pass --sha256 HEX or provide a package alongside OWLTYPE-RELEASE-COHORT.json"
+  fi
+  if ! [[ "$expected_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+    die "invalid cohort SHA-256 digest for $pkg_path"
+  fi
 else
   latest_json="$work_dir/latest.json"
   "$CURL_BIN" -fsSL "$LATEST_URL" -o "$latest_json" \
@@ -160,13 +177,13 @@ if ! [[ "$pkg_path" =~ ^/[A-Za-z0-9._/@:\ +-]+\.pkg$ ]]; then
 fi
 
 actual_sha256="$(shasum -a 256 "$pkg_path" | awk '{print tolower($1)}')"
-if [[ -n "$expected_sha256" && "$actual_sha256" != "$expected_sha256" ]]; then
+if [[ "$actual_sha256" != "$expected_sha256" ]]; then
   die "SHA-256 mismatch for $pkg_path (expected $expected_sha256, got $actual_sha256)"
 fi
 
 printf '[install-release] verified SHA-256: %s\n' "$actual_sha256"
 
-# Gatekeeper notarization and Developer ID Installer signature checks (fail closed).
+# Pre-elevation Gatekeeper notarization and Developer ID Installer checks (fail closed).
 spctl_out="$("$SPCTL_BIN" -a -vv -t install "$pkg_path" 2>&1)" \
   || die "Gatekeeper rejected $pkg_path: $spctl_out"
 if ! printf '%s\n' "$spctl_out" | grep -q 'accepted'; then
@@ -193,24 +210,76 @@ if [[ -x "$APP_PATH/Contents/MacOS/Owltype" ]]; then
   pre_source="$("$APP_PATH/Contents/MacOS/Owltype" --current-input-source 2>/dev/null || true)"
 fi
 
-# Choose sanctioned privilege path.
-if [[ "${OWL_FORCE_NONROOT:-0}" != "1" && "${EUID:-$(id -u)}" -eq 0 ]]; then
-  printf '[install-release] installing as root...\n'
-  "$INSTALLER_BIN" -pkg "$pkg_path" -target /
-elif "$SUDO_BIN" -n true 2>/dev/null; then
-  printf '[install-release] installing via non-interactive sudo...\n'
-  "$SUDO_BIN" -n "$INSTALLER_BIN" -pkg "$pkg_path" -target /
+# Privileged helper: copies the user-supplied PKG into a mode-0700 root-owned staging
+# directory and re-verifies SHA-256, Gatekeeper, and Developer ID signature on that
+# root-owned copy before invoking installer, eliminating TOCTOU swap races.
+privileged_install_script='
+set -eu
+src_pkg="$1"
+want_sha="$2"
+installer_bin="$3"
+spctl_bin="$4"
+pkgutil_bin="$5"
+stage_parent="$6"
+
+umask 077
+mkdir -p "$stage_parent"
+stage_dir="$(mktemp -d "${stage_parent%/}/.owl-install-release-stage.XXXXXX")"
+trap '\''rm -rf "$stage_dir"'\'' EXIT
+chmod 700 "$stage_dir"
+
+staged_pkg="$stage_dir/Owltype.pkg"
+if [ -L "$src_pkg" ] || [ ! -f "$src_pkg" ]; then
+  printf "[install-release] ERROR: refusing non-regular or symlink package during staging\n" >&2
+  exit 1
+fi
+cp -P "$src_pkg" "$staged_pkg"
+chmod 600 "$staged_pkg"
+
+got_sha="$(/usr/bin/shasum -a 256 "$staged_pkg" | /usr/bin/awk '\''{print tolower($1)}'\'')"
+if [ "$got_sha" != "$want_sha" ]; then
+  printf "[install-release] ERROR: staged SHA-256 mismatch (expected %s, got %s)\n" "$want_sha" "$got_sha" >&2
+  exit 1
+fi
+
+spctl_check="$("$spctl_bin" -a -vv -t install "$staged_pkg" 2>&1)"
+printf "%s\n" "$spctl_check" | /usr/bin/grep -q "accepted"
+
+sig_check="$("$pkgutil_bin" --check-signature "$staged_pkg" 2>&1)"
+printf "%s\n" "$sig_check" | /usr/bin/grep -q "Developer ID Installer"
+
+"$installer_bin" -pkg "$staged_pkg" -target /
+'
+
+# Choose sanctioned privilege path (never running the outer script as root).
+if "$SUDO_BIN" -n true 2>/dev/null; then
+  printf '[install-release] staging and installing via non-interactive sudo...\n'
+  "$SUDO_BIN" -n /bin/sh -c "$privileged_install_script" _ \
+    "$pkg_path" "$expected_sha256" "$INSTALLER_BIN" "$SPCTL_BIN" "$PKGUTIL_BIN" "$PRIVILEGED_STAGE_PARENT"
 elif [[ "$("$LAUNCHCTL_BIN" managername 2>/dev/null || true)" == "Aqua" ]]; then
   printf '[install-release] requesting macOS administrator authorization...\n'
-  "$OSASCRIPT_BIN" - "$pkg_path" "$INSTALLER_BIN" <<'APPLESCRIPT'
+  "$OSASCRIPT_BIN" - \
+    "$privileged_install_script" \
+    "$pkg_path" \
+    "$expected_sha256" \
+    "$INSTALLER_BIN" \
+    "$SPCTL_BIN" \
+    "$PKGUTIL_BIN" \
+    "$PRIVILEGED_STAGE_PARENT" <<'APPLESCRIPT'
 on run argv
-  set pkgPath to item 1 of argv
-  set installerBin to item 2 of argv
-  do shell script (quoted form of installerBin) & " -pkg " & (quoted form of pkgPath) & " -target /" with administrator privileges
+  set helperScript to item 1 of argv
+  set pkgPath to item 2 of argv
+  set wantSha to item 3 of argv
+  set installerBin to item 4 of argv
+  set spctlBin to item 5 of argv
+  set pkgutilBin to item 6 of argv
+  set stageParent to item 7 of argv
+  set cmd to "/bin/sh -c " & (quoted form of helperScript) & " _ " & (quoted form of pkgPath) & " " & (quoted form of wantSha) & " " & (quoted form of installerBin) & " " & (quoted form of spctlBin) & " " & (quoted form of pkgutilBin) & " " & (quoted form of stageParent)
+  do shell script cmd with administrator privileges
 end run
 APPLESCRIPT
 else
-  die "no non-interactive sudo and no Aqua GUI session; run on the Mac: sudo $INSTALLER_BIN -pkg '$pkg_path' -target /"
+  die "no non-interactive sudo and no Aqua GUI session; run interactively on the Mac: bash scripts/install-release.sh --pkg '$pkg_path' --sha256 '$expected_sha256'"
 fi
 
 completed_at="$(python3 -c 'import time; print(f"{time.time():.3f}")')"
