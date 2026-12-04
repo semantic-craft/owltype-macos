@@ -85,6 +85,50 @@ class NavigationCheckTests(unittest.TestCase):
         self.assertNotIn('old.md', result.stdout)
         self.assertNotIn('gone.md', result.stdout)
 
+    def _populate_required_defaults(self):
+        required = (
+            'AGENTS.md',
+            'installer/Sources/InstallerActivationPolicy.swift',
+            'tests/InstallerActivationPolicyTests.swift',
+            'sources/Activation/InputSource.swift',
+            'scripts/preinstall',
+            'scripts/postinstall',
+        )
+        for relative in required:
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('# Required\n' if relative.endswith('.md') else '// Required\n')
+
+    def test_default_files_allows_absent_optional_docs(self):
+        self._populate_required_defaults()
+        result = subprocess.run(
+            [sys.executable, str(CHECK), '--root', str(self.root)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('navigation references: ok (6 files)', result.stdout)
+
+    def test_default_files_checks_present_optional_docs(self):
+        self._populate_required_defaults()
+        domain = self.root / 'docs/agents/domain.md'
+        domain.parent.mkdir(parents=True, exist_ok=True)
+        domain.write_text('[Ok](../../AGENTS.md)\n')
+        (self.root / 'CONTRIBUTING.md').write_text('[Guide](AGENTS.md)\n')
+        result = subprocess.run(
+            [sys.executable, str(CHECK), '--root', str(self.root)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('navigation references: ok (8 files)', result.stdout)
+
+        domain.write_text('[Broken](missing.md)\n')
+        result = subprocess.run(
+            [sys.executable, str(CHECK), '--root', str(self.root)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('docs/agents/domain.md:1: missing reference: missing.md', result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

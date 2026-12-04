@@ -4,7 +4,6 @@
 // 「预检状态归类」与「四合一动作完成态文案」抽成纯函数，编进 OwltypeTests 覆盖真值表
 // （`tests/InstallerActivationPolicyTests.swift`）；系统副作用留在 `installer/Sources/Installer.swift`
 // 与 `sources/Activation/OwlInstallSession.swift`。
-// 当前策略、回归测试和历史观察边界见 `docs/operations/installation.md`。
 
 import Foundation
 

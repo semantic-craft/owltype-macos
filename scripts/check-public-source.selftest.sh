@@ -21,6 +21,14 @@ git -C "$case_repo" \
 
 (cd "$case_repo" && bash scripts/check-public-source.sh >/dev/null)
 
+printf "codesign --verify -R='=anchor apple generic' /tmp/app\n" >"$case_repo/scripts/broken-codesign.sh"
+git -C "$case_repo" add scripts/broken-codesign.sh
+if (cd "$case_repo" && bash scripts/check-public-source.sh >/dev/null 2>&1); then
+  printf 'public-source gate accepted broken codesign -R syntax\n' >&2
+  exit 1
+fi
+git -C "$case_repo" rm -q -f scripts/broken-codesign.sh
+
 ln -s /tmp/owltype-policy-outside-source.json \
   "$case_repo/scripts/sparkle-key-transition.json"
 git -C "$case_repo" add scripts/sparkle-key-transition.json

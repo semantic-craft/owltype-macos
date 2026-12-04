@@ -1,31 +1,10 @@
 # Agent instructions
 
-## Agent skills
+Automated gates (`scripts/gate.sh`, `swiftlint`, `scripts/check-business-boundary.py`, `scripts/msime_pin.py`) enforce code, lint, ABI, and resource invariants. Only non-mechanical operational rules live here:
 
-### Issue tracker
+- **Live host & external APIs**: Offline tests do not prove real macOS IMK/AX behavior, TCC/TIS consent, or live external LLM/ASR APIs. Validate any new external-API capability with one live call via `scripts/live-test.sh` before merging.
+- **Live IME safety**: Never run `killall Owltype` / `pkill Owltype` or install an ad-hoc build into `/Library/Input Methods/Owltype.app`.
+- **Post-publish local install**: After publishing an authorized release, immediately install the notarized PKG on this Mac via `scripts/install-release.sh` and verify the live process.
+- **PR merge & tracker**: Issues/PRs live on GitHub (`semantic-craft/owltype-macos`); releases publish to `downloads.responsay.com`. There is no hosted CI—merge only with a passed local `scripts/gate.sh` receipt for the exact PR head (`scripts/merge-pr.py`).
 
-Issues and specs are tracked in GitHub Issues. See `docs/agents/issue-tracker.md`.
-For project housekeeping or closeout, follow its [issue reconciliation steps](docs/agents/issue-tracker.md#project-housekeeping-and-closeout).
-
-### Triage labels
-
-Use the five canonical triage roles and their default label names. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-For input, settings, dictionaries, AI, installation, or verification work, start with the task-to-code map in [domain.md](docs/agents/domain.md).
-
-## Verification lessons
-
-Before changing acceptance scripts or interpreting live evidence, read [LESSONS.md](LESSONS.md).
-Record observed acceptance failures there with their regression and scope.
-
-## Settings and panel regressions
-
-| Rule | Enforcement |
-| --- | --- |
-| Use `.owlPlain` for plain controls in Settings, UI, Voice, and Agent. Size a row inside its button label. | [SwiftLint](.swiftlint.yml) rejects raw plain styles. [Settings UI tests](tests/OwlSettingsUITests.swift) click the blank part of rows. |
-| Page data can arrive while an editor is active. Keep the load off the main thread and publish the library separately from the draft. | [Settings action tests](tests/OwlSettingsActionTests.swift) hold a library read open while editing the draft. |
-| Candidate, status, voice, and delivery panels must leave the host key window alone. | [OwlFloatingPanel](sources/UI/OwlFloatingPanel.swift) owns the nonactivating policy. [AppKit lifecycle tests](tests/OwlCandidatePanelAppearanceLifecycleTests.swift) check each concrete panel. |
-| Validate Rust symbols in the launched executable. | [Rust delivery check](scripts/check-rust-delivery.py) requires the main binary at its launch path. |
-| After publishing an authorized release, install the verified notarized PKG onto the local Mac immediately instead of stopping at "published". | [Release installer](scripts/install-release.sh) verifies SHA-256, Gatekeeper, and Developer ID signature, elevates via `sudo -n` or Aqua `osascript`, and runs [live version verification](scripts/check-live-ime-version.sh); [install-release selftest](scripts/install-release.selftest.sh) runs in [gate](scripts/gate.sh). |
+For task-to-code and focused test navigation, see [domain.md](docs/agents/domain.md).

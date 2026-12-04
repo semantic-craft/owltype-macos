@@ -23,7 +23,7 @@
 import AppKit
 import SwiftUI
 
-final class OwlEmojiPanel: NSPanel {
+final class OwlEmojiPanel: OwlFloatingPanel {
   /// Where a picked glyph goes. Set by the input controller to insert at the cursor
   /// (`commit(string:)`); left nil when shown from settings → falls back to the pasteboard.
   /// Re-assigned on every show so the panel can be a reused singleton across triggers.
@@ -32,14 +32,11 @@ final class OwlEmojiPanel: NSPanel {
   init() {
     super.init(
       contentRect: NSRect(x: 0, y: 0, width: 372, height: 318),
-      styleMask: [.nonactivatingPanel, .titled, .closable, .fullSizeContentView],
-      backing: .buffered,
-      defer: false
+      styleMask: [.titled, .closable, .fullSizeContentView],
+      transparentChrome: true,
+      collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary]
     )
 
-    isReleasedWhenClosed = false
-    isFloatingPanel = true
-    level = .floating
     titleVisibility = .hidden
     titlebarAppearsTransparent = true
     // NOT movable-by-background: with it on, AppKit's window-drag machinery swallows
@@ -47,13 +44,9 @@ final class OwlEmojiPanel: NSPanel {
     // not Buttons), so picking a glyph silently did nothing ("选字没有"). Off → every
     // tap lands. The panel is centered on show; drag-to-move isn't needed in v1.
     isMovableByWindowBackground = false
-    hasShadow = true
-    isOpaque = false
-    backgroundColor = .clear
     standardWindowButton(.miniaturizeButton)?.isHidden = true
     standardWindowButton(.zoomButton)?.isHidden = true
     standardWindowButton(.closeButton)?.isHidden = true
-    collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
     contentView = NSHostingView(
       rootView: OwlEmojiPanelView(
@@ -62,12 +55,6 @@ final class OwlEmojiPanel: NSPanel {
       )
     )
   }
-
-  // NOT key-capable: a key panel would steal focus from the host document and deactivate
-  // the IME session (client → nil), breaking insertion. Non-key still receives mouse
-  // clicks, which is all picking needs.
-  override var canBecomeKey: Bool { false }
-  override var canBecomeMain: Bool { false }
 
   /// Center on the screen under the mouse and order front WITHOUT activating Owltype or
   /// becoming key, so the host document keeps focus and its IME `client` stays alive.

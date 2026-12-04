@@ -5,7 +5,7 @@
 //  被测文件 installer/Sources/InstallerActivationPolicy.swift 直接编进 OwltypeTests target
 //  （安装器是独立 xcodegen 工程、无测试 target；纯决策层无 TIS/IO，跨 target 编译零依赖）。
 //  风格对标 ActivationPolicyTests：真值表 + 文案断言，TIS 副作用层（Installer/Verifier）
-//  不可 headless 测，由干净机真人验收（见 `docs/operations/installation.md`）。
+//  不可 headless 测，由干净机真人验收。
 //
 
 import Foundation

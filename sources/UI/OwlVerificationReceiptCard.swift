@@ -15,6 +15,8 @@ import SwiftUI
 
 /// 回执卡浮窗：nonactivating（不激活 Owltype 也可成 key 接键盘）。esc/↑↓/⏎ 走 keyDown，
 /// ⌘C 走 performKeyEquivalent（命令键事件不会落进 keyDown）。
+// Opts out of OwlFloatingPanel because keyboard navigation (↑↓/⏎/esc) and ⌘C require key focus.
+// swiftlint:disable:next owl_floating_panel_subclass
 final class OwlVerificationReceiptPanel: NSPanel {
   weak var receiptModel: OwlVerificationReceiptModel?
 

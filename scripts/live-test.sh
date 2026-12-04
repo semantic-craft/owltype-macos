@@ -45,39 +45,28 @@ find_with_secrets() {
 
 forward=()
 missing=()
-if [[ ${1:-} == --reply-service ]]; then
-  # No credentials belong to the input method. Only this fixed local-service suite is
-  # eligible; other Live suites must still pass through with-secrets and OwlLiveKey.
-  [[ $# == 2 && $2 == /* ]] || { echo "用法：live-test.sh --reply-service /absolute/test.sock" >&2; exit 2; }
-  forward+=("TEST_RUNNER_OWL_REPLY_SERVICE_SOCKET=$2")
-  for name in "${KEYS[@]}" OPENAI_API_KEY; do
-    unset "$name" "TEST_RUNNER_$name"
-  done
-  set -- JEVReplyServiceLiveTests/testSharedServiceCandidatesAndOverrides
-else
-  if [[ -z ${OWL_LIVE_TEST_REEXEC:-} ]]; then
-    if with_secrets=$(find_with_secrets); then
-      for name in "${KEYS[@]}"; do
-        unset "$name"
-      done
-      OWL_LIVE_TEST_REEXEC=1 exec "$with_secrets" --project "$root" --optional -- bash "$0" "$@"
-    fi
+if [[ -z ${OWL_LIVE_TEST_REEXEC:-} ]]; then
+  if with_secrets=$(find_with_secrets); then
+    for name in "${KEYS[@]}"; do
+      unset "$name"
+    done
+    OWL_LIVE_TEST_REEXEC=1 exec "$with_secrets" --project "$root" --optional -- bash "$0" "$@"
   fi
-  if ! have_any_key; then
-    echo "live-test: 没有任何实盘 Key（${KEYS[*]}）。请确认已安装 with-secrets（~/.local/bin/with-secrets）、" >&2
-    echo "           .secrets 列出了所需 Key 名且 secret source（~/.env）可读。" >&2
-    exit 1
-  fi
-
-  for name in "${KEYS[@]}"; do
-    if [[ -n ${!name:-} ]]; then
-      forward+=("TEST_RUNNER_${name}=${!name}")
-    else
-      missing+=("$name")
-    fi
-  done
-  [[ -n ${OWL_RUN_LIVE_PROMPT_EVAL:-} ]] && forward+=("TEST_RUNNER_OWL_RUN_LIVE_PROMPT_EVAL=$OWL_RUN_LIVE_PROMPT_EVAL")
 fi
+if ! have_any_key; then
+  echo "live-test: 没有任何实盘 Key（${KEYS[*]}）。请确认已安装 with-secrets（~/.local/bin/with-secrets）、" >&2
+  echo "           .secrets 列出了所需 Key 名且 secret source（~/.env）可读。" >&2
+  exit 1
+fi
+
+for name in "${KEYS[@]}"; do
+  if [[ -n ${!name:-} ]]; then
+    forward+=("TEST_RUNNER_${name}=${!name}")
+  else
+    missing+=("$name")
+  fi
+done
+[[ -n ${OWL_RUN_LIVE_PROMPT_EVAL:-} ]] && forward+=("TEST_RUNNER_OWL_RUN_LIVE_PROMPT_EVAL=$OWL_RUN_LIVE_PROMPT_EVAL")
 
 only=()
 for test in "$@"; do

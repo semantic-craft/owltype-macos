@@ -170,5 +170,13 @@ run preinstall
 check "a stale legacy lock is retained with the leftovers instead of blocking cleanup" \
   '[[ -d "$state/retained/.Owltype.install-lock" && -d "$state/retained/.Owltype.retired-G" && ! -e "$im/.Owltype.install-lock" ]]'
 
+# 6. An incomplete App directory without Contents/Info.plist is classified as a first install.
+reset_root
+rm -rf "$im/Owltype.app"
+mkdir -p "$im/Owltype.app/Contents"
+if run preinstall; then ok "preinstall succeeds over incomplete App directory without Info.plist"; else bad "preinstall over incomplete App: $(cat "$work/preinstall.out")"; fi
+check "incomplete App without Info.plist is classified as first install" \
+  '[[ "$(cat "$state/markers/install-kind")" == "first" ]]'
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 ((fail == 0))

@@ -11,6 +11,8 @@ bash scripts/check-public-privacy.sh
 # never be tracked or distributed: generated artifacts, license-restricted data
 # sources, key material, personal paths, and drift of the pinned Sparkle update anchor.
 
+broken_codesign_req="-R='""="
+
 while IFS= read -r tracked_path; do
   case "$tracked_path" in
     bin/.placeholder|lib/.placeholder)
@@ -29,6 +31,17 @@ while IFS= read -r tracked_path; do
     data/*wubi*|data/*Wubi*|data/*octagram*|data/*Octagram*)
       printf 'blocked data source: %s\n' "$tracked_path" >&2
       failed=1
+      ;;
+  esac
+
+  case "$tracked_path" in
+    scripts/*.selftest.*|package/*.selftest.*)
+      ;;
+    scripts/*|package/*)
+      if [[ -f "$tracked_path" && ! -L "$tracked_path" ]] && grep -qF -- "$broken_codesign_req" "$tracked_path"; then
+        printf "broken codesign -R syntax (use -R'=...' without separator =): %s\n" "$tracked_path" >&2
+        failed=1
+      fi
       ;;
   esac
 done < <(git ls-files)
