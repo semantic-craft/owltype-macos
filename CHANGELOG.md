@@ -1,3 +1,13 @@
+<a name="2.5.10"></a>
+## 2.5.10 (2026-12-06)
+
+- 快捷片段按 System 1 直觉重构：自动展开前缀由仅限 `;;` 放开为通用符号前缀（`;`、`;;`、`/`、`\`、`:`）并默认开启自动展开，新建与导入（含 Raycast）默认即时展开，速发面板未配置时默认快捷键设为 `⌃⇧S`。（#458）
+- 自动展开改用 Preedit-First IMK 行内原子替换，消除热路径 Chromium AX 轮询；Electron、Chrome、Cursor、Antigravity 与 Tabbit 浏览器（`com.tab-browser.tabbit` 归类为 `chromium`）在面板或带参填表投递时走无损多类型剪贴板暂存粘贴回退并保护原剪贴板，同时隔离 Agent Bridge 严格只读回验契约，保留单按 Shift 切英文与 `/ai` 共存。（#458）
+- 新增 `scripts/install-release.sh` 公证安装与活跃进程校验流程，并将面板与默认配置规则收口为 SwiftLint 与单测可执行门禁。（#456, #457）
+- Redesign snippets for System 1 ergonomics: generalize automatic expansion from `;;`-only to symbol prefixes (`;`, `;;`, `/`, `\`, `:`), enable automatic expansion by default for new and Raycast-imported symbol snippets, and default the unconfigured quick-send panel hotkey to `⌃⇧S` (#458).
+- Switch automatic expansion to Preedit-First inline IMK replacement without Chromium AX polling, add lossless multi-type clipboard paste fallback with transient markers and rollback for Electron/Chromium/Tabbit (`com.tab-browser.tabbit`) hosts while keeping Agent Bridge strict verified delivery isolated, and preserve Shift-tap ASCII toggle alongside `/ai` coexistence (#458).
+- Add notarized release installer verification (`scripts/install-release.sh`) and enforce panel/defaults invariants via SwiftLint and unit tests (#456, #457).
+
 <a name="2.5.9"></a>
 ## 2.5.9 (2026-12-04)
 
