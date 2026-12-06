@@ -139,7 +139,7 @@ struct OwlAIConversationView: View {
         if case let .selection(snapshot) = context {
           return snapshot.text
         }
-        if case let .typing(_, preedit, _, _) = context, !preedit.isEmpty {
+        if case let .typing(_, preedit, _, _, _) = context, !preedit.isEmpty {
           return preedit
         }
         return model.capturedContextSummary
@@ -465,9 +465,15 @@ struct OwlAIConversationView: View {
     }
   }
 
-  private var isSelectionContext: Bool {
-    if case .selection = context { return true }
-    return false
+  private var primaryActionSymbol: String {
+    switch context {
+    case .typing:
+      return "arrow.up.forward.app"
+    case let .selection(snapshot) where snapshot.replacementTarget != nil:
+      return "arrow.triangle.2.circlepath"
+    default:
+      return "doc.on.doc"
+    }
   }
 
   private var controlRow: some View {
@@ -481,7 +487,7 @@ struct OwlAIConversationView: View {
             }
           }) {
             HStack(spacing: 4) {
-              Image(systemName: isSelectionContext ? "arrow.triangle.2.circlepath" : "arrow.up.forward.app")
+              Image(systemName: primaryActionSymbol)
                 .font(.system(size: 11, weight: .semibold))
               Text(primaryTitle)
                 .font(.system(size: 12, weight: .semibold))

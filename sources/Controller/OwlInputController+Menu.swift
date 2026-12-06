@@ -145,6 +145,7 @@ extension OwlInputController {
     if OwlAIWritingSettings.isEnabled,
        let combo = OwlHotKeySlot.aiWritingPanel.current?.carbonCombo,
        OwlHotKeyMatcher.matches(combo, keyCode: event.keyCode, flags: flags) {
+      if event.isARepeat { return true }
       OwlHotKeyMatcher.log.notice("imk-path fired: aiWritingPanel")
       summonAIWritingPanel()
       return true

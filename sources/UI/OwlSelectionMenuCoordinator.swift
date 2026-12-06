@@ -69,6 +69,8 @@ struct OwlSelectionMenuSnapshot: Equatable {
   let replacementTarget: OwlSelectionReplacementTarget?
   /// 目标 App 的 bundleID（回填插入的 Vulcan 缓存键），`readCurrentSelection` 从前台 App 捕获。
   var bundleID: String?
+  var targetPID: pid_t?
+  var capturedField: OwlTemplateHostDelivery.Field?
 
   static func == (lhs: OwlSelectionMenuSnapshot, rhs: OwlSelectionMenuSnapshot) -> Bool {
     lhs.text == rhs.text && lhs.bounds == rhs.bounds
@@ -90,7 +92,9 @@ enum OwlSelectionReplacementFlow {
   static func write(
     _ replacement: String,
     target: OwlSelectionReplacementTarget?,
-    bundleID: String? = nil
+    bundleID: String? = nil,
+    paste: ((String) -> Bool)? = nil,
+    copyOnly: (String) -> Bool = { OwlPasteInserter.copyOnly($0) }
   ) -> OwlInsertOutcome {
     let failure: String = OwlAIBusinessCore.call("replacementAdmission", ["text": replacement, "hasTarget": target != nil])
     guard failure.isEmpty, let target else { return .failed(failure) }
@@ -98,8 +102,8 @@ enum OwlSelectionReplacementFlow {
       replacement,
       bundleID: bundleID,
       axSet: { if case .success = target.replace(replacement) { return true } else { return false } },
-      paste: { OwlPasteInserter.paste($0) },
-      copyOnly: { OwlPasteInserter.copyOnly($0) }
+      paste: paste ?? { OwlPasteInserter.paste($0) },
+      copyOnly: copyOnly
     )
   }
 }
@@ -260,6 +264,11 @@ final class OwlSelectionMenuCoordinator {
     }
     let element = focused as! AXUIElement
     AXUIElementSetMessagingTimeout(element, 0.05)
+    let field = OwlTemplateHostDelivery.Field(
+      element: element,
+      isSecure: copyString(element, kAXSubroleAttribute) == kAXSecureTextFieldSubrole
+    )
+    guard !field.isSecure else { return nil }
     let role = copyString(element, kAXRoleAttribute)
     let description = copyString(element, kAXDescriptionAttribute) ?? ""
     let capabilities = OwlClientCapabilityPolicy().evaluate(
@@ -293,7 +302,9 @@ final class OwlSelectionMenuCoordinator {
       replacementTarget: capabilities.replacementRange.allowed
         ? replacementTarget(for: element, selectedRange: selectedRange)
         : nil,
-      bundleID: app.bundleIdentifier
+      bundleID: app.bundleIdentifier,
+      targetPID: app.processIdentifier,
+      capturedField: field
     )
   }
 

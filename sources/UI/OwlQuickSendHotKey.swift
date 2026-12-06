@@ -310,6 +310,10 @@ final class OwlHotKeyEventTap: NSObject {
     return slot.current?.carbonCombo
   }
 
+  static func shouldDispatch(slot: OwlHotKeySlot, isAutoRepeat: Bool) -> Bool {
+    slot != .aiWritingPanel || !isAutoRepeat
+  }
+
   /// The port and the tap thread's run loop, shared between main (start/stop) and the tap thread.
   private struct Installed {
     var port: CFMachPort?
@@ -412,6 +416,9 @@ final class OwlHotKeyEventTap: NSObject {
       flags: flags, suppressed: suppressed, owltypeIsCurrent: owltypeIsCurrent,
       combo: { Self.activeCombo(for: $0) })
     else { return Unmanaged.passUnretained(event) }
+
+    let isAutoRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+    guard Self.shouldDispatch(slot: matched, isAutoRepeat: isAutoRepeat) else { return nil }
 
     OwlHotKeyMatcher.log.notice("tap fired: \(String(describing: matched), privacy: .public)")
     DispatchQueue.main.async { [weak self] in

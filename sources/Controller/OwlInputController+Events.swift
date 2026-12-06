@@ -28,43 +28,58 @@ extension OwlInputController {
     },
     frontmostAppProvider: () -> NSRunningApplication? = {
       NSWorkspace.shared.frontmostApplication
-    }
+    },
+    focusedFieldReader: (NSRunningApplication) -> OwlTemplateHostDelivery.Field? = OwlTemplateHostDelivery.focusedField
   ) -> OwlAIInvocationContext {
-    let privacy = privacyStateProvider()
-    if privacy.isSecureInputEnabled || privacy.isPasswordLike {
-      return .standalone
+    let generation = templateHostGeneration
+    let invocationClient = client
+    func canCapture() -> Bool {
+      let privacy = privacyStateProvider()
+      return templateHostGeneration == generation && client === invocationClient &&
+        !privacy.isSecureInputEnabled && !privacy.isPasswordLike
     }
+    guard canCapture() else { return .standalone }
 
     let isComposing = !preedit.isEmpty || (engineSession?.composition()?.commitTextPreview?.isEmpty == false)
     if isComposing {
+      let frontmost = frontmostAppProvider()
+      let capturedField = frontmost.flatMap(focusedFieldReader)
+      guard capturedField?.isSecure != true, canCapture() else { return .standalone }
+      let rawBundleID = invocationClient?.bundleIdentifier() ?? currentApp
+      guard templateHostGeneration == generation, client === invocationClient else { return .standalone }
       let originalPreedit = preedit
       clearHostComposition()
       engineSession?.clearComposition()
       hidePalettes()
       preedit = ""
-      let rawBundleID = client?.bundleIdentifier() ?? currentApp
       let clientBundleID = rawBundleID.isEmpty ? nil : rawBundleID
       return .typing(
-        client: client,
+        client: invocationClient,
         preedit: originalPreedit,
-        frontmostApp: frontmostAppProvider(),
-        bundleID: clientBundleID
+        frontmostApp: frontmost,
+        bundleID: clientBundleID,
+        capturedField: capturedField
       )
     }
 
     if let snapshot = selectionReader(),
        !snapshot.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      guard snapshot.capturedField?.isSecure != true, canCapture() else { return .standalone }
       return .selection(snapshot: snapshot)
     }
 
-    if let client {
-      let rawBundleID = client.bundleIdentifier() ?? currentApp
+    if let invocationClient, templateHostGeneration == generation, client === invocationClient {
+      let frontmost = frontmostAppProvider()
+      let capturedField = frontmost.flatMap(focusedFieldReader)
+      let rawBundleID = invocationClient.bundleIdentifier() ?? currentApp
+      guard capturedField?.isSecure != true, canCapture() else { return .standalone }
       let clientBundleID = rawBundleID.isEmpty ? nil : rawBundleID
       return .typing(
-        client: client,
+        client: invocationClient,
         preedit: "",
-        frontmostApp: frontmostAppProvider(),
-        bundleID: clientBundleID
+        frontmostApp: frontmost,
+        bundleID: clientBundleID,
+        capturedField: capturedField
       )
     }
 
@@ -73,8 +88,17 @@ extension OwlInputController {
 
   /// Unified entry point for EventTap, IMK hotkey fallback, and the status menu.
   func summonAIWritingPanel() {
-    _ = MainActor.assumeIsolated {
+    let generation = templateHostGeneration
+    if isHandlingKeyEvent {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.templateHostGeneration == generation else { return }
+        self.summonAIWritingPanel()
+      }
+      return
+    }
+    MainActor.assumeIsolated {
       let context = resolveAIWritingContext()
+      guard templateHostGeneration == generation else { return }
       OwlAIWindow.shared.show(context: context)
     }
   }

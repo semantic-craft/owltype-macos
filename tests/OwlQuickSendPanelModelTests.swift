@@ -397,6 +397,15 @@ extension OwlQuickSendPanelModelTests {
     XCTAssertEqual(comboCalls, 0, "when Owltype is not the active input source, combo lookup must not run")
   }
 
+  func testEventTapConsumesAIWritingRepeatWithoutDispatching() throws {
+    let slot = try XCTUnwrap(tapSlot(keyCode: kVK_ANSI_K, flags: [.control, .shift]))
+    XCTAssertEqual(slot, .aiWritingPanel)
+    XCTAssertFalse(OwlHotKeyEventTap.shouldDispatch(slot: slot, isAutoRepeat: true))
+    XCTAssertTrue(OwlHotKeyEventTap.shouldDispatch(slot: slot, isAutoRepeat: false))
+    XCTAssertTrue(OwlHotKeyEventTap.shouldDispatch(slot: .quickSendPanel, isAutoRepeat: true))
+    XCTAssertTrue(OwlHotKeyEventTap.shouldDispatch(slot: .selectionMenu, isAutoRepeat: true))
+  }
+
   func testEventTapFlagsAreSharedAcrossThreads() {
     let saved = OwlHotKeyEventTap.isSuppressed
     defer { OwlHotKeyEventTap.isSuppressed = saved }

@@ -21,16 +21,42 @@ final class OwlAIWritebackCoordinator {
     case failed(String)
   }
 
-  private let pasteAction: ((String, pid_t?, @escaping () -> Bool) -> Bool)?
-  private let copyOnlyAction: ((String) -> Bool)?
+  struct HostTarget {
+    let processIdentifier: pid_t
+    let isActive: () -> Bool
+    let isTerminated: () -> Bool
+    let activate: () -> Void
+    let focusedField: () -> OwlTemplateHostDelivery.Field?
+
+    var canReceiveWriteback: Bool { !isTerminated() && isActive() }
+  }
+
+  private let pasteAction: (String, pid_t?, @escaping () -> Bool) -> Bool
+  private let copyOnlyAction: (String) -> Bool
+  private let isSecureInputEnabled: () -> Bool
+  private let focusedFieldReader: (NSRunningApplication) -> OwlTemplateHostDelivery.Field?
+  private let pollIntervalNanoseconds: UInt64
+  private let maxActivationPolls: Int
   private var pendingWritebackTask: Task<Void, Never>?
+  private var writebackGeneration: UInt64 = 0
 
   init(
     paste: ((String, pid_t?, @escaping () -> Bool) -> Bool)? = nil,
-    copyOnly: ((String) -> Bool)? = nil
+    copyOnly: ((String) -> Bool)? = nil,
+    isSecureInputEnabled: @escaping () -> Bool = { IsSecureEventInputEnabled() },
+    focusedFieldReader: @escaping (NSRunningApplication) -> OwlTemplateHostDelivery.Field? = OwlTemplateHostDelivery.focusedField,
+    pollIntervalNanoseconds: UInt64 = 15_000_000,
+    maxActivationPolls: Int = 10
   ) {
-    self.pasteAction = paste
-    self.copyOnlyAction = copyOnly
+    self.pasteAction = paste ?? { text, targetPID, canPost in
+      guard let targetPID else { return false }
+      return OwlPasteInserter.paste(text, canPost: canPost, targetPID: targetPID)
+    }
+    self.copyOnlyAction = copyOnly ?? { OwlPasteInserter.copyOnly($0) }
+    self.isSecureInputEnabled = isSecureInputEnabled
+    self.focusedFieldReader = focusedFieldReader
+    self.pollIntervalNanoseconds = pollIntervalNanoseconds
+    self.maxActivationPolls = maxActivationPolls
   }
 
   /// Executes context-aware writeback synchronously (used directly by unit tests and immediate paths).
@@ -47,12 +73,15 @@ final class OwlAIWritebackCoordinator {
   ) -> Outcome {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return .abortedEmpty }
+    let generation = beginWriteback()
 
     // 1. Dismiss window first to return focus to host application cleanly without NSAlert.runModal()
     onDismissWindow?()
 
     // 2. Dispatch according to invocation mode
-    return performWriteback(text: text, context: context)
+    return performWriteback(
+      text: text, context: context, hostApp: resolvedHostApp(for: context, fallback: nil), generation: generation
+    )
   }
 
   /// Dismisses `OwlAIWindow`, reactivates the host application when needed (polling every 15 ms
@@ -64,102 +93,154 @@ final class OwlAIWritebackCoordinator {
     targetApp: NSRunningApplication? = nil,
     onDismissWindow: (() -> Void)? = nil
   ) {
+    writebackAfterDismiss(
+      text: text, context: context, hostApp: resolvedHostApp(for: context, fallback: targetApp),
+      onDismissWindow: onDismissWindow
+    )
+  }
+
+  @discardableResult
+  func writebackAfterDismiss(
+    text: String,
+    context: OwlAIInvocationContext,
+    hostApp: HostTarget?,
+    onDismissWindow: (() -> Void)? = nil
+  ) -> Task<Void, Never>? {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return }
+    guard !trimmed.isEmpty else { return nil }
 
-    pendingWritebackTask?.cancel()
-    pendingWritebackTask = nil
-
-    let hostApp = resolvedHostApp(for: context, fallback: targetApp)
-
+    let generation = beginWriteback()
     onDismissWindow?()
+    guard generation == writebackGeneration else { return nil }
 
     guard let hostApp else {
-      _ = performWriteback(text: text, context: context)
-      return
+      _ = performWriteback(text: text, context: context, hostApp: nil, generation: generation)
+      return nil
     }
-    guard !hostApp.isTerminated else { return }
-    if hostApp.isActive {
-      _ = performWriteback(text: text, context: context)
-      return
+    guard !hostApp.isTerminated() else {
+      _ = copyOutcome(text, generation: generation)
+      return nil
+    }
+    if hostApp.isActive() {
+      _ = performWriteback(text: text, context: context, hostApp: hostApp, generation: generation)
+      return nil
     }
 
     hostApp.activate()
-    pendingWritebackTask = Task { @MainActor [weak self] in
-      let pollIntervalNanoseconds: UInt64 = 15_000_000 // 15 ms
-      let maxPolls = 10 // 150 ms total
-      for _ in 0..<maxPolls where !Task.isCancelled && !hostApp.isTerminated && !hostApp.isActive {
+    guard generation == writebackGeneration else { return nil }
+    let task = Task { @MainActor [weak self, pollIntervalNanoseconds, maxActivationPolls] in
+      for _ in 0..<maxActivationPolls {
+        guard !Task.isCancelled, !hostApp.isTerminated(), !hostApp.isActive() else { break }
         try? await Task.sleep(nanoseconds: pollIntervalNanoseconds)
       }
-      guard !Task.isCancelled, !hostApp.isTerminated else { return }
-      _ = self?.performWriteback(text: text, context: context)
+      guard !Task.isCancelled, let self else { return }
+      guard hostApp.canReceiveWriteback else {
+        _ = self.copyOutcome(text, generation: generation)
+        return
+      }
+      _ = self.performWriteback(text: text, context: context, hostApp: hostApp, generation: generation)
     }
+    pendingWritebackTask = task
+    return task
+  }
+
+  private func beginWriteback() -> UInt64 {
+    pendingWritebackTask?.cancel()
+    pendingWritebackTask = nil
+    writebackGeneration &+= 1
+    return writebackGeneration
   }
 
   private func resolvedHostApp(
     for context: OwlAIInvocationContext,
     fallback targetApp: NSRunningApplication?
-  ) -> NSRunningApplication? {
+  ) -> HostTarget? {
+    let app: NSRunningApplication?
     switch context {
-    case let .typing(_, _, frontApp, _):
-      return frontApp ?? targetApp
-    case .selection:
-      return targetApp
+    case let .typing(_, _, frontApp, _, _):
+      app = frontApp ?? targetApp
+    case let .selection(snapshot):
+      guard snapshot.replacementTarget != nil else { return nil }
+      if let targetPID = snapshot.targetPID, targetPID != targetApp?.processIdentifier {
+        app = NSRunningApplication(processIdentifier: targetPID)
+      } else {
+        app = targetApp
+      }
     case .standalone:
       return nil
     }
+    guard let app else { return nil }
+    return HostTarget(
+      processIdentifier: app.processIdentifier,
+      isActive: { app.isActive },
+      isTerminated: { app.isTerminated },
+      activate: { app.activate() },
+      focusedField: { [focusedFieldReader] in focusedFieldReader(app) }
+    )
   }
 
-  private func performWriteback(text: String, context: OwlAIInvocationContext) -> Outcome {
+  private func performWriteback(
+    text: String, context: OwlAIInvocationContext, hostApp: HostTarget?, generation: UInt64
+  ) -> Outcome {
+    guard generation == writebackGeneration else { return .failed("写回已取消。") }
     switch context {
-    case let .typing(client, _, frontApp, bundleID):
-      return executeTypingWriteback(text: text, client: client, frontApp: frontApp, bundleID: bundleID)
+    case let .typing(client, _, frontApp, bundleID, capturedField):
+      return executeTypingWriteback(
+        text: text, client: client, frontApp: frontApp, bundleID: bundleID,
+        capturedField: capturedField, hostApp: hostApp, generation: generation
+      )
 
     case let .selection(snapshot):
-      return executeSelectionWriteback(text: text, snapshot: snapshot)
+      return executeSelectionWriteback(text: text, snapshot: snapshot, hostApp: hostApp, generation: generation)
 
     case .standalone:
-      let copy = copyOnlyAction ?? { OwlPasteInserter.copyOnly($0) }
-      return copy(text) ? .copiedToClipboard : .failed("复制失败。")
+      return copyOutcome(text, generation: generation)
     }
+  }
+
+  private func canWrite(to hostApp: HostTarget?, capturedField: OwlTemplateHostDelivery.Field?, generation: UInt64) -> Bool {
+    guard !isSecureInputEnabled(), capturedField?.isSecure != true, generation == writebackGeneration else { return false }
+    guard let hostApp else { return true }
+    guard hostApp.canReceiveWriteback else { return false }
+
+    let currentField = hostApp.focusedField()
+    guard currentField?.isSecure != true else { return false }
+    if let capturedField, let currentField, !CFEqual(capturedField.element, currentField.element) {
+      return false
+    }
+    return hostApp.canReceiveWriteback && !isSecureInputEnabled() && generation == writebackGeneration
+  }
+
+  private func copy(_ text: String, generation: UInt64) -> Bool {
+    generation == writebackGeneration && copyOnlyAction(text)
+  }
+
+  private func copyOutcome(_ text: String, generation: UInt64) -> Outcome {
+    copy(text, generation: generation) ? .copiedToClipboard : .failed("复制失败。")
   }
 
   private func executeTypingWriteback(
     text: String,
     client: IMKTextInput?,
     frontApp: NSRunningApplication?,
-    bundleID: String?
+    bundleID: String?,
+    capturedField: OwlTemplateHostDelivery.Field?,
+    hostApp: HostTarget?,
+    generation: UInt64
   ) -> Outcome {
     let resolvedBundleID = bundleID ?? frontApp?.bundleIdentifier ?? client?.bundleIdentifier()
-    let targetPID = frontApp?.processIdentifier
-    let canPost: () -> Bool = {
-      guard !IsSecureEventInputEnabled() else { return false }
-      if let frontApp {
-        return !frontApp.isTerminated && frontApp.isActive
-      }
-      return true
-    }
-    let paste: (String) -> Bool = { [pasteAction] value in
-      if let pasteAction {
-        return pasteAction(value, targetPID, canPost)
-      }
-      return OwlPasteInserter.paste(value, canPost: canPost, targetPID: targetPID)
-    }
-    let copyOnly: (String) -> Bool = { [copyOnlyAction] value in
-      if let copyOnlyAction {
-        return copyOnlyAction(value)
-      }
-      return OwlPasteInserter.copyOnly(value)
-    }
+    let canPost = { self.canWrite(to: hostApp, capturedField: capturedField, generation: generation) }
+    guard canPost() else { return copyOutcome(text, generation: generation) }
 
+    let targetPID = hostApp?.processIdentifier
     switch OwlTemplateHostDelivery.insertCaretOrFallback(
       text,
       client: client,
       frontmostApp: frontApp,
       bundleID: resolvedBundleID,
       targetPID: targetPID,
-      paste: paste,
-      copyOnly: copyOnly
+      paste: { self.pasteAction($0, targetPID, canPost) },
+      copyOnly: { self.copy($0, generation: generation) }
     ) {
     case .inserted(.imkInsert):
       return .insertedToClient
@@ -174,13 +255,35 @@ final class OwlAIWritebackCoordinator {
 
   private func executeSelectionWriteback(
     text: String,
-    snapshot: OwlSelectionMenuSnapshot
+    snapshot: OwlSelectionMenuSnapshot,
+    hostApp: HostTarget?,
+    generation: UInt64
   ) -> Outcome {
+    guard let target = snapshot.replacementTarget else { return copyOutcome(text, generation: generation) }
+    let targetPID = snapshot.targetPID ?? hostApp?.processIdentifier
+    var rejectedTarget = false
+    let verifyTarget = {
+      guard !rejectedTarget else { return false }
+      let allowed = targetPID == hostApp?.processIdentifier &&
+        self.canWrite(to: hostApp, capturedField: snapshot.capturedField, generation: generation)
+      rejectedTarget = !allowed
+      return allowed
+    }
+    guard verifyTarget() else { return copyOutcome(text, generation: generation) }
+    let verifiedTarget = OwlSelectionReplacementTarget { value in
+      guard verifyTarget() else { return .failed("选区已变更。") }
+      return target.replace(value)
+    }
+
     let outcome = OwlSelectionReplacementFlow.write(
       text,
-      target: snapshot.replacementTarget,
-      bundleID: snapshot.bundleID
+      target: verifiedTarget,
+      bundleID: snapshot.bundleID,
+      paste: { !rejectedTarget && self.pasteAction($0, targetPID, verifyTarget) },
+      copyOnly: { !rejectedTarget && self.copy($0, generation: generation) }
     )
+    // A live rejection is specific to this write and must stay out of the strategy cache.
+    if rejectedTarget { return copyOutcome(text, generation: generation) }
     switch outcome {
     case let .inserted(strategy):
       return .replacedSelection(strategy)
