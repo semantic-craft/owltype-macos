@@ -32,11 +32,12 @@ extension OwlInputController {
     focusedFieldReader: (NSRunningApplication) -> OwlTemplateHostDelivery.Field? = OwlTemplateHostDelivery.focusedField
   ) -> OwlAIInvocationContext {
     let generation = templateHostGeneration
+    let eventGeneration = hostEventGeneration
     let invocationClient = client
     func canCapture() -> Bool {
       let privacy = privacyStateProvider()
-      return templateHostGeneration == generation && client === invocationClient &&
-        !privacy.isSecureInputEnabled && !privacy.isPasswordLike
+      return templateHostGeneration == generation && hostEventGeneration == eventGeneration &&
+        client === invocationClient && !privacy.isSecureInputEnabled && !privacy.isPasswordLike
     }
     guard canCapture() else { return .standalone }
 
@@ -46,7 +47,7 @@ extension OwlInputController {
       let capturedField = frontmost.flatMap(focusedFieldReader)
       guard capturedField?.isSecure != true, canCapture() else { return .standalone }
       let rawBundleID = invocationClient?.bundleIdentifier() ?? currentApp
-      guard templateHostGeneration == generation, client === invocationClient else { return .standalone }
+      guard canCapture() else { return .standalone }
       let originalPreedit = preedit
       clearHostComposition()
       engineSession?.clearComposition()
@@ -89,16 +90,18 @@ extension OwlInputController {
   /// Unified entry point for EventTap, IMK hotkey fallback, and the status menu.
   func summonAIWritingPanel() {
     let generation = templateHostGeneration
+    let eventGeneration = hostEventGeneration
     if isHandlingKeyEvent {
       DispatchQueue.main.async { [weak self] in
-        guard let self, self.templateHostGeneration == generation else { return }
+        guard let self, self.templateHostGeneration == generation,
+              self.hostEventGeneration == eventGeneration else { return }
         self.summonAIWritingPanel()
       }
       return
     }
     MainActor.assumeIsolated {
       let context = resolveAIWritingContext()
-      guard templateHostGeneration == generation else { return }
+      guard templateHostGeneration == generation, hostEventGeneration == eventGeneration else { return }
       OwlAIWindow.shared.show(context: context)
     }
   }

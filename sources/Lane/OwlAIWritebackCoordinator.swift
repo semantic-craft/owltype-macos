@@ -35,6 +35,7 @@ final class OwlAIWritebackCoordinator {
   private let copyOnlyAction: (String) -> Bool
   private let isSecureInputEnabled: () -> Bool
   private let focusedFieldReader: (NSRunningApplication) -> OwlTemplateHostDelivery.Field?
+  private let activeClientProvider: (String?) -> IMKTextInput?
   private let pollIntervalNanoseconds: UInt64
   private let maxActivationPolls: Int
   private var pendingWritebackTask: Task<Void, Never>?
@@ -45,6 +46,7 @@ final class OwlAIWritebackCoordinator {
     copyOnly: ((String) -> Bool)? = nil,
     isSecureInputEnabled: @escaping () -> Bool = { IsSecureEventInputEnabled() },
     focusedFieldReader: @escaping (NSRunningApplication) -> OwlTemplateHostDelivery.Field? = OwlTemplateHostDelivery.focusedField,
+    activeClientProvider: ((String?) -> IMKTextInput?)? = nil,
     pollIntervalNanoseconds: UInt64 = 15_000_000,
     maxActivationPolls: Int = 10
   ) {
@@ -55,6 +57,12 @@ final class OwlAIWritebackCoordinator {
     self.copyOnlyAction = copyOnly ?? { OwlPasteInserter.copyOnly($0) }
     self.isSecureInputEnabled = isSecureInputEnabled
     self.focusedFieldReader = focusedFieldReader
+    self.activeClientProvider = activeClientProvider ?? { bundleID in
+      guard let bundleID, !bundleID.isEmpty,
+            let live = NSApp.owlAppDelegate.runtime.activatedInputController?.client,
+            live.bundleIdentifier() == bundleID else { return nil }
+      return live
+    }
     self.pollIntervalNanoseconds = pollIntervalNanoseconds
     self.maxActivationPolls = maxActivationPolls
   }
@@ -232,10 +240,11 @@ final class OwlAIWritebackCoordinator {
     let canPost = { self.canWrite(to: hostApp, capturedField: capturedField, generation: generation) }
     guard canPost() else { return copyOutcome(text, generation: generation) }
 
+    let deliveryClient = activeClientProvider(resolvedBundleID) ?? client
     let targetPID = hostApp?.processIdentifier
     switch OwlTemplateHostDelivery.insertCaretOrFallback(
       text,
-      client: client,
+      client: deliveryClient,
       frontmostApp: frontApp,
       bundleID: resolvedBundleID,
       targetPID: targetPID,

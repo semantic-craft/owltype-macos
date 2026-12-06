@@ -264,13 +264,14 @@ final class OwlSelectionMenuCoordinator {
     }
     let element = focused as! AXUIElement
     AXUIElementSetMessagingTimeout(element, 0.05)
+    let role = copyString(element, kAXRoleAttribute)
+    let subrole = copyString(element, kAXSubroleAttribute)
+    let description = copyString(element, kAXDescriptionAttribute) ?? ""
     let field = OwlTemplateHostDelivery.Field(
       element: element,
-      isSecure: copyString(element, kAXSubroleAttribute) == kAXSecureTextFieldSubrole
+      isSecure: OwlTemplateHostDelivery.isSecureField(role: role, subrole: subrole, description: description)
     )
     guard !field.isSecure else { return nil }
-    let role = copyString(element, kAXRoleAttribute)
-    let description = copyString(element, kAXDescriptionAttribute) ?? ""
     let capabilities = OwlClientCapabilityPolicy().evaluate(
       OwlClientCapabilityInput(
         host: OwlClientHostIdentity(

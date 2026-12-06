@@ -33,6 +33,12 @@ final class OwlTextInserter {
 // MARK: - Unified Host Delivery Service (.caretInsertion & .selectionReplacement)
 
 extension OwlTemplateHostDelivery {
+  static func isSecureField(role: String?, subrole: String?, description: String?) -> Bool {
+    subrole == kAXSecureTextFieldSubrole
+      || role?.localizedCaseInsensitiveContains("password") == true
+      || description?.localizedCaseInsensitiveContains("password") == true
+  }
+
   @MainActor
   static var electronHostLookup: (String, NSRunningApplication?) -> Bool = { bundleID, frontmostApp in
     frontmostApp?.bundleURL.map {

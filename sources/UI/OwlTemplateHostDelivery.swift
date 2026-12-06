@@ -789,9 +789,11 @@ final class OwlTemplateHostDelivery {
     AXUIElementSetMessagingTimeout(element, 0.05)
     var role: CFTypeRef?
     var subrole: CFTypeRef?
+    var description: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .success,
           let role = role as? String, [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) else { return nil }
     _ = AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole)
-    return Field(element: element, isSecure: subrole as? String == kAXSecureTextFieldSubrole)
+    _ = AXUIElementCopyAttributeValue(element, kAXDescriptionAttribute as CFString, &description)
+    return Field(element: element, isSecure: isSecureField(role: role, subrole: subrole as? String, description: description as? String))
   }
 }

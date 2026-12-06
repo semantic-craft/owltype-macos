@@ -1248,6 +1248,52 @@ extension OwlAIWindowWritebackTests {
     XCTAssertEqual(privacyReads, 0)
   }
 
+  func testSecureFieldClassificationDetectsPasswordDescriptionAndRole() {
+    XCTAssertTrue(OwlTemplateHostDelivery.isSecureField(role: kAXTextFieldRole, subrole: kAXSecureTextFieldSubrole, description: ""))
+    XCTAssertTrue(OwlTemplateHostDelivery.isSecureField(role: kAXTextFieldRole, subrole: nil, description: "Account Password"))
+    XCTAssertTrue(OwlTemplateHostDelivery.isSecureField(role: "AXPasswordField", subrole: nil, description: nil))
+    XCTAssertFalse(OwlTemplateHostDelivery.isSecureField(role: kAXTextFieldRole, subrole: nil, description: "Search"))
+  }
+
+  func testTypingWritebackRebindsToLiveActivatedClientForSameBundle() {
+    let staleClient = MockAIWritebackTextInputClient()
+    let liveClient = MockAIWritebackTextInputClient()
+    let coordinator = OwlAIWritebackCoordinator(
+      activeClientProvider: { bundleID in
+        bundleID == "com.apple.Notes" ? liveClient : nil
+      }
+    )
+    let outcome = coordinator.writeback(
+      text: "重绑定上屏",
+      context: .typing(client: staleClient, preedit: "", frontmostApp: nil, bundleID: "com.apple.Notes")
+    )
+    XCTAssertEqual(outcome, .insertedToClient)
+    XCTAssertTrue(staleClient.insertedTexts.isEmpty)
+    XCTAssertEqual(liveClient.insertedTexts, ["重绑定上屏"])
+  }
+
+  func testDeferredIMKSummonDropsWhenHostEventGenerationAdvances() async throws {
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    controller.destroySession()
+    defer {
+      controller.destroySession()
+      OwlAIWindow.shared.window?.close()
+    }
+    var privacyReads = 0
+    controller.privacyStateProvider = {
+      privacyReads += 1
+      return OwlClientPrivacyState(isSecureInputEnabled: true)
+    }
+    try withAIWritingHotkey(isRepeat: false) { event in
+      controller.isHandlingKeyEvent = true
+      defer { controller.isHandlingKeyEvent = false }
+      XCTAssertTrue(controller.handleGlobalHotKeyViaIMK(event))
+      controller.hostEventGeneration &+= 1
+    }
+    await drainMainDispatchQueue()
+    XCTAssertEqual(privacyReads, 0)
+  }
+
   private func drainMainDispatchQueue() async {
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
       DispatchQueue.main.async { continuation.resume() }
