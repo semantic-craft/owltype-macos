@@ -11,6 +11,81 @@ use crate::sessions::with_session;
 use crate::*;
 
 #[test]
+fn fresh_explicit_dictionary_is_untouched_and_reopen_reconciles() {
+    let tmp = TempDir::new().unwrap();
+    let pinyin = tmp.path().join("seed.db");
+    build_minimal_test_pinyin_db(&pinyin);
+    let dictionaries = tmp.path().join("dictionaries");
+    let staged = dictionaries.join(msime_engine::assets::MAIN_DICTIONARY);
+    let open = || {
+        create_with_explicit_roots(
+            &pinyin,
+            &tmp.path().join("resources"),
+            &tmp.path().join("user"),
+            &tmp.path().join("cache"),
+            &dictionaries,
+        )
+    };
+
+    let (session, error) = open();
+    assert!(!session.is_null(), "{error:?}");
+    owl_msime_session_destroy(session);
+    assert!(fs::read(&pinyin).unwrap() == fs::read(&staged).unwrap());
+
+    Connection::open(&staged)
+        .unwrap()
+        .execute("INSERT INTO quick_parases VALUES ('ni', '过期短语', 1)", [])
+        .unwrap();
+    let (session, error) = open();
+    assert!(!session.is_null(), "{error:?}");
+    owl_msime_session_destroy(session);
+    let stale: i64 = Connection::open(staged)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM quick_parases WHERE value='过期短语'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stale, 0);
+}
+
+#[test]
+fn fresh_explicit_dictionary_normalizes_a_custom_quick_phrase_collation() {
+    let tmp = TempDir::new().unwrap();
+    let pinyin = tmp.path().join("seed.db");
+    build_minimal_test_pinyin_db(&pinyin);
+    Connection::open(&pinyin)
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE quick_parases;
+             CREATE TABLE quick_parases (key TEXT COLLATE NOCASE, value TEXT, weight INTEGER);
+             CREATE INDEX idx_quick_parases_key_weight ON quick_parases (key, weight DESC);
+             INSERT INTO quick_parases VALUES ('NI', '自定短语', 1);",
+        )
+        .unwrap();
+    let dictionaries = tmp.path().join("dictionaries");
+    let (session, error) = create_with_explicit_roots(
+        &pinyin,
+        &tmp.path().join("resources"),
+        &tmp.path().join("user"),
+        &tmp.path().join("cache"),
+        &dictionaries,
+    );
+    assert!(!session.is_null(), "{error:?}");
+    owl_msime_session_destroy(session);
+    let staged = Connection::open(dictionaries.join(msime_engine::assets::MAIN_DICTIONARY)).unwrap();
+    for (key, count) in [("ni", 0), ("NI", 1)] {
+        let matches: i64 = staged
+            .query_row("SELECT count(*) FROM quick_parases WHERE key=?1", [key], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(matches, count, "{key}");
+    }
+}
+
+#[test]
 fn explicit_roots_reject_overlap_and_report_creation_errors() {
     let tmp = TempDir::new().unwrap();
     let pinyin = tmp.path().join("test-pinyin.db");

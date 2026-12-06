@@ -36,6 +36,20 @@ class SourceArchiveTests(unittest.TestCase):
 
 
 class BuildPermissionTests(unittest.TestCase):
+    def test_cached_framework_rejects_a_changed_payload(self):
+        with tempfile.TemporaryDirectory(prefix="owl-sparkle-cache-") as directory:
+            framework = Path(directory) / "Sparkle.framework"
+            framework.mkdir()
+            binary = framework / "Sparkle"
+            binary.write_bytes(b"original")
+            stamp = Path(directory) / ".sparkle-framework.sha256"
+            stamp.write_text(builder.artifact_sha256(framework))
+            with mock.patch.object(builder, "verify"):
+                builder.verify_cached(framework, stamp)
+                binary.write_bytes(b"modified")
+                with self.assertRaisesRegex(ValueError, "cached Sparkle framework payload"):
+                    builder.verify_cached(framework, stamp)
+
     def test_build_other_users_cannot_read_is_not_current(self):
         with tempfile.TemporaryDirectory(prefix="owl-sparkle-modes-") as directory:
             framework = Path(directory) / "Sparkle.framework"

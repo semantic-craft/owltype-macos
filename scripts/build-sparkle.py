@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
-from owl_bundle import unreadable_by_others
+from owl_bundle import artifact_sha256, unreadable_by_others
 import subprocess
 import tempfile
 
@@ -69,6 +69,12 @@ def verify(framework):
         raise ValueError("Sparkle Updater lacks the application launch API")
 
 
+def verify_cached(framework, stamp):
+    if stamp.read_text().strip() != artifact_sha256(framework):
+        raise ValueError("cached Sparkle framework payload differs from its build")
+    verify(framework)
+
+
 def prepare_source(upstream, source):
     """Use the same pinned tree from Git checkouts and published source archives."""
     if (upstream / ".git").exists():
@@ -98,8 +104,9 @@ def prepare_source(upstream, source):
 def build():
     os.umask(0o022)
     destination = ROOT / "Frameworks/Sparkle.framework"
+    stamp = destination.with_name(".sparkle-framework.sha256")
     try:
-        verify(destination)
+        verify_cached(destination, stamp)
         print("Sparkle patched build is current")
         return
     except (OSError, ValueError, subprocess.CalledProcessError):
@@ -129,6 +136,7 @@ def build():
             shutil.rmtree(staged)
             prepare_registrations(staged)
         shutil.copytree(built, staged, symlinks=True)
+        digest = artifact_sha256(staged)
         if destination.exists():
             prepare_registrations(destination)
             shutil.rmtree(destination)
@@ -136,6 +144,7 @@ def build():
         prepare_registrations(staged)
         staged.rename(destination)
         prepare_registrations(staged)
+        stamp.write_text(digest + "\n")
         print("Built official Sparkle pin with application-relaunch patch")
 
 

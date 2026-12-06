@@ -8,25 +8,58 @@ use msime_engine::{
     HelpcodeKeymap, SchemeSet, SchemeType, SentenceAssociationOptions, ShuangpinHelpcodeModes,
     ShuangpinProfileKind, WubiProfileKind,
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 
-pub(crate) fn stage_file_if_needed(src: &Path, dst: &Path) -> std::io::Result<()> {
+#[cfg(target_os = "macos")]
+fn clone_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::ffi::{c_char, c_int, CString};
+    use std::os::unix::ffi::OsStrExt;
+
+    unsafe extern "C" {
+        fn clonefile(src: *const c_char, dst: *const c_char, flags: u32) -> c_int;
+    }
+
+    let src = CString::new(src.as_os_str().as_bytes())?;
+    let dst = CString::new(dst.as_os_str().as_bytes())?;
+    // Both arguments are live, NUL-terminated strings for the duration of the call.
+    if unsafe { clonefile(src.as_ptr(), dst.as_ptr(), 0) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+pub(crate) enum StageOutcome {
+    Reused,
+    Replaced,
+    Created,
+}
+
+pub(crate) fn stage_file_if_needed(src: &Path, dst: &Path) -> std::io::Result<StageOutcome> {
     let src_meta = fs::metadata(src)?;
     let src_len = src_meta.len();
     let src_mtime = src_meta.modified().ok();
-    if let Ok(dst_meta) = fs::symlink_metadata(dst) {
+    let outcome = if let Ok(dst_meta) = fs::symlink_metadata(dst) {
         let dst_mtime = dst_meta.modified().ok();
         let mtime_ok = match (src_mtime, dst_mtime) {
             (Some(s), Some(d)) => d >= s,
             _ => true,
         };
         if dst_meta.is_file() && dst_meta.len() == src_len && mtime_ok {
-            return Ok(());
+            return Ok(StageOutcome::Reused);
         }
-        let _ = fs::remove_file(dst);
+        fs::remove_file(dst)?;
+        StageOutcome::Replaced
+    } else {
+        StageOutcome::Created
+    };
+    #[cfg(target_os = "macos")]
+    if clone_file(src, dst).is_ok() {
+        return Ok(outcome);
     }
+
     fs::copy(src, dst)?;
-    Ok(())
+    Ok(outcome)
 }
 
 #[derive(Debug, Clone)]
@@ -152,28 +185,80 @@ pub(crate) fn resolve_pinyin_source(raw: &str) -> Result<PathBuf, String> {
     Ok(source)
 }
 
+pub(crate) enum QuickPhraseReconciliation {
+    Always,
+    FreshStage,
+    LegacyOnly,
+}
+
+fn has_legacy_tracking(conn: &Connection) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT EXISTS(
+                 SELECT 1 FROM sqlite_master
+                 WHERE type='table' AND name='owl_host_quick_phrases'
+             )",
+        [],
+        |row| row.get(0),
+    )
+    .map_err(|e| format!("HOST_PHRASE_CLEANUP_FAILED: inspect legacy tracking: {e}"))
+}
+
+fn has_seed_quick_phrase_schema(conn: &Connection) -> rusqlite::Result<bool> {
+    let indexed = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_index_list('quick_parases')
+                       WHERE name='idx_quick_parases_key_weight' AND partial=0)
+            AND NOT EXISTS(SELECT 1 FROM sqlite_master
+                           WHERE type='trigger' AND tbl_name='quick_parases')",
+        [],
+        |row| row.get::<_, bool>(0),
+    )?;
+    Ok(indexed
+        && [("key", b"TEXT".as_slice()), ("value", b"TEXT"), ("weight", b"INTEGER")]
+            .into_iter()
+            .all(|(column, expected_type)| {
+                matches!(
+                    conn.column_metadata(None, "quick_parases", column),
+                    Ok((Some(affinity), Some(collation), _, false, false))
+                        if affinity.to_bytes().eq_ignore_ascii_case(expected_type)
+                            && collation.to_bytes().eq_ignore_ascii_case(b"BINARY")
+                )
+            }))
+}
+
+fn has_sqlite_sidecar(path: &Path) -> bool {
+    ["-wal", "-journal"].into_iter().any(|suffix| {
+        let mut sidecar = path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        Path::new(&sidecar).exists()
+    })
+}
+
 pub(crate) fn reconcile_quick_phrases(
     source: &Path,
     staged: &Path,
     user_journal: &Path,
-    only_when_tracking: bool,
+    mode: QuickPhraseReconciliation,
 ) -> Result<bool, String> {
     if source == staged {
         return Ok(false);
     }
+    if matches!(mode, QuickPhraseReconciliation::FreshStage)
+        && !user_journal.is_file()
+        && !has_sqlite_sidecar(source)
+        && !has_sqlite_sidecar(staged)
+    {
+        let conn = Connection::open_with_flags(staged, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| format!("HOST_PHRASE_CLEANUP_FAILED: open database: {e}"))?;
+        if !has_legacy_tracking(&conn)?
+            && has_seed_quick_phrase_schema(&conn)
+                .map_err(|e| format!("HOST_PHRASE_CLEANUP_FAILED: inspect base schema: {e}"))?
+        {
+            return Ok(false);
+        }
+    }
     let mut conn = Connection::open(staged)
         .map_err(|e| format!("HOST_PHRASE_CLEANUP_FAILED: open database: {e}"))?;
-    let has_legacy_tracking: bool = conn
-        .query_row(
-            "SELECT EXISTS(
-                 SELECT 1 FROM sqlite_master
-                 WHERE type='table' AND name='owl_host_quick_phrases'
-             )",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|e| format!("HOST_PHRASE_CLEANUP_FAILED: inspect legacy tracking: {e}"))?;
-    if only_when_tracking && !has_legacy_tracking {
+    if matches!(mode, QuickPhraseReconciliation::LegacyOnly) && !has_legacy_tracking(&conn)? {
         return Ok(false);
     }
 

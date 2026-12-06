@@ -19,7 +19,7 @@ use crate::punctuation_menu::PunctuationMenu;
 use crate::rerank;
 use crate::session_roots::{
     prepare_explicit_roots, product_engine_options, reconcile_quick_phrases, resolve_pinyin_source,
-    stage_file_if_needed, SessionRoots,
+    stage_file_if_needed, QuickPhraseReconciliation, SessionRoots, StageOutcome,
 };
 
 pub struct OwlMsimeSession {
@@ -469,7 +469,7 @@ impl OwlMsimeSession {
             &source_pinyin,
             &staged_pinyin,
             &user.join(msime_engine::assets::USER_JOURNAL),
-            false,
+            QuickPhraseReconciliation::Always,
         )?;
 
         // Dictionary generations own only the mutable working dictionaries. Auxiliary
@@ -500,10 +500,15 @@ impl OwlMsimeSession {
         temp_dir: Option<TempDir>,
     ) -> Result<Self, String> {
         let staged_pinyin = roots.dictionaries.join("msime-pinyin.db");
-        stage_file_if_needed(pinyin_src, &staged_pinyin)
+        let staged = stage_file_if_needed(pinyin_src, &staged_pinyin)
             .map_err(|e| format!("failed to stage msime-pinyin.db: {e}"))?;
         let user_journal = roots.user.join(msime_engine::assets::USER_JOURNAL);
-        reconcile_quick_phrases(pinyin_src, &staged_pinyin, &user_journal, false)?;
+        let mode = if matches!(staged, StageOutcome::Created) {
+            QuickPhraseReconciliation::FreshStage
+        } else {
+            QuickPhraseReconciliation::Always
+        };
+        reconcile_quick_phrases(pinyin_src, &staged_pinyin, &user_journal, mode)?;
 
         let staged_english = roots.dictionaries.join("msime-english.db");
         let trimmed_english = english_db_path.trim();

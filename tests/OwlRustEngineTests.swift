@@ -8,11 +8,19 @@
 
 import Foundation
 import Carbon
+import Darwin
 import SQLite3
 import XCTest
 @testable import Owltype
 
 final class OwlRustEngineTests: XCTestCase {
+  private static let preparedSeed = OwlPreparedEngineFixture()
+
+  override static func tearDown() {
+    XCTAssertNoThrow(try preparedSeed.remove())
+    super.tearDown()
+  }
+
   func testAppCoreABIRejectsBadRequestsAndPreservesUnicodeRanges() throws {
     let enabled: Bool = try OwlAppCore.call([
       "operation": "initial_ascii_mode", "bundle_id": "com.example.Editor",
@@ -148,7 +156,7 @@ final class OwlRustEngineTests: XCTestCase {
       .write(to: URL(fileURLWithPath: outputPath), options: .atomic)
   }
 
-  private func makeSharedSupportSeedEngine() throws -> OwlRustEngine {
+  private func makeSharedSupportSeedEngine(usePreparedGeneration: Bool = true) throws -> OwlRustEngine {
     let repoRoot = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()
       .deletingLastPathComponent()
@@ -163,7 +171,9 @@ final class OwlRustEngineTests: XCTestCase {
     addTeardownBlock {
       try? FileManager.default.removeItem(at: userDir)
     }
-    let engine = OwlRustEngine(sharedSupportURL: seedDir, userDataURL: userDir)
+    let engine = try usePreparedGeneration
+      ? Self.preparedSeed.makeEngine(sharedSupportURL: seedDir, userDataURL: userDir)
+      : OwlRustEngine(sharedSupportURL: seedDir, userDataURL: userDir)
     engine.setup(
       OwlEngineTraits(
         sharedDataDir: seedDir,
@@ -270,7 +280,7 @@ final class OwlRustEngineTests: XCTestCase {
     guard FileManager.default.fileExists(atPath: pinyinDB.path) else {
       throw XCTSkip("msime-pinyin.db not generated yet at \(pinyinDB.path)")
     }
-    return OwlRustEngine(sharedSupportURL: seedDir, userDataURL: userDataURL)
+    return try Self.preparedSeed.makeEngine(sharedSupportURL: seedDir, userDataURL: userDataURL)
   }
 
   private func waitForSettledRerankReady(
@@ -1753,7 +1763,7 @@ final class OwlRustEngineTests: XCTestCase {
     }
     for learning in [true, false] {
       if learning { defaults.removeObject(forKey: key) } else { defaults.set(false, forKey: key) }
-      let engine = try makeSharedSupportSeedEngine()
+      let engine = try makeSharedSupportSeedEngine(usePreparedGeneration: false)
       XCTAssertTrue(engine.selectSchema("wubi86_jidian"))
       var session = engine.createSession()
       typeText("gggg", into: session)
@@ -3118,5 +3128,61 @@ final class OwlRustEngineTests: XCTestCase {
 
     XCTAssertTrue(engine.startMaintenance(fullCheck: false))
     XCTAssertTrue(notifications.isEmpty, "startMaintenance must emit no notifications, got \(notifications)")
+  }
+}
+
+final class OwlPreparedEngineFixture {
+  private let lock = NSLock()
+  private var template: (root: URL, generation: OwlRustResourceGeneration)?
+
+  func makeEngine(sharedSupportURL: URL, userDataURL: URL) throws -> OwlRustEngine {
+    try lock.withLock {
+      let resources = sharedSupportURL.appendingPathComponent("msime", isDirectory: true)
+      let prepared = try template ?? prepare(sharedSupport: sharedSupportURL, resources: resources)
+      let generation = prepared.generation
+      XCTAssertEqual(generation.resourcesURL, resources)
+      let source = dictionaryDirectory(root: prepared.root, generation: generation)
+      let destination = dictionaryDirectory(root: userDataURL, generation: generation)
+      try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(),
+                                              withIntermediateDirectories: true)
+      if clonefile(source.path, destination.path, 0) != 0 {
+        try FileManager.default.copyItem(at: source, to: destination)
+      }
+      return OwlRustEngine(sharedSupportURL: sharedSupportURL, userDataURL: userDataURL,
+                           activeGenerationProvider: { generation })
+    }
+  }
+
+  func remove() throws {
+    try lock.withLock {
+      if let template { try FileManager.default.removeItem(at: template.root) }
+      template = nil
+    }
+  }
+
+  private func prepare(sharedSupport: URL, resources: URL) throws
+    -> (root: URL, generation: OwlRustResourceGeneration) {
+    let generation = OwlRustResourceGeneration(
+      resourcesURL: resources, contentID: "seed-\(try OwlRustEngine.contentDigest(of: resources))"
+    )
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-fixture-\(UUID())")
+    let engine = OwlRustEngine(sharedSupportURL: sharedSupport, userDataURL: root,
+                               activeGenerationProvider: { generation })
+    let session = engine.createSession()
+    let valid = session.isValid
+    session.destroy()
+    do {
+      _ = try XCTUnwrap(valid ? root : nil, "Could not prepare the production dictionary fixture")
+      // Clone only the ready dictionaries. Each test owns its journal, cache, and sessions.
+      template = (root, generation)
+      return (root, generation)
+    } catch {
+      try? FileManager.default.removeItem(at: root)
+      throw error
+    }
+  }
+
+  private func dictionaryDirectory(root: URL, generation: OwlRustResourceGeneration) -> URL {
+    root.appendingPathComponent("msime-user/dictionaries/\(generation.contentID)", isDirectory: true)
   }
 }
