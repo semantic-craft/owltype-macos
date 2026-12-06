@@ -83,12 +83,14 @@ try:
     output_mode = output.lstat().st_mode
     if not stat.S_ISDIR(output_mode) or (output_mode & 0o555) != 0o555:
         raise ValueError(f"seed output must be a world-readable and searchable directory: {output}")
+    dirs = {".": stat.S_IMODE(output_mode)}
     files = {}
     for path in sorted(output.rglob("*")):
         info = path.lstat()
         if stat.S_ISDIR(info.st_mode):
             if (info.st_mode & 0o555) != 0o555:
                 raise ValueError(f"seed directory must be world-readable and searchable: {path}")
+            dirs[path.relative_to(output).as_posix()] = stat.S_IMODE(info.st_mode)
             continue
         if not stat.S_ISREG(info.st_mode):
             raise ValueError(f"unexpected seed entry: {path}")
@@ -98,7 +100,7 @@ try:
         files[path.relative_to(output).as_posix()] = [
             info.st_size, info.st_mtime_ns, info.st_ctime_ns, permissions
         ]
-    receipt = {"inputs": fingerprint, "files": files}
+    receipt = {"inputs": fingerprint, "dirs": dirs, "files": files}
     if mode == "check":
         sys.exit(0 if json.loads(stamp.read_text()) == receipt else 1)
 except (OSError, ValueError):

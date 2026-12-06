@@ -33,10 +33,10 @@ FULL_PATHS = frozenset({
     'scripts/gate.sh', 'scripts/gate_surfaces.py', 'scripts/verify.py', 'scripts/merge-pr.py',
     'scripts/owl-identity.sh', 'scripts/owl-seed.sh', 'scripts/preinstall', 'scripts/postinstall',
     'scripts/check-business-boundary.py', 'scripts/owl-agent-mcp-licenses.py',
-    'resources/Info.plist', 'resources/Owltype.entitlements',
-    'resources/rerank-models.lock.json', 'rust/plugins/phrase_table/LICENSE',
+    'resources/Info.plist', 'resources/InfoPlist.xcstrings', 'resources/Owltype.entitlements',
+    'resources/rerank-models.lock.json',
+    'rust/crates/chinese-ime-lm/LICENSE', 'rust/plugins/phrase_table/LICENSE',
     'scripts/msime_pin.py', 'scripts/check-artifact-secrets.sh', 'scripts/check-secrets.sh',
-    'scripts/secret-finding-policy.py', 'scripts/secret-finding-policy.selftest.py',
 })
 FULL_PREFIXES = (
     'package/', 'installer/', 'patches/', 'data/', 'Sparkle/', 'Owltype.xcodeproj/',
@@ -48,7 +48,7 @@ FULL_PREFIXES = (
     'scripts/check-staged-pkg', 'scripts/install-release', 'scripts/normalize-package-scan',
     'scripts/resource_publish', 'scripts/safe-extract-tar', 'scripts/sparkle-key-transition',
     'scripts/stable-sign-identity', 'scripts/verify-sparkle-eddsa',
-    'scripts/fetch-msime-', 'scripts/fetch-rerank-',
+    'scripts/fetch-msime-', 'scripts/fetch-rerank-', 'scripts/secret-finding-policy',
 )
 DOCS_PATHS = frozenset({
     'README.md', 'README.en.md', 'CHANGELOG.md', 'AGENTS.md', 'CONTRIBUTING.md', 'PRIVACY.md',

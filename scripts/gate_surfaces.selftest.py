@@ -59,8 +59,10 @@ class PlanTests(unittest.TestCase):
                      'scripts/finalize-release-bundle.py', 'scripts/inventory-release-bundle.py',
                      'scripts/create-source-archive.sh', 'scripts/build-rust-ffi.sh',
                      'scripts/check-published-release.sh', 'resources/Info.plist',
+                     'resources/InfoPlist.xcstrings',
                      'resources/Owltype.entitlements', 'Owltype.xcodeproj/project.pbxproj',
-                     'licenses/wubi86-jidian.LICENSE', 'scripts/check-business-boundary.py',
+                     'licenses/wubi86-jidian.LICENSE', 'rust/crates/chinese-ime-lm/LICENSE',
+                     'scripts/check-business-boundary.py',
                      'scripts/owl-agent-mcp-licenses.py'):
             with self.subTest(path=path):
                 plan = plan_for_files(['README.md', path])
@@ -75,7 +77,8 @@ class PlanTests(unittest.TestCase):
                      'rust/plugins/phrase_table/LICENSE', 'scripts/msime_pin.py',
                      'scripts/fetch-msime-resources.py', 'scripts/fetch-rerank-models.py',
                      'scripts/check-artifact-secrets.sh', 'scripts/check-secrets.sh',
-                     'scripts/secret-finding-policy.py', 'scripts/secret-finding-policy.selftest.py'):
+                     'scripts/secret-finding-policy.py', 'scripts/secret-finding-policy.selftest.py',
+                     'scripts/secret-finding-policy-extra.py'):
             with self.subTest(path=path):
                 plan = plan_for_files([path])
                 self.assertEqual(plan['stages_planned'], list(FULL_STAGES))

@@ -225,24 +225,40 @@ rust_checks() {
 }
 
 test_index_ready() {
-  local store=build/gate-tests/Index.noindex/DataStore
+  local store="${1:-build/gate-tests/Index.noindex/DataStore}"
   local units="$store/v5/units" first_entry
   [[ -d "$store" && ! -L "$store" && ! -L "$store/v5" && -d "$units" && ! -L "$units" ]] &&
     first_entry="$(find "$units" -mindepth 1 -maxdepth 1 -type f -print -quit)" &&
     [[ -n "$first_entry" ]]
 }
 
+cleanup_gate_index_snapshot() {
+  if [[ -n "${test_index_snapshot_root:-}" && -d "$test_index_snapshot_root" ]]; then
+    rm -rf -- "$test_index_snapshot_root"
+  fi
+}
+
 swift_tests() {
   stage "business boundary and Swift tests"
   python3 scripts/check-business-boundary.py
+  if [[ ",${selected:-unused_code}," != *,unused_code,* ]]; then
+    make test DERIVED_DATA_PATH=build/gate-quick-tests TEST_ONLY=
+    return 0
+  fi
   local index_nonce
   index_nonce="$(uuidgen)"
   rm -rf build/gate-tests/Index.noindex/DataStore
   make test DERIVED_DATA_PATH=build/gate-tests TEST_ONLY= TEST_INDEX_NONCE="${index_nonce//-/}"
-  if ! test_index_ready; then
+  if ! test_index_ready build/gate-tests/Index.noindex/DataStore; then
     echo "Swift tests did not produce index units in build/gate-tests/Index.noindex/DataStore/v5/units" >&2
     return 1
   fi
+  cleanup_gate_index_snapshot
+  test_index_snapshot_root="$(mktemp -d "${TMPDIR:-/tmp}/owl-gate-index.XXXXXX")"
+  trap cleanup_gate_index_snapshot EXIT
+  test_index_snapshot="$test_index_snapshot_root/DataStore"
+  cp -cR build/gate-tests/Index.noindex/DataStore "$test_index_snapshot" 2>/dev/null ||
+    cp -R build/gate-tests/Index.noindex/DataStore "$test_index_snapshot"
   built_test_index=1
 }
 
@@ -391,15 +407,16 @@ release_checks() {
 
 unused_code() {
   stage "periphery"
-  if [[ "${built_test_index:-0}" != 1 ]] || ! test_index_ready; then
-    echo "Periphery requires a non-empty build/gate-tests/Index.noindex/DataStore from this gate's Swift tests" >&2
+  if [[ "${built_test_index:-0}" != 1 || -z "${test_index_snapshot:-}" ]] ||
+      ! test_index_ready "$test_index_snapshot"; then
+    echo "Periphery requires a fresh DataStore snapshot from this gate's Swift tests" >&2
     return 1
   fi
   if command -v periphery >/dev/null 2>&1; then
     periphery scan \
       --relative-results \
       --skip-build \
-      --index-store-path build/gate-tests/Index.noindex/DataStore
+      --index-store-path "$test_index_snapshot"
   else
     echo "periphery is not installed (brew install peripheryapp/periphery/periphery); unused-code scan skipped." >&2
     exit 1

@@ -310,12 +310,18 @@ class VerificationTests(unittest.TestCase):
         (store / 'unrelated').touch()
         self.assertNotEqual(run('built_test_index=1; unused_code').returncode, 0)
         result = run(
-            'swift_tests; unused_code',
+            'swift_tests; rm -rf build/gate-tests/Index.noindex/DataStore; unused_code',
             make=f'[[ "$*" =~ TEST_INDEX_NONCE=[[:xdigit:]]{{32}} ]]; mkdir -p "{units}"; touch "{units}/fresh";',
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((store / 'unrelated').exists())
-        self.assertIn('--index-store-path build/gate-tests/Index.noindex/DataStore', result.stdout)
+        self.assertIn('--index-store-path ', result.stdout)
+        self.assertIn('/DataStore', result.stdout)
+        quick = run(
+            'selected=swift_tests; swift_tests',
+            make='[[ "$*" == *"DERIVED_DATA_PATH=build/gate-quick-tests"* ]] && [[ "$*" != *"TEST_INDEX_NONCE"* ]];',
+        )
+        self.assertEqual(quick.returncode, 0, quick.stderr)
 
     def test_gate_initializes_submodules_before_any_check_reads_the_tree(self):
         shutil.copy(Path(__file__).with_name('gate.sh'), self.root / 'scripts/gate.sh')
