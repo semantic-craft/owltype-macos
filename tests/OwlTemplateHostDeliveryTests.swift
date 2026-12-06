@@ -236,6 +236,32 @@ final class OwlTemplateHostDeliveryTests: XCTestCase {
     wait(for: [failed], timeout: 2)
   }
 
+  func testStrictAgentDeliveryRefusesMissingFieldAndDoesNotConfirmWithoutReadback() throws {
+    let app = try runningHost()
+    let field = OwlTemplateHostDelivery.Field(element: AXUIElementCreateApplication(app.processIdentifier), isSecure: false)
+    for hasField in [false, true] {
+      let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+      defer { controller.destroySession() }
+      let client = HabitsTextClient()
+      client.appID = "com.google.Chrome"
+      client.exposesText = false
+      controller.client = client
+      var pasted: [String] = []
+      let delivery = OwlTemplateHostDelivery(controller: controller, client: client,
+        boundField: hasField ? field : nil, boundApplication: app,
+        environment: .init(hostApp: .init(bundleIdentifier: client.appID),
+          focusedField: { _ in hasField ? field : nil }, privacy: { OwlClientPrivacyState() },
+          paste: { pasted.append($0); return true }, pasteSettle: { $0() }, strictVerifiedDelivery: true))
+      delivery.endImmediateDelivery()
+      XCTAssertEqual(delivery.isReadyForDelivery(), hasField)
+      var outcome: OwlTemplateDeliveryOutcome?
+      delivery.deliver(OwlAgentLiveDeliveryHost.deliveryResult("agent text")) { outcome = $0 }
+      XCTAssertEqual(outcome, hasField ? .attemptedUnverified : .notAttempted(.unverifiableTarget))
+      XCTAssertEqual(client.text.string, hasField ? "agent text" : "")
+      XCTAssertTrue(pasted.isEmpty)
+    }
+  }
+
   func testPanelDeliveryStrictlyBlocksSecureInputAndPasswordFields() throws {
     let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
     defer { controller.destroySession() }
@@ -398,6 +424,45 @@ final class OwlTemplateHostDeliveryTests: XCTestCase {
 }
 
 extension OwlTemplateHostDeliveryTests {
+  func testPasteRestoresOriginalItemsWhenWritingTemporaryItemFails() {
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    pasteboard.clearContents()
+    let customType = NSPasteboard.PasteboardType("org.owltype.test.binary")
+    let bytes = Data([1, 2, 3])
+    let original = NSPasteboardItem()
+    XCTAssertTrue(original.setString("original", forType: .string))
+    XCTAssertTrue(original.setData(bytes, forType: customType))
+    XCTAssertTrue(pasteboard.writeObjects([original]))
+
+    XCTAssertFalse(OwlPasteInserter.paste("transient", pasteboard: pasteboard, preflightPostEvent: { true },
+      postKey: { XCTFail("No paste should be posted after a write failure"); return false },
+      writeItem: { board, _ in
+        XCTAssertNil(board.string(forType: .string))
+        return false
+      }))
+    XCTAssertEqual(pasteboard.string(forType: .string), "original")
+    XCTAssertEqual(pasteboard.data(forType: customType), bytes)
+  }
+
+  func testUserVisibleClipboardSkipsActiveTransientPasteAndTracksExternalCopy() throws {
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    pasteboard.clearContents()
+    XCTAssertTrue(pasteboard.setString("C", forType: .string))
+    var restore: (() -> Void)?
+    XCTAssertTrue(OwlPasteInserter.paste("A", pasteboard: pasteboard, preflightPostEvent: { true },
+      postKey: { true }, scheduleRestore: { restore = $0 }))
+    let finish = try XCTUnwrap(restore)
+    defer { finish() }
+
+    XCTAssertEqual(pasteboard.string(forType: .string), "A")
+    XCTAssertEqual(OwlPasteInserter.userVisibleString(from: pasteboard), "C")
+    pasteboard.clearContents()
+    XCTAssertTrue(pasteboard.setString("X", forType: .string))
+    XCTAssertEqual(OwlPasteInserter.userVisibleString(from: pasteboard), "X")
+  }
+
   func testPanelPasteRejectsChangedReadableFieldAndAllowsAnUnreadableField() throws {
     let app = try runningHost()
     let captured = OwlTemplateHostDelivery.Field(element: AXUIElementCreateApplication(app.processIdentifier), isSecure: false)
@@ -654,6 +719,50 @@ extension OwlTemplateHostDeliveryTests {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { settled.fulfill() }
     wait(for: [settled], timeout: 2)
     XCTAssertEqual(client.text.string, "snippet")
+  }
+
+  func testTabbitDelayedPreeditCapturesFieldBeforeAcceptingPaste() throws {
+    let app = try runningHost()
+    let element = AXUIElementCreateApplication(app.processIdentifier)
+    let original = OwlTemplateHostDelivery.Field(element: element, isSecure: false)
+    let different = OwlTemplateHostDelivery.Field(element: AXUIElementCreateSystemWide(), isSecure: false)
+    let secure = OwlTemplateHostDelivery.Field(element: element, isSecure: true)
+
+    for (next, reason): (OwlTemplateHostDelivery.Field, OwlTemplateDeliveryOutcome.Reason) in [
+      (different, .targetChanged), (secure, .secureInput)
+    ] {
+      let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+      defer { controller.destroySession() }
+      let client = HabitsTextClient()
+      client.appID = "com.tab-browser.Tabbit"
+      controller.client = client
+      controller.isHandlingKeyEvent = true
+      var current = original
+      var reads = 0
+      var pasted: [String] = []
+      let delivery = OwlTemplateHostDelivery(controller: controller, client: client, boundApplication: app,
+        environment: .init(hostApp: .init(bundleIdentifier: client.appID), preeditAutomaticValidity: { true },
+          focusedField: { _ in
+            XCTAssertFalse(controller.isHandlingKeyEvent)
+            reads += 1
+            return current
+          }, privacy: { OwlClientPrivacyState() }, paste: { pasted.append($0); return true }, pasteSettle: { $0() }))
+      XCTAssertEqual(reads, 0)
+      let ready = expectation(description: "fill sheet can take focus after field capture")
+      delivery.endImmediateDelivery {
+        XCTAssertEqual(reads, 1)
+        current = next
+        ready.fulfill()
+      }
+      XCTAssertEqual(reads, 0)
+      controller.isHandlingKeyEvent = false
+      wait(for: [ready], timeout: 2)
+      var outcome: OwlTemplateDeliveryOutcome?
+      delivery.deliver(.init(text: "snippet")) { outcome = $0 }
+      XCTAssertEqual(outcome, .notAttempted(reason))
+      XCTAssertTrue(pasted.isEmpty)
+      XCTAssertEqual(client.text.string, "")
+    }
   }
 
   private func runningHost() throws -> NSRunningApplication {

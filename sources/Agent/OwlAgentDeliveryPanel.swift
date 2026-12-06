@@ -185,7 +185,8 @@ final class OwlAgentLiveDeliveryHost: OwlAgentDeliveryHost {
           application.processIdentifier != getpid() else { return .failure(.noTarget) }
     guard let controller = NSApp.owlAppDelegate.runtime.activatedInputController, let client = controller.client,
           let bundle = client.bundleIdentifier(), bundle == application.bundleIdentifier else { return .failure(.noTarget) }
-    let delivery = OwlTemplateHostDelivery(controller: controller, client: client)
+    let delivery = OwlTemplateHostDelivery(controller: controller, client: client, boundApplication: application,
+      environment: .init(strictVerifiedDelivery: true))
     delivery.endImmediateDelivery()
     return .success(Target(application: application, delivery: delivery))
   }

@@ -233,6 +233,9 @@ impl Preview {
         let Some(entry) = &self.rows[index].entry else {
             return;
         };
+        if entry.invocation_mode != Invocation::SearchOnly {
+            return;
+        }
         let Some(trigger) = entry.trigger.as_deref() else {
             return;
         };

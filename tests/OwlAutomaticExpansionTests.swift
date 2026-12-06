@@ -1027,6 +1027,22 @@ extension OwlAutomaticExpansionTests {
   }
 
   @MainActor
+  func testSlashSnippetFlushesOlderAICommandBeforeMarkingNewPrefix() throws {
+    try withAutomaticAIHost(trigger: "/eli5") { controller, client in
+      for character in "/a/eli5" {
+        XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
+      }
+      XCTAssertEqual(client.text.string, "/aSnippet")
+      let handled = controller.handle(keyEvent("i"), client: client)
+      XCTAssertFalse(handled)
+      if !handled { client.insertText("i", replacementRange: .empty) }
+      XCTAssertEqual(client.text.string, "/aSnippeti")
+      XCTAssertNotEqual(OwlAIWindow.shared.window?.isVisible, true)
+      XCTAssertFalse(client.text.hasMarkedText())
+    }
+  }
+
+  @MainActor
   func testExpiredAutomaticSlashPrefixRestoresTextInsteadOfInvokingAI() throws {
     try withAutomaticAIHost(trigger: "/ask") { controller, client in
       for character in "/a" {

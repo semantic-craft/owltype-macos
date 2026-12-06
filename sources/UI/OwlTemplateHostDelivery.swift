@@ -22,12 +22,8 @@ enum OwlInsertOutcome: Equatable, Sendable {
 }
 
 enum OwlPasteInserter {
-  private struct Snapshot {
-    let items: [[NSPasteboard.PasteboardType: Data]]
-  }
-
   private struct ActiveRestore {
-    let original: Snapshot
+    let original: OwlPasteboardSnapshot
     let expectedChangeCount: Int
     let token: String
 
@@ -40,25 +36,13 @@ enum OwlPasteInserter {
   private static let transientTokenType = NSPasteboard.PasteboardType("im.owltype.transient-paste")
   private static let restoreState = OSAllocatedUnfairLock(initialState: [String: ActiveRestore]())
 
-  private static func snapshot(from pasteboard: NSPasteboard) -> Snapshot {
-    let items: [[NSPasteboard.PasteboardType: Data]] = (pasteboard.pasteboardItems ?? []).compactMap { item in
-      let payload = item.types.reduce(into: [NSPasteboard.PasteboardType: Data]()) { result, type in
-        if let data = item.data(forType: type) { result[type] = data }
+  static func userVisibleString(from pasteboard: NSPasteboard = .general) -> String? {
+    restoreState.withLockUnchecked { state in
+      guard let active = state[pasteboard.name.rawValue], active.owns(pasteboard) else {
+        return pasteboard.string(forType: .string)
       }
-      return payload.isEmpty ? nil : payload
+      return active.original.plainText
     }
-    return Snapshot(items: items)
-  }
-
-  private static func restore(_ active: ActiveRestore, to pasteboard: NSPasteboard) {
-    let restored: [NSPasteboardItem] = active.original.items.map { payload in
-      let item = NSPasteboardItem()
-      for (type, data) in payload { item.setData(data, forType: type) }
-      return item
-    }
-    guard active.owns(pasteboard) else { return }
-    let clearedCount = pasteboard.clearContents()
-    if !restored.isEmpty, pasteboard.changeCount == clearedCount { pasteboard.writeObjects(restored) }
   }
 
   static func paste(
@@ -68,7 +52,8 @@ enum OwlPasteInserter {
     canPost: () -> Bool = { true },
     targetPID: pid_t? = nil,
     postKey: (() -> Bool)? = nil,
-    scheduleRestore: (@escaping () -> Void) -> Void = { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: $0) }
+    scheduleRestore: (@escaping () -> Void) -> Void = { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: $0) },
+    writeItem: (NSPasteboard, NSPasteboardItem) -> Bool = { $0.writeObjects([$1]) }
   ) -> Bool {
     guard preflightPostEvent() else { return false }
     let name = pasteboard.name.rawValue
@@ -77,13 +62,18 @@ enum OwlPasteInserter {
       if state[name]?.owns(pasteboard) == true { return false }
       state.removeValue(forKey: name)
       let originalCount = pasteboard.changeCount
-      let saved = snapshot(from: pasteboard)
+      let saved = OwlPasteboardSnapshot(from: pasteboard)
       let item = NSPasteboardItem()
       guard item.setString(text, forType: .string), item.setData(Data(), forType: transientType),
             item.setString(token, forType: transientTokenType), pasteboard.changeCount == originalCount else { return false }
       let clearedCount = pasteboard.clearContents()
       let active = ActiveRestore(original: saved, expectedChangeCount: clearedCount, token: token)
-      guard pasteboard.changeCount == clearedCount, pasteboard.writeObjects([item]), active.owns(pasteboard) else { return false }
+      guard pasteboard.changeCount == clearedCount else { return false }
+      guard writeItem(pasteboard, item) else {
+        saved.restore(to: pasteboard, ifUnchangedSince: clearedCount)
+        return false
+      }
+      guard active.owns(pasteboard) else { return false }
       state[name] = active
       return true
     }
@@ -111,7 +101,9 @@ enum OwlPasteInserter {
     let name = pasteboard.name.rawValue
     guard let active = state[name], active.token == token else { return }
     state.removeValue(forKey: name)
-    restore(active, to: pasteboard)
+    guard active.owns(pasteboard) else { return }
+    let clearedCount = pasteboard.clearContents()
+    active.original.restore(to: pasteboard, ifUnchangedSince: clearedCount)
   }
 
   static func copyOnly(_ text: String, pasteboard: NSPasteboard = .general) -> Bool {
@@ -213,6 +205,7 @@ final class OwlTemplateHostDelivery {
     var paste: ((String) -> Bool)?
     var pasteSettle: ((@escaping () -> Void) -> Void)?
     var cursorMove: ((Field, NSRange, NSRange, String) -> Bool)?
+    var strictVerifiedDelivery: Bool = false
   }
 
   private weak var controller: OwlInputController?
@@ -224,6 +217,7 @@ final class OwlTemplateHostDelivery {
   private var field: Field?
   private var access: Access!
   private let source: AutomaticSource?
+  private let strictVerifiedDelivery: Bool
   private let preeditAutomaticValidity: (() -> Bool)?
   private let focusedFieldReader: (NSRunningApplication) -> Field?
   private let cursorMove: ((Field, NSRange, NSRange, String) -> Bool)?
@@ -241,6 +235,7 @@ final class OwlTemplateHostDelivery {
     self.controller = controller
     self.client = client
     source = automaticSource
+    strictVerifiedDelivery = environment.strictVerifiedDelivery
     preeditAutomaticValidity = environment.preeditAutomaticValidity
     focusedFieldReader = environment.focusedField ?? { Self.focusedField($0) }
     cursorMove = environment.cursorMove
@@ -254,20 +249,7 @@ final class OwlTemplateHostDelivery {
     let app = boundApplication ?? NSWorkspace.shared.frontmostApplication
     application = app?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : app
     hostApp = environment.hostApp ?? application.map(HostApp.init)
-    if let application, field == nil, canReadFocusedField {
-      let reader = focusedFieldReader
-      let captureBinding = OwlAutomaticExpansionInvocationValidity(binding: ["event": String(controller.hostEventGeneration),
-        "host": String(controller.templateHostGeneration)], current: { [weak controller] in
-          guard let controller else { return [:] }
-          return ["event": String(controller.hostEventGeneration), "host": String(controller.templateHostGeneration)]
-        })
-      Self.captureOutsideKeyEvent({ reader(application) }, deferRead: controller.isHandlingKeyEvent, store: { [weak self] captured in
-        guard let self, self.field == nil, !self.invalid,
-              self.preeditAutomaticValidity != nil || !self.resultReserved else { return }
-        guard captureBinding.isValid() else { self.invalidate(); return }
-        self.field = captured
-      })
-    }
+    captureInitialField()
     access = Access(
       rejection: { [weak self] immediate in
         guard let self else { return .missingHost }; return self.liveRejection(immediate: immediate)
@@ -390,7 +372,15 @@ final class OwlTemplateHostDelivery {
     default: return .originalNotAttempted(.init(rawValue: code ?? "") ?? .originalNotPreserved)
     }
   }
-  func endImmediateDelivery() { let _: Bool = core.call("end_immediate") }
+  func endImmediateDelivery(captureDelayedField: Bool = true, _ completion: (() -> Void)? = nil) {
+    let needsDelayedCapture = captureDelayedField && immediate && preeditAutomaticValidity != nil && !resultReserved
+    let _: Bool = core.call("end_immediate")
+    if needsDelayedCapture {
+      captureInitialField(completion: completion)
+    } else if let completion {
+      finishFieldCapture(completion)
+    }
+  }
   func invalidate() {
     Self.trace("id=\(ObjectIdentifier(self)) invalidated")
     let _: Bool = core.call("invalidate")
@@ -521,7 +511,7 @@ final class OwlTemplateHostDelivery {
     let receipt: Effect = core.call("write_receipt", [
       "kind": "result",
       "dispatched": dispatched,
-      "confirmed": source == nil && origin == nil
+      "confirmed": !strictVerifiedDelivery && source == nil && origin == nil
     ])
     traceEffect("result_receipt", receipt)
     guard receipt.ignored != true else { return }
@@ -570,7 +560,7 @@ final class OwlTemplateHostDelivery {
   }
 
   private func shouldUseIMKDelivery() -> Bool {
-    if isPreeditImmediateActive() || source != nil { return true }
+    if strictVerifiedDelivery || isPreeditImmediateActive() || source != nil { return true }
     if immediate, let controller, let client,
        let live = controller.client, (live as AnyObject) === (client as AnyObject),
        generation == controller.templateHostGeneration {
@@ -581,7 +571,7 @@ final class OwlTemplateHostDelivery {
 
   private func liveRejection(immediate: Bool) -> OwlTemplateDeliveryOutcome.Reason? {
     let privacy = privacyProvider()
-    if isPreeditImmediateActive() {
+    if !strictVerifiedDelivery && isPreeditImmediateActive() {
       guard preeditAutomaticValidity?() != false, !invalid else { return .targetChanged }
       return (privacy.isSecureInputEnabled || privacy.isPasswordLike) ? .secureInput : nil
     }
@@ -593,13 +583,39 @@ final class OwlTemplateHostDelivery {
       return .secureInput
     }
     if preeditAutomaticValidity?() == false || !hostApp.isActive() || invalid { return .targetChanged }
-    if source != nil {
+    if strictVerifiedDelivery || source != nil {
       return legacyAutomaticSourceRejection(immediate: immediate, hostBundleID: hostApp.bundleIdentifier, current: current)
     }
     return nil
   }
 
-  private var canReadFocusedField: Bool { preeditAutomaticValidity == nil || policyAllowsRanges() }
+  private var canReadFocusedField: Bool { preeditAutomaticValidity == nil || !immediate || policyAllowsRanges() }
+
+  private func finishFieldCapture(_ completion: @escaping () -> Void) {
+    if controller?.isHandlingKeyEvent == true { DispatchQueue.main.async(execute: completion) } else { completion() }
+  }
+
+  private func captureInitialField(completion: (() -> Void)? = nil) {
+    guard let application, let controller, field == nil, !invalid, canReadFocusedField else {
+      if let completion { finishFieldCapture(completion) }
+      return
+    }
+    let captureBinding = OwlAutomaticExpansionInvocationValidity(binding: ["event": String(controller.hostEventGeneration),
+      "host": String(controller.templateHostGeneration)], current: { [weak controller] in
+        guard let controller else { return [:] }
+        return ["event": String(controller.hostEventGeneration), "host": String(controller.templateHostGeneration)]
+      })
+    Self.captureOutsideKeyEvent({ [weak self, weak controller] () -> Field? in
+      guard let self, let controller, field == nil, !invalid, !controller.isHandlingKeyEvent else { return nil }
+      guard captureBinding.isValid() else { invalidate(); return nil }
+      return focusedFieldReader(application)
+    }, deferRead: controller.isHandlingKeyEvent, completion: completion, store: { [weak self] captured in
+      guard let self, field == nil, !invalid,
+            preeditAutomaticValidity != nil || !resultReserved else { return }
+      guard captureBinding.isValid() else { invalidate(); return }
+      field = captured
+    })
+  }
 
   private func readFocusedField() -> Field? {
     guard controller?.isHandlingKeyEvent != true, canReadFocusedField else { return nil }
@@ -657,10 +673,12 @@ final class OwlTemplateHostDelivery {
   static func captureOutsideKeyEvent<Value>(_ read: @escaping () -> Value?,
                                             deferRead: Bool = false,
                                             schedule: (@escaping () -> Void) -> Void = { DispatchQueue.main.asyncAfter(deadline: .now() + 0.025, execute: $0) },
+                                            completion: (() -> Void)? = nil,
                                             store: @escaping (Value) -> Void) {
-    if !deferRead, let value = read() { store(value); return }
+    if !deferRead, let value = read() { store(value); completion?(); return }
     trace("host field unreadable during the key event; reading it after the event")
     schedule {
+      defer { completion?() }
       guard let value = read() else { trace("host field still unreadable after the key event"); return }
       store(value)
     }

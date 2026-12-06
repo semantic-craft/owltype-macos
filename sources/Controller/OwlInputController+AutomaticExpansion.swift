@@ -58,6 +58,12 @@ extension OwlInputController {
         guard let client, let engineSession, preedit.isEmpty else { return false }
         guard case let .keyDown(replayKeycode, replayModifiers) = OwlUserActionClassifier.classify(
           OwlKeyEvent(event: event, lastModifiers: [])) else { return false }
+        let pending = aiCommandDetector.flushPendingText()
+        if !pending.isEmpty {
+          let epoch = automaticEpoch
+          withAutomaticClientAction { apply(.insertText(pending), client: client) }
+          guard automaticEpoch == epoch, self.client === client else { return false }
+        }
         automaticTarget = OwlAutomaticExpansionTarget(client: client, start: 0,
           sessionID: engineSession.sessionID, asciiMode: engineSession.option(.asciiMode), revision: runtime.revision,
           replayKeycode: replayKeycode, replayModifiers: replayModifiers)
@@ -166,12 +172,7 @@ extension OwlInputController {
         }
       }
       broker.capture()
-      delivery.endImmediateDelivery()
-      if self?.isHandlingKeyEvent == true {
-        DispatchQueue.main.async { completion(.ready) }
-      } else {
-        completion(.ready)
-      }
+      delivery.endImmediateDelivery { completion(.ready) }
     }
     let invocation = OwlTemplateInvocation(
       content: .template(source.entry),
@@ -184,7 +185,7 @@ extension OwlInputController {
       templateInvocationPresenter(invocation)
     }
     if invocation.state != .awaitingConfirmation {
-      delivery.endImmediateDelivery()
+      delivery.endImmediateDelivery(captureDelayedField: false)
     }
   }
 

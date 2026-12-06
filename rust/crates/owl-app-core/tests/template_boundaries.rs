@@ -729,6 +729,34 @@ fn raycast_trigger_edit_respects_auto_enable_and_selected_conflicts() {
 }
 
 #[test]
+fn raycast_trigger_edit_keeps_candidate_mode_when_automatic_is_enabled() {
+    let dir = temp_data_dir("raycast-candidate-edit");
+    let bytes = serde_json::to_vec(&json!([
+        {"name": "Candidate", "text": "Body", "keyword": "valid1"},
+    ]))
+    .unwrap();
+    let (mut preview, _) = dispatch_storage(
+        dir.to_str().unwrap(),
+        "import_preview",
+        json!({"bytes": bytes, "enableAutomatic": true}),
+        None,
+    )
+    .unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    preview["rows"][0]["entry"]["invocationMode"] = json!(Invocation::Candidate);
+    let edited = template_rule(
+        "import_change",
+        json!({"preview": preview, "index": 0, "action": "trigger", "trigger": "/new"}),
+    )
+    .unwrap();
+    assert_eq!(edited["rows"][0]["entry"]["trigger"], "/new");
+    assert_eq!(
+        edited["rows"][0]["entry"]["invocationMode"],
+        json!(Invocation::Candidate)
+    );
+}
+
+#[test]
 fn raycast_edit_of_automatic_trigger_downgrades_when_it_conflicts_with_baseline() {
     let dir = temp_data_dir("raycast-edit-conflict");
     let data_dir = dir.to_str().unwrap();
