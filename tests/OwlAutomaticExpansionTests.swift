@@ -1015,6 +1015,69 @@ extension OwlAutomaticExpansionTests {
   }
 
   @MainActor
+  func testSlashHandoffFlushesPriorBufferedAICommand() throws {
+    try withAutomaticAIHost(trigger: "/eli5") { controller, client in
+      for character in "/a/ai" {
+        XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
+      }
+      XCTAssertEqual(client.text.string, "/a")
+      XCTAssertEqual(OwlAIWindow.shared.window?.isVisible, true)
+      XCTAssertFalse(client.text.hasMarkedText())
+    }
+  }
+
+  @MainActor
+  func testExpiredAutomaticSlashPrefixRestoresTextInsteadOfInvokingAI() throws {
+    try withAutomaticAIHost(trigger: "/ask") { controller, client in
+      for character in "/a" {
+        XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
+      }
+      controller.aiCommandDetector.timeout = 0.01
+      Thread.sleep(forTimeInterval: 0.02)
+      XCTAssertTrue(controller.handle(keyEvent("i"), client: client))
+      XCTAssertEqual(client.text.string, "/ai")
+      XCTAssertNotEqual(OwlAIWindow.shared.window?.isVisible, true)
+      XCTAssertFalse(client.text.hasMarkedText())
+    }
+  }
+
+  @MainActor
+  func testExpiredSlashHandoffRestoresOlderAITextBeforeNewPrefix() throws {
+    try withAutomaticAIHost(trigger: "/eli5") { controller, client in
+      for character in "/a/" {
+        XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
+      }
+      controller.aiCommandDetector.timeout = 0.01
+      Thread.sleep(forTimeInterval: 0.02)
+      XCTAssertFalse(controller.handle(keyEvent("a"), client: client))
+      client.insertText("a", replacementRange: .empty)
+      XCTAssertEqual(client.text.string, "/a/a")
+      XCTAssertNotEqual(OwlAIWindow.shared.window?.isVisible, true)
+    }
+  }
+
+  @MainActor
+  private func withAutomaticAIHost(trigger: String, body: (OwlInputController, HabitsTextClient) -> Void) throws {
+    let previous = OwlAIWritingSettings.isEnabled
+    OwlAIWritingSettings.isEnabled = true
+    OwlAIWindow.shared.close()
+    defer { OwlAIWritingSettings.isEnabled = previous; OwlAIWindow.shared.close() }
+    try withSharedAutomaticEntries([entry(trigger, body: "Snippet")]) {
+      let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+      defer { controller.destroySession() }
+      let session = FakeEngineSession(composition: context(), input: "", optionState: [.asciiMode: true])
+      session.processResult = false
+      controller.engineSession = session
+      let client = HabitsTextClient()
+      client.appID = "com.google.Chrome"
+      client.exposesText = false
+      controller.client = client
+      controller.privacyStateProvider = { OwlClientPrivacyState() }
+      body(controller, client)
+    }
+  }
+
+  @MainActor
   private func assertSlashMissAndSnippet(_ controller: OwlInputController, client: HabitsTextClient) {
     for character in "/a" {
       XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))

@@ -49,8 +49,7 @@ final class OwlAIWritebackCoordinator {
       return executeSelectionWriteback(text: text, snapshot: snapshot)
 
     case .standalone:
-      OwlPasteInserter.copyOnly(text)
-      return .copiedToClipboard
+      return OwlPasteInserter.copyOnly(text) ? .copiedToClipboard : .failed("复制失败。")
     }
   }
 
@@ -64,6 +63,8 @@ final class OwlAIWritebackCoordinator {
       return .insertedToClient
     case .inserted(.paste):
       return .pastedFallback
+    case .failed(let message):
+      return .failed(message)
     default:
       return .copiedToClipboard
     }

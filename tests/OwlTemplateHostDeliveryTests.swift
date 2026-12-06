@@ -271,6 +271,24 @@ final class OwlTemplateHostDeliveryTests: XCTestCase {
     }
   }
 
+  func testTabbitPanelDeliveryUsesLosslessPasteWithoutIMKInsert() throws {
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    defer { controller.destroySession() }
+    let client = HabitsTextClient()
+    client.appID = "com.tab-browser.Tabbit"
+    controller.client = client
+    var pasted: [String] = []
+    let delivery = OwlTemplateHostDelivery(controller: controller, client: client, boundApplication: .current,
+      environment: .init(hostApp: .init(bundleIdentifier: client.appID), privacy: { OwlClientPrivacyState() },
+        paste: { pasted.append($0); return true }, pasteSettle: { $0() }))
+    delivery.endImmediateDelivery()
+    XCTAssertTrue(delivery.isReadyForDelivery())
+    let text = "第一行 🦉\n第二行\t끝"
+    delivery.deliver(.init(text: text)) { XCTAssertEqual($0, .confirmed) }
+    XCTAssertEqual(pasted, [text])
+    XCTAssertEqual(client.text.string, "")
+  }
+
   func testPanelDeliveryToNativeAppKitUsesIMKWhenReboundAndConfirmsWithoutCursor() throws {
     let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
     defer { controller.destroySession() }
@@ -321,8 +339,13 @@ final class OwlTemplateHostDeliveryTests: XCTestCase {
     XCTAssertTrue(OwlPasteInserter.paste(
       "注入内容",
       pasteboard: pasteboard,
+      preflightPostEvent: { true },
       postKey: {
         seenDuringPaste = pasteboard.string(forType: .string)
+        let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+        XCTAssertEqual(pasteboard.data(forType: transient), Data())
+        XCTAssertNotNil(pasteboard.string(forType: .init("im.owltype.transient-paste")))
+        XCTAssertEqual(pasteboard.pasteboardItems?.count, 1)
         return true
       },
       scheduleRestore: { pendingRestore = $0 }
@@ -338,6 +361,7 @@ final class OwlTemplateHostDeliveryTests: XCTestCase {
     XCTAssertTrue(OwlPasteInserter.paste(
       "模板文本",
       pasteboard: pasteboard,
+      preflightPostEvent: { true },
       postKey: { true },
       scheduleRestore: { pendingRestore = $0 }
     ))
@@ -352,6 +376,7 @@ final class OwlTemplateHostDeliveryTests: XCTestCase {
     XCTAssertTrue(OwlPasteInserter.paste(
       "临时文本",
       pasteboard: pasteboard,
+      preflightPostEvent: { true },
       postKey: { true },
       scheduleRestore: { pendingRestore = $0 }
     ))
@@ -364,6 +389,7 @@ final class OwlTemplateHostDeliveryTests: XCTestCase {
     XCTAssertFalse(OwlPasteInserter.paste(
       "失败文本",
       pasteboard: pasteboard,
+      preflightPostEvent: { true },
       postKey: { false },
       scheduleRestore: { _ in XCTFail("Failed postKey must not schedule delayed restore") }
     ))
@@ -407,40 +433,173 @@ extension OwlTemplateHostDeliveryTests {
       pasteboard.clearContents()
       XCTAssertTrue(pasteboard.setString("C", forType: .string))
       var restores: [() -> Void] = []
-      XCTAssertTrue(OwlPasteInserter.paste("A", pasteboard: pasteboard, postKey: { true }, scheduleRestore: { restores.append($0) }))
+      XCTAssertTrue(OwlPasteInserter.paste("A", pasteboard: pasteboard, preflightPostEvent: { true },
+        postKey: { true }, scheduleRestore: { restores.append($0) }))
       if externalCopy {
         pasteboard.clearContents()
         XCTAssertTrue(pasteboard.setString("X", forType: .string))
       }
-      XCTAssertTrue(OwlPasteInserter.paste("B", pasteboard: pasteboard, postKey: { true }, scheduleRestore: { restores.append($0) }))
+      if !externalCopy {
+        XCTAssertFalse(OwlPasteInserter.paste("B", pasteboard: pasteboard, preflightPostEvent: { true }, postKey: {
+          XCTFail("An owned in-flight paste must block a second key event")
+          return true
+        }, scheduleRestore: { restores.append($0) }))
+        XCTAssertEqual(restores.count, 1)
+        XCTAssertEqual(pasteboard.string(forType: .string), "A")
+        try XCTUnwrap(restores.first)()
+        XCTAssertEqual(pasteboard.string(forType: .string), "C")
+      }
+      XCTAssertTrue(OwlPasteInserter.paste("B", pasteboard: pasteboard, preflightPostEvent: { true },
+        postKey: { true }, scheduleRestore: { restores.append($0) }))
       XCTAssertEqual(restores.count, 2)
-      try XCTUnwrap(restores.first)()
+      if externalCopy { try XCTUnwrap(restores.first)() }
       XCTAssertEqual(pasteboard.string(forType: .string), "B")
       try XCTUnwrap(restores.last)()
       XCTAssertEqual(pasteboard.string(forType: .string), externalCopy ? "X" : "C")
     }
   }
 
-  func testDeniedPostEventPreflightRestoresClipboardImmediately() {
+  func testDeniedPostEventPreflightLeavesClipboardUntouched() {
     let pasteboard = NSPasteboard.withUniqueName()
     defer { pasteboard.releaseGlobally() }
     pasteboard.clearContents()
     XCTAssertTrue(pasteboard.setString("original", forType: .string))
+    let originalCount = pasteboard.changeCount
     var posted = 0
     var scheduled = 0
-    let didPaste = OwlPasteInserter.paste("snippet", pasteboard: pasteboard, postKey: {
-      OwlPasteInserter.postCommandV(preflightPostEvent: { false }, postEvent: { _ in posted += 1 })
+    let didPaste = OwlPasteInserter.paste("snippet", pasteboard: pasteboard, preflightPostEvent: { false }, postKey: {
+      posted += 1
+      return true
     }, scheduleRestore: { _ in scheduled += 1 })
     XCTAssertFalse(didPaste)
     XCTAssertEqual(posted, 0)
     XCTAssertEqual(scheduled, 0)
     XCTAssertEqual(pasteboard.string(forType: .string), "original")
+    XCTAssertEqual(pasteboard.changeCount, originalCount)
+  }
+
+  func testPasteRechecksTargetAfterWritingAndRestoresWithoutPosting() {
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    pasteboard.clearContents()
+    XCTAssertTrue(pasteboard.setString("original", forType: .string))
+    var checked = false
+    let didPaste = OwlPasteInserter.paste("snippet", pasteboard: pasteboard, preflightPostEvent: { true },
+      canPost: {
+        checked = true
+        XCTAssertEqual(pasteboard.string(forType: .string), "snippet")
+        return false
+      }, postKey: {
+        XCTFail("Target rejected before posting")
+        return true
+      }, scheduleRestore: { _ in XCTFail("Restore must be immediate") })
+    XCTAssertTrue(checked)
+    XCTAssertFalse(didPaste)
+    XCTAssertEqual(pasteboard.string(forType: .string), "original")
+  }
+
+  func testPasteDoesNotPostOrRestoreWhenClipboardIsSupersededDuringTargetCheck() {
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    pasteboard.clearContents()
+    XCTAssertTrue(pasteboard.setString("original", forType: .string))
+    XCTAssertFalse(OwlPasteInserter.paste("snippet", pasteboard: pasteboard, preflightPostEvent: { true },
+      canPost: {
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.setString("external", forType: .string))
+        return true
+      }, postKey: {
+        XCTFail("Owltype no longer owns the pasteboard")
+        return true
+      }, scheduleRestore: { _ in XCTFail("Superseded paste must not schedule restore") }))
+    XCTAssertEqual(pasteboard.string(forType: .string), "external")
+  }
+
+  func testCommandVChecksPermissionAgainAndPostsBothEventsToCapturedPID() {
+    let target: pid_t = 12_345
+    var destinations: [pid_t?] = []
+    var types: [CGEventType] = []
+    let record: (CGEvent, pid_t?) -> Void = { event, pid in
+      XCTAssertEqual(event.flags, .maskCommand)
+      destinations.append(pid)
+      types.append(event.type)
+    }
+    let postToPID: (CGEvent, pid_t) -> Void = { record($0, $1) }
+    let postGlobal: (CGEvent) -> Void = { record($0, nil) }
+    XCTAssertFalse(OwlPasteInserter.postCommandV(targetPID: target, preflightPostEvent: { false }, postToPID: postToPID, postGlobal: postGlobal))
+    XCTAssertTrue(destinations.isEmpty)
+    XCTAssertTrue(OwlPasteInserter.postCommandV(targetPID: target, preflightPostEvent: { true }, postToPID: postToPID, postGlobal: postGlobal))
+    XCTAssertEqual(destinations, [target, target])
+    XCTAssertTrue(OwlPasteInserter.postCommandV(preflightPostEvent: { true }, postToPID: postToPID, postGlobal: postGlobal))
+    XCTAssertEqual(destinations, [target, target, nil, nil])
+    XCTAssertEqual(types, [.keyDown, .keyUp, .keyDown, .keyUp])
+  }
+
+  func testPanelReadinessKeepsFieldMismatchAfterAXBecomesUnreadable() throws {
+    let app = try runningHost()
+    let original = OwlTemplateHostDelivery.Field(element: AXUIElementCreateApplication(app.processIdentifier), isSecure: false)
+    let other = OwlTemplateHostDelivery.Field(element: AXUIElementCreateSystemWide(), isSecure: false)
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    defer { controller.destroySession() }
+    var reads = 0
+    let delivery = OwlTemplateHostDelivery(controller: controller, client: nil, boundField: original, boundApplication: app,
+      environment: .init(hostApp: .init(bundleIdentifier: "com.google.Chrome"),
+        focusedField: { _ in reads += 1; return reads == 1 ? other : nil },
+        privacy: { OwlClientPrivacyState() },
+        paste: { _ in XCTFail("Paste must not reach a changed field"); return true }, pasteSettle: { $0() }))
+    delivery.endImmediateDelivery()
+    var polls: [() -> Void] = []
+    let broker = OwlPanelInsertionBroker(captureFrontmost: { .init(restore: {}, isRestored: { true }) },
+      schedule: { _, poll in polls.append(poll) })
+    broker.capture()
+
+    var readiness: [Bool] = []
+    var outcome: OwlTemplateDeliveryOutcome?
+    broker.restoreAndDeliver(.init(text: "snippet"), host: { delivery.deliver($0, completion: $1) },
+      isHostReady: {
+        let ready = delivery.isReadyForDelivery()
+        readiness.append(ready)
+        return ready
+      }, isPending: { true }, completion: { outcome = $0 })
+    XCTAssertEqual(readiness, [false])
+    try XCTUnwrap(polls.first)()
+    XCTAssertEqual(reads, 2)
+    XCTAssertEqual(readiness, [false, false])
+    var index = 1
+    while index < polls.count {
+      polls[index]()
+      index += 1
+    }
+    XCTAssertEqual(outcome, .notAttempted(.targetChanged))
+  }
+
+  func testInvocationCanBeReplacedDuringPasteSettle() throws {
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    defer { controller.destroySession() }
+    var settle: (() -> Void)?
+    let delivery = OwlTemplateHostDelivery(controller: controller, client: nil, boundApplication: .current,
+      environment: .init(hostApp: .init(bundleIdentifier: "com.google.Chrome"),
+        privacy: { OwlClientPrivacyState() },
+        paste: { _ in XCTFail("Cancelled invocation must never paste"); return true },
+        pasteSettle: { settle = $0 }))
+    delivery.endImmediateDelivery()
+    let broker = OwlPanelInsertionBroker(captureFrontmost: { .init(restore: {}, isRestored: { true }) })
+    broker.capture()
+    let invocation = OwlTemplateInvocation(content: .plainText("snippet"), broker: broker, delivery: delivery)
+    invocation.start { _ in XCTFail("Immediate snippet must not present a sheet") }
+
+    let callback = try XCTUnwrap(settle)
+    XCTAssertEqual(invocation.state, .delivering(.init(text: "snippet")))
+    invocation.cancel(.replaced)
+    XCTAssertEqual(invocation.state, .cancelled(.replaced))
+    callback()
+    XCTAssertEqual(invocation.state, .cancelled(.replaced))
   }
 
   func testPreeditCursorCapturesReadableFieldAfterImmediateDeliveryWithoutReadingElectronAX() throws {
     let app = try runningHost()
     let field = OwlTemplateHostDelivery.Field(element: AXUIElementCreateApplication(app.processIdentifier), isSecure: false)
-    for bundleID in ["com.apple.TextEdit", "com.microsoft.VSCode"] {
+    for bundleID in ["com.apple.TextEdit", "com.microsoft.VSCode", "com.tab-browser.Tabbit"] {
       let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
       defer { controller.destroySession() }
       let client = HabitsTextClient()
@@ -474,6 +633,27 @@ extension OwlTemplateHostDeliveryTests {
       XCTAssertEqual(cursorTargets, rangeReadable ? [NSRange(location: 7, length: 0)] : [])
       if !rangeReadable { XCTAssertEqual(reads, 0) }
     }
+  }
+
+  func testTabbitPreeditWithoutCursorNeverSchedulesAXRead() throws {
+    let app = try runningHost()
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    defer { controller.destroySession() }
+    let client = HabitsTextClient()
+    client.appID = "com.tab-browser.Tabbit"
+    controller.client = client
+    controller.isHandlingKeyEvent = true
+    let delivery = OwlTemplateHostDelivery(controller: controller, client: client, boundApplication: app,
+      environment: .init(hostApp: .init(bundleIdentifier: client.appID), preeditAutomaticValidity: { true },
+        focusedField: { _ in XCTFail("Tabbit preedit must not read AX"); return nil },
+        privacy: { OwlClientPrivacyState() }))
+    delivery.deliver(.init(text: "snippet")) { XCTAssertEqual($0, .confirmed) }
+    delivery.endImmediateDelivery()
+    controller.isHandlingKeyEvent = false
+    let settled = expectation(description: "deferred AX delivery would have run")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { settled.fulfill() }
+    wait(for: [settled], timeout: 2)
+    XCTAssertEqual(client.text.string, "snippet")
   }
 
   private func runningHost() throws -> NSRunningApplication {

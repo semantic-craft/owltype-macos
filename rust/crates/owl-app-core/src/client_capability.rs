@@ -62,6 +62,7 @@ impl<'a> Facts<'a> {
                 "com.brave.browser",
                 "com.vivaldi.vivaldi",
                 "com.operasoftware.opera",
+                "com.tab-browser.tabbit",
             ]
             .contains(&bundle.as_str()),
             // Runtime framework discovery covers new Electron applications. ToDesktop's family
@@ -290,4 +291,20 @@ pub fn evaluate(input: &Value) -> Value {
     .into_iter()
     .map(|name| (name.to_owned(), facts.decide(name)))
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tabbit_denies_imk_range_reads_and_replacement_as_chromium() {
+        let decisions = evaluate(&json!({"host": {"bundleID": "com.tab-browser.Tabbit"}}));
+        for capability in ["selectedRange", "surroundingText", "replacementRange"] {
+            assert_eq!(
+                decisions[capability],
+                decision(false, "deniedChromiumClient")
+            );
+        }
+    }
 }

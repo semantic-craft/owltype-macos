@@ -428,11 +428,9 @@ pub fn dispatch_rule(operation: &str, args: Value) -> Result<Value> {
                             Some(trigger.into())
                         };
                         e.candidate_aliases.clear();
-                        if trigger.is_empty()
-                            || (e.invocation_mode == Invocation::Automatic
-                                && !automatic_valid(trigger))
-                        {
-                            e.invocation_mode = Invocation::SearchOnly
+                        match e.invocation_mode {
+                            Invocation::Candidate if e.trigger.is_some() => {}
+                            _ => e.invocation_mode = Invocation::SearchOnly,
                         }
                         p.promote_edited_trigger(i);
                     }

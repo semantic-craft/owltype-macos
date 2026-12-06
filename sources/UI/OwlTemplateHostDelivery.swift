@@ -22,24 +22,25 @@ enum OwlInsertOutcome: Equatable, Sendable {
 }
 
 enum OwlPasteInserter {
-  struct Snapshot: Equatable {
+  private struct Snapshot {
     let items: [[NSPasteboard.PasteboardType: Data]]
   }
 
   private struct ActiveRestore {
     let original: Snapshot
     let expectedChangeCount: Int
-    let token: UInt64
+    let token: String
+
+    func owns(_ pasteboard: NSPasteboard) -> Bool {
+      pasteboard.changeCount == expectedChangeCount && pasteboard.string(forType: transientTokenType) == token
+    }
   }
 
-  private struct RestoreState {
-    var active: [String: ActiveRestore] = [:]
-    var nextToken: UInt64 = 0
-  }
+  private static let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+  private static let transientTokenType = NSPasteboard.PasteboardType("im.owltype.transient-paste")
+  private static let restoreState = OSAllocatedUnfairLock(initialState: [String: ActiveRestore]())
 
-  private static let restoreState = OSAllocatedUnfairLock(initialState: RestoreState())
-
-  static func snapshot(from pasteboard: NSPasteboard) -> Snapshot {
+  private static func snapshot(from pasteboard: NSPasteboard) -> Snapshot {
     let items: [[NSPasteboard.PasteboardType: Data]] = (pasteboard.pasteboardItems ?? []).compactMap { item in
       let payload = item.types.reduce(into: [NSPasteboard.PasteboardType: Data]()) { result, type in
         if let data = item.data(forType: type) { result[type] = data }
@@ -49,45 +50,55 @@ enum OwlPasteInserter {
     return Snapshot(items: items)
   }
 
-  static func restore(_ snapshot: Snapshot, to pasteboard: NSPasteboard) {
-    pasteboard.clearContents()
-    guard !snapshot.items.isEmpty else { return }
-    let restored: [NSPasteboardItem] = snapshot.items.map { payload in
+  private static func restore(_ active: ActiveRestore, to pasteboard: NSPasteboard) {
+    let restored: [NSPasteboardItem] = active.original.items.map { payload in
       let item = NSPasteboardItem()
       for (type, data) in payload { item.setData(data, forType: type) }
       return item
     }
-    pasteboard.writeObjects(restored)
+    guard active.owns(pasteboard) else { return }
+    let clearedCount = pasteboard.clearContents()
+    if !restored.isEmpty, pasteboard.changeCount == clearedCount { pasteboard.writeObjects(restored) }
   }
 
   static func paste(
     _ text: String,
     pasteboard: NSPasteboard = .general,
-    postKey: () -> Bool = { postCommandV() },
+    preflightPostEvent: () -> Bool = { CGPreflightPostEventAccess() },
+    canPost: () -> Bool = { true },
+    targetPID: pid_t? = nil,
+    postKey: (() -> Bool)? = nil,
     scheduleRestore: (@escaping () -> Void) -> Void = { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: $0) }
   ) -> Bool {
+    guard preflightPostEvent() else { return false }
     let name = pasteboard.name.rawValue
-    let token = restoreState.withLockUnchecked { state -> UInt64? in
-      let active = state.active[name]
-      let saved = active.flatMap { $0.expectedChangeCount == pasteboard.changeCount ? $0.original : nil }
-        ?? snapshot(from: pasteboard)
-      pasteboard.clearContents()
-      guard pasteboard.setString(text, forType: .string) else {
-        state.active.removeValue(forKey: name)
-        restore(saved, to: pasteboard)
-        return nil
-      }
-      let writtenCount = pasteboard.changeCount
-      state.nextToken &+= 1
-      let token = state.nextToken
-      state.active[name] = ActiveRestore(original: saved, expectedChangeCount: writtenCount, token: token)
-      guard postKey() else {
-        restoreIfCurrent(token, pasteboard: pasteboard, state: &state)
-        return nil
-      }
-      return token
+    let token = UUID().uuidString
+    let prepared = restoreState.withLockUnchecked { state -> Bool in
+      if state[name]?.owns(pasteboard) == true { return false }
+      state.removeValue(forKey: name)
+      let originalCount = pasteboard.changeCount
+      let saved = snapshot(from: pasteboard)
+      let item = NSPasteboardItem()
+      guard item.setString(text, forType: .string), item.setData(Data(), forType: transientType),
+            item.setString(token, forType: transientTokenType), pasteboard.changeCount == originalCount else { return false }
+      let clearedCount = pasteboard.clearContents()
+      let active = ActiveRestore(original: saved, expectedChangeCount: clearedCount, token: token)
+      guard pasteboard.changeCount == clearedCount, pasteboard.writeObjects([item]), active.owns(pasteboard) else { return false }
+      state[name] = active
+      return true
     }
-    guard let token else { return false }
+    guard prepared else { return false }
+    // Live AX checks can reenter. The marker keeps this paste reserved while the lock is released.
+    let targetAllowed = canPost()
+    let posted = restoreState.withLockUnchecked { state -> Bool in
+      guard targetAllowed, let active = state[name], active.token == token, active.owns(pasteboard),
+            postKey?() ?? postCommandV(targetPID: targetPID, preflightPostEvent: preflightPostEvent) else {
+        restoreIfCurrent(token, pasteboard: pasteboard, state: &state)
+        return false
+      }
+      return true
+    }
+    guard posted else { return false }
     scheduleRestore {
       restoreState.withLockUnchecked { state in
         restoreIfCurrent(token, pasteboard: pasteboard, state: &state)
@@ -96,27 +107,28 @@ enum OwlPasteInserter {
     return true
   }
 
-  private static func restoreIfCurrent(_ token: UInt64, pasteboard: NSPasteboard, state: inout RestoreState) {
+  private static func restoreIfCurrent(_ token: String, pasteboard: NSPasteboard, state: inout [String: ActiveRestore]) {
     let name = pasteboard.name.rawValue
-    guard let active = state.active[name], active.token == token else { return }
-    state.active.removeValue(forKey: name)
-    if active.expectedChangeCount == pasteboard.changeCount {
-      restore(active.original, to: pasteboard)
-    }
+    guard let active = state[name], active.token == token else { return }
+    state.removeValue(forKey: name)
+    restore(active, to: pasteboard)
   }
 
-  static func copyOnly(_ text: String) {
+  static func copyOnly(_ text: String, pasteboard: NSPasteboard = .general) -> Bool {
     restoreState.withLockUnchecked { state in
-      let pasteboard = NSPasteboard.general
-      state.active.removeValue(forKey: pasteboard.name.rawValue)
+      let name = pasteboard.name.rawValue
+      guard state[name]?.owns(pasteboard) != true else { return false }
+      state.removeValue(forKey: name)
       pasteboard.clearContents()
-      pasteboard.setString(text, forType: .string)
+      return pasteboard.setString(text, forType: .string)
     }
   }
 
   static func postCommandV(
+    targetPID: pid_t? = nil,
     preflightPostEvent: () -> Bool = { CGPreflightPostEventAccess() },
-    postEvent: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
+    postToPID: (CGEvent, pid_t) -> Void = { $0.postToPid($1) },
+    postGlobal: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
   ) -> Bool {
     guard preflightPostEvent(), let source = CGEventSource(stateID: .combinedSessionState) else { return false }
     let vKey = CGKeyCode(9)
@@ -126,57 +138,15 @@ enum OwlPasteInserter {
     }
     keyDown.flags = .maskCommand
     keyUp.flags = .maskCommand
-    postEvent(keyDown)
-    postEvent(keyUp)
+    if let targetPID {
+      postToPID(keyDown, targetPID)
+      postToPID(keyUp, targetPID)
+    } else {
+      postGlobal(keyDown)
+      postGlobal(keyUp)
+    }
     return true
   }
-}
-
-enum OwlTemplateDeliveryOutcome: Equatable {
-  enum Reason: String, Equatable {
-    case missingHost, focusNotRestored, targetChanged, unverifiableTarget, secureInput
-    case originalNotPreserved, selectionNotPrepared
-  }
-  enum Cursor: Equatable { case positioned, leftAtEnd, positionUnverified }
-  case notAttempted(Reason)
-  case attemptedUnverified
-  case confirmed
-  case confirmedWithCursor(Cursor)
-  // The uncertain write was original trigger preservation, NOT template result delivery.
-  case originalPreservationUnverified
-
-  var finishesPresentation: Bool {
-    self == .confirmed || self == .confirmedWithCursor(.positioned)
-  }
-  var keepsHostFocus: Bool {
-    switch self {
-    case .attemptedUnverified, .originalPreservationUnverified, .confirmed, .confirmedWithCursor: return true
-    case .notAttempted: return false
-    }
-  }
-  var message: String {
-    switch self {
-    case .confirmed: return "已确认插入。"
-    case .confirmedWithCursor(.positioned): return "已插入，光标已定位。"
-    case .confirmedWithCursor(.leftAtEnd): return "正文已插入，光标仍在末尾；此输入框未完成指定位置定位。"
-    case .confirmedWithCursor(.positionUnverified): return "正文已插入，光标位置未能确认；请检查原输入框。"
-    case .attemptedUnverified: return "已尝试插入，暂无法确认。若有光标字段，定位也未确认。请先检查原输入框；需要时复制结果。"
-    case .originalPreservationUnverified: return "已尝试保留原触发文本，暂无法确认；模板结果未插入。请检查原输入框，结果可复制使用。"
-    case .notAttempted(.selectionNotPrepared): return "未能确认原触发文本的选区，未插入。结果已保留，可复制使用。"
-    case .notAttempted(.originalNotPreserved): return "未能安全保留原触发文本，模板结果未插入；请检查原输入框，结果可复制使用。"
-    case .notAttempted(.missingHost): return "没有可用的原输入框，未插入。结果已保留，可复制使用。"
-    case .notAttempted(.focusNotRestored): return "未能恢复原应用焦点，未插入。结果已保留，可复制使用。"
-    case .notAttempted(.targetChanged): return "原输入目标已改变，未插入。结果已保留，可复制使用。"
-    case .notAttempted(.unverifiableTarget): return "无法确认原输入框，未插入。结果已保留，可复制使用。"
-    case .notAttempted(.secureInput): return "当前输入环境不能安全插入。结果已保留，可复制使用。"
-    }
-  }
-}
-
-enum OwlTemplatePresentationPreparation: Equatable {
-  case ready
-  case originalNotAttempted(OwlTemplateDeliveryOutcome.Reason)
-  case originalAttemptedUnverified
 }
 
 /// One invocation's text ownership. Original-input preservation and result delivery each have
@@ -258,7 +228,7 @@ final class OwlTemplateHostDelivery {
   private let focusedFieldReader: (NSRunningApplication) -> Field?
   private let cursorMove: ((Field, NSRange, NSRange, String) -> Bool)?
   private let privacyProvider: () -> OwlClientPrivacyState
-  private let pasteAction: (String) -> Bool
+  private let pasteAction: ((String) -> Bool)?
   private let pasteSettle: (@escaping () -> Void) -> Void
   private var imkRebindPollsRemaining = 6
   private weak var presentationWindow: NSWindow?
@@ -275,7 +245,7 @@ final class OwlTemplateHostDelivery {
     focusedFieldReader = environment.focusedField ?? { Self.focusedField($0) }
     cursorMove = environment.cursorMove
     privacyProvider = environment.privacy ?? { [weak controller] in controller?.privacyStateProvider() ?? OwlClientPrivacyState.current() }
-    pasteAction = environment.paste ?? { OwlPasteInserter.paste($0) }
+    pasteAction = environment.paste
     pasteSettle = environment.pasteSettle ?? { action in
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: action)
     }
@@ -478,10 +448,12 @@ final class OwlTemplateHostDelivery {
     access.settle(finish)
   }
 
-  func deliver(_ result: OwlTemplateInvocation.Result, completion: @escaping (OwlTemplateDeliveryOutcome) -> Void) {
+  func deliver(_ result: OwlTemplateInvocation.Result, beforeNativeWrite: @escaping () -> Bool = { true },
+               completion: @escaping (OwlTemplateDeliveryOutcome) -> Void) {
+    guard !invalid else { completion(.notAttempted(.targetChanged)); return }
     if !immediate { rebindToActivatedClient(bundleID: hostApp?.bundleIdentifier) }
     if !shouldUseIMKDelivery() {
-      deliverViaPaste(result, completion: completion)
+      deliverViaPaste(result, beforeNativeWrite: beforeNativeWrite, completion: completion)
       return
     }
     // Stream UTF-8 scalar chunks: expanded output may exceed the bounded request ABI.
@@ -496,10 +468,10 @@ final class OwlTemplateHostDelivery {
     }
     if !chunk.isEmpty { let _: Bool = core.call("result_chunk", ["text": chunk]) }
     let effect: Effect = core.call("plan", facts(planning: true))
-    performDelivery(effect, result: result, completion: completion)
+    performDelivery(effect, result: result, beforeNativeWrite: beforeNativeWrite, completion: completion)
   }
 
-  private func deliverViaPaste(_ result: OwlTemplateInvocation.Result,
+  private func deliverViaPaste(_ result: OwlTemplateInvocation.Result, beforeNativeWrite: @escaping () -> Bool,
                                completion: @escaping (OwlTemplateDeliveryOutcome) -> Void) {
     if let reason = liveRejection(immediate: false) {
       completion(.notAttempted(reason))
@@ -520,16 +492,22 @@ final class OwlTemplateHostDelivery {
       let admission: Effect = core.call("admit", ["kind": "result", "sourceValid": true, "rejection": NSNull(), "revision": 0])
       traceEffect("paste_admit", admission)
       if let code = admission.outcome { completion(Self.outcome(code)); return }
-      let pasted = pasteAction(result.text)
+      guard beforeNativeWrite() else { completion(.notAttempted(.targetChanged)); return }
+      var rejection: OwlTemplateDeliveryOutcome.Reason?
+      let pasted = pasteAction?(result.text) ?? OwlPasteInserter.paste(result.text, canPost: { [self] in
+        rejection = invalid ? .targetChanged : liveRejection(immediate: false)
+        return rejection == nil
+      }, targetPID: hostApp?.processIdentifier)
       Self.trace("paste_write dispatched=\(pasted)")
       let receipt: Effect = core.call("write_receipt", ["kind": "result", "dispatched": pasted, "confirmed": true])
       traceEffect("paste_receipt", receipt)
       guard receipt.ignored != true else { return }
-      completion(pasted ? Self.outcome(receipt.outcome ?? "confirmed") : .notAttempted(.missingHost))
+      completion(pasted ? Self.outcome(receipt.outcome ?? "confirmed") : .notAttempted(rejection ?? .missingHost))
     }
   }
 
   private func performDelivery(_ effect: Effect, result: OwlTemplateInvocation.Result,
+                               beforeNativeWrite: () -> Bool,
                                completion: @escaping (OwlTemplateDeliveryOutcome) -> Void) {
     traceEffect("delivery", effect)
     guard effect.ignored != true else { return }
@@ -537,6 +515,7 @@ final class OwlTemplateHostDelivery {
     let origin = Self.nativeRange(effect.origin)
     if let code = admit("result", read: origin).outcome { completion(Self.outcome(code)); return }
     let replacement = Self.nativeRange(effect.replacement)
+    guard beforeNativeWrite() else { completion(.notAttempted(.targetChanged)); return }
     let dispatched = access.insert(result.text, replacement)
     Self.trace("result_write dispatched=\(dispatched) explicit_range=\(replacement != nil)")
     let receipt: Effect = core.call("write_receipt", [
@@ -603,20 +582,20 @@ final class OwlTemplateHostDelivery {
   private func liveRejection(immediate: Bool) -> OwlTemplateDeliveryOutcome.Reason? {
     let privacy = privacyProvider()
     if isPreeditImmediateActive() {
-      guard preeditAutomaticValidity?() != false else { return .targetChanged }
+      guard preeditAutomaticValidity?() != false, !invalid else { return .targetChanged }
       return (privacy.isSecureInputEnabled || privacy.isPasswordLike) ? .secureInput : nil
     }
     guard let hostApp, !hostApp.isTerminated() else { return .missingHost }
     if !immediate { rebindToActivatedClient(bundleID: hostApp.bundleIdentifier) }
     let current = readFocusedField()
+    if source == nil, let field, let current, !CFEqual(field.element, current.element) { invalidate() }
     if privacy.isSecureInputEnabled || privacy.isPasswordLike || field?.isSecure == true || current?.isSecure == true {
       return .secureInput
     }
-    if preeditAutomaticValidity?() == false || !hostApp.isActive() { return .targetChanged }
+    if preeditAutomaticValidity?() == false || !hostApp.isActive() || invalid { return .targetChanged }
     if source != nil {
       return legacyAutomaticSourceRejection(immediate: immediate, hostBundleID: hostApp.bundleIdentifier, current: current)
     }
-    if let field, let current, !CFEqual(field.element, current.element) { return .targetChanged }
     return nil
   }
 

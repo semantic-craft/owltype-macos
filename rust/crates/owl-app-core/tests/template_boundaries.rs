@@ -727,3 +727,44 @@ fn raycast_trigger_edit_respects_auto_enable_and_selected_conflicts() {
     skipped["rows"][1]["selected"] = json!(false);
     assert_eq!(edit(&skipped, "/asking")["invocationMode"], "automatic");
 }
+
+#[test]
+fn raycast_edit_of_automatic_trigger_downgrades_when_it_conflicts_with_baseline() {
+    let dir = temp_data_dir("raycast-edit-conflict");
+    let data_dir = dir.to_str().unwrap();
+    let baseline = Library {
+        format_version: 1,
+        entries: vec![auto_entry(
+            "30000000-0000-0000-0000-000000000002",
+            "/ask",
+            Expansion::Immediate,
+        )],
+    };
+    dispatch_storage(
+        data_dir,
+        "library_save",
+        json!({"library": baseline, "expected": Value::Null}),
+        None,
+    )
+    .unwrap();
+    let bytes = serde_json::to_vec(&json!([
+        {"name": "Explain", "text": "Body", "keyword": "/eli5"},
+    ]))
+    .unwrap();
+    let (preview, _) =
+        dispatch_storage(data_dir, "import_preview", json!({"bytes": bytes}), None).unwrap();
+    assert_eq!(preview["rows"][0]["entry"]["invocationMode"], "automatic");
+    let edited = template_rule(
+        "import_change",
+        json!({"preview": preview, "index": 0, "action": "trigger", "trigger": "/asking"}),
+    )
+    .unwrap();
+    let commit = dispatch_storage(data_dir, "import_commit", json!({"preview": edited}), None);
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(edited["rows"][0]["entry"]["invocationMode"], "searchOnly");
+    let (committed, did_commit) = commit.unwrap();
+    assert!(did_commit);
+    let saved: Library = serde_json::from_value(committed).unwrap();
+    assert_eq!(saved.entries.len(), 2);
+    assert!(validate(&saved).is_ok());
+}

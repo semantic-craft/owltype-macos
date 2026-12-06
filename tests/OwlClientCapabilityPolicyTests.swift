@@ -50,6 +50,14 @@ final class OwlClientCapabilityPolicyTests: XCTestCase {
     XCTAssertEqual(docs.delayedCandidatePositioning.reason, .delayedForGoogleDocsClient)
   }
 
+  func testTabbitDeniesIMKRangesAsChromium() {
+    let decisions = policy.evaluate(.init(host: .init(bundleID: "com.tab-browser.Tabbit")))
+    for decision in [decisions.selectedRange, decisions.surroundingText, decisions.replacementRange] {
+      XCTAssertFalse(decision.allowed)
+      XCTAssertEqual(decision.reason, .deniedChromiumClient)
+    }
+  }
+
   func testElectronDeniesRangesAndRequestsDelayedPositioning() {
     // claudefordesktop/codex：07-21 真机实锤（`<` 菜单 → `<<>`）后补入清单——Electron 宿主
     // 的 insertText(replacementRange:) 只认位置不删除，写路径必须拿不到 replacementRange。

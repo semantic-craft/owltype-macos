@@ -17,7 +17,7 @@ final class OwlTextInserter {
     bundleID: String?,
     axSet: () -> Bool,
     paste: (String) -> Bool,
-    copyOnly: (String) -> Void
+    copyOnly: (String) -> Bool
   ) -> OwlInsertOutcome {
     OwlTemplateHostDelivery.replaceSelection(
       text,
@@ -40,7 +40,7 @@ extension OwlTemplateHostDelivery {
     frontmostApp: NSRunningApplication? = nil,
     imkInsert: ((String) -> Bool)? = nil,
     paste: (String) -> Bool = { OwlPasteInserter.paste($0) },
-    copyOnly: (String) -> Void = { OwlPasteInserter.copyOnly($0) }
+    copyOnly: (String) -> Bool = { OwlPasteInserter.copyOnly($0) }
   ) -> OwlInsertOutcome {
     if let imkInsert {
       if imkInsert(text) { return .inserted(.imkInsert) }
@@ -50,8 +50,7 @@ extension OwlTemplateHostDelivery {
     }
     if let app = frontmostApp, !app.isActive { app.activate() }
     if paste(text) { return .inserted(.paste) }
-    copyOnly(text)
-    return .copiedToClipboard
+    return copyOnly(text) ? .copiedToClipboard : .failed("插入失败。")
   }
 
   @MainActor
@@ -61,7 +60,7 @@ extension OwlTemplateHostDelivery {
     session: OwlAppSession,
     axSet: () -> Bool,
     paste: (String) -> Bool = { OwlPasteInserter.paste($0) },
-    copyOnly: (String) -> Void = { OwlPasteInserter.copyOnly($0) }
+    copyOnly: (String) -> Bool = { OwlPasteInserter.copyOnly($0) }
   ) -> OwlInsertOutcome {
     struct Step: Decodable { let strategy: OwlInsertStrategy?; let done: Bool }
     var step: Step = session.call("begin", [
@@ -74,7 +73,7 @@ extension OwlTemplateHostDelivery {
       case .imkInsert: success = false
       case .axSelectedText: success = axSet()
       case .paste: success = paste(text)
-      case .clipboardOnly: copyOnly(text); success = true
+      case .clipboardOnly: success = copyOnly(text)
       }
       step = session.call("result", ["success": success])
       if step.done { return strategy == .clipboardOnly ? .copiedToClipboard : .inserted(strategy) }
