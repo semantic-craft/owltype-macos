@@ -954,6 +954,7 @@ extension OwlAutomaticExpansionTests {
     OwlKeyboardPreferences.shiftSwitchCJK = true
     defer { OwlKeyboardPreferences.shiftSwitchCJK = previousShiftTap }
     let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    controller.destroySession()
     defer { controller.destroySession() }
     let client = HabitsTextClient()
     client.appID = "com.google.Chrome"
@@ -987,6 +988,7 @@ extension OwlAutomaticExpansionTests {
     for trigger in ["/eli5", "/ask", "/ai"] {
       try withSharedAutomaticEntries([entry(trigger, body: "Snippet")]) {
         let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+        controller.destroySession()
         defer { controller.destroySession(); OwlAIWindow.shared.close() }
         let session = FakeEngineSession(composition: context(), input: "", optionState: [.asciiMode: true])
         session.processResult = false
@@ -1080,6 +1082,7 @@ extension OwlAutomaticExpansionTests {
     defer { OwlAIWritingSettings.isEnabled = previous; OwlAIWindow.shared.close() }
     try withSharedAutomaticEntries([entry(trigger, body: "Snippet")]) {
       let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+      controller.destroySession()
       defer { controller.destroySession() }
       let session = FakeEngineSession(composition: context(), input: "", optionState: [.asciiMode: true])
       session.processResult = false
