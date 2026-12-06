@@ -43,20 +43,19 @@ def covers_stages(stages, required: Sequence[str]) -> bool:
     return all(actual.get(name) == 'passed' for name in required)
 
 
-def local_pr_tree_matches_regular_files(base_oid: str, head_oid: str, pr_files: Sequence[str]) -> bool:
+def verified_local_merge_base(base_oid: str, head_oid: str, pr_files: Sequence[str]) -> str | None:
     if not pr_files or not all(re.fullmatch(r'[0-9a-f]{40}', oid) for oid in (base_oid, head_oid)):
-        return False
+        return None
     try:
-        git = git_output
-        if any(git(REPO_ROOT, 'cat-file', '-t', oid).strip() != b'commit' for oid in (base_oid, head_oid)):
-            return False
-        bases = git(REPO_ROOT, 'merge-base', '--all', base_oid, head_oid).decode().splitlines()
+        if any(git_output(REPO_ROOT, 'cat-file', '-t', oid).strip() != b'commit' for oid in (base_oid, head_oid)):
+            return None
+        bases = git_output(REPO_ROOT, 'merge-base', '--all', base_oid, head_oid).decode().splitlines()
         if len(bases) != 1:
-            return False
+            return None
         changed, non_regular = raw_diff_paths(REPO_ROOT, f'{bases[0]}...{head_oid}')
     except (OSError, ValueError, subprocess.CalledProcessError):
-        return False
-    return not non_regular and changed == set(pr_files)
+        return None
+    return bases[0] if not non_regular and changed == set(pr_files) else None
 
 
 def passing_receipt(root: Path, head: str, pr_files: Sequence[str] | None = None, *,
@@ -64,7 +63,8 @@ def passing_receipt(root: Path, head: str, pr_files: Sequence[str] | None = None
     """Find the newest clean, unchanged receipt covering this PR head."""
     routing = plan_for_files(pr_files) if pr_files else None
     found = []
-    tree_matches = None
+    merge_base_checked = False
+    local_merge_base = None
     for result in root.glob('*/result.json'):
         try:
             data = json.loads(result.read_text(encoding='utf-8'))
@@ -83,9 +83,12 @@ def passing_receipt(root: Path, head: str, pr_files: Sequence[str] | None = None
                 continue
         elif (scope == 'scoped' and base_oid and pr_files and routing and routing['scope'] == 'scoped'
               and covers_stages(data.get('gate_stages'), routing['stages_planned'])):
-            if tree_matches is None:
-                tree_matches = local_pr_tree_matches_regular_files(base_oid, head, pr_files)
-            if not tree_matches:
+            if not merge_base_checked:
+                local_merge_base = verified_local_merge_base(base_oid, head, pr_files)
+                merge_base_checked = True
+            recorded = data.get('routing')
+            if (local_merge_base is None or not isinstance(recorded, dict)
+                    or recorded.get('merge_base') != local_merge_base or recorded.get('head') != head):
                 continue
         else:
             continue
@@ -137,9 +140,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     def pr_view(repo):
-        fields = 'headRefOid,baseRefOid,state,changedFiles'
+        fields = 'headRefOid,baseRefOid,baseRefName,state,changedFiles'
         view = json.loads(gh('pr', 'view', str(args.number), '--repo', repo, '--json', fields))
         if (not isinstance(view, dict) or not isinstance(view.get('state'), str)
+                or not isinstance(view.get('baseRefName'), str) or not view['baseRefName']
                 or not all(isinstance(view.get(key), str) and re.fullmatch(r'[0-9a-f]{40}', view[key])
                            for key in ('headRefOid', 'baseRefOid'))):
             raise ValueError('invalid PR metadata')
@@ -172,6 +176,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f'merge-pr: #{args.number} head {head} gate receipt {receipt / "summary.md"}')
     if args.dry_run:
         return 0
+    # gh offers --match-head-commit only. Comparing both PR views around file discovery
+    # and binding a scoped receipt to the verified merge base are the client-side base checks.
     subprocess.run(['gh', 'pr', 'merge', str(args.number), '--repo', repo, '--squash', '--delete-branch',
                     '--match-head-commit', head], check=True)
     return 0

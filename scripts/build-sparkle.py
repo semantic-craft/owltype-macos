@@ -97,7 +97,8 @@ def verify_upstream(upstream):
     if not stat.S_ISDIR(upstream.lstat().st_mode):
         raise ValueError("Sparkle source must be a directory")
     if (upstream / ".git").exists():
-        revision = run("git", "--no-replace-objects", "-C", str(upstream), "rev-parse", "HEAD",
+        revision = run("git", "--no-replace-objects", "-C", str(upstream),
+                       "rev-parse", "--verify", "HEAD^{commit}",
                        capture_output=True, text=True).stdout.strip()
         if revision != REVISION:
             raise ValueError("unexpected Sparkle submodule revision")

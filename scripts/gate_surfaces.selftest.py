@@ -69,6 +69,18 @@ class PlanTests(unittest.TestCase):
                 self.assertEqual(plan['stages_planned'], list(FULL_STAGES))
                 self.assertEqual(plan['stages_skipped'], [])
 
+    def test_seed_and_artifact_secret_inputs_require_full_gate(self):
+        for path in ('licenses/Unlicense.txt', 'resources/licenses/file',
+                     'rust/resources/licenses/file', 'resources/rerank-models.lock.json',
+                     'rust/plugins/phrase_table/LICENSE', 'scripts/msime_pin.py',
+                     'scripts/fetch-msime-resources.py', 'scripts/fetch-rerank-models.py',
+                     'scripts/check-artifact-secrets.sh', 'scripts/check-secrets.sh',
+                     'scripts/secret-finding-policy.py', 'scripts/secret-finding-policy.selftest.py'):
+            with self.subTest(path=path):
+                plan = plan_for_files([path])
+                self.assertEqual(plan['stages_planned'], list(FULL_STAGES))
+                self.assertEqual(plan['escalation_reason'], f'force-full path: {path}')
+
     def test_empty_unknown_and_invalid_paths_fail_closed(self):
         self.assertTrue(plan_for_files([])['escalated_to_full'])
         for path in ('mystery/file', 'scripts', 'docs/../Makefile', '/docs/index.md',
@@ -81,7 +93,7 @@ class PlanTests(unittest.TestCase):
         self.assertFalse(explicit['escalated_to_full'])
 
     def test_combined_plan_is_a_canonical_ordered_union(self):
-        files = ['docs/file', 'sources/file', 'rust/file', 'scripts/check-secrets.sh', 'progress/report']
+        files = ['docs/file', 'sources/file', 'rust/file', 'scripts/check-navigation.py', 'progress/report']
         plan = plan_for_files(files)
         self.assertEqual(plan, plan_for_files(list(reversed(files)) + files))
         self.assertEqual(plan['surfaces'], ['docs', 'swift', 'rust', 'scripts'])

@@ -84,6 +84,11 @@ class BuildPermissionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unexpected Sparkle gitlink"):
                     builder.build()
                 verify_cache.assert_not_called()
+                git(root, "update-index", "--cacheinfo", f"160000,{pin},Sparkle")
+                (upstream / ".git/objects" / pin[:2] / pin[2:]).unlink()
+                with self.assertRaises(subprocess.CalledProcessError):
+                    builder.build()
+                verify_cache.assert_not_called()
 
     def test_build_other_users_cannot_read_is_not_current(self):
         with tempfile.TemporaryDirectory(prefix="owl-sparkle-modes-") as directory:

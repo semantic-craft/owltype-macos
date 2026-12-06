@@ -195,7 +195,7 @@ fn has_legacy_tracking(conn: &Connection) -> Result<bool, String> {
     conn.query_row(
         "SELECT EXISTS(
                  SELECT 1 FROM sqlite_master
-                 WHERE type='table' AND name='owl_host_quick_phrases'
+                 WHERE type='table' AND name='owl_host_quick_phrases' COLLATE NOCASE
              )",
         [],
         |row| row.get(0),
@@ -219,13 +219,15 @@ fn has_seed_quick_phrase_schema(conn: &Connection) -> rusqlite::Result<bool> {
     const INDEX: &str =
         r#"create index idx_quick_parases_key_weight on quick_parases ( "key" , "weight" desc )"#;
 
-    let mut stmt = conn
-        .prepare("SELECT type, name, sql FROM main.sqlite_master WHERE tbl_name='quick_parases'")?;
+    let mut stmt = conn.prepare(
+        "SELECT type, name, sql FROM main.sqlite_master WHERE tbl_name='quick_parases' COLLATE NOCASE",
+    )?;
     let mut rows = stmt.query([])?;
     let (mut table_requires_autoindex, mut index, mut autoindex) = (None, false, false);
     while let Some(row) = rows.next()? {
         let kind = row.get::<_, String>(0)?;
-        let name = row.get::<_, String>(1)?;
+        let mut name = row.get::<_, String>(1)?;
+        name.make_ascii_lowercase();
         let sql = row.get::<_, Option<String>>(2)?;
         match (kind.as_str(), name.as_str(), sql.as_deref()) {
             ("table", "quick_parases", Some(sql)) => {

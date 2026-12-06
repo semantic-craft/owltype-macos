@@ -31,6 +31,8 @@ def receipt(root: Path, name: str, **overrides) -> None:
             'gate_stages': passed_stages(FULL_STAGES)}
     for key, value in overrides.items():
         data[key] = value
+    if data['scope'] == 'scoped':
+        data.setdefault('routing', {'merge_base': BASE, 'head': HEAD})
     (root / name).mkdir()
     (root / name / 'result.json').write_text(json.dumps(data), encoding='utf-8')
 
@@ -39,7 +41,7 @@ class PassingReceiptTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        verify_tree = patch.object(merge_pr, 'local_pr_tree_matches_regular_files', return_value=True)
+        verify_tree = patch.object(merge_pr, 'verified_local_merge_base', return_value=BASE)
         self.addCleanup(verify_tree.stop)
         self.verify_tree = verify_tree.start()
 
@@ -89,11 +91,19 @@ class PassingReceiptTests(unittest.TestCase):
         receipt(self.root, 'valid', scope='scoped', gate_stages=stages)
         self.assertEqual(merge_pr.passing_receipt(self.root, HEAD, paths, base_oid=BASE), self.root / 'valid')
 
+    def test_scoped_receipt_requires_matching_routing_head_and_merge_base(self):
+        stages = passed_stages(plan_for_files(DOCS)['stages_planned'])
+        for number, routing in enumerate((None, {}, ['malformed'], {'head': HEAD},
+                                          {'head': HEAD, 'merge_base': OTHER},
+                                          {'head': OTHER, 'merge_base': BASE})):
+            receipt(self.root, str(number), scope='scoped', gate_stages=stages, routing=routing)
+        self.assertIsNone(merge_pr.passing_receipt(self.root, HEAD, DOCS, base_oid=BASE))
+
     def test_unverified_tree_requires_full_receipt(self):
         receipt(self.root, 'scoped', scope='scoped',
                 gate_stages=passed_stages(plan_for_files(DOCS)['stages_planned']))
         self.assertIsNone(merge_pr.passing_receipt(self.root, HEAD, DOCS))
-        self.verify_tree.return_value = False
+        self.verify_tree.return_value = None
         self.assertIsNone(merge_pr.passing_receipt(self.root, HEAD, DOCS, base_oid=BASE))
         receipt(self.root, 'full')
         self.assertEqual(merge_pr.passing_receipt(self.root, HEAD, DOCS, base_oid=BASE),
@@ -143,20 +153,24 @@ class GitHubFilesTests(unittest.TestCase):
             stages = [{'name': name, 'status': 'passed'}
                       for name in plan_for_files(DOCS)['stages_planned']]
             receipt(root, 'docs', scope='scoped', gate_stages=stages)
-            view = {'state': 'OPEN', 'headRefOid': HEAD, 'baseRefOid': BASE, 'changedFiles': 1}
+            view = {'state': 'OPEN', 'headRefOid': HEAD, 'baseRefOid': BASE,
+                    'baseRefName': 'main', 'changedFiles': 1}
             for files, latest, status in (([self.entry(DOCS[0])], view, 0),
                                           ([self.entry('sources/App.swift')], view, 1),
                                           ([], view, 1),
-                                          ([self.entry(DOCS[0])], {**view, 'baseRefOid': OTHER}, 1)):
+                                          ([self.entry(DOCS[0])], {**view, 'baseRefOid': OTHER}, 1),
+                                          ([self.entry(DOCS[0])], {**view, 'baseRefName': 'release'}, 1)):
                 with self.subTest(files=files, latest=latest):
                     with (patch.object(merge_pr, 'verification_dir', return_value=root),
                           patch.object(merge_pr, 'gh', side_effect=[
-                              REPO, json.dumps(view), json.dumps([files]), json.dumps(latest)]),
-                          patch.object(merge_pr, 'local_pr_tree_matches_regular_files', return_value=True),
+                              REPO, json.dumps(view), json.dumps([files]), json.dumps(latest)]) as gh,
+                          patch.object(merge_pr, 'verified_local_merge_base', return_value=BASE),
                           patch.object(merge_pr.subprocess, 'run') as run,
                           patch('builtins.print')):
                         self.assertEqual(merge_pr.main(['1', '--dry-run']), status)
                         run.assert_not_called()
+                        fields = gh.call_args_list[1].args[-1].split(',')
+                        self.assertIn('baseRefName', fields)
 
 
 class LocalTreeTests(unittest.TestCase):
@@ -184,17 +198,18 @@ class LocalTreeTests(unittest.TestCase):
             git('commit', '-qm', 'change type')
             symlink_head = git('rev-parse', 'HEAD')
             with patch.object(merge_pr, 'REPO_ROOT', root):
-                verify_tree = merge_pr.local_pr_tree_matches_regular_files
-                self.assertTrue(verify_tree(base, regular_head, DOCS))
-                self.assertFalse(verify_tree(base, regular_head, [*DOCS, 'docs/missing']))
-                self.assertFalse(verify_tree(OTHER, regular_head, DOCS))
-                self.assertFalse(verify_tree(base, OTHER, DOCS))
-                self.assertFalse(verify_tree(base, symlink_head, DOCS))
-                self.assertFalse(verify_tree(symlink_head, regular_head, []))
+                verify_tree = merge_pr.verified_local_merge_base
+                self.assertEqual(verify_tree(base, regular_head, DOCS), base)
+                self.assertIsNone(verify_tree(base, regular_head, [*DOCS, 'docs/missing']))
+                self.assertIsNone(verify_tree(OTHER, regular_head, DOCS))
+                self.assertIsNone(verify_tree(base, OTHER, DOCS))
+                self.assertIsNone(verify_tree(base, symlink_head, DOCS))
+                self.assertIsNone(verify_tree(symlink_head, regular_head, []))
                 records = root / 'receipts'
                 records.mkdir()
                 receipt(records, 'scoped', scope='scoped',
                         before={'head': symlink_head, 'status': ''}, after={'head': symlink_head, 'status': ''},
+                        routing={'head': symlink_head, 'merge_base': base},
                         gate_stages=passed_stages(plan_for_files(DOCS)['stages_planned']))
                 self.assertIsNone(merge_pr.passing_receipt(records, symlink_head, DOCS, base_oid=base))
 

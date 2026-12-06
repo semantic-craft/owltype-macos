@@ -226,17 +226,21 @@ rust_checks() {
 
 test_index_ready() {
   local store=build/gate-tests/Index.noindex/DataStore
-  local first_entry
-  [[ -d "$store" && ! -L "$store" ]] && first_entry="$(find "$store" -mindepth 1 -maxdepth 1 -print -quit)" &&
+  local units="$store/v5/units" first_entry
+  [[ -d "$store" && ! -L "$store" && ! -L "$store/v5" && -d "$units" && ! -L "$units" ]] &&
+    first_entry="$(find "$units" -mindepth 1 -maxdepth 1 -type f -print -quit)" &&
     [[ -n "$first_entry" ]]
 }
 
 swift_tests() {
   stage "business boundary and Swift tests"
   python3 scripts/check-business-boundary.py
-  make test DERIVED_DATA_PATH=build/gate-tests TEST_ONLY=
+  local index_nonce
+  index_nonce="$(uuidgen)"
+  rm -rf build/gate-tests/Index.noindex/DataStore
+  make test DERIVED_DATA_PATH=build/gate-tests TEST_ONLY= TEST_INDEX_NONCE="${index_nonce//-/}"
   if ! test_index_ready; then
-    echo "Swift tests did not produce a non-empty build/gate-tests/Index.noindex/DataStore" >&2
+    echo "Swift tests did not produce index units in build/gate-tests/Index.noindex/DataStore/v5/units" >&2
     return 1
   fi
   built_test_index=1
@@ -264,11 +268,18 @@ import time
 
 
 def signal_group(proc, signum):
-    try:
-        os.killpg(proc.pid, signum)
-    except ProcessLookupError:
-        return False
-    return True
+    deadline = time.monotonic() + 0.05
+    while True:
+        try:
+            os.killpg(proc.pid, signum)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            proc.poll()
+            if signum == 0 or time.monotonic() >= deadline:
+                return None
+            time.sleep(0.01)
 
 
 def main(jobs):
@@ -289,6 +300,7 @@ def main(jobs):
     running = {}
     complete = {}
     started = reported = result = 0
+    cleanup_failed = False
     with tempfile.TemporaryDirectory(prefix="owl-gate.") as directory:
         work = Path(directory)
         try:
@@ -307,7 +319,8 @@ def main(jobs):
                 for index, proc in list(running.items()):
                     status = proc.poll()
                     if status is not None:
-                        signal_group(proc, signal.SIGKILL)
+                        if signal_group(proc, signal.SIGKILL) is None:
+                            cleanup_failed = True
                         complete[index] = status
                         del running[index]
                 while reported in complete and not interrupted:
@@ -329,15 +342,26 @@ def main(jobs):
             while running and time.monotonic() < deadline:
                 for index, proc in list(running.items()):
                     proc.poll()
-                    if not signal_group(proc, 0):
+                    if signal_group(proc, 0) is False:
                         del running[index]
                 if running:
                     time.sleep(0.05)
             for proc in running.values():
-                signal_group(proc, signal.SIGKILL)
+                if signal_group(proc, signal.SIGKILL) is None:
+                    cleanup_failed = True
+                    try:
+                        proc.kill()
+                    except (PermissionError, ProcessLookupError):
+                        pass
+            deadline = time.monotonic() + 0.25
             for proc in running.values():
-                proc.wait()
-    return interrupted or result
+                try:
+                    proc.wait(timeout=max(0, deadline - time.monotonic()))
+                except subprocess.TimeoutExpired:
+                    cleanup_failed = True
+    if cleanup_failed:
+        print("ERROR: could not clean up a parallel gate process group", file=sys.stderr)
+    return interrupted or result or int(cleanup_failed)
 
 
 sys.exit(main(sys.argv[1:]))

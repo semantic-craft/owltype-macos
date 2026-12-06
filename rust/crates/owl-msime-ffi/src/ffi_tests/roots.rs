@@ -113,7 +113,12 @@ fn fresh_dictionary_reconciles_noncanonical_quick_phrase_sql() {
         (
             "",
             "\"key\", \"weight\" DESC",
-            "CREATE TRIGGER custom AFTER UPDATE ON quick_parases BEGIN SELECT 1; END;",
+            "CREATE TRIGGER custom AFTER UPDATE ON QUICK_PARASES BEGIN SELECT 1; END;",
+        ),
+        (
+            "",
+            "\"key\", \"weight\" DESC",
+            "CREATE TABLE OWL_HOST_QUICK_PHRASES (key TEXT);",
         ),
     ] {
         let tmp = TempDir::new().unwrap();
@@ -149,12 +154,20 @@ fn fresh_dictionary_reconciles_noncanonical_quick_phrase_sql() {
             .unwrap();
         let objects: i64 = conn
             .query_row(
-                "SELECT count(*) FROM sqlite_master WHERE tbl_name='quick_parases'",
+                "SELECT count(*) FROM sqlite_master WHERE tbl_name='quick_parases' COLLATE NOCASE",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
         assert_eq!(objects, 2);
+        let legacy_exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='owl_host_quick_phrases' COLLATE NOCASE)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!legacy_exists);
         assert!(!reconcile_quick_phrases(
             &source,
             &staged,

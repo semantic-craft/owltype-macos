@@ -3133,28 +3133,28 @@ final class OwlRustEngineTests: XCTestCase {
 
 final class OwlPreparedEngineFixture {
   private let lock = NSLock()
-  private var template: (root: URL, generation: OwlRustResourceGeneration)?
+  private var template: (root: URL, canonicalResources: URL, contentID: String)?
 
   func makeEngine(sharedSupportURL: URL, userDataURL: URL) throws -> OwlRustEngine {
     try lock.withLock {
       let resources = sharedSupportURL.appendingPathComponent("msime", isDirectory: true)
-        .standardizedFileURL.resolvingSymlinksInPath()
+      let canonicalResources = resources.standardizedFileURL.resolvingSymlinksInPath()
+      let contentID = "seed-\(try OwlRustEngine.contentDigest(of: canonicalResources))"
       let generation = OwlRustResourceGeneration(
-        resourcesURL: resources, contentID: "seed-\(try OwlRustEngine.contentDigest(of: resources))"
+        resourcesURL: resources, contentID: contentID
       )
-      let prepared: (root: URL, generation: OwlRustResourceGeneration)
-      if let template, template.generation.resourcesURL == resources,
-         template.generation.contentID == generation.contentID {
-        prepared = template
+      let preparedRoot: URL
+      if let template, template.canonicalResources == canonicalResources, template.contentID == contentID {
+        preparedRoot = template.root
       } else {
         if let template {
           try FileManager.default.removeItem(at: template.root)
           self.template = nil
         }
-        prepared = try prepare(sharedSupport: sharedSupportURL, generation: generation)
-        template = prepared
+        preparedRoot = try prepare(sharedSupport: sharedSupportURL, generation: generation)
+        template = (preparedRoot, canonicalResources, contentID)
       }
-      let source = dictionaryDirectory(root: prepared.root, generation: generation)
+      let source = dictionaryDirectory(root: preparedRoot, generation: generation)
       let destination = dictionaryDirectory(root: userDataURL, generation: generation)
       try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(),
                                               withIntermediateDirectories: true)
@@ -3173,8 +3173,7 @@ final class OwlPreparedEngineFixture {
     }
   }
 
-  private func prepare(sharedSupport: URL, generation: OwlRustResourceGeneration) throws
-    -> (root: URL, generation: OwlRustResourceGeneration) {
+  private func prepare(sharedSupport: URL, generation: OwlRustResourceGeneration) throws -> URL {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-fixture-\(UUID())")
     let engine = OwlRustEngine(sharedSupportURL: sharedSupport, userDataURL: root,
                                activeGenerationProvider: { generation })
@@ -3184,7 +3183,7 @@ final class OwlPreparedEngineFixture {
     do {
       _ = try XCTUnwrap(valid ? root : nil, "Could not prepare the production dictionary fixture")
       // Clone only the ready dictionaries. Each test owns its journal, cache, and sessions.
-      return (root, generation)
+      return root
     } catch {
       try? FileManager.default.removeItem(at: root)
       throw error

@@ -80,16 +80,24 @@ mode, output, stamp, fingerprint = sys.argv[1:]
 output, stamp = map(Path, (output, stamp))
 
 try:
-    if not stat.S_ISDIR(output.lstat().st_mode):
-        raise ValueError("seed output must be a directory")
+    output_mode = output.lstat().st_mode
+    if not stat.S_ISDIR(output_mode) or (output_mode & 0o555) != 0o555:
+        raise ValueError(f"seed output must be a world-readable and searchable directory: {output}")
     files = {}
     for path in sorted(output.rglob("*")):
         info = path.lstat()
         if stat.S_ISDIR(info.st_mode):
+            if (info.st_mode & 0o555) != 0o555:
+                raise ValueError(f"seed directory must be world-readable and searchable: {path}")
             continue
         if not stat.S_ISREG(info.st_mode):
             raise ValueError(f"unexpected seed entry: {path}")
-        files[path.relative_to(output).as_posix()] = [info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+        permissions = stat.S_IMODE(info.st_mode)
+        if (permissions & 0o444) != 0o444:
+            raise ValueError(f"seed file must be world-readable: {path}")
+        files[path.relative_to(output).as_posix()] = [
+            info.st_size, info.st_mtime_ns, info.st_ctime_ns, permissions
+        ]
     receipt = {"inputs": fingerprint, "files": files}
     if mode == "check":
         sys.exit(0 if json.loads(stamp.read_text()) == receipt else 1)
@@ -114,6 +122,7 @@ if [[ "${OWLTYPE_FORCE_SEED:-0}" != "1" ]] && seed_stamp check; then
   echo "[owltype-seed] official pinned production resources are current"
   exit 0
 fi
+umask 022
 
 fetch_license() {
   local license_id="$1"
@@ -189,5 +198,7 @@ model-policy separately pinned; defaults unchanged
 EOF
 
 python3 "$repo_root/scripts/fetch-rerank-models.py"
+# Copies can retain restrictive permissions from an older private license cache.
+find "$output_dir" -type f ! -perm -0444 -exec chmod a+r {} +
 seed_stamp record
 echo "[owltype-seed] assembled official pinned production resources at $output_dir"

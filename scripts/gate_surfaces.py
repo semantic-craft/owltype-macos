@@ -33,11 +33,14 @@ FULL_PATHS = frozenset({
     'scripts/gate.sh', 'scripts/gate_surfaces.py', 'scripts/verify.py', 'scripts/merge-pr.py',
     'scripts/owl-identity.sh', 'scripts/owl-seed.sh', 'scripts/preinstall', 'scripts/postinstall',
     'scripts/check-business-boundary.py', 'scripts/owl-agent-mcp-licenses.py',
-    'licenses/wubi86-jidian.LICENSE',
     'resources/Info.plist', 'resources/Owltype.entitlements',
+    'resources/rerank-models.lock.json', 'rust/plugins/phrase_table/LICENSE',
+    'scripts/msime_pin.py', 'scripts/check-artifact-secrets.sh', 'scripts/check-secrets.sh',
+    'scripts/secret-finding-policy.py', 'scripts/secret-finding-policy.selftest.py',
 })
 FULL_PREFIXES = (
     'package/', 'installer/', 'patches/', 'data/', 'Sparkle/', 'Owltype.xcodeproj/',
+    'licenses/', 'resources/licenses/', 'rust/resources/licenses/',
     'scripts/release', 'scripts/check-release', 'scripts/check-manifest', 'scripts/check-identity',
     'scripts/owl_distribution', 'scripts/owl_bundle', 'scripts/finalize-release-bundle',
     'scripts/inventory-release-bundle', 'scripts/create-source-archive',
@@ -45,6 +48,7 @@ FULL_PREFIXES = (
     'scripts/check-staged-pkg', 'scripts/install-release', 'scripts/normalize-package-scan',
     'scripts/resource_publish', 'scripts/safe-extract-tar', 'scripts/sparkle-key-transition',
     'scripts/stable-sign-identity', 'scripts/verify-sparkle-eddsa',
+    'scripts/fetch-msime-', 'scripts/fetch-rerank-',
 )
 DOCS_PATHS = frozenset({
     'README.md', 'README.en.md', 'CHANGELOG.md', 'AGENTS.md', 'CONTRIBUTING.md', 'PRIVACY.md',
@@ -62,7 +66,7 @@ def surface_for(path: str) -> str | None:
         return 'swift'
     if path.startswith('progress/') and path.endswith('.py'):
         return 'scripts'
-    if path in DOCS_PATHS or path.startswith(('docs/', 'licenses/', 'progress/')):
+    if path in DOCS_PATHS or path.startswith(('docs/', 'progress/')):
         return 'docs'
     if path.startswith(('rust/', 'include/')):
         return 'rust'

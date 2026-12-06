@@ -177,6 +177,7 @@ clean-deps:
 
 # Rust integration tests need the same SQLite seed as the shipped app. Populate it after
 # Xcode creates the test host, then run without rebuilding away that prepared bundle.
+# The gate supplies a fresh compiler signature because Xcode can reuse objects without recreating index units.
 test: $(DEPS_CHECK)
 	$(MAKE) owl-seed
 	xcodebuild \
@@ -187,6 +188,7 @@ test: $(DEPS_CHECK)
 		CODE_SIGNING_ALLOWED=YES \
 		CODE_SIGN_IDENTITY=- \
 		COMPILER_INDEX_STORE_ENABLE=YES \
+		$(if $(TEST_INDEX_NONCE),OTHER_SWIFT_FLAGS='$$(inherited) -DOWL_GATE_INDEX_$(TEST_INDEX_NONCE)') \
 		build-for-testing
 	$(MAKE) copy-owl-seed DERIVED_DATA_PATH="$(DERIVED_DATA_PATH)" OWL_CONFIG=Debug
 	xcodebuild \

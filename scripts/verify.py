@@ -26,7 +26,7 @@ LIMITS = ['installed input-method acceptance', 'credential-gated Live suites',
 def snapshot(root=ROOT, pinned=None):
     """Describe the checkout at root; a submodule that matches its gitlink is 'pinned'."""
     def git(*args):
-        return subprocess.check_output(['git', *args], cwd=root)
+        return subprocess.check_output(['git', '--no-replace-objects', *args], cwd=root)
 
     untracked = {}
     for raw in git('ls-files', '--others', '--exclude-standard', '-z').split(b'\0'):
@@ -59,7 +59,8 @@ def snapshot(root=ROOT, pinned=None):
                             if (path / '.git').exists() else 'pinned')
     state = {
         'head': git('rev-parse', 'HEAD').decode().strip(),
-        'status': git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none').decode(),
+        'status': git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none')
+        .decode('utf-8', errors='surrogateescape'),
         'tracked_diff_sha256': hashlib.sha256(git('diff', 'HEAD', '--binary', '--no-ext-diff',
                                                 '--no-textconv', '--ignore-submodules=none')).hexdigest(),
         'untracked_sha256': untracked,
@@ -150,7 +151,8 @@ def save(folder, receipt):
             f"- {item['name']}: {item['status']} ({item.get('elapsed_seconds', 'pending')} s)"
             for item in receipt['gate_stages']]
     lines += ['', 'Local evidence; review before sharing. A dirty-tree result is not a PR-head gate.']
-    (folder / 'summary.md').write_text('\n'.join(lines) + '\n')
+    summary = ('\n'.join(lines) + '\n').encode('utf-8', errors='backslashreplace').decode('utf-8')
+    (folder / 'summary.md').write_text(summary, encoding='utf-8')
 
 
 def run_step(command, log, on_line, *, full_navigation):
@@ -161,16 +163,19 @@ def run_step(command, log, on_line, *, full_navigation):
                                         'OWL_GATE_FULL_NAVIGATION': str(int(full_navigation))})
 
         def signal_group(signum):
-            try:
-                os.killpg(process.pid, signum)
-            except PermissionError as error:
-                # Darwin can reject signals while the group leader is exiting.
+            deadline = time.monotonic() + 0.5
+            while True:
                 try:
-                    process.wait(timeout=0.1)
-                except subprocess.TimeoutExpired:
-                    raise error
-                os.killpg(process.pid, signum)
+                    os.killpg(process.pid, signum)
+                    return
+                except PermissionError:
+                    # Darwin can reject signals while the group leader is exiting.
+                    process.poll()
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.01)
 
+        step_raised = False
         try:
             for line in process.stdout:
                 output.write(line)
@@ -179,20 +184,38 @@ def run_step(command, log, on_line, *, full_navigation):
                 sys.stdout.buffer.flush()
                 on_line(line)
             return process.wait()
+        except BaseException:
+            step_raised = True
+            raise
         finally:
             # The leader may exit before its children; clean the group, not just wait().
+            cleanup_denied = False
             try:
-                signal_group(signal.SIGTERM)
+                try:
+                    signal_group(signal.SIGTERM)
+                except PermissionError:
+                    pass
                 # The gate's worker pool needs time for its own TERM/KILL cleanup.
                 deadline = time.monotonic() + (5 if command[:2] == ['bash', 'scripts/gate.sh'] else 2)
                 while time.monotonic() < deadline:
                     process.poll()
-                    signal_group(0)
+                    try:
+                        signal_group(0)
+                    except PermissionError:
+                        pass
                     time.sleep(0.05)
                 signal_group(signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            process.wait()
+            except PermissionError:
+                cleanup_denied = True
+                if not step_raised:
+                    raise
+            finally:
+                try:
+                    process.wait(timeout=0.5 if cleanup_denied else None)
+                except subprocess.TimeoutExpired:
+                    pass
 
 
 def main():

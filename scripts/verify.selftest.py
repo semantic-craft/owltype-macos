@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise verification receipts through the CLI in disposable Git repositories."""
+from itertools import count
 import json
 import os
 from pathlib import Path
@@ -9,9 +10,12 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 from gate_surfaces import FULL_STAGES, QUICK_STAGES, plan_for_files
+import verify
 
 
 class VerificationTests(unittest.TestCase):
@@ -225,6 +229,29 @@ class VerificationTests(unittest.TestCase):
         self.assertTrue(receipt['source_unchanged'])
         self.assertIn('non-regular file mode: docs/embedded', receipt['routing']['escalation_reason'])
 
+    def test_summary_escapes_non_utf8_path_bytes(self):
+        self.records.mkdir()
+        receipt = {
+            'status': 'pending', 'scope': 'full', 'before': {'head': 'fixture', 'status': ''},
+            'started_at': 'fixture', 'steps': [], 'not_covered': [],
+            'routing': {'surfaces': [], 'changed_files': ['invalid-\udcff'], 'stages_skipped': [],
+                        'escalated_to_full': True, 'escalation_reason': 'unclassified path: invalid-\udcff'},
+        }
+        verify.save(self.records, receipt)
+        self.assertIn(r'invalid-\udcff', (self.records / 'summary.md').read_text())
+        self.assertEqual(json.loads((self.records / 'result.json').read_text()), receipt)
+
+    def test_snapshot_uses_the_real_head_tree_instead_of_replace_refs(self):
+        original = self.git('rev-parse', 'HEAD')
+        self.commit_path('docs.md')
+        head = self.git('rev-parse', 'HEAD')
+        self.git('replace', head, original)
+        result, receipt, _ = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(receipt['before']['head'], head)
+        self.assertEqual(receipt['before']['status'], '')
+        self.assertTrue(receipt['source_unchanged'])
+
     def test_auto_with_missing_base_records_a_full_receipt(self):
         self.fake_gate()
         result, receipt, _ = self.run_check('auto', '--base', 'nonexistent')
@@ -260,27 +287,34 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(receipt['steps'][0]['error'], 'empty gate stage marker')
         self.assertIn('empty gate stage marker', result.stderr)
 
-    def test_periphery_requires_a_nonempty_index_from_this_run(self):
+    def test_periphery_requires_index_units_regenerated_by_this_run(self):
         gate = Path(__file__).with_name('gate.sh').read_text()
         definitions = gate[gate.index('test_index_ready()'):gate.index('builds()')]
         definitions += gate[gate.index('unused_code()'):gate.index('# --- LaunchServices')]
         old = self.root / 'build/Index.noindex/DataStore'
         old.mkdir(parents=True)
         (old / 'stale').touch()
-        index = self.root / 'build/gate-tests/Index.noindex/DataStore'
-        index.mkdir(parents=True)
-        def run(body):
+        units = self.root / 'build/gate-tests/Index.noindex/DataStore/v5/units'
+        units.mkdir(parents=True)
+        (units / 'stale').touch()
+        def run(body, make=':;'):
             return subprocess.run(
                 ['bash', '-euc', 'stage() { :; }; periphery() { printf "%s\\n" "$*"; }; '
-                 'python3() { :; }; make() { :; }; ' + definitions + body],
+                 'python3() { :; }; make() { ' + make + ' }; ' + definitions + body],
                 cwd=self.root, capture_output=True, text=True)
         self.assertNotEqual(run('unused_code').returncode, 0)
         self.assertNotEqual(run('swift_tests').returncode, 0)
+        self.assertFalse(units.exists())
+        store = units.parent.parent
+        store.mkdir(parents=True)
+        (store / 'unrelated').touch()
         self.assertNotEqual(run('built_test_index=1; unused_code').returncode, 0)
-        (index / 'fresh').touch()
-        self.assertNotEqual(run('unused_code').returncode, 0)
-        result = run('swift_tests; unused_code')
+        result = run(
+            'swift_tests; unused_code',
+            make=f'[[ "$*" =~ TEST_INDEX_NONCE=[[:xdigit:]]{{32}} ]]; mkdir -p "{units}"; touch "{units}/fresh";',
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((store / 'unrelated').exists())
         self.assertIn('--index-store-path build/gate-tests/Index.noindex/DataStore', result.stdout)
 
     def test_gate_initializes_submodules_before_any_check_reads_the_tree(self):
@@ -326,7 +360,7 @@ class VerificationTests(unittest.TestCase):
              '[[ -f peer-ready ]]; echo "first check failed" >&2; exit 17',
              'echo "second check stdout"; echo "second check failed" >&2; touch peer-ready; exit 23',
              'echo "third check passed"'],
-            cwd=self.root, env={**os.environ, 'OWL_VERIFICATION_ACTIVE': '1', 'TMPDIR': str(scratch)},
+            cwd=self.root, env={**os.environ, 'OWL_VERIFICATION_ACTIVE': '1', 'OWL_GATE_JOBS': '2', 'TMPDIR': str(scratch)},
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10)
         self.assertEqual(result.returncode, 17, result.stdout)
         self.assertEqual(result.stdout.splitlines(), [
@@ -354,6 +388,52 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual([directory.name for directory in directories], list(map(str, range(len(jobs)))))
         self.assertEqual(len(set(directories)), len(jobs))
         self.assertEqual(list(scratch.iterdir()), [])
+
+    def test_parallel_cleanup_continues_after_one_group_denies_signals(self):
+        gate = Path(__file__).with_name('gate.sh').read_text()
+        source = gate.split("<<'PY_POOL'\n", 1)[1].split('\nsys.exit(main', 1)[0]
+        pool = {}
+        exec(source, pool)
+        workers = [mock.Mock(pid=101), mock.Mock(pid=102)]
+        for proc in workers:
+            proc.poll.return_value = None
+        handlers = {}
+        started = iter(workers)
+        def spawn(*_args, **_kwargs):
+            proc = next(started)
+            if proc == workers[-1]:
+                handlers[signal.SIGTERM](signal.SIGTERM, None)
+            return proc
+        def killpg(pid, signum):
+            if pid == workers[0].pid and signum in (signal.SIGTERM, 0):
+                raise PermissionError
+        pool['time'] = SimpleNamespace(monotonic=count(step=0.02).__next__, sleep=lambda _: None)
+        with (mock.patch.dict(os.environ, {'OWL_GATE_JOBS': '2'}),
+              mock.patch.object(signal, 'signal', side_effect=handlers.__setitem__),
+              mock.patch.object(subprocess, 'Popen', side_effect=spawn),
+              mock.patch.object(os, 'killpg', side_effect=killpg) as kill):
+            self.assertEqual(pool['main'](['first', 'second']), 128 + signal.SIGTERM)
+        attempts = kill.call_args_list
+        self.assertGreater(attempts.count(mock.call(101, signal.SIGTERM)), 1)
+        for proc in workers:
+            self.assertIn(mock.call(proc.pid, signal.SIGTERM), attempts)
+            self.assertIn(mock.call(proc.pid, signal.SIGKILL), attempts)
+            proc.wait.assert_called_once()
+
+    def test_run_step_preserves_a_parsing_error_when_signals_are_denied(self):
+        process = mock.Mock(pid=101, stdout=[b'bad stage marker\n'])
+        process.poll.return_value = None
+        clock = SimpleNamespace(monotonic=count(step=0.1).__next__, sleep=lambda _: None)
+        on_line = mock.Mock(side_effect=ValueError('empty gate stage marker'))
+        with (mock.patch.object(verify.subprocess, 'Popen', return_value=process),
+              mock.patch.object(verify, 'time', clock),
+              mock.patch.object(verify.sys, 'stdout'),
+              mock.patch.object(verify.os, 'killpg', side_effect=PermissionError) as kill):
+            with self.assertRaisesRegex(ValueError, 'empty gate stage marker'):
+                verify.run_step(['fixture'], self.root / 'step.log', on_line, full_navigation=True)
+        for signum in (signal.SIGTERM, signal.SIGKILL):
+            self.assertGreater(kill.call_args_list.count(mock.call(process.pid, signum)), 1)
+        process.wait.assert_called_once_with(timeout=0.5)
 
     def test_parallel_gate_interrupt_allows_job_cleanup_traps(self):
         definitions, scratch = self.parallel_fixture()
