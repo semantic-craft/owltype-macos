@@ -1,3 +1,11 @@
+<a name="2.5.11"></a>
+## 2.5.11 (2026-12-07)
+
+- 重构 AI 写作面板激活方式：废除会劫持大写 `K` 的 `Shift+K` 与吞键卡顿的裸 `/ai` 拦截器，并入统一热键槽位 `OwlHotKeySlot.aiWritingPanel`（默认 `⌃⇧K`，默认开启且关闭即释放按键，支持 AI 与键盘设置页自定义录制，接入 `OwlHotKeyEventTap` 与延迟 IMK 双通道并抑制自动重复）。（#460）
+- 统一空闲输入框、组字与选区召唤上下文解析，修复 Chromium / Electron / Tabbit 宿主下 `.typing` 回写与宿主激活等待并加固密码框 AX 前置拦截、同字段原生客户端重绑定、只读选区 honest 复制提示与超时/退出剪贴板保全。（#460）
+- Redesign AI Writing Panel activation: replace uppercase-`K`-hijacking `Shift+K` and the raw `/ai` keystroke swallower with unified customizable `OwlHotKeySlot.aiWritingPanel` (default `⌃⇧K`, enabled by default and cleanly released when disabled, wired through EventTap and deferred IMK fallback with auto-repeat suppression) (#460).
+- Unify idle-field, composing, and selection context resolution and harden native + Chromium/Electron/Tabbit writeback with host reactivation, explicit secure-field AX classification ahead of role whitelisting, verified same-field IMK client rebinding, honest read-only selection copy fallback, and lossless clipboard preservation on timeout or host exit (#460).
+
 <a name="2.5.10"></a>
 ## 2.5.10 (2026-12-06)
 
