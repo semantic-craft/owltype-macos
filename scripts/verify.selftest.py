@@ -208,6 +208,23 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(receipt['scope'], 'scoped')
         self.assertIn('Full navigation: 1', result.stdout)
 
+    def test_auto_records_full_scope_for_an_untracked_embedded_checkout(self):
+        self.fake_gate()
+        self.commit_path('docs/guide.md')
+        checkout = self.root / 'docs/embedded'
+        checkout.mkdir()
+        subprocess.run(['git', 'init', '-q', str(checkout)], check=True)
+        (checkout / 'README.md').write_text('nested checkout')
+        subprocess.run(['git', '-C', str(checkout), 'add', '.'], check=True)
+        subprocess.run(['git', '-C', str(checkout), '-c', 'user.name=Fixture',
+                        '-c', 'user.email=fixture@users.noreply.github.com',
+                        'commit', '-qm', 'nested'], check=True)
+        result, receipt, _ = self.run_check('auto', '--base', 'base')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(receipt['scope'], 'full')
+        self.assertTrue(receipt['source_unchanged'])
+        self.assertIn('non-regular file mode: docs/embedded', receipt['routing']['escalation_reason'])
+
     def test_auto_with_missing_base_records_a_full_receipt(self):
         self.fake_gate()
         result, receipt, _ = self.run_check('auto', '--base', 'nonexistent')
@@ -233,6 +250,38 @@ class VerificationTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(receipt['status'], 'failed')
         self.assertIn('without executing all planned stages', result.stderr)
+
+    def test_empty_gate_marker_fails_with_a_receipt(self):
+        self.fake_gate()
+        (self.root / 'scripts/gate.sh').write_text('printf "OWL_GATE_STAGE\\t\\n"\n')
+        result, receipt, _ = self.run_check('full')
+        self.assertEqual(result.returncode, 127)
+        self.assertEqual(receipt['status'], 'failed')
+        self.assertEqual(receipt['steps'][0]['error'], 'empty gate stage marker')
+        self.assertIn('empty gate stage marker', result.stderr)
+
+    def test_periphery_requires_a_nonempty_index_from_this_run(self):
+        gate = Path(__file__).with_name('gate.sh').read_text()
+        definitions = gate[gate.index('test_index_ready()'):gate.index('builds()')]
+        definitions += gate[gate.index('unused_code()'):gate.index('# --- LaunchServices')]
+        old = self.root / 'build/Index.noindex/DataStore'
+        old.mkdir(parents=True)
+        (old / 'stale').touch()
+        index = self.root / 'build/gate-tests/Index.noindex/DataStore'
+        index.mkdir(parents=True)
+        def run(body):
+            return subprocess.run(
+                ['bash', '-euc', 'stage() { :; }; periphery() { printf "%s\\n" "$*"; }; '
+                 'python3() { :; }; make() { :; }; ' + definitions + body],
+                cwd=self.root, capture_output=True, text=True)
+        self.assertNotEqual(run('unused_code').returncode, 0)
+        self.assertNotEqual(run('swift_tests').returncode, 0)
+        self.assertNotEqual(run('built_test_index=1; unused_code').returncode, 0)
+        (index / 'fresh').touch()
+        self.assertNotEqual(run('unused_code').returncode, 0)
+        result = run('swift_tests; unused_code')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('--index-store-path build/gate-tests/Index.noindex/DataStore', result.stdout)
 
     def test_gate_initializes_submodules_before_any_check_reads_the_tree(self):
         shutil.copy(Path(__file__).with_name('gate.sh'), self.root / 'scripts/gate.sh')

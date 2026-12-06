@@ -23,6 +23,7 @@ class SourceArchiveTests(unittest.TestCase):
             archive = subprocess.check_output(["git", "-C", str(ROOT / "Sparkle"), "archive", builder.REVISION])
             subprocess.run(["tar", "-xf", "-", "-C", str(upstream)], input=archive, check=True)
             self.assertFalse((upstream / ".git").exists())
+            builder.verify_upstream(upstream)
             source = work / "prepared"
             source.mkdir()
             builder.prepare_source(upstream, source)
@@ -31,6 +32,8 @@ class SourceArchiveTests(unittest.TestCase):
             self.assertNotIn("openApplicationAtURL", (upstream / controller).read_text())
             with (upstream / controller).open("a") as handle:
                 handle.write("\n// unrecorded modification\n")
+            with self.assertRaisesRegex(ValueError, "differs from the pinned"):
+                builder.verify_upstream(upstream)
             with self.assertRaisesRegex(ValueError, "differs from the pinned"):
                 builder.prepare_source(upstream, work / "modified")
 
@@ -49,6 +52,38 @@ class BuildPermissionTests(unittest.TestCase):
                 binary.write_bytes(b"modified")
                 with self.assertRaisesRegex(ValueError, "cached Sparkle framework payload"):
                     builder.verify_cached(framework, stamp)
+
+    def test_wrong_git_revision_prevents_warm_cache_lookup(self):
+        with tempfile.TemporaryDirectory(prefix="owl-sparkle-pin-") as directory:
+            root = Path(directory)
+            upstream = root / "Sparkle"
+            upstream.mkdir()
+            def git(path, *args):
+                return subprocess.check_output(
+                    ["git", "-C", str(path), "-c", "user.name=Fixture",
+                     "-c", "user.email=fixture@example.invalid", "-c", "advice.addEmbeddedRepo=false", *args], text=True).strip()
+            git(upstream, "init", "-q")
+            git(upstream, "commit", "-qm", "initial", "--allow-empty")
+            pin = git(upstream, "rev-parse", "HEAD")
+            git(root, "init", "-q")
+            git(root, "add", "Sparkle")
+            git(root, "commit", "-qm", "gitlink")
+            with (mock.patch.object(builder, "ROOT", root),
+                  mock.patch.object(builder, "REVISION", pin),
+                  mock.patch.object(builder.os, "umask"),
+                  mock.patch.object(builder, "verify_cached") as verify_cache):
+                builder.build()
+                verify_cache.assert_called_once()
+                verify_cache.reset_mock()
+                git(upstream, "commit", "-qm", "wrong", "--allow-empty")
+                with self.assertRaisesRegex(ValueError, "unexpected Sparkle submodule revision"):
+                    builder.build()
+                verify_cache.assert_not_called()
+                git(root, "add", "Sparkle")
+                git(upstream, "checkout", "--quiet", "--detach", pin)
+                with self.assertRaisesRegex(ValueError, "unexpected Sparkle gitlink"):
+                    builder.build()
+                verify_cache.assert_not_called()
 
     def test_build_other_users_cannot_read_is_not_current(self):
         with tempfile.TemporaryDirectory(prefix="owl-sparkle-modes-") as directory:

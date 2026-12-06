@@ -39,7 +39,7 @@ seed_fingerprint() {
     "$msime_release" "$msime_manifest_sha" "$spdx_license_tag" "${#license_specs[@]}" "${license_specs[@]}" \
     "$chinese_ime_lm_license" "$rime_ice_license" "$rime_ice_credits" "$python_pinyin_license" \
     "$repo_root"/licenses/{wubi86-jidian.LICENSE,rime-kaomoji.LICENSE,CC-BY-SA-4.0.txt,Unlicense.txt,Administrative-divisions-of-China-WTFPL.txt} \
-    "$repo_root"/data/{msime-others-NOTICE.txt,msime-resources-NOTICE.md,msime-upstream-licensing-NOTICE.md} \
+    "$repo_root"/data/{msime-dictionary-manifest.json,msime-others-NOTICE.txt,msime-resources-NOTICE.md,msime-upstream-licensing-NOTICE.md} \
     "$repo_root"/rust/{plugins/phrase_table/LICENSE,resources/licenses/rime-wanxiang-CC-BY-4.0.txt} \
     "$repo_root"/scripts/{owl-seed.sh,msime_pin.py,fetch-msime-others.py,fetch-msime-resources.py,resource_publish.py,fetch-rerank-models.py} \
     "$repo_root"/resources/rerank-models.lock.json \
@@ -47,6 +47,7 @@ seed_fingerprint() {
 import hashlib
 import json
 from pathlib import Path
+import stat
 import sys
 
 repo, release, manifest, spdx, count, *inputs = sys.argv[1:]
@@ -54,7 +55,12 @@ specs = inputs[:int(count)]
 sources = {}
 for name in inputs[int(count):]:
     path = Path(name)
-    sources[path.relative_to(repo).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    relative = path.relative_to(repo).as_posix()
+    if not stat.S_ISREG(path.lstat().st_mode):
+        sys.exit(f"[owltype-seed] ERROR: seed input must be a regular file: {relative}")
+    sources[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+if sources["data/msime-dictionary-manifest.json"] != manifest:
+    sys.exit("[owltype-seed] ERROR: seed manifest SHA-256 differs from the official pin")
 print(hashlib.sha256(json.dumps(
     [release, manifest, spdx, specs, sources], sort_keys=True
 ).encode()).hexdigest())

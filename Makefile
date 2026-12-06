@@ -186,6 +186,7 @@ test: $(DEPS_CHECK)
 		-derivedDataPath "$(DERIVED_DATA_PATH)" \
 		CODE_SIGNING_ALLOWED=YES \
 		CODE_SIGN_IDENTITY=- \
+		COMPILER_INDEX_STORE_ENABLE=YES \
 		build-for-testing
 	$(MAKE) copy-owl-seed DERIVED_DATA_PATH="$(DERIVED_DATA_PATH)" OWL_CONFIG=Debug
 	xcodebuild \

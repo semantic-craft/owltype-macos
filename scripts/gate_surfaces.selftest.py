@@ -20,7 +20,7 @@ class PlanTests(unittest.TestCase):
 
     def test_swift_and_rust_keep_product_checks(self):
         for path in ('sources/App.swift', 'tests/Fixture.swift', 'resources/file',
-                     'Assets.xcassets/icon', 'Owltype.xcodeproj/project.pbxproj', 'Info.plist',
+                     'Assets.xcassets/icon', 'Info.plist',
                      'docs/agents/business-ownership.json'):
             with self.subTest(path=path):
                 swift = plan_for_files([path])
@@ -59,7 +59,9 @@ class PlanTests(unittest.TestCase):
                      'scripts/finalize-release-bundle.py', 'scripts/inventory-release-bundle.py',
                      'scripts/create-source-archive.sh', 'scripts/build-rust-ffi.sh',
                      'scripts/check-published-release.sh', 'resources/Info.plist',
-                     'resources/Owltype.entitlements'):
+                     'resources/Owltype.entitlements', 'Owltype.xcodeproj/project.pbxproj',
+                     'licenses/wubi86-jidian.LICENSE', 'scripts/check-business-boundary.py',
+                     'scripts/owl-agent-mcp-licenses.py'):
             with self.subTest(path=path):
                 plan = plan_for_files(['README.md', path])
                 self.assertEqual(plan['scope'], 'full')
@@ -171,6 +173,34 @@ class DiscoveryTests(unittest.TestCase):
         plan = discover_and_plan(self.root, 'main')
         self.assertEqual(plan['scope'], 'full')
         self.assertEqual(plan['changed_files'], ['Makefile', name, name + '.old'])
+
+    def test_docs_symlink_escalates_when_untracked_staged_committed_or_removed(self):
+        self.write('docs/guide')
+        self.commit('docs')
+        path = self.root / 'docs/link'
+        path.symlink_to('guide')
+        def assert_full():
+            plan = discover_and_plan(self.root)
+            self.assertEqual(plan['scope'], 'full')
+            self.assertEqual(plan['escalation_reason'], 'non-regular file mode: docs/link')
+        assert_full()
+        self.git('add', 'docs/link')
+        assert_full()
+        self.commit('link')
+        assert_full()
+        path.unlink()
+        path.write_text('now regular')
+        assert_full()
+
+    def test_unstaged_docs_typechange_escalates(self):
+        self.write('docs/guide')
+        self.commit('docs')
+        path = self.root / 'docs/guide'
+        path.unlink()
+        path.symlink_to('elsewhere')
+        plan = discover_and_plan(self.root)
+        self.assertEqual(plan['scope'], 'full')
+        self.assertEqual(plan['escalation_reason'], 'non-regular file mode: docs/guide')
 
     def test_dirty_changes_include_both_index_and_worktree_and_untracked(self):
         self.write('docs/guide')

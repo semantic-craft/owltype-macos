@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 from owl_bundle import artifact_sha256, unreadable_by_others
+import stat
 import subprocess
 import tempfile
 
@@ -75,34 +76,63 @@ def verify_cached(framework, stamp):
     verify(framework)
 
 
-def prepare_source(upstream, source):
-    """Use the same pinned tree from Git checkouts and published source archives."""
+def verify_source_digest(source):
+    entries = []
+    for path in sorted(source.rglob("*")):
+        relative = path.relative_to(source).as_posix()
+        permissions = path.lstat().st_mode
+        if stat.S_ISLNK(permissions):
+            entries.append([relative, "symlink", str(path.readlink())])
+        elif stat.S_ISREG(permissions):
+            mode = "executable" if permissions & 0o111 else "file"
+            entries.append([relative, mode, hashlib.sha256(path.read_bytes()).hexdigest()])
+        elif not stat.S_ISDIR(permissions):
+            raise ValueError(f"unexpected Sparkle source entry: {relative}")
+    digest = hashlib.sha256(json.dumps(entries, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+    if digest != SOURCE_SHA256:
+        raise ValueError("Sparkle source differs from the pinned upstream tree")
+
+
+def verify_upstream(upstream):
+    if not stat.S_ISDIR(upstream.lstat().st_mode):
+        raise ValueError("Sparkle source must be a directory")
     if (upstream / ".git").exists():
-        if subprocess.check_output(["git", "-C", str(upstream), "rev-parse", "HEAD"], text=True).strip() != REVISION:
+        revision = run("git", "--no-replace-objects", "-C", str(upstream), "rev-parse", "HEAD",
+                       capture_output=True, text=True).stdout.strip()
+        if revision != REVISION:
             raise ValueError("unexpected Sparkle submodule revision")
+    else:
+        verify_source_digest(upstream)
+    root = upstream.parent
+    if (root / ".git").exists():
+        git = ("git", "--no-replace-objects", "-C", str(root))
+        committed = run(*git, "ls-tree", "-z", "HEAD", "--", upstream.name, capture_output=True).stdout
+        staged = run(*git, "ls-files", "--stage", "-z", "--", upstream.name, capture_output=True).stdout
+        path = os.fsencode(upstream.name)
+        if (committed != f"160000 commit {REVISION}\t".encode() + path + b"\0"
+                or staged != f"160000 {REVISION} 0\t".encode() + path + b"\0"):
+            raise ValueError("unexpected Sparkle gitlink in the parent repository")
+
+
+def prepare_source(upstream, source):
+    """Materialize the pinned tree before applying the reviewed patch."""
+    if (upstream / ".git").exists():
         archive = source / "upstream.tar"
-        run("git", "-C", str(upstream), "archive", "--format=tar", "-o", str(archive), REVISION)
+        run("git", "--no-replace-objects", "-C", str(upstream),
+            "archive", "--format=tar", "-o", str(archive), REVISION)
         run("tar", "-xf", str(archive), "-C", str(source))
         archive.unlink()
     else:
         shutil.copytree(upstream, source, dirs_exist_ok=True, symlinks=True)
-    entries = []
-    for path in sorted(source.rglob("*")):
-        relative = path.relative_to(source).as_posix()
-        if path.is_symlink():
-            entries.append([relative, "symlink", str(path.readlink())])
-        elif path.is_file():
-            mode = "executable" if path.stat().st_mode & 0o111 else "file"
-            entries.append([relative, mode, hashlib.sha256(path.read_bytes()).hexdigest()])
-    digest = hashlib.sha256(json.dumps(entries, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
-    if digest != SOURCE_SHA256:
-        raise ValueError("Sparkle source differs from the pinned upstream tree")
+    verify_source_digest(source)
     run("git", "apply", "--check", str(PATCH), cwd=source)
     run("git", "apply", str(PATCH), cwd=source)
 
 
 def build():
     os.umask(0o022)
+    upstream = ROOT / "Sparkle"
+    verify_upstream(upstream)
     destination = ROOT / "Frameworks/Sparkle.framework"
     stamp = destination.with_name(".sparkle-framework.sha256")
     try:
@@ -111,7 +141,6 @@ def build():
         return
     except (OSError, ValueError, subprocess.CalledProcessError):
         pass
-    upstream = ROOT / "Sparkle"
     work = ROOT / "build/sparkle-patched"
     work.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="source-", dir=work) as temporary:

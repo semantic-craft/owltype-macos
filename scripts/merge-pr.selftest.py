@@ -2,12 +2,13 @@
 """Offline checks of exact-head merge receipts and GitHub path evidence."""
 import importlib.util
 import json
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from gate_surfaces import plan_for_files
+from gate_surfaces import FULL_STAGES, plan_for_files
 
 spec = importlib.util.spec_from_file_location('merge_pr', Path(__file__).with_name('merge-pr.py'))
 merge_pr = importlib.util.module_from_spec(spec)
@@ -20,9 +21,14 @@ DOCS = ['docs/README.md']
 OTHER = 'b' * 40
 
 
+def passed_stages(names):
+    return [{'name': name, 'status': 'passed'} for name in names]
+
+
 def receipt(root: Path, name: str, **overrides) -> None:
     data = {'scope': 'full', 'status': 'passed', 'before': {'head': HEAD, 'status': ''},
-            'after': {'head': HEAD, 'status': ''}, 'source_unchanged': True, 'finished_at': name}
+            'after': {'head': HEAD, 'status': ''}, 'source_unchanged': True, 'finished_at': name,
+            'gate_stages': passed_stages(FULL_STAGES)}
     for key, value in overrides.items():
         data[key] = value
     (root / name).mkdir()
@@ -33,6 +39,9 @@ class PassingReceiptTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
+        verify_tree = patch.object(merge_pr, 'local_pr_tree_matches_regular_files', return_value=True)
+        self.addCleanup(verify_tree.stop)
+        self.verify_tree = verify_tree.start()
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -42,15 +51,27 @@ class PassingReceiptTests(unittest.TestCase):
         receipt(self.root, '2')
         self.assertEqual(merge_pr.passing_receipt(self.root, HEAD), self.root / '2')
 
+    def test_full_receipt_requires_every_passed_stage(self):
+        receipt(self.root, 'missing')
+        result = self.root / 'missing' / 'result.json'
+        data = json.loads(result.read_text())
+        del data['gate_stages']
+        result.write_text(json.dumps(data))
+        receipt(self.root, 'partial', gate_stages=passed_stages(FULL_STAGES[:-1]))
+        receipt(self.root, 'failed-stage', gate_stages=[
+            *passed_stages(FULL_STAGES[:-1]), {'name': FULL_STAGES[-1], 'status': 'failed'}
+        ])
+        self.assertIsNone(merge_pr.passing_receipt(self.root, HEAD))
+
     def test_scoped_receipt_must_cover_the_actual_pr(self):
         stages = [{'name': name, 'status': 'passed'}
                   for name in plan_for_files(DOCS)['stages_planned']]
         receipt(self.root, 'docs', scope='scoped', gate_stages=stages)
-        self.assertEqual(merge_pr.passing_receipt(self.root, HEAD, DOCS), self.root / 'docs')
+        self.assertEqual(merge_pr.passing_receipt(self.root, HEAD, DOCS, base_oid=BASE), self.root / 'docs')
         for paths in (None, [], ['sources/App.swift'], ['rust/Cargo.lock'], ['scripts/gate.sh'],
                       ['scripts/check-navigation.py'], ['progress/progress.json'], ['other']):
             with self.subTest(paths=paths):
-                self.assertIsNone(merge_pr.passing_receipt(self.root, HEAD, paths))
+                self.assertIsNone(merge_pr.passing_receipt(self.root, HEAD, paths, base_oid=BASE))
 
     def test_scoped_validates_passed_status_unique_stages_and_clean_tree(self):
         paths = ['sources/App.swift']
@@ -64,9 +85,19 @@ class PassingReceiptTests(unittest.TestCase):
         receipt(self.root, 'malformed', scope='scoped', gate_stages=['tools'])
         receipt(self.root, 'dirty-after', scope='scoped', gate_stages=stages,
                 after={'head': HEAD, 'status': ' M sources/App.swift'})
-        self.assertIsNone(merge_pr.passing_receipt(self.root, HEAD, paths))
+        self.assertIsNone(merge_pr.passing_receipt(self.root, HEAD, paths, base_oid=BASE))
         receipt(self.root, 'valid', scope='scoped', gate_stages=stages)
-        self.assertEqual(merge_pr.passing_receipt(self.root, HEAD, paths), self.root / 'valid')
+        self.assertEqual(merge_pr.passing_receipt(self.root, HEAD, paths, base_oid=BASE), self.root / 'valid')
+
+    def test_unverified_tree_requires_full_receipt(self):
+        receipt(self.root, 'scoped', scope='scoped',
+                gate_stages=passed_stages(plan_for_files(DOCS)['stages_planned']))
+        self.assertIsNone(merge_pr.passing_receipt(self.root, HEAD, DOCS))
+        self.verify_tree.return_value = False
+        self.assertIsNone(merge_pr.passing_receipt(self.root, HEAD, DOCS, base_oid=BASE))
+        receipt(self.root, 'full')
+        self.assertEqual(merge_pr.passing_receipt(self.root, HEAD, DOCS, base_oid=BASE),
+                         self.root / 'full')
 
     def test_anything_else_is_refused(self):
         receipt(self.root, 'failed', status='failed')
@@ -121,10 +152,51 @@ class GitHubFilesTests(unittest.TestCase):
                     with (patch.object(merge_pr, 'verification_dir', return_value=root),
                           patch.object(merge_pr, 'gh', side_effect=[
                               REPO, json.dumps(view), json.dumps([files]), json.dumps(latest)]),
+                          patch.object(merge_pr, 'local_pr_tree_matches_regular_files', return_value=True),
                           patch.object(merge_pr.subprocess, 'run') as run,
                           patch('builtins.print')):
                         self.assertEqual(merge_pr.main(['1', '--dry-run']), status)
                         run.assert_not_called()
+
+
+class LocalTreeTests(unittest.TestCase):
+    def test_requires_known_commits_exact_paths_and_regular_modes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def git(*args):
+                return subprocess.check_output(
+                    ['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                     *args], cwd=root, text=True).strip()
+            git('init', '-q')
+            path = root / DOCS[0]
+            path.parent.mkdir()
+            path.write_text('docs')
+            git('add', '.')
+            git('commit', '-qm', 'base')
+            base = git('rev-parse', 'HEAD')
+            path.write_text('regular edit')
+            git('add', '.')
+            git('commit', '-qm', 'regular edit')
+            regular_head = git('rev-parse', 'HEAD')
+            path.unlink()
+            path.symlink_to('elsewhere')
+            git('add', '.')
+            git('commit', '-qm', 'change type')
+            symlink_head = git('rev-parse', 'HEAD')
+            with patch.object(merge_pr, 'REPO_ROOT', root):
+                verify_tree = merge_pr.local_pr_tree_matches_regular_files
+                self.assertTrue(verify_tree(base, regular_head, DOCS))
+                self.assertFalse(verify_tree(base, regular_head, [*DOCS, 'docs/missing']))
+                self.assertFalse(verify_tree(OTHER, regular_head, DOCS))
+                self.assertFalse(verify_tree(base, OTHER, DOCS))
+                self.assertFalse(verify_tree(base, symlink_head, DOCS))
+                self.assertFalse(verify_tree(symlink_head, regular_head, []))
+                records = root / 'receipts'
+                records.mkdir()
+                receipt(records, 'scoped', scope='scoped',
+                        before={'head': symlink_head, 'status': ''}, after={'head': symlink_head, 'status': ''},
+                        gate_stages=passed_stages(plan_for_files(DOCS)['stages_planned']))
+                self.assertIsNone(merge_pr.passing_receipt(records, symlink_head, DOCS, base_oid=base))
 
 
 if __name__ == '__main__':

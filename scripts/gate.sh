@@ -224,10 +224,21 @@ rust_checks() {
   cargo test --locked --manifest-path rust/Cargo.toml --package owl-agent-mcp
 }
 
+test_index_ready() {
+  local store=build/gate-tests/Index.noindex/DataStore
+  local first_entry
+  [[ -d "$store" && ! -L "$store" ]] && first_entry="$(find "$store" -mindepth 1 -maxdepth 1 -print -quit)" &&
+    [[ -n "$first_entry" ]]
+}
+
 swift_tests() {
   stage "business boundary and Swift tests"
   python3 scripts/check-business-boundary.py
   make test DERIVED_DATA_PATH=build/gate-tests TEST_ONLY=
+  if ! test_index_ready; then
+    echo "Swift tests did not produce a non-empty build/gate-tests/Index.noindex/DataStore" >&2
+    return 1
+  fi
   built_test_index=1
 }
 
@@ -356,15 +367,15 @@ release_checks() {
 
 unused_code() {
   stage "periphery"
-  local index_store=build/Index.noindex/DataStore
-  if [[ "${built_test_index:-0}" == 1 ]]; then
-    index_store=build/gate-tests/Index.noindex/DataStore
+  if [[ "${built_test_index:-0}" != 1 ]] || ! test_index_ready; then
+    echo "Periphery requires a non-empty build/gate-tests/Index.noindex/DataStore from this gate's Swift tests" >&2
+    return 1
   fi
   if command -v periphery >/dev/null 2>&1; then
     periphery scan \
       --relative-results \
       --skip-build \
-      --index-store-path "$index_store"
+      --index-store-path build/gate-tests/Index.noindex/DataStore
   else
     echo "periphery is not installed (brew install peripheryapp/periphery/periphery); unused-code scan skipped." >&2
     exit 1
@@ -434,6 +445,7 @@ progress_check() {
   python3 progress/progress.py check
 }
 
+built_test_index=0
 for gate_step in "${gate_steps[@]}"; do
   printf 'OWL_GATE_STAGE\t%s\n' "$gate_step"
   "$gate_step"

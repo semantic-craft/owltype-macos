@@ -203,26 +203,53 @@ fn has_legacy_tracking(conn: &Connection) -> Result<bool, String> {
     .map_err(|e| format!("HOST_PHRASE_CLEANUP_FAILED: inspect legacy tracking: {e}"))
 }
 
+fn normalized_schema_sql(sql: &str) -> String {
+    sql.replace('(', " ( ")
+        .replace(')', " ) ")
+        .replace(',', " , ")
+        .split_ascii_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+}
+
 fn has_seed_quick_phrase_schema(conn: &Connection) -> rusqlite::Result<bool> {
-    let indexed = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_index_list('quick_parases')
-                       WHERE name='idx_quick_parases_key_weight' AND partial=0)
-            AND NOT EXISTS(SELECT 1 FROM sqlite_master
-                           WHERE type='trigger' AND tbl_name='quick_parases')",
-        [],
-        |row| row.get::<_, bool>(0),
-    )?;
-    Ok(indexed
-        && [("key", b"TEXT".as_slice()), ("value", b"TEXT"), ("weight", b"INTEGER")]
-            .into_iter()
-            .all(|(column, expected_type)| {
-                matches!(
-                    conn.column_metadata(None, "quick_parases", column),
-                    Ok((Some(affinity), Some(collation), _, false, false))
-                        if affinity.to_bytes().eq_ignore_ascii_case(expected_type)
-                            && collation.to_bytes().eq_ignore_ascii_case(b"BINARY")
-                )
-            }))
+    const SEED: &str = r#"( "key" text not null , "value" text not null , "weight" integer not null default 0 , unique ( "key" , "value" ) )"#;
+    const MIGRATED: &str = r#"( "key" text , "value" text , "weight" integer default 0 )"#;
+    const INDEX: &str =
+        r#"create index idx_quick_parases_key_weight on quick_parases ( "key" , "weight" desc )"#;
+
+    let mut stmt = conn
+        .prepare("SELECT type, name, sql FROM main.sqlite_master WHERE tbl_name='quick_parases'")?;
+    let mut rows = stmt.query([])?;
+    let (mut table_requires_autoindex, mut index, mut autoindex) = (None, false, false);
+    while let Some(row) = rows.next()? {
+        let kind = row.get::<_, String>(0)?;
+        let name = row.get::<_, String>(1)?;
+        let sql = row.get::<_, Option<String>>(2)?;
+        match (kind.as_str(), name.as_str(), sql.as_deref()) {
+            ("table", "quick_parases", Some(sql)) => {
+                let normalized = normalized_schema_sql(sql);
+                let definition = normalized
+                    .strip_prefix("create table quick_parases ")
+                    // ALTER TABLE RENAME quotes the table name in sqlite_master.
+                    .or_else(|| normalized.strip_prefix(r#"create table "quick_parases" "#));
+                table_requires_autoindex = match definition {
+                    Some(SEED) => Some(true),
+                    Some(MIGRATED) => Some(false),
+                    _ => return Ok(false),
+                };
+            }
+            ("index", "idx_quick_parases_key_weight", Some(sql))
+                if normalized_schema_sql(sql) == INDEX =>
+            {
+                index = true;
+            }
+            ("index", "sqlite_autoindex_quick_parases_1", None) => autoindex = true,
+            _ => return Ok(false),
+        }
+    }
+    Ok(index && table_requires_autoindex == Some(autoindex))
 }
 
 fn has_sqlite_sidecar(path: &Path) -> bool {

@@ -3138,9 +3138,22 @@ final class OwlPreparedEngineFixture {
   func makeEngine(sharedSupportURL: URL, userDataURL: URL) throws -> OwlRustEngine {
     try lock.withLock {
       let resources = sharedSupportURL.appendingPathComponent("msime", isDirectory: true)
-      let prepared = try template ?? prepare(sharedSupport: sharedSupportURL, resources: resources)
-      let generation = prepared.generation
-      XCTAssertEqual(generation.resourcesURL, resources)
+        .standardizedFileURL.resolvingSymlinksInPath()
+      let generation = OwlRustResourceGeneration(
+        resourcesURL: resources, contentID: "seed-\(try OwlRustEngine.contentDigest(of: resources))"
+      )
+      let prepared: (root: URL, generation: OwlRustResourceGeneration)
+      if let template, template.generation.resourcesURL == resources,
+         template.generation.contentID == generation.contentID {
+        prepared = template
+      } else {
+        if let template {
+          try FileManager.default.removeItem(at: template.root)
+          self.template = nil
+        }
+        prepared = try prepare(sharedSupport: sharedSupportURL, generation: generation)
+        template = prepared
+      }
       let source = dictionaryDirectory(root: prepared.root, generation: generation)
       let destination = dictionaryDirectory(root: userDataURL, generation: generation)
       try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(),
@@ -3160,11 +3173,8 @@ final class OwlPreparedEngineFixture {
     }
   }
 
-  private func prepare(sharedSupport: URL, resources: URL) throws
+  private func prepare(sharedSupport: URL, generation: OwlRustResourceGeneration) throws
     -> (root: URL, generation: OwlRustResourceGeneration) {
-    let generation = OwlRustResourceGeneration(
-      resourcesURL: resources, contentID: "seed-\(try OwlRustEngine.contentDigest(of: resources))"
-    )
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-fixture-\(UUID())")
     let engine = OwlRustEngine(sharedSupportURL: sharedSupport, userDataURL: root,
                                activeGenerationProvider: { generation })
@@ -3174,7 +3184,6 @@ final class OwlPreparedEngineFixture {
     do {
       _ = try XCTUnwrap(valid ? root : nil, "Could not prepare the production dictionary fixture")
       // Clone only the ready dictionaries. Each test owns its journal, cache, and sessions.
-      template = (root, generation)
       return (root, generation)
     } catch {
       try? FileManager.default.removeItem(at: root)

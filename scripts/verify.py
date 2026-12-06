@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -33,9 +34,17 @@ def snapshot(root=ROOT, pinned=None):
             continue
         name = os.fsdecode(raw)
         path = root / name
-        content = os.fsencode(os.readlink(path)) if path.is_symlink() else path.read_bytes()
-        untracked[name] = {'sha256': hashlib.sha256(content).hexdigest(),
-                           'mode': path.lstat().st_mode}
+        info = path.lstat()
+        entry = untracked[name] = {'mode': info.st_mode}
+        if stat.S_ISLNK(info.st_mode):
+            entry['sha256'] = hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+        elif stat.S_ISREG(info.st_mode):
+            entry['sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
+        elif stat.S_ISDIR(info.st_mode) and (path / '.git').exists():
+            entry['checkout'] = snapshot(path)
+        else:
+            entry['mtime_ns'] = info.st_mtime_ns
+            entry['ctime_ns'] = info.st_ctime_ns
     submodules = {}
     for entry in git('ls-files', '--stage', '-z').split(b'\0'):
         if not entry.startswith(b'160000 '):
@@ -150,6 +159,18 @@ def run_step(command, log, on_line, *, full_navigation):
                                    stderr=subprocess.STDOUT, start_new_session=True,
                                    env={**os.environ, 'OWL_VERIFICATION_ACTIVE': '1',
                                         'OWL_GATE_FULL_NAVIGATION': str(int(full_navigation))})
+
+        def signal_group(signum):
+            try:
+                os.killpg(process.pid, signum)
+            except PermissionError as error:
+                # Darwin can reject signals while the group leader is exiting.
+                try:
+                    process.wait(timeout=0.1)
+                except subprocess.TimeoutExpired:
+                    raise error
+                os.killpg(process.pid, signum)
+
         try:
             for line in process.stdout:
                 output.write(line)
@@ -161,14 +182,14 @@ def run_step(command, log, on_line, *, full_navigation):
         finally:
             # The leader may exit before its children; clean the group, not just wait().
             try:
-                os.killpg(process.pid, signal.SIGTERM)
+                signal_group(signal.SIGTERM)
                 # The gate's worker pool needs time for its own TERM/KILL cleanup.
                 deadline = time.monotonic() + (5 if command[:2] == ['bash', 'scripts/gate.sh'] else 2)
                 while time.monotonic() < deadline:
                     process.poll()
-                    os.killpg(process.pid, 0)
+                    signal_group(0)
                     time.sleep(0.05)
-                os.killpg(process.pid, signal.SIGKILL)
+                signal_group(signal.SIGKILL)
             except ProcessLookupError:
                 pass
             process.wait()
@@ -248,7 +269,10 @@ def main():
         nonlocal gate_index, gate_started
         if 'gate_stages' not in receipt or not line.startswith(b'OWL_GATE_STAGE\t'):
             return
-        name = line.decode().strip().split('\t', 1)[1]
+        parts = line.decode('utf-8', errors='replace').rstrip('\r\n').split('\t', 1)
+        if len(parts) != 2 or not parts[1]:
+            raise ValueError('empty gate stage marker')
+        name = parts[1]
         finish_stage('passed')
         gate_index += 1
         if gate_index >= len(receipt['gate_stages']) or receipt['gate_stages'][gate_index]['name'] != name:

@@ -43,6 +43,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
@@ -51,7 +52,17 @@ import tempfile
 root, cargo_output = map(Path, sys.argv[1:])
 stamp = cargo_output / ".owl-rust-ffi-verified.json"
 home_prefix = b"/" + b"Users/"
-recipe = hashlib.sha256((root / "scripts/build-rust-ffi.sh").read_bytes()).hexdigest()
+strip_on_path = shutil.which("strip")
+if strip_on_path is None:
+    sys.exit("[build-rust-ffi] ERROR: strip not found on PATH")
+strip = Path(strip_on_path).resolve(strict=True)
+if strip == Path("/usr/bin/strip"):
+    strip = Path(subprocess.check_output(["xcrun", "--find", "strip"], text=True).strip()).resolve(strict=True)
+recipe = {
+    "script_sha256": hashlib.sha256((root / "scripts/build-rust-ffi.sh").read_bytes()).hexdigest(),
+    "strip_path": str(strip),
+    "strip_sha256": hashlib.sha256(strip.read_bytes()).hexdigest(),
+}
 try:
     previous = json.loads(stamp.read_text())
 except (OSError, ValueError):
@@ -96,7 +107,7 @@ def verify_artifact(source, destination):
             staging.write_bytes(data)
         else:
             staging.write_bytes(source_data)
-            subprocess.run(["strip", "-x", str(staging)], check=True)
+            subprocess.run([str(strip), "-x", str(staging)], check=True)
             data = staging.read_bytes()
         if home_prefix in data:
             sys.exit(f"[build-rust-ffi] ERROR: home path prefix found in {source}")

@@ -7,6 +7,7 @@ from collections.abc import Sequence
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 
 
@@ -31,10 +32,12 @@ FULL_PATHS = frozenset({
     '.gitmodules', 'Sparkle',
     'scripts/gate.sh', 'scripts/gate_surfaces.py', 'scripts/verify.py', 'scripts/merge-pr.py',
     'scripts/owl-identity.sh', 'scripts/owl-seed.sh', 'scripts/preinstall', 'scripts/postinstall',
+    'scripts/check-business-boundary.py', 'scripts/owl-agent-mcp-licenses.py',
+    'licenses/wubi86-jidian.LICENSE',
     'resources/Info.plist', 'resources/Owltype.entitlements',
 })
 FULL_PREFIXES = (
-    'package/', 'installer/', 'patches/', 'data/', 'Sparkle/',
+    'package/', 'installer/', 'patches/', 'data/', 'Sparkle/', 'Owltype.xcodeproj/',
     'scripts/release', 'scripts/check-release', 'scripts/check-manifest', 'scripts/check-identity',
     'scripts/owl_distribution', 'scripts/owl_bundle', 'scripts/finalize-release-bundle',
     'scripts/inventory-release-bundle', 'scripts/create-source-archive',
@@ -55,7 +58,7 @@ def surface_for(path: str) -> str | None:
     if path in FULL_PATHS or path.startswith(FULL_PREFIXES):
         return 'full'
     if (path in {'Info.plist', 'docs/agents/business-ownership.json'}
-            or path.startswith(('sources/', 'tests/', 'resources/', 'Assets.xcassets/', 'Owltype.xcodeproj/'))):
+            or path.startswith(('sources/', 'tests/', 'resources/', 'Assets.xcassets/'))):
         return 'swift'
     if path.startswith('progress/') and path.endswith('.py'):
         return 'scripts'
@@ -98,13 +101,37 @@ def plan_for_files(files: Sequence[str], *, force_full: bool = False) -> dict:
     }
 
 
+def git_output(root: Path, *args: str) -> bytes:
+    return subprocess.check_output(['git', '--no-replace-objects', *args], cwd=root,
+                                   stderr=subprocess.DEVNULL)
+
+
+def raw_diff_paths(root: Path, *revisions: str) -> tuple[set[str], set[str]]:
+    """Return changed paths and the subset whose old or new mode is non-regular."""
+    output = git_output(root, 'diff', '--raw', '-z', '--no-renames', '--no-relative',
+                        '--no-ext-diff', '--ignore-submodules=none', *revisions, '--')
+    allowed_modes = {b'000000', b'100644', b'100755'}
+    paths, non_regular = set(), set()
+    if not output:
+        return paths, non_regular
+    fields = output.split(b'\0')
+    if fields[-1] or len(fields) % 2 != 1:
+        raise ValueError('incomplete raw git diff')
+    for header, name in zip(fields[0:-1:2], fields[1:-1:2]):
+        parts = header.split()
+        if not name or len(parts) != 5 or not parts[0].startswith(b':') or parts[4] == b'U':
+            raise ValueError('unexpected raw git diff entry')
+        path = os.fsdecode(name)
+        paths.add(path)
+        if parts[0][1:] not in allowed_modes or parts[1] not in allowed_modes:
+            non_regular.add(path)
+    return paths, non_regular
+
+
 def discover_changed_files(root: Path, base_ref: str | None = None) -> dict:
     """Collect committed, staged, unstaged and non-ignored untracked paths."""
     def git(*args):
-        return subprocess.check_output(['git', *args], cwd=root, stderr=subprocess.DEVNULL)
-
-    def paths(output):
-        return {os.fsdecode(path) for path in output.split(b'\0') if path}
+        return git_output(root, *args)
 
     result = {'base_ref': base_ref, 'base_oid': None, 'merge_base': None, 'head': None,
               'changed_files': [], 'escalated_to_full': True, 'escalation_reason': None}
@@ -118,7 +145,8 @@ def discover_changed_files(root: Path, base_ref: str | None = None) -> dict:
             else:
                 resolved_ref, result['base_ref'] = 'refs/heads/main', 'main'
         resolved = subprocess.run(
-            ['git', '-c', 'core.warnAmbiguousRefs=true', 'rev-parse', '--verify', '--end-of-options',
+            ['git', '--no-replace-objects', '-c', 'core.warnAmbiguousRefs=true',
+             'rev-parse', '--verify', '--end-of-options',
              resolved_ref + '^{commit}'], cwd=root, capture_output=True, check=True,
             env={**os.environ, 'LC_ALL': 'C'},
         )
@@ -139,13 +167,17 @@ def discover_changed_files(root: Path, base_ref: str | None = None) -> dict:
 
         phase = 'discover changed files'
         # Disabling rename detection yields separate deletion and addition paths.
-        diff = ('diff', '--name-only', '-z', '--no-renames', '--no-relative', '--no-ext-diff',
-                '--ignore-submodules=none')
-        committed = paths(git(*diff, f'{merge_base}...{head}', '--'))
-        dirty = (paths(git(*diff, '--cached', head, '--')) | paths(git(*diff, '--'))
-                 | paths(git('ls-files', '--others', '--exclude-standard', '-z')))
-        result['changed_files'] = sorted(committed | dirty)
-        if merge_base == head:
+        committed, non_regular = raw_diff_paths(root, f'{merge_base}...{head}')
+        staged, staged_non_regular = raw_diff_paths(root, '--cached', head)
+        unstaged, unstaged_non_regular = raw_diff_paths(root)
+        untracked = {os.fsdecode(path) for path in git('ls-files', '--others', '--exclude-standard', '-z')
+                     .split(b'\0') if path}
+        non_regular |= staged_non_regular | unstaged_non_regular
+        non_regular.update(path for path in untracked if not stat.S_ISREG((root / path).lstat().st_mode))
+        result['changed_files'] = sorted(committed | staged | unstaged | untracked)
+        if non_regular:
+            result['escalation_reason'] = f'non-regular file mode: {min(non_regular)}'
+        elif merge_base == head:
             result['escalation_reason'] = 'HEAD is the merge base'
         elif not committed:
             result['escalation_reason'] = 'empty committed diff'

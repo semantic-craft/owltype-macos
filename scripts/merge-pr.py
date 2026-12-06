@@ -18,7 +18,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from gate_surfaces import plan_for_files
+from gate_surfaces import FULL_STAGES, git_output, plan_for_files, raw_diff_paths
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def verification_dir() -> Path:
@@ -40,10 +43,28 @@ def covers_stages(stages, required: Sequence[str]) -> bool:
     return all(actual.get(name) == 'passed' for name in required)
 
 
-def passing_receipt(root: Path, head: str, pr_files: Sequence[str] | None = None) -> Path | None:
+def local_pr_tree_matches_regular_files(base_oid: str, head_oid: str, pr_files: Sequence[str]) -> bool:
+    if not pr_files or not all(re.fullmatch(r'[0-9a-f]{40}', oid) for oid in (base_oid, head_oid)):
+        return False
+    try:
+        git = git_output
+        if any(git(REPO_ROOT, 'cat-file', '-t', oid).strip() != b'commit' for oid in (base_oid, head_oid)):
+            return False
+        bases = git(REPO_ROOT, 'merge-base', '--all', base_oid, head_oid).decode().splitlines()
+        if len(bases) != 1:
+            return False
+        changed, non_regular = raw_diff_paths(REPO_ROOT, f'{bases[0]}...{head_oid}')
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return False
+    return not non_regular and changed == set(pr_files)
+
+
+def passing_receipt(root: Path, head: str, pr_files: Sequence[str] | None = None, *,
+                    base_oid: str | None = None) -> Path | None:
     """Find the newest clean, unchanged receipt covering this PR head."""
     routing = plan_for_files(pr_files) if pr_files else None
     found = []
+    tree_matches = None
     for result in root.glob('*/result.json'):
         try:
             data = json.loads(result.read_text(encoding='utf-8'))
@@ -57,10 +78,19 @@ def passing_receipt(root: Path, head: str, pr_files: Sequence[str] | None = None
                            for state in (before, after))):
             continue
         scope = data.get('scope')
-        if scope == 'full' or (scope == 'scoped' and routing and routing['scope'] == 'scoped'
-                               and covers_stages(data.get('gate_stages'), routing['stages_planned'])):
-            finished_at = data.get('finished_at')
-            found.append((finished_at if isinstance(finished_at, str) else '', result.parent))
+        if scope == 'full':
+            if not covers_stages(data.get('gate_stages'), FULL_STAGES):
+                continue
+        elif (scope == 'scoped' and base_oid and pr_files and routing and routing['scope'] == 'scoped'
+              and covers_stages(data.get('gate_stages'), routing['stages_planned'])):
+            if tree_matches is None:
+                tree_matches = local_pr_tree_matches_regular_files(base_oid, head, pr_files)
+            if not tree_matches:
+                continue
+        else:
+            continue
+        finished_at = data.get('finished_at')
+        found.append((finished_at if isinstance(finished_at, str) else '', result.parent))
     return max(found)[1] if found else None
 
 
@@ -133,7 +163,7 @@ def main(argv: list[str] | None = None) -> int:
 
     head = view['headRefOid']
     root = verification_dir()
-    receipt = passing_receipt(root, head, pr_files)
+    receipt = passing_receipt(root, head, pr_files, base_oid=view['baseRefOid'])
     if receipt is None:
         detail = 'PR file list unavailable or incomplete; a full receipt is required. ' if not pr_files else ''
         print(f'merge-pr: refusing #{args.number}: no passed gate receipt covering head {head} '
