@@ -62,7 +62,13 @@ extension OwlInputController {
     // 表情/符号 entry is always present — the panel is summoned from here. The old 启用 toggle
     // was removed (hiding the only entry point made the panel unreachable from anywhere).
     menu.addItem(owlEmoji)
-    let aiWriting = NSMenuItem(title: "AI 写作助手 (⇧K)", action: #selector(showOwltypeAIWritingAssistant), keyEquivalent: "")
+    let aiWritingTitle: String = {
+      if OwlAIWritingSettings.isEnabled, let label = OwlHotKeySlot.aiWritingPanel.current?.label {
+        return "AI 写作助手 (\(label))"
+      }
+      return "AI 写作助手"
+    }()
+    let aiWriting = NSMenuItem(title: aiWritingTitle, action: #selector(showOwltypeAIWritingAssistant), keyEquivalent: "")
     aiWriting.target = self
     menu.addItem(aiWriting)
     menu.addItem(.separator())
@@ -134,6 +140,14 @@ extension OwlInputController {
        OwlHotKeyMatcher.matches(combo, keyCode: event.keyCode, flags: flags) {
       OwlHotKeyMatcher.log.notice("imk-path fired: quickSend")
       showOwltypeQuickSend()
+      return true
+    }
+    if OwlAIWritingSettings.isEnabled,
+       let combo = OwlHotKeySlot.aiWritingPanel.current?.carbonCombo,
+       OwlHotKeyMatcher.matches(combo, keyCode: event.keyCode, flags: flags) {
+      if event.isARepeat { return true }
+      OwlHotKeyMatcher.log.notice("imk-path fired: aiWritingPanel")
+      summonAIWritingPanel()
       return true
     }
     if let combo = OwlHotKeySlot.selectionMenu.current?.carbonCombo,

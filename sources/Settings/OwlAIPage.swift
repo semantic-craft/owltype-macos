@@ -391,7 +391,7 @@ struct OwlAIPage: View {
         SettingsCardDivider(palette: palette)
         SettingsToggleRow(
           title: "AI 对话面板",
-          subtitle: "打字输入 /ai 指令或按 Shift+K 呼出非激活 AI 对话面板，支持一键上屏与替换选区。",
+          subtitle: "按快捷键（默认 ⌃⇧K）呼出非激活 AI 对话面板，支持一键上屏与替换选区。",
           isOn: state.aiWritingPanelEnabled,
           palette: palette,
           onToggle: {
@@ -400,6 +400,9 @@ struct OwlAIPage: View {
             }
           }
         )
+        OwlHotKeyRecorderRow(slot: .aiWritingPanel, palette: palette)
+          .disabled(!state.aiWritingPanelEnabled)
+          .opacity(state.aiWritingPanelEnabled ? 1 : 0.45)
         SettingsCardDivider(palette: palette)
         SettingsToggleRow(
           title: "联网搜索",

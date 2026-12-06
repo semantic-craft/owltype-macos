@@ -27,10 +27,12 @@ import Combine
 import os
 import SwiftUI
 
-/// Hotkey slots share the recorder and conflict checks. Quick-send defaults to Control Shift S
-/// and candidate pinning defaults to Control Shift P only when unclaimed; selection menu defaults off.
+/// Hotkey slots share the recorder and conflict checks. Quick-send defaults to Control Shift S,
+/// AI writing panel defaults to Control Shift K, and candidate pinning defaults to Control Shift P
+/// only when unclaimed; selection menu defaults off.
 enum OwlHotKeySlot: CaseIterable, Sendable {
   case quickSendPanel
+  case aiWritingPanel
   case selectionMenu
   /// Local to a live pinyin candidate menu; never intercepted by the global event tap.
   case pinCandidate
@@ -43,6 +45,7 @@ enum OwlHotKeySlot: CaseIterable, Sendable {
   var defaultsKey: String {
     switch self {
     case .quickSendPanel: return "OwlQuickSendPanelHotKey"
+    case .aiWritingPanel: return "OwlAIWritingHotKey"
     case .selectionMenu: return "OwlSelectionMenuHotKey"
     case .pinCandidate: return "OwlPinCandidateHotKey"
     }
@@ -53,6 +56,7 @@ enum OwlHotKeySlot: CaseIterable, Sendable {
   var displayName: String {
     switch self {
     case .quickSendPanel: return "快捷片段"
+    case .aiWritingPanel: return "AI 写作面板"
     // 2026-07-26 工具箱重设计：case 名与 defaultsKey 不动（存量组合照常解码），只换用户可见名。
     case .selectionMenu: return "划词工具箱"
     case .pinCandidate: return "置顶当前候选"
@@ -64,7 +68,7 @@ enum OwlHotKeySlot: CaseIterable, Sendable {
   /// an upgrade migrates them to 未设置 rather than showing a combo the user could never re-record.
   var legacyPresets: [String: (keyCode: UInt32, modifiers: UInt32)] {
     switch self {
-    case .quickSendPanel, .pinCandidate:
+    case .quickSendPanel, .aiWritingPanel, .pinCandidate:
       return [:]
     case .selectionMenu:
       return [
@@ -85,6 +89,8 @@ enum OwlHotKeySlot: CaseIterable, Sendable {
     switch self {
     case .quickSendPanel:
       return OwlRecordedHotKey(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(controlKey | shiftKey))
+    case .aiWritingPanel:
+      return OwlRecordedHotKey(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(controlKey | shiftKey))
     case .pinCandidate:
       return OwlRecordedHotKey(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(controlKey | shiftKey))
     case .selectionMenu:
@@ -286,11 +292,26 @@ final class OwlHotKeyEventTap: NSObject {
     // Fast pre-filter: exit before any defaults read or matcher call when suppressed, when Owltype
     // is not the current input source, or when no non-shift modifier is held.
     guard !suppressed, owltypeIsCurrent, !flags.isDisjoint(with: [.control, .option, .command]) else { return nil }
-    // Fixed precedence (allCases order): 快捷短语面板 → 划词菜单. The recorder rejects
+    // Fixed precedence (allCases order): 快捷片段 → AI 写作面板 → 划词工具箱. The recorder rejects
     // duplicates, so at most one slot matches; the order only keeps a stale duplicate deterministic.
     return OwlHotKeySlot.allCases.filter { $0 != .pinCandidate }.first { slot in
       combo(slot).map { OwlHotKeyMatcher.matches($0, keyCode: keyCode, flags: flags) } ?? false
     }
+  }
+
+  /// Live combo lookup for the EventTap thread (reads UserDefaults directly; touches no main-thread
+  /// state). Releasing `.aiWritingPanel` when the master toggle is off ensures the combo passes
+  /// through untouched to host apps.
+  static func activeCombo(
+    for slot: OwlHotKeySlot,
+    aiWritingEnabled: Bool = OwlAIWritingSettings.isEnabled
+  ) -> (keyCode: UInt32, modifiers: UInt32)? {
+    if slot == .aiWritingPanel, !aiWritingEnabled { return nil }
+    return slot.current?.carbonCombo
+  }
+
+  static func shouldDispatch(slot: OwlHotKeySlot, isAutoRepeat: Bool) -> Bool {
+    slot != .aiWritingPanel || !isAutoRepeat
   }
 
   /// The port and the tap thread's run loop, shared between main (start/stop) and the tap thread.
@@ -302,6 +323,7 @@ final class OwlHotKeyEventTap: NSObject {
   private let installed = OSAllocatedUnfairLock(uncheckedState: Installed())
   private var observesInputSource = false
   var onQuickSend: (() -> Void)?
+  var onAIWriting: (() -> Void)?
   var onSelectionSummon: (() -> Void)?
 
   /// Install the tap when possible. Safe to call repeatedly; no-op when installed or AX untrusted.
@@ -392,13 +414,17 @@ final class OwlHotKeyEventTap: NSObject {
     guard let matched = Self.slotToConsume(
       keyCode: keyCode,
       flags: flags, suppressed: suppressed, owltypeIsCurrent: owltypeIsCurrent,
-      combo: { $0.current?.carbonCombo })
+      combo: { Self.activeCombo(for: $0) })
     else { return Unmanaged.passUnretained(event) }
+
+    let isAutoRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+    guard Self.shouldDispatch(slot: matched, isAutoRepeat: isAutoRepeat) else { return nil }
 
     OwlHotKeyMatcher.log.notice("tap fired: \(String(describing: matched), privacy: .public)")
     DispatchQueue.main.async { [weak self] in
       switch matched {
       case .quickSendPanel: self?.onQuickSend?()
+      case .aiWritingPanel: self?.onAIWriting?()
       case .selectionMenu: self?.onSelectionSummon?()
       case .pinCandidate: break // excluded above; handled only by IMK with live candidates
       }
@@ -489,6 +515,7 @@ struct OwlHotKeyRecorderRow: View {
     }
     .padding(.vertical, 4)
     .frame(maxWidth: .infinity, alignment: .leading)
+    .onAppear { combo = slot.current }
     .onDisappear { stopRecording() }
     // 授权态刷新（同 OwlSkillsPage 徽章）：去系统设置授权后切回本窗口，提示即撤。
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

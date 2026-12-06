@@ -238,7 +238,7 @@ final class OwlSettingsState {
   var voiceInputEnabled: Bool = OwlVoiceSettings.isEnabled
   /// 语音润色 (mirror of `OwlVoiceSettings.isPolishEnabled`). Default false.
   var voicePolishEnabled: Bool = OwlVoiceSettings.isPolishEnabled
-  /// AI 对话面板 (mirror of `OwlAIWritingSettings.isEnabled`). Default false.
+  /// AI 对话面板 (mirror of `OwlAIWritingSettings.isEnabled`). Default true.
   var aiWritingPanelEnabled: Bool = OwlAIWritingSettings.isEnabled
   /// 划词菜单总开关 + 划词工具箱页内置技能 mirrors.
   var selectionMenuEnabled: Bool = OwlSelectionMenuPreferences.isEnabled

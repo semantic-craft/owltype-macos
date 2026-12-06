@@ -101,7 +101,7 @@ final class OwlAIWindow: NSWindowController {
     let effectiveSelectedText: String? = {
       if let selectedText { return selectedText }
       if case let .selection(snapshot) = context { return snapshot.text }
-      if case let .typing(_, preedit, _, _) = context, !preedit.isEmpty { return preedit }
+      if case let .typing(_, preedit, _, _, _) = context, !preedit.isEmpty { return preedit }
       return nil
     }()
     let model = OwlAIConversationModel(
@@ -121,12 +121,12 @@ final class OwlAIWindow: NSWindowController {
       toolbox: toolbox,
       onWriteback: { [weak self] answer in
         guard let self else { return }
-        OwlAIWritebackCoordinator.shared.writeback(
+        let targetApp = self.previousApp
+        OwlAIWritebackCoordinator.shared.writebackAfterDismiss(
           text: answer,
           context: context,
-          onDismissWindow: { [weak self] in
-            self?.window?.close()
-          }
+          targetApp: targetApp,
+          onDismissWindow: { [weak self] in self?.dismissForWriteback(context: context) }
         )
       },
       onCopy: { [weak self] text in self?.copy(text) },
@@ -144,6 +144,19 @@ final class OwlAIWindow: NSWindowController {
     let pasteboard = NSPasteboard.general
     pasteboard.clearContents()
     pasteboard.setString(text, forType: .string)
+  }
+
+  private func dismissForWriteback(context: OwlAIInvocationContext) {
+    // The coordinator restores the captured host for deliveries.
+    switch context {
+    case .typing:
+      previousApp = nil
+    case let .selection(snapshot) where snapshot.replacementTarget != nil:
+      previousApp = nil
+    default:
+      break
+    }
+    window?.close()
   }
 
   /// Restore key focus to the app that was frontmost before we showed.

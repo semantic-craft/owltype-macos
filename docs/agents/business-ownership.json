@@ -164,13 +164,6 @@
       "reason": "Native controller registry, engine lifecycle coordinator and idle refresh dispatch adapter; engine state transitions, generation tracking and configuration cache are Rust-owned"
     },
     {
-      "path": "sources/Controller/OwlAICommandDetector.swift",
-      "role": "native",
-      "target": "Swift",
-      "issue": null,
-      "reason": "Pure Swift state machine for detecting the /ai writing assistant invocation command without networking or engine dependencies"
-    },
-    {
       "path": "sources/Controller/OwlApplicationDelegate.swift",
       "role": "native",
       "target": "Swift",

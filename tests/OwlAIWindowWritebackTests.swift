@@ -8,11 +8,16 @@
 //  - AX selection replacement and Vulcan fallback ladder
 //  - Empty text guard and multiline preservation
 //  - Cancellation with zero text modifications
-//  - Pure Swift /ai command detector state machine
+//  - Unified AI Writing hotkey (⌃⇧K) via OwlHotKeySlot / EventTap / IMK fallback
+//  - Zero interception for Shift+K, /ai, /Users/ai, OK, Key
+//  - Unified context resolution (.typing in idle field, .selection, .standalone in secure input)
+//  - Electron/Chromium/Tabbit .typing lossless paste writeback vs native IMK insert
 //  - Zero NSAlert.runModal() invocations
 //
 
 import AppKit
+import ApplicationServices
+import Carbon
 import InputMethodKit
 import ObjectiveC
 import XCTest
@@ -260,90 +265,353 @@ final class OwlAIWindowWritebackTests: XCTestCase {
     XCTAssertTrue(mockClient.replacementRanges.isEmpty)
   }
 
-  // MARK: - /ai Command Detector State Machine Tests
-
-  func testAICommandDetectorSuccessSequence() {
-    let detector = OwlAICommandDetector()
-    XCTAssertFalse(detector.isArmed)
-
-    let now = Date()
-    // Feed "/"
-    let r1 = detector.process(character: "/", at: now)
-    XCTAssertFalse(r1.isTriggered)
-    XCTAssertFalse(r1.shouldFlush.slash)
-    XCTAssertFalse(r1.shouldFlush.a)
-    XCTAssertTrue(detector.isArmed)
-
-    // Feed "a"
-    let r2 = detector.process(character: "a", at: now.addingTimeInterval(0.1))
-    XCTAssertFalse(r2.isTriggered)
-    XCTAssertFalse(r2.shouldFlush.slash)
-    XCTAssertFalse(r2.shouldFlush.a)
-    XCTAssertTrue(detector.isArmed)
-
-    // Feed "i"
-    let r3 = detector.process(character: "i", at: now.addingTimeInterval(0.2))
-    XCTAssertTrue(r3.isTriggered, "/ai sequence must trigger successfully")
-    XCTAssertFalse(r3.shouldFlush.slash)
-    XCTAssertFalse(r3.shouldFlush.a)
-    XCTAssertFalse(detector.isArmed)
-  }
-
-  func testAICommandDetectorCaseInsensitive() {
-    let detector = OwlAICommandDetector()
-    let now = Date()
-
-    _ = detector.process(character: "/", at: now)
-    _ = detector.process(character: "A", at: now.addingTimeInterval(0.05))
-    let r = detector.process(character: "I", at: now.addingTimeInterval(0.1))
-    XCTAssertTrue(r.isTriggered, "/AI (uppercase) must trigger successfully")
-  }
-
-  func testAICommandDetectorBrokenSequenceFlushesSlash() {
-    let detector = OwlAICommandDetector()
-    let now = Date()
-
-    _ = detector.process(character: "/", at: now)
-    let r = detector.process(character: "b", at: now.addingTimeInterval(0.1))
-    XCTAssertFalse(r.isTriggered)
-    XCTAssertTrue(r.shouldFlush.slash)
-    XCTAssertFalse(r.shouldFlush.a)
-    XCTAssertFalse(detector.isArmed)
-  }
-
-  func testAICommandDetectorBrokenSequenceFlushesSlashAndA() {
-    let detector = OwlAICommandDetector()
-    let now = Date()
-
-    _ = detector.process(character: "/", at: now)
-    _ = detector.process(character: "a", at: now.addingTimeInterval(0.1))
-    let r = detector.process(character: "x", at: now.addingTimeInterval(0.2))
-    XCTAssertFalse(r.isTriggered)
-    XCTAssertTrue(r.shouldFlush.slash)
-    XCTAssertTrue(r.shouldFlush.a)
-    XCTAssertFalse(detector.isArmed)
-  }
-
-  func testAICommandDetectorTimeout() {
-    let detector = OwlAICommandDetector(timeout: 0.5)
-    let now = Date()
-
-    _ = detector.process(character: "/", at: now)
-    // Wait beyond timeout (0.6s)
-    let r = detector.process(character: "a", at: now.addingTimeInterval(0.6))
-    XCTAssertFalse(r.isTriggered)
-    XCTAssertTrue(r.shouldFlush.slash)
-    XCTAssertFalse(detector.isArmed)
-  }
-
   // MARK: - Settings Tests
 
   func testWritingSettingsPersistence() {
-    XCTAssertFalse(OwlAIWritingSettings.isEnabled, "Default should be disabled")
-    OwlAIWritingSettings.isEnabled = true
-    XCTAssertTrue(OwlAIWritingSettings.isEnabled)
-    OwlAIWritingSettings.resetForTesting()
+    XCTAssertTrue(OwlAIWritingSettings.isEnabled, "Default should be enabled")
+    OwlAIWritingSettings.isEnabled = false
     XCTAssertFalse(OwlAIWritingSettings.isEnabled)
+    OwlAIWritingSettings.resetForTesting()
+    XCTAssertTrue(OwlAIWritingSettings.isEnabled)
+  }
+
+  // MARK: - Hotkey & Zero-Hijack Tests
+
+  func testBareShiftKIsNeverIntercepted() throws {
+    OwlAIWritingSettings.isEnabled = true
+    let savedHotKey = OwlDefaults.standard.object(forKey: OwlHotKeySlot.aiWritingPanel.defaultsKey)
+    OwlDefaults.standard.removeObject(forKey: OwlHotKeySlot.aiWritingPanel.defaultsKey)
+    defer {
+      if let savedHotKey {
+        OwlDefaults.standard.set(savedHotKey, forKey: OwlHotKeySlot.aiWritingPanel.defaultsKey)
+      } else {
+        OwlDefaults.standard.removeObject(forKey: OwlHotKeySlot.aiWritingPanel.defaultsKey)
+      }
+      OwlAIWindow.shared.window?.close()
+    }
+
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    controller.destroySession()
+    defer { controller.destroySession() }
+    let mockClient = MockAIWritebackTextInputClient()
+    controller.client = mockClient
+
+    let shiftKEvent = try XCTUnwrap(NSEvent.keyEvent(
+      with: .keyDown,
+      location: .zero,
+      modifierFlags: [.shift],
+      timestamp: 0,
+      windowNumber: 0,
+      context: nil,
+      characters: "K",
+      charactersIgnoringModifiers: "k",
+      isARepeat: false,
+      keyCode: UInt16(kVK_ANSI_K)
+    ))
+
+    XCTAssertFalse(controller.handleGlobalHotKeyViaIMK(shiftKEvent),
+                   "Bare Shift+K must NEVER be intercepted by IMK hotkey fallback")
+    let tapMatch = OwlHotKeyEventTap.slotToConsume(
+      keyCode: UInt16(kVK_ANSI_K),
+      flags: [.shift],
+      suppressed: false,
+      owltypeIsCurrent: true,
+      combo: { OwlHotKeyEventTap.activeCombo(for: $0, aiWritingEnabled: true) }
+    )
+    XCTAssertNil(tapMatch, "Bare Shift+K must NEVER be consumed by EventTap")
+  }
+
+  func testCtrlShiftKMatchesWhenEnabledAndReleasesWhenDisabled() throws {
+    let savedHotKey = OwlDefaults.standard.object(forKey: OwlHotKeySlot.aiWritingPanel.defaultsKey)
+    let savedQuickSend = OwlDefaults.standard.object(forKey: OwlHotKeySlot.quickSendPanel.defaultsKey)
+    let savedSelection = OwlDefaults.standard.object(forKey: OwlHotKeySlot.selectionMenu.defaultsKey)
+    OwlDefaults.standard.removeObject(forKey: OwlHotKeySlot.aiWritingPanel.defaultsKey)
+    OwlDefaults.standard.removeObject(forKey: OwlHotKeySlot.quickSendPanel.defaultsKey)
+    OwlDefaults.standard.removeObject(forKey: OwlHotKeySlot.selectionMenu.defaultsKey)
+    defer {
+      for (key, value) in [
+        (OwlHotKeySlot.aiWritingPanel.defaultsKey, savedHotKey),
+        (OwlHotKeySlot.quickSendPanel.defaultsKey, savedQuickSend),
+        (OwlHotKeySlot.selectionMenu.defaultsKey, savedSelection)
+      ] {
+        if let value { OwlDefaults.standard.set(value, forKey: key) } else { OwlDefaults.standard.removeObject(forKey: key) }
+      }
+      OwlAIWindow.shared.window?.close()
+    }
+
+    let ctrlShiftK = try XCTUnwrap(NSEvent.keyEvent(
+      with: .keyDown,
+      location: .zero,
+      modifierFlags: [.control, .shift],
+      timestamp: 0,
+      windowNumber: 0,
+      context: nil,
+      characters: "K",
+      charactersIgnoringModifiers: "k",
+      isARepeat: false,
+      keyCode: UInt16(kVK_ANSI_K)
+    ))
+
+    // Enabled -> matched on both EventTap and IMK paths, and tears down active preedit.
+    OwlAIWritingSettings.isEnabled = true
+    XCTAssertEqual(
+      OwlHotKeyEventTap.slotToConsume(
+        keyCode: UInt16(kVK_ANSI_K),
+        flags: [.control, .shift],
+        suppressed: false,
+        owltypeIsCurrent: true,
+        combo: { OwlHotKeyEventTap.activeCombo(for: $0, aiWritingEnabled: true) }
+      ),
+      .aiWritingPanel
+    )
+
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    controller.destroySession()
+    defer { controller.destroySession() }
+    let mockClient = MockAIWritebackTextInputClient()
+    controller.client = mockClient
+    let fakeSession = FakeEngineSession(sessionID: 99, generation: 1, isValid: true, input: "ceshi")
+    controller.engineSession = fakeSession
+    controller.preedit = "ceshi"
+
+    XCTAssertTrue(controller.handleGlobalHotKeyViaIMK(ctrlShiftK))
+    XCTAssertEqual(fakeSession.clearCompositionCount, 1)
+    XCTAssertEqual(controller.preedit, "")
+    XCTAssertTrue(mockClient.markedTexts.contains(""))
+
+    // Disabled -> released on both EventTap and IMK paths.
+    OwlAIWritingSettings.isEnabled = false
+    XCTAssertNil(
+      OwlHotKeyEventTap.slotToConsume(
+        keyCode: UInt16(kVK_ANSI_K),
+        flags: [.control, .shift],
+        suppressed: false,
+        owltypeIsCurrent: true,
+        combo: { OwlHotKeyEventTap.activeCombo(for: $0, aiWritingEnabled: false) }
+      )
+    )
+    XCTAssertFalse(controller.handleGlobalHotKeyViaIMK(ctrlShiftK))
+  }
+
+  func testRawSlashAIAndOrdinaryCapitalKPassThroughWithoutInterception() throws {
+    OwlAIWritingSettings.isEnabled = true
+    OwlAIWindow.shared.window?.close()
+    defer { OwlAIWindow.shared.window?.close() }
+
+    let runtime = OwlAutomaticExpansionRuntime.shared
+    let previousEnabled = runtime.enabled
+    let previousDisabled = runtime.disabledBundleIDs
+    try runtime.publish(entries: [], enabled: false, disabledBundleIDs: [])
+    defer { try? runtime.publish(entries: [], enabled: previousEnabled, disabledBundleIDs: previousDisabled) }
+
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    controller.destroySession()
+    defer { controller.destroySession() }
+    let session = FakeEngineSession(
+      status: EngineStatus(schemaId: "rime_ice", isASCIIMode: true, isASCIIPunct: true, isFullShape: false),
+      composition: EngineComposition(
+        preedit: "",
+        selStart: 0,
+        selEnd: 0,
+        cursorPos: 0,
+        commitTextPreview: nil,
+        candidates: [],
+        labels: [],
+        pageNo: 0,
+        pageSize: 5,
+        isLastPage: true,
+        highlightedIndex: 0
+      ),
+      input: "",
+      optionState: [.asciiMode: true]
+    )
+    session.processResult = false
+    controller.engineSession = session
+    let mockClient = MockAIWritebackTextInputClient()
+    controller.client = mockClient
+    controller.privacyStateProvider = { OwlClientPrivacyState() }
+
+    for sequence in ["/ai", "/Users/ai", "OK", "Key"] {
+      for character in sequence {
+        let text = String(character)
+        let isUpper = character.isUppercase
+        let keyCode: UInt16 = character.lowercased() == "k"
+          ? UInt16(kVK_ANSI_K)
+          : (character == "/" ? UInt16(kVK_ANSI_Slash) : 0)
+        let event = try XCTUnwrap(NSEvent.keyEvent(
+          with: .keyDown,
+          location: .zero,
+          modifierFlags: isUpper ? [.shift] : [],
+          timestamp: 0,
+          windowNumber: 0,
+          context: nil,
+          characters: text,
+          charactersIgnoringModifiers: text.lowercased(),
+          isARepeat: false,
+          keyCode: keyCode
+        ))
+        XCTAssertFalse(
+          controller.handle(event, client: mockClient),
+          "Character '\(text)' in '\(sequence)' must pass through without AI interception"
+        )
+      }
+      XCTAssertNotEqual(OwlAIWindow.shared.window?.isVisible, true,
+                        "Typing '\(sequence)' must never open OwlAIWindow")
+    }
+  }
+
+  func testResolveAIWritingContextCoversIdleTypingSelectionAndSecureInput() throws {
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    controller.destroySession()
+    defer { controller.destroySession() }
+    let mockClient = MockAIWritebackTextInputClient()
+    mockClient.bundleIDString = "com.tab-browser.tabbit"
+    controller.client = mockClient
+    controller.privacyStateProvider = { OwlClientPrivacyState() }
+
+    // 1. Idle text box (client != nil, empty preedit, no selection) -> .typing (NOT .standalone)
+    let idleContext = controller.resolveAIWritingContext(
+      selectionReader: { nil },
+      frontmostAppProvider: { nil }
+    )
+    if case let .typing(capturedClient, capturedPreedit, _, capturedBundleID, _) = idleContext {
+      XCTAssertTrue(capturedClient === mockClient)
+      XCTAssertEqual(capturedPreedit, "")
+      XCTAssertEqual(capturedBundleID, "com.tab-browser.tabbit")
+    } else {
+      XCTFail("Expected .typing in idle text box, got \(idleContext)")
+    }
+
+    // 2. Non-empty selection -> .selection
+    let snapshot = OwlSelectionMenuSnapshot(
+      text: "选中段落",
+      bounds: .zero,
+      replacementTarget: nil,
+      bundleID: "com.tab-browser.tabbit"
+    )
+    let selectionContext = controller.resolveAIWritingContext(
+      selectionReader: { snapshot },
+      frontmostAppProvider: { nil }
+    )
+    if case let .selection(capturedSnapshot) = selectionContext {
+      XCTAssertEqual(capturedSnapshot.text, "选中段落")
+    } else {
+      XCTFail("Expected .selection when selection is non-empty, got \(selectionContext)")
+    }
+
+    // 3. Secure input -> .standalone even with live client and active preedit (no teardown)
+    let fakeSession = FakeEngineSession(sessionID: 7, generation: 1, isValid: true, input: "secret")
+    controller.engineSession = fakeSession
+    controller.preedit = "secret"
+    controller.privacyStateProvider = { OwlClientPrivacyState(isSecureInputEnabled: true) }
+    let secureContext = controller.resolveAIWritingContext(
+      selectionReader: { snapshot },
+      frontmostAppProvider: { nil }
+    )
+    if case .standalone = secureContext {
+      XCTAssertEqual(controller.preedit, "secret", "Secure input must not clear or capture preedit")
+      XCTAssertEqual(fakeSession.clearCompositionCount, 0)
+    } else {
+      XCTFail("Expected .standalone under secure input, got \(secureContext)")
+    }
+
+    // 4. Nil client & no selection -> .standalone
+    controller.privacyStateProvider = { OwlClientPrivacyState() }
+    controller.preedit = ""
+    controller.engineSession = nil
+    controller.client = nil
+    let standaloneContext = controller.resolveAIWritingContext(
+      selectionReader: { nil },
+      frontmostAppProvider: { nil }
+    )
+    if case .standalone = standaloneContext {
+      // expected
+    } else {
+      XCTFail("Expected .standalone when client and selection are absent, got \(standaloneContext)")
+    }
+  }
+
+  func testTypingWritebackSkipsDeactivatedIMKClientForChromiumElectronAndTabbit() {
+    let previousLookup = OwlTemplateHostDelivery.electronHostLookup
+    OwlTemplateHostDelivery.electronHostLookup = { bundleID, _ in
+      bundleID.lowercased() == "com.google.antigravity"
+    }
+    defer { OwlTemplateHostDelivery.electronHostLookup = previousLookup }
+
+    for bundleID in ["com.google.Chrome", "com.tab-browser.tabbit", "com.google.antigravity"] {
+      let mockClient = MockAIWritebackTextInputClient()
+      mockClient.bundleIDString = bundleID
+      var pastedTexts: [String] = []
+      var copiedTexts: [String] = []
+      let coordinator = OwlAIWritebackCoordinator(
+        paste: { text, _, _ in
+          pastedTexts.append(text)
+          return true
+        },
+        copyOnly: { text in
+          copiedTexts.append(text)
+          return true
+        }
+      )
+
+      let outcome = coordinator.writeback(
+        text: "电子宿主上屏验证",
+        context: .typing(client: mockClient, preedit: "", frontmostApp: nil, bundleID: bundleID)
+      )
+
+      XCTAssertEqual(outcome, .pastedFallback, "Host \(bundleID) must use lossless paste fallback")
+      XCTAssertTrue(mockClient.insertedTexts.isEmpty,
+                    "Host \(bundleID) must skip deactivated client.insertText")
+      XCTAssertEqual(pastedTexts, ["电子宿主上屏验证"])
+      XCTAssertTrue(copiedTexts.isEmpty)
+    }
+
+    // Native macOS client continues using direct IMK client.insertText.
+    let nativeClient = MockAIWritebackTextInputClient()
+    nativeClient.bundleIDString = "com.apple.Notes"
+    var nativePasted = false
+    let nativeCoordinator = OwlAIWritebackCoordinator(
+      paste: { _, _, _ in
+        nativePasted = true
+        return true
+      }
+    )
+    let nativeOutcome = nativeCoordinator.writeback(
+      text: "原生备忘录上屏",
+      context: .typing(client: nativeClient, preedit: "", frontmostApp: nil, bundleID: "com.apple.Notes")
+    )
+    XCTAssertEqual(nativeOutcome, .insertedToClient)
+    XCTAssertEqual(nativeClient.insertedTexts, ["原生备忘录上屏"])
+    XCTAssertFalse(nativePasted)
+  }
+
+  func testStatusMenuTitleReflectsDynamicAIWritingHotKey() throws {
+    let savedHotKey = OwlDefaults.standard.object(forKey: OwlHotKeySlot.aiWritingPanel.defaultsKey)
+    OwlDefaults.standard.removeObject(forKey: OwlHotKeySlot.aiWritingPanel.defaultsKey)
+    defer {
+      if let savedHotKey {
+        OwlDefaults.standard.set(savedHotKey, forKey: OwlHotKeySlot.aiWritingPanel.defaultsKey)
+      } else {
+        OwlDefaults.standard.removeObject(forKey: OwlHotKeySlot.aiWritingPanel.defaultsKey)
+      }
+    }
+
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    controller.destroySession()
+    defer { controller.destroySession() }
+
+    OwlAIWritingSettings.isEnabled = true
+    let enabledItem = controller.menu()?.items.first { $0.action == #selector(OwlInputController.showOwltypeAIWritingAssistant) }
+    XCTAssertEqual(enabledItem?.title, "AI 写作助手 (⌃⇧K)")
+
+    OwlAIWritingSettings.isEnabled = false
+    let disabledItem = controller.menu()?.items.first { $0.action == #selector(OwlInputController.showOwltypeAIWritingAssistant) }
+    XCTAssertEqual(disabledItem?.title, "AI 写作助手")
+
+    OwlAIWritingSettings.isEnabled = true
+    OwlHotKeySlot.aiWritingPanel.current = nil
+    let clearedItem = controller.menu()?.items.first { $0.action == #selector(OwlInputController.showOwltypeAIWritingAssistant) }
+    XCTAssertEqual(clearedItem?.title, "AI 写作助手")
   }
 
   // MARK: - Empirical Challenge Stress Tests
@@ -571,161 +839,6 @@ final class OwlAIWindowWritebackTests: XCTestCase {
     XCTAssertFalse(panel.isReleasedWhenClosed, "Panel must not be released when closed (azooKey lifecycle)")
   }
 
-  func testAICommandDetectorStressCases() {
-    let detector = OwlAICommandDetector()
-
-    // 1. Rapid successive /ai sequence
-    var now = Date()
-    _ = detector.process(character: "/", at: now)
-    now.addTimeInterval(0.001)
-    _ = detector.process(character: "a", at: now)
-    now.addTimeInterval(0.001)
-    let res1 = detector.process(character: "i", at: now)
-    XCTAssertTrue(res1.isTriggered)
-    XCTAssertFalse(detector.isArmed)
-
-    // 2. Double slash then ai: "//ai"
-    now.addTimeInterval(0.1)
-    _ = detector.process(character: "/", at: now)
-    let resSlash = detector.process(character: "/", at: now.addingTimeInterval(0.05))
-    XCTAssertTrue(resSlash.shouldFlush.slash, "Preceding slash must be flushed when second slash arrives")
-    XCTAssertTrue(detector.isArmed)
-    _ = detector.process(character: "a", at: now.addingTimeInterval(0.1))
-    let res2 = detector.process(character: "i", at: now.addingTimeInterval(0.15))
-    XCTAssertTrue(res2.isTriggered)
-
-    // 3. Mixed case: "/Ai"
-    _ = detector.process(character: "/", at: now.addingTimeInterval(0.2))
-    _ = detector.process(character: "A", at: now.addingTimeInterval(0.25))
-    let res3 = detector.process(character: "i", at: now.addingTimeInterval(0.3))
-    XCTAssertTrue(res3.isTriggered)
-
-    // 4. Broken after slash+a: "/ax"
-    _ = detector.process(character: "/", at: now.addingTimeInterval(0.4))
-    _ = detector.process(character: "a", at: now.addingTimeInterval(0.45))
-    let res4 = detector.process(character: "x", at: now.addingTimeInterval(0.5))
-    XCTAssertFalse(res4.isTriggered)
-    XCTAssertTrue(res4.shouldFlush.slash)
-    XCTAssertTrue(res4.shouldFlush.a)
-    XCTAssertFalse(detector.isArmed)
-
-    // 5. Unrelated character from idle
-    let res5 = detector.process(character: "h", at: now.addingTimeInterval(0.6))
-    XCTAssertFalse(res5.isTriggered)
-    XCTAssertFalse(res5.shouldFlush.slash)
-    XCTAssertFalse(res5.shouldFlush.a)
-    XCTAssertFalse(detector.isArmed)
-  }
-
-  // MARK: - Empirical Challenger Scenarios
-
-  func testEmpiricalAICommandDetectorCaseInsensitivity() {
-    let cases = [
-      ("/ai", ["/", "a", "i"]),
-      ("/AI", ["/", "A", "I"]),
-      ("/Ai", ["/", "A", "i"]),
-      ("/aI", ["/", "a", "I"]),
-    ]
-
-    for (label, sequence) in cases {
-      let detector = OwlAICommandDetector()
-      let now = Date()
-      var triggered = false
-
-      for (idx, char) in sequence.enumerated() {
-        let r = detector.process(character: char, at: now.addingTimeInterval(Double(idx) * 0.05))
-        if idx < sequence.count - 1 {
-          XCTAssertFalse(r.isTriggered, "Intermediary char '\(char)' in '\(label)' must not trigger")
-          XCTAssertFalse(r.shouldFlush.slash, "Intermediary char '\(char)' in '\(label)' must not flush slash")
-          XCTAssertFalse(r.shouldFlush.a, "Intermediary char '\(char)' in '\(label)' must not flush a")
-          XCTAssertTrue(detector.isArmed, "Detector must remain armed during sequence '\(label)'")
-        } else {
-          triggered = r.isTriggered
-          XCTAssertTrue(r.isTriggered, "Final char '\(char)' in '\(label)' must trigger")
-          XCTAssertFalse(r.shouldFlush.slash)
-          XCTAssertFalse(r.shouldFlush.a)
-          XCTAssertFalse(detector.isArmed, "Detector must disarm after trigger in '\(label)'")
-        }
-      }
-      XCTAssertTrue(triggered, "Sequence '\(label)' must trigger successfully")
-    }
-  }
-
-  func testEmpiricalAICommandDetectorSequenceBreakageAndDoubleSlash() {
-    let detector = OwlAICommandDetector()
-    let now = Date()
-
-    // 1. /x -> flushes slash, disarms
-    _ = detector.process(character: "/", at: now)
-    XCTAssertTrue(detector.isArmed)
-    let rx = detector.process(character: "x", at: now.addingTimeInterval(0.05))
-    XCTAssertFalse(rx.isTriggered)
-    XCTAssertTrue(rx.shouldFlush.slash)
-    XCTAssertFalse(rx.shouldFlush.a)
-    XCTAssertFalse(detector.isArmed)
-
-    // 2. /ax -> flushes slash and a, disarms
-    _ = detector.process(character: "/", at: now.addingTimeInterval(0.1))
-    _ = detector.process(character: "a", at: now.addingTimeInterval(0.15))
-    XCTAssertTrue(detector.isArmed)
-    let rax = detector.process(character: "x", at: now.addingTimeInterval(0.2))
-    XCTAssertFalse(rax.isTriggered)
-    XCTAssertTrue(rax.shouldFlush.slash)
-    XCTAssertTrue(rax.shouldFlush.a)
-    XCTAssertFalse(detector.isArmed)
-
-    // 3. // -> resets to single slash (flushes first slash, buffers second slash)
-    _ = detector.process(character: "/", at: now.addingTimeInterval(0.3))
-    let rDoubleSlash = detector.process(character: "/", at: now.addingTimeInterval(0.35))
-    XCTAssertFalse(rDoubleSlash.isTriggered)
-    XCTAssertTrue(rDoubleSlash.shouldFlush.slash, "First slash must be flushed")
-    XCTAssertFalse(rDoubleSlash.shouldFlush.a)
-    XCTAssertTrue(detector.isArmed, "Detector must remain armed with the second slash")
-
-    // Completing with "a" and "i" after "//"
-    let rA = detector.process(character: "a", at: now.addingTimeInterval(0.4))
-    XCTAssertFalse(rA.isTriggered)
-    XCTAssertFalse(rA.shouldFlush.slash)
-    XCTAssertTrue(detector.isArmed)
-    let rI = detector.process(character: "i", at: now.addingTimeInterval(0.45))
-    XCTAssertTrue(rI.isTriggered, "//ai must complete and trigger")
-    XCTAssertFalse(detector.isArmed)
-
-    // 4. // followed by sequence breakage "x"
-    _ = detector.process(character: "/", at: now.addingTimeInterval(0.5))
-    let rSlash2 = detector.process(character: "/", at: now.addingTimeInterval(0.55))
-    XCTAssertTrue(rSlash2.shouldFlush.slash)
-    XCTAssertTrue(detector.isArmed)
-    let rBreak = detector.process(character: "x", at: now.addingTimeInterval(0.6))
-    XCTAssertFalse(rBreak.isTriggered)
-    XCTAssertTrue(rBreak.shouldFlush.slash, "Second slash must be flushed when broken by 'x'")
-    XCTAssertFalse(detector.isArmed)
-  }
-
-  func testEmpiricalAICommandDetectorTimeoutHandling() {
-    let detector = OwlAICommandDetector(timeout: 1.0)
-    let now = Date()
-
-    // 1. / followed by a after 1.1s (> 1.0s timeout)
-    _ = detector.process(character: "/", at: now)
-    XCTAssertTrue(detector.isArmed)
-    let rTimeout1 = detector.process(character: "a", at: now.addingTimeInterval(1.1))
-    XCTAssertFalse(rTimeout1.isTriggered)
-    XCTAssertTrue(rTimeout1.shouldFlush.slash, "Slash must be flushed on timeout")
-    XCTAssertFalse(rTimeout1.shouldFlush.a)
-    XCTAssertFalse(detector.isArmed, "Detector must disarm on timeout")
-
-    // 2. / followed by a within time, then i after 1.1s (> 1.0s timeout)
-    _ = detector.process(character: "/", at: now.addingTimeInterval(2.0))
-    _ = detector.process(character: "a", at: now.addingTimeInterval(2.2))
-    XCTAssertTrue(detector.isArmed)
-    let rTimeout2 = detector.process(character: "i", at: now.addingTimeInterval(3.3))
-    XCTAssertFalse(rTimeout2.isTriggered)
-    XCTAssertTrue(rTimeout2.shouldFlush.slash, "Slash must be flushed on timeout")
-    XCTAssertTrue(rTimeout2.shouldFlush.a, "'a' must be flushed on timeout")
-    XCTAssertFalse(detector.isArmed, "Detector must disarm on timeout")
-  }
-
   func testEmpiricalPreeditCompositionTeardownBeforeWindowPresentation() throws {
     OwlAIWritingSettings.isEnabled = true
     defer {
@@ -745,8 +858,8 @@ final class OwlAIWindowWritebackTests: XCTestCase {
     XCTAssertEqual(fakeSession.clearCompositionCount, 0)
     XCTAssertEqual(controller.preedit, "nihk")
 
-    // Invoke AI writing from typing
-    controller.invokeAIWritingFromTyping()
+    // Summon AI writing panel while composing
+    controller.summonAIWritingPanel()
 
     // Assert preedit composition teardown:
     // 1. Host composition was cleared via show(preedit: "", ...)
@@ -755,45 +868,6 @@ final class OwlAIWindowWritebackTests: XCTestCase {
     XCTAssertEqual(fakeSession.clearCompositionCount, 1, "EngineSession.clearComposition() must be called once")
     // 3. Controller preedit was cleared
     XCTAssertEqual(controller.preedit, "", "Controller preedit must be reset to empty")
-  }
-
-  func testEmpiricalShiftKHotkeyPreeditCompositionTeardown() throws {
-    OwlAIWritingSettings.isEnabled = true
-    defer {
-      OwlAIWritingSettings.resetForTesting()
-      OwlAIWindow.shared.window?.close()
-    }
-
-    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
-    controller.destroySession()
-    defer { controller.destroySession() }
-    let mockClient = MockAIWritebackTextInputClient()
-    controller.client = mockClient
-    let fakeSession = FakeEngineSession(sessionID: 99, generation: 1, isValid: true, input: "ceshi")
-    controller.engineSession = fakeSession
-    controller.preedit = "ceshi"
-
-    // Construct Shift+K keyDown event (kVK_ANSI_K = 40)
-    let shiftKEvent = NSEvent.keyEvent(
-      with: .keyDown,
-      location: .zero,
-      modifierFlags: [.shift],
-      timestamp: 0,
-      windowNumber: 0,
-      context: nil,
-      characters: "K",
-      charactersIgnoringModifiers: "k",
-      isARepeat: false,
-      keyCode: 40
-    )!
-
-    let handled = controller.handleAIWritingHotKey(shiftKEvent)
-    XCTAssertTrue(handled, "Shift+K must be handled by AI writing hotkey handler")
-
-    // Assert composition teardown:
-    XCTAssertEqual(fakeSession.clearCompositionCount, 1, "EngineSession.clearComposition() must be called on Shift+K")
-    XCTAssertEqual(controller.preedit, "", "Controller preedit must be cleared on Shift+K")
-    XCTAssertTrue(mockClient.markedTexts.contains(""), "Host marked text must be cleared on Shift+K")
   }
 
   func testEmpiricalCancellationLeavesHostClientTextUntouched() {
@@ -821,116 +895,454 @@ final class OwlAIWindowWritebackTests: XCTestCase {
     XCTAssertTrue(mockClient.insertedTexts.isEmpty, "Host client must receive zero inserted texts on cancel")
     XCTAssertTrue(mockClient.replacementRanges.isEmpty, "Host client must receive zero replacement ranges on cancel")
   }
-
-  func testRepeatedSlashIsDeliveredExactlyOnce() throws {
-    OwlAIWritingSettings.isEnabled = true
-    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
-    controller.destroySession()
-    defer { controller.destroySession() }
-    let client = MockAIWritebackTextInputClient()
-    controller.client = client
-
-    for input in ["//x", "///x", "/a/x", "/x"] {
-      controller.aiCommandDetector.reset()
-      client.insertedTexts.removeAll()
-      for character in input {
-        let text = String(character)
-        if !controller.handleAICommandDetector(commandEvent(text)) {
-          // Model normal ASCII delivery only for events the controller passes through.
-          client.insertText(text, replacementRange: .empty)
-        }
-      }
-      XCTAssertEqual(client.insertedTexts.joined(), input)
-      XCTAssertFalse(controller.aiCommandDetector.isArmed)
-    }
-  }
-
-  func testCommandChordFlushesBufferedAICommandPrefixBeforePassingThrough() throws {
-    OwlAIWritingSettings.isEnabled = true
-    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
-    controller.destroySession()
-    defer { controller.destroySession() }
-    let client = MockAIWritebackTextInputClient()
-    controller.client = client
-
-    for prefix in ["/", "/a"] {
-      for flags: NSEvent.ModifierFlags in [.command, .option, .control] {
-        client.insertedTexts.removeAll()
-        for character in prefix {
-          XCTAssertTrue(controller.handleAICommandDetector(commandEvent(String(character))))
-        }
-        XCTAssertFalse(controller.handleAICommandDetector(commandEvent("s", flags: flags)))
-        XCTAssertEqual(client.insertedTexts.joined(), prefix)
-        XCTAssertFalse(controller.aiCommandDetector.isArmed)
-        XCTAssertFalse(controller.handleAICommandDetector(commandEvent("x")))
-        XCTAssertEqual(client.insertedTexts.joined(), prefix, "Flushed text must not be replayed")
-      }
-    }
-  }
-
-  private func commandEvent(_ text: String, flags: NSEvent.ModifierFlags = []) -> NSEvent {
-    NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
-                    windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text,
-                    isARepeat: false, keyCode: 0)!
-  }
-
-  func testEmpiricalControllerAICommandEventHandling() throws {
-    OwlAIWritingSettings.isEnabled = true
-    defer {
-      OwlAIWritingSettings.resetForTesting()
-      OwlAIWindow.shared.window?.close()
-    }
-
-    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
-    controller.destroySession()
-    defer { controller.destroySession() }
-    let mockClient = MockAIWritebackTextInputClient()
-    controller.client = mockClient
-    let fakeSession = FakeEngineSession(sessionID: 10, generation: 1, isValid: true, input: "")
-    controller.engineSession = fakeSession
-
-    func makeKeyEvent(char: String, keyCode: UInt16 = 0, modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
-      NSEvent.keyEvent(
-        with: .keyDown,
-        location: .zero,
-        modifierFlags: modifiers,
-        timestamp: 0,
-        windowNumber: 0,
-        context: nil,
-        characters: char,
-        charactersIgnoringModifiers: char,
-        isARepeat: false,
-        keyCode: keyCode
-      )!
-    }
-
-    // 1. /x sequence: / swallowed, x flushes / and passes through
-    mockClient.insertedTexts.removeAll()
-    let slashEvt = makeKeyEvent(char: "/", keyCode: 44)
-    XCTAssertTrue(controller.handleAICommandDetector(slashEvt), "'/' must be intercepted and swallowed")
-    XCTAssertTrue(mockClient.insertedTexts.isEmpty, "No text inserted into client while waiting for 'a'")
-
-    let xEvt = makeKeyEvent(char: "x", keyCode: 7)
-    XCTAssertFalse(controller.handleAICommandDetector(xEvt), "'x' breaks sequence, must not be intercepted")
-    XCTAssertEqual(mockClient.insertedTexts, ["/"], "'/' must be flushed to client")
-
-    // 2. /ax sequence: / swallowed, a swallowed, x flushes /a and passes through
-    mockClient.insertedTexts.removeAll()
-    _ = controller.handleAICommandDetector(slashEvt)
-    let aEvt = makeKeyEvent(char: "a", keyCode: 0)
-    XCTAssertTrue(controller.handleAICommandDetector(aEvt), "'a' must be intercepted and swallowed")
-    XCTAssertTrue(mockClient.insertedTexts.isEmpty)
-
-    XCTAssertFalse(controller.handleAICommandDetector(xEvt), "'x' breaks sequence")
-    XCTAssertEqual(mockClient.insertedTexts, ["/a"], "'/a' must be flushed to client")
-
-    // 3. Delete key resets armed detector
-    _ = controller.handleAICommandDetector(slashEvt)
-    XCTAssertTrue(controller.aiCommandDetector.isArmed)
-    let deleteEvt = makeKeyEvent(char: "\u{7F}", keyCode: UInt16(kVK_Delete))
-    XCTAssertTrue(controller.handleAICommandDetector(deleteEvt), "Delete must be consumed when detector is armed")
-    XCTAssertFalse(controller.aiCommandDetector.isArmed, "Delete must disarm detector")
-  }
 }
 
+extension OwlAIWindowWritebackTests {
+  private final class WritebackHost {
+    let pid: pid_t = 1234
+    var active = true
+    var terminated = false
+    var activate: () -> Void = {}
+    var beforeFieldRead: () -> Void = {}
+    var field: OwlTemplateHostDelivery.Field?
 
+    var target: OwlAIWritebackCoordinator.HostTarget {
+      .init(
+        processIdentifier: pid,
+        isActive: { self.active },
+        isTerminated: { self.terminated },
+        activate: { self.activate() },
+        focusedField: {
+          self.beforeFieldRead()
+          return self.field
+        }
+      )
+    }
+  }
+
+  func testTypingContextCapturesAXFieldAndRejectsSecureFieldBeforeClearingPreedit() throws {
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    controller.destroySession()
+    defer { controller.destroySession() }
+    let client = MockAIWritebackTextInputClient()
+    controller.client = client
+    controller.privacyStateProvider = { OwlClientPrivacyState() }
+    let app = NSRunningApplication.current
+    let element = AXUIElementCreateApplication(app.processIdentifier)
+    var reads = 0
+
+    for preedit in ["", "ni"] {
+      controller.preedit = preedit
+      let captured = controller.resolveAIWritingContext(
+        selectionReader: { nil },
+        frontmostAppProvider: { app },
+        focusedFieldReader: {
+          XCTAssertEqual($0, app)
+          reads += 1
+          return .init(element: element, isSecure: false)
+        }
+      )
+      XCTAssertEqual(captured, .typing(
+        client: client, preedit: preedit, frontmostApp: app, bundleID: client.bundleIDString,
+        capturedField: .init(element: AXUIElementCreateApplication(app.processIdentifier), isSecure: false)
+      ))
+      XCTAssertNotEqual(captured, .typing(
+        client: client, preedit: preedit, frontmostApp: app, bundleID: client.bundleIDString
+      ))
+
+      controller.preedit = preedit
+      let secure = controller.resolveAIWritingContext(
+        selectionReader: { nil },
+        frontmostAppProvider: { app },
+        focusedFieldReader: { _ in
+          reads += 1
+          return .init(element: element, isSecure: true)
+        }
+      )
+      XCTAssertEqual(secure, .standalone)
+      XCTAssertEqual(controller.preedit, preedit)
+    }
+    XCTAssertEqual(reads, 4)
+  }
+
+  func testTypingRejectsLiveSecureInputBeforeNativeIMKInsert() {
+    let client = MockAIWritebackTextInputClient()
+    var secureInput = false
+    var copied: [String] = []
+    let coordinator = OwlAIWritebackCoordinator(
+      paste: { _, _, _ in XCTFail("Unexpected paste"); return false },
+      copyOnly: { copied.append($0); return true },
+      isSecureInputEnabled: { secureInput }
+    )
+
+    let result = coordinator.writeback(
+      text: "完整答案", context: .typing(client: client, preedit: ""),
+      onDismissWindow: { secureInput = true }
+    )
+
+    XCTAssertEqual(result, .copiedToClipboard)
+    XCTAssertEqual(copied, ["完整答案"])
+    XCTAssertTrue(client.insertedTexts.isEmpty)
+  }
+
+  func testContextCaptureDiscardsAXReadsThatCrossHostGeneration() throws {
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    controller.destroySession()
+    defer { controller.destroySession() }
+    let originalClient = MockAIWritebackTextInputClient()
+    let newClient = MockAIWritebackTextInputClient()
+    controller.client = originalClient
+    controller.preedit = "ni"
+    controller.privacyStateProvider = { OwlClientPrivacyState() }
+    let app = NSRunningApplication.current
+
+    let typing = controller.resolveAIWritingContext(
+      selectionReader: { nil },
+      frontmostAppProvider: { app },
+      focusedFieldReader: { _ in
+        controller.templateHostGeneration &+= 1
+        controller.client = newClient
+        controller.preedit = "hao"
+        return .init(element: AXUIElementCreateApplication(app.processIdentifier), isSecure: false)
+      }
+    )
+    XCTAssertEqual(typing, .standalone)
+    XCTAssertEqual(controller.preedit, "hao")
+    XCTAssertTrue(newClient.markedTexts.isEmpty)
+
+    controller.preedit = ""
+    let selection = controller.resolveAIWritingContext(
+      selectionReader: {
+        controller.templateHostGeneration &+= 1
+        return .init(text: "旧宿主选区", bounds: nil, replacementTarget: nil)
+      },
+      frontmostAppProvider: { nil }
+    )
+    XCTAssertEqual(selection, .standalone)
+  }
+
+  func testTypingRejectsDifferentOrSecureFieldWithinSameHost() {
+    let host = WritebackHost()
+    let element = AXUIElementCreateApplication(host.pid)
+    let captured = OwlTemplateHostDelivery.Field(element: element, isSecure: false)
+    let client = MockAIWritebackTextInputClient()
+    let context = OwlAIInvocationContext.typing(client: client, preedit: "", capturedField: captured)
+    var copied: [String] = []
+    let coordinator = OwlAIWritebackCoordinator(
+      paste: { _, _, _ in XCTFail("Unexpected paste"); return false },
+      copyOnly: { copied.append($0); return true },
+      isSecureInputEnabled: { false }
+    )
+
+    host.field = .init(element: AXUIElementCreateSystemWide(), isSecure: false)
+    coordinator.writebackAfterDismiss(text: "换了字段", context: context, hostApp: host.target)
+    host.field = .init(element: element, isSecure: true)
+    coordinator.writebackAfterDismiss(text: "焦点变为密码框", context: context, hostApp: host.target)
+
+    XCTAssertTrue(client.insertedTexts.isEmpty)
+    XCTAssertEqual(copied, ["换了字段", "焦点变为密码框"])
+  }
+
+  func testTypingWithUnavailableAXFieldUsesPIDTargetedPasteAndRechecksBeforePosting() {
+    let host = WritebackHost()
+    let captured = OwlTemplateHostDelivery.Field(element: AXUIElementCreateApplication(host.pid), isSecure: false)
+    let other = OwlTemplateHostDelivery.Field(element: AXUIElementCreateSystemWide(), isSecure: false)
+    var pasted: [String] = []
+    var copied: [String] = []
+    let coordinator = OwlAIWritebackCoordinator(
+      paste: { value, pid, canPost in
+        XCTAssertEqual(pid, host.pid)
+        if value == "晚到的焦点变化" { host.field = other }
+        guard canPost() else { return false }
+        pasted.append(value)
+        return true
+      },
+      copyOnly: { copied.append($0); return true },
+      isSecureInputEnabled: { false }
+    )
+
+    host.field = captured
+    coordinator.writebackAfterDismiss(
+      text: "无初始字段", context: .typing(client: nil, preedit: ""), hostApp: host.target
+    )
+    host.field = nil
+    let context = OwlAIInvocationContext.typing(client: nil, preedit: "", capturedField: captured)
+    coordinator.writebackAfterDismiss(text: "无当前字段", context: context, hostApp: host.target)
+    coordinator.writebackAfterDismiss(text: "晚到的焦点变化", context: context, hostApp: host.target)
+
+    XCTAssertEqual(pasted, ["无初始字段", "无当前字段"])
+    XCTAssertEqual(copied, ["晚到的焦点变化"])
+  }
+
+  func testActivationTimeoutAndTerminationPreserveAnswerWithoutWriteback() async {
+    for exit in ["timeout", "already terminated", "died after activate"] {
+      let host = WritebackHost()
+      host.active = false
+      host.terminated = exit == "already terminated"
+      var calls: [String] = []
+      host.activate = {
+        calls.append("activate")
+        host.terminated = exit == "died after activate"
+      }
+      defer { host.activate = {} }
+      let client = MockAIWritebackTextInputClient()
+      let coordinator = OwlAIWritebackCoordinator(
+        paste: { _, _, _ in XCTFail("Unexpected paste"); return false },
+        copyOnly: { calls.append($0); return true },
+        isSecureInputEnabled: { false },
+        pollIntervalNanoseconds: 0,
+        maxActivationPolls: 1
+      )
+      let task = coordinator.writebackAfterDismiss(
+        text: "完整答案", context: .typing(client: client, preedit: ""),
+        hostApp: host.target, onDismissWindow: { calls.append("dismiss") }
+      )
+      await task?.value
+
+      XCTAssertEqual(calls, exit == "already terminated" ? ["dismiss", "完整答案"] : ["dismiss", "activate", "完整答案"], exit)
+      XCTAssertTrue(client.insertedTexts.isEmpty, exit)
+    }
+  }
+
+  func testReadOnlySelectionCopiesFullAnswerAndOffersCopyAction() {
+    let context = OwlAIInvocationContext.selection(snapshot: .init(text: "原文", bounds: nil, replacementTarget: nil))
+    let answer = "  完整答案 🦉\n"
+    var calls: [String] = []
+    let coordinator = OwlAIWritebackCoordinator(
+      paste: { _, _, _ in XCTFail("Unexpected paste"); return false },
+      copyOnly: { calls.append($0); return true },
+      isSecureInputEnabled: { XCTFail("Copy does not need a privacy check"); return true }
+    )
+
+    XCTAssertEqual(context.primaryActionTitle, "复制 (↩)")
+    XCTAssertEqual(coordinator.writeback(text: answer, context: context), .copiedToClipboard)
+    XCTAssertEqual(calls, [answer])
+  }
+
+  func testSupersededWritebackCannotInsertOrCopyAfterReadingFocus() async {
+    let host = WritebackHost()
+    host.active = false
+    let client = MockAIWritebackTextInputClient()
+    var copied: [String] = []
+    let coordinator = OwlAIWritebackCoordinator(
+      paste: { _, _, _ in XCTFail("Unexpected paste"); return false },
+      copyOnly: { copied.append($0); return true },
+      isSecureInputEnabled: { false },
+      pollIntervalNanoseconds: 0
+    )
+    host.beforeFieldRead = {
+      coordinator.writebackAfterDismiss(text: "新答案", context: .standalone)
+    }
+    defer { host.beforeFieldRead = {} }
+
+    let oldTask = coordinator.writebackAfterDismiss(
+      text: "旧答案", context: .typing(client: client, preedit: ""), hostApp: host.target
+    )
+    host.active = true
+    await oldTask?.value
+
+    XCTAssertTrue(client.insertedTexts.isEmpty)
+    XCTAssertEqual(copied, ["新答案"])
+  }
+
+  func testSelectionRechecksPrivacyAndFieldBeforeAXAndPIDTargetedPaste() {
+    let host = WritebackHost()
+    let element = AXUIElementCreateApplication(host.pid)
+    let captured = OwlTemplateHostDelivery.Field(element: element, isSecure: false)
+    let other = OwlTemplateHostDelivery.Field(element: AXUIElementCreateSystemWide(), isSecure: false)
+    var replacements: [String] = []
+    let target = OwlSelectionReplacementTarget { value in
+      replacements.append(value)
+      return .failed("Simulated AX error")
+    }
+    let context = OwlAIInvocationContext.selection(snapshot: .init(
+      text: "原文", bounds: nil, replacementTarget: target,
+      bundleID: "test.selection.live-gate", targetPID: host.pid, capturedField: captured
+    ))
+    var secureInput = true
+    var pasteAttempts: [String] = []
+    var pasted: [String] = []
+    var copied: [String] = []
+    let coordinator = OwlAIWritebackCoordinator(
+      paste: { value, pid, canPost in
+        XCTAssertEqual(pid, host.pid)
+        pasteAttempts.append(value)
+        if value != "允许粘贴" { secureInput = true }
+        guard canPost() else { return false }
+        pasted.append(value)
+        return true
+      },
+      copyOnly: { copied.append($0); return true },
+      isSecureInputEnabled: { secureInput }
+    )
+
+    host.field = captured
+    coordinator.writebackAfterDismiss(text: "安全输入", context: context, hostApp: host.target)
+    secureInput = false
+    host.field = .init(element: element, isSecure: true)
+    coordinator.writebackAfterDismiss(text: "密码框", context: context, hostApp: host.target)
+    host.field = other
+    coordinator.writebackAfterDismiss(text: "换了字段", context: context, hostApp: host.target)
+    host.field = captured
+    coordinator.writebackAfterDismiss(text: "禁止晚到的粘贴", context: context, hostApp: host.target)
+    secureInput = false
+    coordinator.writebackAfterDismiss(text: "允许粘贴", context: context, hostApp: host.target)
+    coordinator.writebackAfterDismiss(text: "禁止缓存优先的粘贴", context: context, hostApp: host.target)
+
+    XCTAssertEqual(replacements, ["禁止晚到的粘贴", "允许粘贴"])
+    XCTAssertEqual(pasteAttempts, ["禁止晚到的粘贴", "允许粘贴", "禁止缓存优先的粘贴"])
+    XCTAssertEqual(pasted, ["允许粘贴"])
+    XCTAssertEqual(copied, ["安全输入", "密码框", "换了字段", "禁止晚到的粘贴", "禁止缓存优先的粘贴"])
+  }
+
+  func testIMKHotkeyDefersSummonAndCancelsWhenHostGenerationChanges() async throws {
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    controller.destroySession()
+    defer {
+      controller.destroySession()
+      OwlAIWindow.shared.window?.close()
+    }
+    var privacyReads = 0
+    controller.privacyStateProvider = {
+      privacyReads += 1
+      return OwlClientPrivacyState(isSecureInputEnabled: true)
+    }
+
+    try withAIWritingHotkey(isRepeat: false) { event in
+      controller.isHandlingKeyEvent = true
+      defer { controller.isHandlingKeyEvent = false }
+      XCTAssertTrue(controller.handleGlobalHotKeyViaIMK(event))
+      XCTAssertEqual(privacyReads, 0)
+    }
+    await drainMainDispatchQueue()
+    XCTAssertEqual(privacyReads, 1)
+
+    try withAIWritingHotkey(isRepeat: false) { event in
+      controller.isHandlingKeyEvent = true
+      defer { controller.isHandlingKeyEvent = false }
+      XCTAssertTrue(controller.handleGlobalHotKeyViaIMK(event))
+      controller.templateHostGeneration &+= 1
+    }
+    await drainMainDispatchQueue()
+    XCTAssertEqual(privacyReads, 1)
+  }
+
+  func testIMKConsumesAIWritingRepeatWithoutSummoning() async throws {
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    controller.destroySession()
+    defer {
+      controller.destroySession()
+      OwlAIWindow.shared.window?.close()
+    }
+    var privacyReads = 0
+    controller.privacyStateProvider = {
+      privacyReads += 1
+      return OwlClientPrivacyState(isSecureInputEnabled: true)
+    }
+    try withAIWritingHotkey(isRepeat: true) { event in
+      controller.isHandlingKeyEvent = true
+      defer { controller.isHandlingKeyEvent = false }
+      XCTAssertTrue(controller.handleGlobalHotKeyViaIMK(event))
+    }
+    await drainMainDispatchQueue()
+    XCTAssertEqual(privacyReads, 0)
+  }
+
+  func testFocusedElementClassificationFlagsSecureBeforeRoleWhitelistAndAllowsOrdinaryText() {
+    XCTAssertEqual(OwlTemplateHostDelivery.classifyFocusedElement(role: kAXTextFieldRole, subrole: kAXSecureTextFieldSubrole), true)
+    XCTAssertEqual(OwlTemplateHostDelivery.classifyFocusedElement(role: "AXPasswordField", subrole: nil), true)
+    XCTAssertEqual(OwlTemplateHostDelivery.classifyFocusedElement(role: "AXCustomControl", subrole: kAXSecureTextFieldSubrole), true)
+    XCTAssertEqual(OwlTemplateHostDelivery.classifyFocusedElement(role: kAXTextAreaRole, subrole: nil), false)
+    XCTAssertNil(OwlTemplateHostDelivery.classifyFocusedElement(role: kAXButtonRole, subrole: nil))
+  }
+
+  func testTypingWritebackRebindsLiveClientOnlyWhenAXProvesSameField() {
+    let fieldElement = AXUIElementCreateApplication(404)
+    let capturedField = OwlTemplateHostDelivery.Field(element: fieldElement, isSecure: false)
+    let staleClient = MockAIWritebackTextInputClient()
+    let liveClient = MockAIWritebackTextInputClient()
+    let coordinator = OwlAIWritebackCoordinator(
+      activeClientProvider: { bundleID in
+        bundleID == "com.apple.Notes" ? liveClient : nil
+      }
+    )
+
+    // Without verified AX field identity (e.g. AX untrusted), never swap to another client.
+    let unverifiedOutcome = coordinator.writeback(
+      text: "未验字段保持原客户端",
+      context: .typing(client: staleClient, preedit: "", frontmostApp: nil, bundleID: "com.apple.Notes")
+    )
+    XCTAssertEqual(unverifiedOutcome, .insertedToClient)
+    XCTAssertEqual(staleClient.insertedTexts, ["未验字段保持原客户端"])
+    XCTAssertTrue(liveClient.insertedTexts.isEmpty)
+
+    // With verified same AX field on an active host, rebinding adopts the live client.
+    let host = OwlAIWritebackCoordinator.HostTarget(
+      processIdentifier: 404,
+      isActive: { true },
+      isTerminated: { false },
+      activate: {},
+      focusedField: { OwlTemplateHostDelivery.Field(element: fieldElement, isSecure: false) }
+    )
+    coordinator.writebackAfterDismiss(
+      text: "同字段重绑定上屏",
+      context: .typing(
+        client: staleClient,
+        preedit: "",
+        frontmostApp: nil,
+        bundleID: "com.apple.Notes",
+        capturedField: capturedField
+      ),
+      hostApp: host
+    )
+    XCTAssertEqual(staleClient.insertedTexts, ["未验字段保持原客户端"])
+    XCTAssertEqual(liveClient.insertedTexts, ["同字段重绑定上屏"])
+  }
+
+  func testDeferredIMKSummonDropsWhenHostEventGenerationAdvances() async throws {
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    controller.destroySession()
+    defer {
+      controller.destroySession()
+      OwlAIWindow.shared.window?.close()
+    }
+    var privacyReads = 0
+    controller.privacyStateProvider = {
+      privacyReads += 1
+      return OwlClientPrivacyState(isSecureInputEnabled: true)
+    }
+    try withAIWritingHotkey(isRepeat: false) { event in
+      controller.isHandlingKeyEvent = true
+      defer { controller.isHandlingKeyEvent = false }
+      XCTAssertTrue(controller.handleGlobalHotKeyViaIMK(event))
+      controller.hostEventGeneration &+= 1
+    }
+    await drainMainDispatchQueue()
+    XCTAssertEqual(privacyReads, 0)
+  }
+
+  private func drainMainDispatchQueue() async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      DispatchQueue.main.async { continuation.resume() }
+    }
+  }
+
+  private func withAIWritingHotkey(isRepeat: Bool, use: (NSEvent) -> Void) throws {
+    let slots = [OwlHotKeySlot.quickSendPanel, .aiWritingPanel, .selectionMenu]
+    let saved = slots.map { OwlDefaults.standard.object(forKey: $0.defaultsKey) }
+    for slot in slots { OwlDefaults.standard.removeObject(forKey: slot.defaultsKey) }
+    defer {
+      for (slot, value) in zip(slots, saved) {
+        OwlDefaults.standard.set(value, forKey: slot.defaultsKey)
+      }
+    }
+    OwlAIWritingSettings.isEnabled = true
+    let event = try XCTUnwrap(NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [.control, .shift], timestamp: 0,
+      windowNumber: 0, context: nil, characters: "K", charactersIgnoringModifiers: "k",
+      isARepeat: isRepeat, keyCode: UInt16(kVK_ANSI_K)
+    ))
+    XCTAssertEqual(event.isARepeat, isRepeat)
+    use(event)
+  }
+}

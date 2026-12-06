@@ -789,9 +789,9 @@ final class OwlTemplateHostDelivery {
     AXUIElementSetMessagingTimeout(element, 0.05)
     var role: CFTypeRef?
     var subrole: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .success,
-          let role = role as? String, [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) else { return nil }
+    _ = AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
     _ = AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole)
-    return Field(element: element, isSecure: subrole as? String == kAXSecureTextFieldSubrole)
+    guard let isSecure = classifyFocusedElement(role: role as? String, subrole: subrole as? String) else { return nil }
+    return Field(element: element, isSecure: isSecure)
   }
 }

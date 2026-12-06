@@ -2,143 +2,113 @@
 //  OwlInputController+Events.swift
 //  Owltype — AI Writing Auxiliary Subsystem (Milestone M6 / Issue #394)
 //
-//  Handles keyboard events and hotkeys for the AI writing auxiliary panel:
-//  1. Intercepting the pure Swift "/ai" sequence via OwlAICommandDetector
-//  2. Handling the Shift+K global shortcut (capturing typing, selection, or standalone context)
-//  3. Status menu invocation ("AI 写作助手 (⇧K)")
+//  Handles unified AI writing panel summoning across EventTap, IMK hotkey fallback,
+//  and the status menu ("AI 写作助手").
 //
 
 import AppKit
-import Carbon
 import Foundation
 import InputMethodKit
 
 extension OwlInputController {
 
-  /// Intercepts the "/ai" typed sequence and summons the AI conversation panel.
-  func handleAICommandDetector(_ event: NSEvent) -> Bool {
-    guard OwlAIWritingSettings.isEnabled else {
-      if aiCommandDetector.isArmed {
-        aiCommandDetector.reset()
-      }
-      return false
+  /// Resolves the AI writing invocation context for the current input session, clearing active
+  /// composition when summoning from a composing state.
+  ///
+  /// Precedence:
+  /// 1. Secure input or password-like field -> `.standalone` (never capture or write back).
+  /// 2. Active composition (preedit or commit preview) -> clear composition, return `.typing`.
+  /// 3. Non-empty host selection -> `.selection`.
+  /// 4. Idle cursor in an active text field (`client != nil`) -> `.typing` with empty preedit.
+  /// 5. Otherwise -> `.standalone`.
+  @MainActor
+  func resolveAIWritingContext(
+    selectionReader: () -> OwlSelectionMenuSnapshot? = {
+      NSApp.owlAppDelegate.selectionMenuCoordinator?.readCurrentSelection()
+    },
+    frontmostAppProvider: () -> NSRunningApplication? = {
+      NSWorkspace.shared.frontmostApplication
+    },
+    focusedFieldReader: (NSRunningApplication) -> OwlTemplateHostDelivery.Field? = OwlTemplateHostDelivery.focusedField
+  ) -> OwlAIInvocationContext {
+    let generation = templateHostGeneration
+    let eventGeneration = hostEventGeneration
+    let invocationClient = client
+    func canCapture() -> Bool {
+      let privacy = privacyStateProvider()
+      return templateHostGeneration == generation && hostEventGeneration == eventGeneration &&
+        client === invocationClient && !privacy.isSecureInputEnabled && !privacy.isPasswordLike
     }
-
-    // Command/Option/Control chords never match the bare "/ai" sequence.
-    let flags = event.modifierFlags.intersection([.control, .option, .command])
-    guard flags.isEmpty else {
-      let pending = aiCommandDetector.flushPendingText()
-      if !pending.isEmpty {
-        client?.insertText(pending, replacementRange: .empty)
-      }
-      return false
-    }
-
-    if event.keyCode == UInt16(kVK_Delete) {
-      if aiCommandDetector.isArmed {
-        aiCommandDetector.reset()
-        return true
-      }
-      return false
-    }
-
-    guard let chars = event.characters, !chars.isEmpty else {
-      return false
-    }
-
-    let result = aiCommandDetector.process(character: chars)
-    if result.isTriggered {
-      invokeAIWritingFromTyping()
-      return true
-    }
-
-    if result.shouldFlush.slash {
-      if result.shouldFlush.a {
-        client?.insertText("/a", replacementRange: .empty)
-      } else {
-        client?.insertText("/", replacementRange: .empty)
-      }
-      // A second slash flushes the old prefix but remains buffered as a new command.
-      return aiCommandDetector.isArmed
-    }
-
-    if aiCommandDetector.isArmed {
-      return true
-    }
-
-    return false
-  }
-
-  /// Handles the Shift+K hotkey: checks composing (typing), selection, or standalone.
-  func handleAIWritingHotKey(_ event: NSEvent) -> Bool {
-    guard OwlAIWritingSettings.isEnabled else { return false }
-
-    let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
-    guard flags == [.shift], event.keyCode == UInt16(kVK_ANSI_K) else {
-      return false
-    }
+    guard canCapture() else { return .standalone }
 
     let isComposing = !preedit.isEmpty || (engineSession?.composition()?.commitTextPreview?.isEmpty == false)
     if isComposing {
-      invokeAIWritingFromTyping()
-      return true
-    }
-
-    let selection = MainActor.assumeIsolated {
-      NSApp.owlAppDelegate.selectionMenuCoordinator?.readCurrentSelection()
-    }
-    if let snapshot = selection, !snapshot.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      _ = MainActor.assumeIsolated {
-        OwlAIWindow.shared.show(context: .selection(snapshot: snapshot))
-      }
-      return true
-    }
-
-    _ = MainActor.assumeIsolated {
-      OwlAIWindow.shared.show(context: .standalone)
-    }
-    return true
-  }
-
-  /// Clears host composition and invokes the AI writing window with `.typing` context.
-  func invokeAIWritingFromTyping() {
-    let originalPreedit = self.preedit
-    clearHostComposition()
-    engineSession?.clearComposition()
-    hidePalettes()
-    preedit = ""
-    let clientBundleID = client?.bundleIdentifier() ?? currentApp
-    _ = MainActor.assumeIsolated {
-      OwlAIWindow.shared.show(
-        context: .typing(
-          client: self.client,
-          preedit: originalPreedit,
-          frontmostApp: NSWorkspace.shared.frontmostApplication,
-          bundleID: clientBundleID
-        )
+      let frontmost = frontmostAppProvider()
+      let capturedField = frontmost.flatMap(focusedFieldReader)
+      guard capturedField?.isSecure != true, canCapture() else { return .standalone }
+      let rawBundleID = invocationClient?.bundleIdentifier() ?? currentApp
+      guard canCapture() else { return .standalone }
+      let originalPreedit = preedit
+      clearHostComposition()
+      engineSession?.clearComposition()
+      hidePalettes()
+      preedit = ""
+      let clientBundleID = rawBundleID.isEmpty ? nil : rawBundleID
+      return .typing(
+        client: invocationClient,
+        preedit: originalPreedit,
+        frontmostApp: frontmost,
+        bundleID: clientBundleID,
+        capturedField: capturedField
       )
     }
+
+    if let snapshot = selectionReader(),
+       !snapshot.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      guard snapshot.capturedField?.isSecure != true, canCapture() else { return .standalone }
+      return .selection(snapshot: snapshot)
+    }
+
+    if let invocationClient, templateHostGeneration == generation, client === invocationClient {
+      let frontmost = frontmostAppProvider()
+      let capturedField = frontmost.flatMap(focusedFieldReader)
+      let rawBundleID = invocationClient.bundleIdentifier() ?? currentApp
+      guard capturedField?.isSecure != true, canCapture() else { return .standalone }
+      let clientBundleID = rawBundleID.isEmpty ? nil : rawBundleID
+      return .typing(
+        client: invocationClient,
+        preedit: "",
+        frontmostApp: frontmost,
+        bundleID: clientBundleID,
+        capturedField: capturedField
+      )
+    }
+
+    return .standalone
   }
 
-  /// Status menu item handler: "AI 写作助手 (⇧K)".
+  /// Unified entry point for EventTap, IMK hotkey fallback, and the status menu.
+  func summonAIWritingPanel() {
+    let generation = templateHostGeneration
+    let eventGeneration = hostEventGeneration
+    if isHandlingKeyEvent {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.templateHostGeneration == generation,
+              self.hostEventGeneration == eventGeneration else { return }
+        self.summonAIWritingPanel()
+      }
+      return
+    }
+    MainActor.assumeIsolated {
+      let context = resolveAIWritingContext()
+      guard templateHostGeneration == generation, hostEventGeneration == eventGeneration else { return }
+      OwlAIWindow.shared.show(context: context)
+    }
+  }
+
+  /// Status menu item handler: "AI 写作助手".
   @objc func showOwltypeAIWritingAssistant() {
     OwlLatencyTrace.event("button.open.aiWritingAssistant")
-    let isComposing = !preedit.isEmpty || (engineSession?.composition()?.commitTextPreview?.isEmpty == false)
-    if isComposing {
-      invokeAIWritingFromTyping()
-    } else {
-      let selection = MainActor.assumeIsolated {
-        NSApp.owlAppDelegate.selectionMenuCoordinator?.readCurrentSelection()
-      }
-      if let snapshot = selection, !snapshot.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        _ = MainActor.assumeIsolated {
-          OwlAIWindow.shared.show(context: .selection(snapshot: snapshot))
-        }
-      } else {
-        _ = MainActor.assumeIsolated {
-          OwlAIWindow.shared.show(context: .standalone)
-        }
-      }
-    }
+    summonAIWritingPanel()
   }
 }
