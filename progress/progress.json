@@ -309,7 +309,7 @@
         "updated_at": "2026-11-13T08:53:17Z"
       }
     ],
-    "main": "0327ede77a9866ce9a40e5ecdd70a9fe272411f9",
+    "main": "7b5e068df48adb75245a7996632471ac9b21a44e",
     "open_pulls": [],
     "pulls": [
       {
@@ -543,15 +543,54 @@
         "merged": true,
         "number": 453,
         "state": "closed"
+      },
+      {
+        "base": "213e9cfda933b92bddabbdd06935d78907611d18",
+        "head": "40b109e51c40326d2185322fd32eb09396db2e3d",
+        "merge_commit": "0327ede77a9866ce9a40e5ecdd70a9fe272411f9",
+        "merged": true,
+        "number": 454,
+        "state": "closed"
+      },
+      {
+        "base": "0327ede77a9866ce9a40e5ecdd70a9fe272411f9",
+        "head": "24b4934039394e35183d864bf022e9094ae63c3e",
+        "merge_commit": "0987d59bc6d53988b7f1175feea997b0cd68513b",
+        "merged": true,
+        "number": 455,
+        "state": "closed"
+      },
+      {
+        "base": "0987d59bc6d53988b7f1175feea997b0cd68513b",
+        "head": "7d9ac7ce7b8788a1b0b08011f8f488db4fcdb7be",
+        "merge_commit": "d9d74208bc149cbb73bd6570ee3e3dfb22c9f030",
+        "merged": true,
+        "number": 456,
+        "state": "closed"
+      },
+      {
+        "base": "d9d74208bc149cbb73bd6570ee3e3dfb22c9f030",
+        "head": "eb1a792a37e090e5e753659e88e801ef7c09f70d",
+        "merge_commit": "73c902c81cee02e06cbfa67f1851af66c5195d1d",
+        "merged": true,
+        "number": 457,
+        "state": "closed"
+      },
+      {
+        "base": "73c902c81cee02e06cbfa67f1851af66c5195d1d",
+        "head": "81cbb47a8c5e41706f4763c0a58b2b50a3bdfd6f",
+        "merge_commit": "7b5e068df48adb75245a7996632471ac9b21a44e",
+        "merged": true,
+        "number": 458,
+        "state": "closed"
       }
     ],
     "releases": []
   },
   "inputs": [
-    "docs/input-alignment.md",
     "progress/sync.py"
   ],
-  "observed_at": "2026-12-03T20:07:39.122962Z",
+  "observed_at": "2026-12-06T09:19:37.872611Z",
   "outputs": [
     "progress/index.html"
   ],
@@ -567,36 +606,55 @@
         {
           "evidence": [
             {
+              "kind": "pull",
+              "note": "PR #458 System 1 符号快捷片段、Preedit-First 自动展开与 Electron/Tabbit 无损粘贴回退，Helios 15/15 全量门禁通过（20261206T084617Z-full-s81znse5）并合入 main（7b5e068）。",
+              "ref": 458
+            },
+            {
               "kind": "commit",
-              "note": "当前发版准备的 main 基线。",
-              "ref": "0327ede77a9866ce9a40e5ecdd70a9fe272411f9"
+              "note": "PR #458 合并至 main 的精确提交。",
+              "ref": "7b5e068df48adb75245a7996632471ac9b21a44e"
             },
             {
               "kind": "file",
-              "note": "成对输入默认值改为 false。",
-              "ref": "rust/crates/owl-app-core/assets/keyboard_catalog.json"
-            },
-            {
-              "kind": "file",
-              "note": "验证默认关闭时拼音与五笔引号交替及手动开启的配对回归。",
-              "ref": "tests/OwlInputHabitsIntegrationTests.swift"
-            },
-            {
-              "kind": "file",
-              "note": "全部 12 处版本号更新至 2.5.9。",
+              "note": "全部 12 处版本号更新至 2.5.10。",
               "ref": "Owltype.xcodeproj/project.pbxproj"
             },
             {
               "kind": "file",
-              "note": "新增 2.5.9 中英文更新说明。",
+              "note": "新增 2.5.10（2026-12-06）中英文更新说明。",
               "ref": "CHANGELOG.md"
             }
           ],
-          "id": "release-2-5-9-prep",
-          "next": "本地定向验证通过后提交并开启 PR（不合并）；由 Helios 完成 15 阶段完整门禁及后续合入、签名公证、发布与升级。",
+          "id": "release-2-5-10-prep",
+          "next": "完成 15 阶段门禁并合入 main，随后在 Helios 执行 scripts/release.sh 签名公证、owl_distribution.py --publish 发布并通过 scripts/install-release.sh 安装与验收。",
           "status": "in_progress",
-          "summary": "在 main（0327ede）基础上将成对输入默认关闭，已有偏好不变；保留手动开启的配对行为与关闭后的引号交替，更新设置说明、默认值对照文档及回归测试。全部 12 处版本号与 CHANGELOG.md 更新至 2.5.9（2026-12-04）。",
-          "title": "2.5.9 成对输入默认关闭与发版准备"
+          "summary": "在 main（7b5e068）基础上将全部 12 处版本号与 CHANGELOG.md 更新至 2.5.10（2026-12-06），涵盖 PR #458 快捷片段 System 1 改造、#456 公证安装校验脚本与 #457 可执行门禁收口。",
+          "title": "2.5.10 快捷片段 System 1 改造发版准备"
+        },
+        {
+          "evidence": [
+            {
+              "kind": "pull",
+              "note": "PR #455 2.5.9 成对输入默认关闭已合入 main（0987d59）。",
+              "ref": 455
+            },
+            {
+              "kind": "commit",
+              "note": "PR #455 合并至 main 的精确提交。",
+              "ref": "0987d59bc6d53988b7f1175feea997b0cd68513b"
+            },
+            {
+              "kind": "note",
+              "note": "downloads.responsay.com latest.json 已验证线上 2.5.9 cohort f554b733972863c272230d1a3b8afd10f817f51930b6bf0b7bca86a7f3720d1f（complete），本机 /Library/Input Methods/Owltype.app 为 2.5.9。",
+              "ref": "https://downloads.responsay.com/owltype/latest.json"
+            }
+          ],
+          "id": "release-2-5-9-prep",
+          "next": "真机体验随 2.5.10 一并推进。",
+          "status": "done",
+          "summary": "2.5.9（#455，0987d59）已合入、完成签名公证与公开发布（cohort f554b733972863c272230d1a3b8afd10f817f51930b6bf0b7bca86a7f3720d1f），Helios 本机已安装运行 2.5.9。",
+          "title": "2.5.9 成对输入默认关闭已发布并安装"
         },
         {
           "evidence": [
@@ -2467,7 +2525,12 @@
       449,
       450,
       451,
-      453
+      453,
+      454,
+      455,
+      456,
+      457,
+      458
     ]
   }
 }
