@@ -3,15 +3,21 @@
 <title>法墨输入法 · 项目进度与剩余工作</title>
 <style>body{font:16px system-ui;max-width:960px;margin:3rem auto;padding:0 1rem;color:#202936;background:#f7f8fb}article,section{padding:1rem;margin:1rem 0;background:white;border-radius:12px}a{color:#1555ac}.badge{padding:.25rem .6rem;border-radius:20px;background:#e9edf5}small{color:#566}</style>
 <h1>法墨输入法 · 项目进度与剩余工作</h1>
-<p>Observed: 2026-12-06T09:19:37.872611Z</p>
-<p>Main: <code>main: 7b5e068df48adb75245a7996632471ac9b21a44e</code></p>
+<p>Observed: 2026-12-06T16:59:28.376804Z</p>
+<p>Main: <code>main: 34af27e06f982596ac345b26000680638a2765e2</code></p>
 <section id="backend-hardening-h2-concurrency-2026-12"><h2>后端加固、#316 实测与 H2 取消、Swift 并发修复（2026-12）</h2>
-<article id="release-2-5-10-prep"><h3>2.5.10 快捷片段 System 1 改造发版准备</h3><span class="badge">in_progress</span><p>在 main（7b5e068）基础上将全部 12 处版本号与 CHANGELOG.md 更新至 2.5.10（2026-12-06），涵盖 PR #458 快捷片段 System 1 改造、#456 公证安装校验脚本与 #457 可执行门禁收口。</p><ul>
-<li><a href="https://github.com/semantic-craft/owltype-macos/pull/458">pull 458: PR #458 System 1 符号快捷片段、Preedit-First 自动展开与 Electron/Tabbit 无损粘贴回退，Helios 15/15 全量门禁通过（20261206T084617Z-full-s81znse5）并合入 main（7b5e068）。</a></li>
-<li><a href="https://github.com/semantic-craft/owltype-macos/commit/7b5e068df48adb75245a7996632471ac9b21a44e">commit 7b5e068df48adb75245a7996632471ac9b21a44e: PR #458 合并至 main 的精确提交。</a></li>
-<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/Owltype.xcodeproj/project.pbxproj">file Owltype.xcodeproj/project.pbxproj: 全部 12 处版本号更新至 2.5.10。</a></li>
-<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/CHANGELOG.md">file CHANGELOG.md: 新增 2.5.10（2026-12-06）中英文更新说明。</a></li>
+<article id="release-2-5-11-prep"><h3>2.5.11 AI 写作热键与 Electron 回写发版准备</h3><span class="badge">in_progress</span><p>在 main（34af27e）基础上将全部 12 处版本号与 CHANGELOG.md 更新至 2.5.11（2026-12-07），涵盖 PR #460 AI 写作面板统一热键 ⌃⇧K、移除 /ai 裸吞键与 Electron/Tabbit 回写加固。</p><ul>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/460">pull 460: PR #460 重构 AI 写作面板统一热键（默认 ⌃⇧K）、删除 Shift+K 与 /ai 裸吞键并加固 Electron/Tabbit 异步无损回写，Helios 15/15 全量门禁通过（20261206T164439Z-full-ofetvgav）并合入 main（34af27e）。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/commit/34af27e06f982596ac345b26000680638a2765e2">commit 34af27e06f982596ac345b26000680638a2765e2: PR #460 合并至 main 的精确提交。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/Owltype.xcodeproj/project.pbxproj">file Owltype.xcodeproj/project.pbxproj: 全部 12 处版本号更新至 2.5.11。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/CHANGELOG.md">file CHANGELOG.md: 新增 2.5.11（2026-12-07）中英文更新说明。</a></li>
 </ul><p>Next: 完成 15 阶段门禁并合入 main，随后在 Helios 执行 scripts/release.sh 签名公证、owl_distribution.py --publish 发布并通过 scripts/install-release.sh 安装与验收。</p></article>
+<article id="release-2-5-10-prep"><h3>2.5.10 快捷片段 System 1 改造已发布并验收</h3><span class="badge">done</span><p>2.5.10（#458、#459，53bb30c）已完成公证发布（cohort a1cb7a3aa249dcb7e01fc8eec863c2bdcf88a1a41430b475b243e6c7e9b7d721）并在 Helios 完成本机安装、片段迁移与真机验收。</p><ul>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/458">pull 458: PR #458 System 1 符号快捷片段、Preedit-First 自动展开与 Electron/Tabbit 无损粘贴回退，合入 main（7b5e068）。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/459">pull 459: PR #459 2.5.10 发版准备合入 main（53bb30c）。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/commit/53bb30c6a67478852998cc526e18328143792203">commit 53bb30c6a67478852998cc526e18328143792203: 2.5.10 发版精确提交。</a></li>
+<li>note https://downloads.responsay.com/owltype/latest.json: downloads.responsay.com latest.json 已发布 2.5.10（cohort a1cb7a3aa249dcb7e01fc8eec863c2bdcf88a1a41430b475b243e6c7e9b7d721），Helios 本机已通过 scripts/install-release.sh 安装并完成 ;system1 真机验收。</li>
+</ul><p>Next: 已上线并完成本机真机验收。</p></article>
 <article id="release-2-5-9-prep"><h3>2.5.9 成对输入默认关闭已发布并安装</h3><span class="badge">done</span><p>2.5.9（#455，0987d59）已合入、完成签名公证与公开发布（cohort f554b733972863c272230d1a3b8afd10f817f51930b6bf0b7bca86a7f3720d1f），Helios 本机已安装运行 2.5.9。</p><ul>
 <li><a href="https://github.com/semantic-craft/owltype-macos/pull/455">pull 455: PR #455 2.5.9 成对输入默认关闭已合入 main（0987d59）。</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/commit/0987d59bc6d53988b7f1175feea997b0cd68513b">commit 0987d59bc6d53988b7f1175feea997b0cd68513b: PR #455 合并至 main 的精确提交。</a></li>
