@@ -9,10 +9,13 @@ from pathlib import Path
 import re
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+
+from gate_surfaces import FULL_STAGES, QUICK_STAGES, discover_and_plan
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,7 +26,7 @@ LIMITS = ['installed input-method acceptance', 'credential-gated Live suites',
 def snapshot(root=ROOT, pinned=None):
     """Describe the checkout at root; a submodule that matches its gitlink is 'pinned'."""
     def git(*args):
-        return subprocess.check_output(['git', *args], cwd=root)
+        return subprocess.check_output(['git', '--no-replace-objects', *args], cwd=root)
 
     untracked = {}
     for raw in git('ls-files', '--others', '--exclude-standard', '-z').split(b'\0'):
@@ -31,9 +34,17 @@ def snapshot(root=ROOT, pinned=None):
             continue
         name = os.fsdecode(raw)
         path = root / name
-        content = os.fsencode(os.readlink(path)) if path.is_symlink() else path.read_bytes()
-        untracked[name] = {'sha256': hashlib.sha256(content).hexdigest(),
-                           'mode': path.lstat().st_mode}
+        info = path.lstat()
+        entry = untracked[name] = {'mode': info.st_mode}
+        if stat.S_ISLNK(info.st_mode):
+            entry['sha256'] = hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+        elif stat.S_ISREG(info.st_mode):
+            entry['sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
+        elif stat.S_ISDIR(info.st_mode) and (path / '.git').exists():
+            entry['checkout'] = snapshot(path)
+        else:
+            entry['mtime_ns'] = info.st_mtime_ns
+            entry['ctime_ns'] = info.st_ctime_ns
     submodules = {}
     for entry in git('ls-files', '--stage', '-z').split(b'\0'):
         if not entry.startswith(b'160000 '):
@@ -48,7 +59,8 @@ def snapshot(root=ROOT, pinned=None):
                             if (path / '.git').exists() else 'pinned')
     state = {
         'head': git('rev-parse', 'HEAD').decode().strip(),
-        'status': git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none').decode(),
+        'status': git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none')
+        .decode('utf-8', errors='surrogateescape'),
         'tracked_diff_sha256': hashlib.sha256(git('diff', 'HEAD', '--binary', '--no-ext-diff',
                                                 '--no-textconv', '--ignore-submodules=none')).hexdigest(),
         'untracked_sha256': untracked,
@@ -68,7 +80,7 @@ def is_ui_test(selection):
     return selection.partition('/')[0] in UI_TEST_SUITES
 
 
-def plan(scope, tests):
+def plan(scope, tests, gate_stages=()):
     python = sys.executable
     if scope == 'navigation':
         return [[python, f'scripts/{name}.py'] for name in
@@ -100,7 +112,19 @@ def plan(scope, tests):
                              'CODE_SIGN_IDENTITY=-',
                              *[f'-only-testing:OwltypeUITests/{test}' for test in ui]])
         return commands
-    return [['bash', 'scripts/gate.sh'] + (['--quick'] if scope == 'quick' else [])]
+    return [['bash', 'scripts/gate.sh', '--stages', ','.join(gate_stages)]]
+
+
+def routing_summary(routing):
+    lines = [
+        "Matched surfaces: " + (', '.join(routing['surfaces']) or 'none'),
+        f"Changed files count: {len(routing['changed_files'])}",
+        "Skipped stages: " + (', '.join(routing['stages_skipped']) or 'none'),
+    ]
+    if routing['escalated_to_full']:
+        reason = routing['escalation_reason'].replace('\n', r'\n').replace('\r', r'\r')
+        lines.append(f"Escalated to full: {reason}")
+    return lines
 
 
 def save(folder, receipt):
@@ -113,8 +137,10 @@ def save(folder, receipt):
              f"Worktree initially dirty: {bool(receipt['before']['status'])}",
              f"Source unchanged at end: {receipt.get('source_unchanged', 'pending')}",
              f"Started (UTC): {receipt['started_at']}",
-             f"Elapsed seconds: {receipt.get('elapsed_seconds', 'pending')}", '',
-             'Commands:', '']
+             f"Elapsed seconds: {receipt.get('elapsed_seconds', 'pending')}"]
+    if 'routing' in receipt:
+        lines += ['', *routing_summary(receipt['routing'])]
+    lines += ['', 'Commands:', '']
     for step in receipt['steps']:
         lines.append(f"- {step['status']}: `{shlex.join(step['command'])}` "
                      f"({step.get('elapsed_seconds', 'pending')} s; "
@@ -125,14 +151,31 @@ def save(folder, receipt):
             f"- {item['name']}: {item['status']} ({item.get('elapsed_seconds', 'pending')} s)"
             for item in receipt['gate_stages']]
     lines += ['', 'Local evidence; review before sharing. A dirty-tree result is not a PR-head gate.']
-    (folder / 'summary.md').write_text('\n'.join(lines) + '\n')
+    summary = ('\n'.join(lines) + '\n').encode('utf-8', errors='backslashreplace').decode('utf-8')
+    (folder / 'summary.md').write_text(summary, encoding='utf-8')
 
 
-def run_step(command, log, on_line):
+def run_step(command, log, on_line, *, full_navigation):
     with log.open('wb') as output:
         process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, start_new_session=True,
-                                   env={**os.environ, 'OWL_VERIFICATION_ACTIVE': '1'})
+                                   env={**os.environ, 'OWL_VERIFICATION_ACTIVE': '1',
+                                        'OWL_GATE_FULL_NAVIGATION': str(int(full_navigation))})
+
+        def signal_group(signum):
+            deadline = time.monotonic() + 0.5
+            while True:
+                try:
+                    os.killpg(process.pid, signum)
+                    return
+                except PermissionError:
+                    # Darwin can reject signals while the group leader is exiting.
+                    process.poll()
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.01)
+
+        step_raised = False
         try:
             for line in process.stdout:
                 output.write(line)
@@ -141,28 +184,50 @@ def run_step(command, log, on_line):
                 sys.stdout.buffer.flush()
                 on_line(line)
             return process.wait()
+        except BaseException:
+            step_raised = True
+            raise
         finally:
             # The leader may exit before its children; clean the group, not just wait().
+            cleanup_denied = False
             try:
-                os.killpg(process.pid, signal.SIGTERM)
-                deadline = time.monotonic() + 2
+                try:
+                    signal_group(signal.SIGTERM)
+                except PermissionError:
+                    pass
+                # The gate's worker pool needs time for its own TERM/KILL cleanup.
+                deadline = time.monotonic() + (5 if command[:2] == ['bash', 'scripts/gate.sh'] else 2)
                 while time.monotonic() < deadline:
                     process.poll()
-                    os.killpg(process.pid, 0)
+                    try:
+                        signal_group(0)
+                    except PermissionError:
+                        pass
                     time.sleep(0.05)
-                os.killpg(process.pid, signal.SIGKILL)
+                signal_group(signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            process.wait()
+            except PermissionError:
+                cleanup_denied = True
+                if not step_raised:
+                    raise
+            finally:
+                try:
+                    process.wait(timeout=0.5 if cleanup_denied else None)
+                except subprocess.TimeoutExpired:
+                    pass
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('scope', choices=['navigation', 'distribution', 'workflow', 'swift', 'quick', 'full'])
+    parser.add_argument('scope', choices=['navigation', 'distribution', 'workflow', 'swift', 'quick', 'full', 'auto'])
+    parser.add_argument('--base', metavar='REF', help='comparison ref for auto')
     parser.add_argument('--test', action='append', default=[], metavar='CLASS[/METHOD]',
                         help='required for swift; repeat to select more tests')
     parser.add_argument('--dry-run', action='store_true', help='print commands; create no receipt')
     args = parser.parse_args()
+    if args.base is not None and args.scope != 'auto':
+        parser.error('--base is only supported with auto')
     if (args.scope == 'swift') != bool(args.test):
         parser.error('swift requires --test; other scopes do not accept --test')
     if any(not re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]*(/[A-Za-z_][A-Za-z_0-9]*)?', name)
@@ -177,8 +242,18 @@ def main():
             parser.error(f'unknown test: {selection}')
         if f'-skip-testing:OwltypeTests/{suite}' in (ROOT / 'Makefile').read_text():
             parser.error(f'{suite} is excluded by the offline test contract')
-    commands = plan(args.scope, args.test)
+    before = None if args.dry_run else snapshot()
+    routing = discover_and_plan(ROOT, base_ref=args.base) if args.scope == 'auto' else None
+    scope = routing['scope'] if routing else args.scope
+    gate_stages = {'quick': QUICK_STAGES, 'full': FULL_STAGES}.get(scope, ())
+    if routing:
+        gate_stages = routing['stages_planned']
+    full_navigation = scope != 'scoped' or 'portable_scripts' in gate_stages
+    commands = plan(args.scope, args.test, gate_stages)
     if args.dry_run:
+        if routing:
+            print(f"Scope: {scope}")
+            print('\n'.join(routing_summary(routing)))
         for command in commands:
             print(shlex.join(command))
         return 0
@@ -190,19 +265,19 @@ def main():
         parser.error('OWL_VERIFICATION_DIR must be outside the checkout to survive build cleanup')
     evidence.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ-')
-                                  + args.scope + '-', dir=evidence))
+                                  + scope + '-', dir=evidence))
     os.umask(caller_umask)
-    before = snapshot()
     receipt = {
-        'schema_version': 1, 'scope': args.scope, 'status': 'running',
+        'schema_version': 1, 'scope': scope, 'status': 'running',
         'started_at': datetime.now(timezone.utc).isoformat(), 'before': before,
-        'not_covered': LIMITS + ([] if args.scope == 'full' else ['full merge gate']),
+        'not_covered': LIMITS + ([] if scope == 'full' else ['full merge gate']),
         'steps': [{'command': command, 'status': 'not-run', 'log': f'{i:02}.log'}
                   for i, command in enumerate(commands, 1)],
     }
-    if args.scope in ('full', 'quick'):
-        names = subprocess.check_output(commands[0] + ['--list-stages'], cwd=ROOT, text=True).splitlines()
-        receipt['gate_stages'] = [{'name': name, 'status': 'not-run'} for name in names]
+    if routing:
+        receipt['routing'] = routing
+    if gate_stages:
+        receipt['gate_stages'] = [{'name': name, 'status': 'not-run'} for name in gate_stages]
     if args.scope == 'swift' and not any(map(is_ui_test, args.test)):
         receipt['not_covered'].append('interactive Settings UI (OwltypeUITests scheme)')
     gate_index = -1
@@ -217,7 +292,10 @@ def main():
         nonlocal gate_index, gate_started
         if 'gate_stages' not in receipt or not line.startswith(b'OWL_GATE_STAGE\t'):
             return
-        name = line.decode().strip().split('\t', 1)[1]
+        parts = line.decode('utf-8', errors='replace').rstrip('\r\n').split('\t', 1)
+        if len(parts) != 2 or not parts[1]:
+            raise ValueError('empty gate stage marker')
+        name = parts[1]
         finish_stage('passed')
         gate_index += 1
         if gate_index >= len(receipt['gate_stages']) or receipt['gate_stages'][gate_index]['name'] != name:
@@ -239,7 +317,7 @@ def main():
             save(folder, receipt)
             step_started = time.monotonic()
             try:
-                code = run_step(step['command'], folder / step['log'], on_line)
+                code = run_step(step['command'], folder / step['log'], on_line, full_navigation=full_navigation)
                 if code == 0 and 'gate_stages' in receipt and gate_index != len(receipt['gate_stages']) - 1:
                     raise ValueError('gate exited without executing all planned stages')
                 if code == 0 and args.scope == 'swift':

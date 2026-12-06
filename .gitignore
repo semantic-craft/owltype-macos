@@ -30,6 +30,8 @@ package/*.xml
 .*.swp
 .DS_Store
 data/owl-rime/
+data/.owl-seed-stamp
+data/.owl-seed-stamp.*
 
 # 增量 B 端上语义重排: offline build artifacts produced
 # by tools/bge_small_to_coreml.py. Large (mirrors the wanxiang .gram pattern); injected

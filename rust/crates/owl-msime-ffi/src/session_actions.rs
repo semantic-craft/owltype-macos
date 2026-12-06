@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::pinned_transform::PinnedWord;
 use crate::punctuation_menu::PunctuationMenu;
-use crate::session_roots::reconcile_quick_phrases;
+use crate::session_roots::{reconcile_quick_phrases, QuickPhraseReconciliation};
 use crate::session_runtime::{
     candidate_comment, clamp_page_size, error_response, is_known_pinyin_scheme,
     show_wubi_annotation, wubi_hint_prefix, ActionPayload, CandidateDto, HostGenerationNamespace,
@@ -665,7 +665,7 @@ impl OwlMsimeSession {
                     &self.source_pinyin_path,
                     &self.staged_pinyin_path,
                     &user_journal,
-                    true,
+                    QuickPhraseReconciliation::LegacyOnly,
                 ) {
                     return error_response(err);
                 }

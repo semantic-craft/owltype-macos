@@ -6,6 +6,13 @@ import XCTest
 /// Exercises production controller → Rust engine → native text storage without registering an IME.
 /// The IMK IPC transport and TIS source detection are the only substituted boundaries.
 final class OwlInputHabitsIntegrationTests: XCTestCase {
+  private static let preparedSeed = OwlPreparedEngineFixture()
+
+  override static func tearDown() {
+    XCTAssertNoThrow(try preparedSeed.remove())
+    super.tearDown()
+  }
+
   @MainActor
   func testInputNotificationsPostedFromWorkerWaitForMain() throws {
     let runtime = NSApp.owlAppDelegate.runtime
@@ -41,8 +48,8 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     for flags: NSEvent.ModifierFlags in [.command, .control, .option] {
       let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-finish-chord-\(UUID())")
       defer { try? FileManager.default.removeItem(at: root) }
-      let engine = OwlRustEngine(sharedSupportURL: try XCTUnwrap(Bundle.main.sharedSupportURL),
-        userDataURL: root, activeGenerationProvider: { nil })
+      let engine = try Self.preparedSeed.makeEngine(sharedSupportURL: XCTUnwrap(Bundle.main.sharedSupportURL),
+                                                    userDataURL: root)
       let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
       controller.destroySession()
       controller.engineSession = engine.createSession()
@@ -70,8 +77,8 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     defer { restore() }
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-wubi-chord-\(UUID())")
     defer { try? FileManager.default.removeItem(at: root) }
-    let engine = OwlRustEngine(sharedSupportURL: try XCTUnwrap(Bundle.main.sharedSupportURL),
-      userDataURL: root, activeGenerationProvider: { nil })
+    let engine = try Self.preparedSeed.makeEngine(sharedSupportURL: XCTUnwrap(Bundle.main.sharedSupportURL),
+                                                  userDataURL: root)
     XCTAssertTrue(engine.selectSchema("wubi86_jidian"))
     let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
     controller.destroySession()
@@ -104,8 +111,8 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     defaults.removeObject(forKey: pairKey)
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-wubi-pair-\(UUID())")
     defer { try? FileManager.default.removeItem(at: root) }
-    let engine = OwlRustEngine(sharedSupportURL: try XCTUnwrap(Bundle.main.sharedSupportURL),
-      userDataURL: root, activeGenerationProvider: { nil })
+    let engine = try Self.preparedSeed.makeEngine(sharedSupportURL: XCTUnwrap(Bundle.main.sharedSupportURL),
+                                                  userDataURL: root)
     XCTAssertTrue(engine.selectSchema("wubi86_jidian"))
     let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
     controller.destroySession()
@@ -149,8 +156,8 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     defaults.removeObject(forKey: learningKey)
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-wubi-focus-\(UUID())")
     defer { try? FileManager.default.removeItem(at: root) }
-    let engine = OwlRustEngine(sharedSupportURL: try XCTUnwrap(Bundle.main.sharedSupportURL),
-      userDataURL: root, activeGenerationProvider: { nil })
+    let engine = try Self.preparedSeed.makeEngine(sharedSupportURL: XCTUnwrap(Bundle.main.sharedSupportURL),
+                                                  userDataURL: root)
     XCTAssertTrue(engine.selectSchema("wubi86_jidian"))
     let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
     controller.destroySession()
@@ -190,8 +197,8 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     OwlKeyboardPreferences.inputMethod = .pinyin
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-pinyin-focus-\(UUID())")
     defer { try? FileManager.default.removeItem(at: root) }
-    let engine = OwlRustEngine(sharedSupportURL: try XCTUnwrap(Bundle.main.sharedSupportURL),
-      userDataURL: root, activeGenerationProvider: { nil })
+    let engine = try Self.preparedSeed.makeEngine(sharedSupportURL: XCTUnwrap(Bundle.main.sharedSupportURL),
+                                                  userDataURL: root)
     let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
     controller.destroySession()
     controller.engineSession = engine.createSession()
@@ -220,8 +227,8 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     defaults.removeObject(forKey: pairKey)
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-native-pairs-\(UUID())")
     defer { try? FileManager.default.removeItem(at: root) }
-    let engine = OwlRustEngine(sharedSupportURL: try XCTUnwrap(Bundle.main.sharedSupportURL),
-      userDataURL: root, activeGenerationProvider: { nil })
+    let engine = try Self.preparedSeed.makeEngine(sharedSupportURL: XCTUnwrap(Bundle.main.sharedSupportURL),
+                                                  userDataURL: root)
     let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
     controller.destroySession()
     controller.engineSession = engine.createSession()
@@ -289,8 +296,7 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     let shared = try XCTUnwrap(Bundle.main.sharedSupportURL)
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-delete-\(UUID())")
     defer { try? FileManager.default.removeItem(at: root) }
-    let engine = OwlRustEngine(sharedSupportURL: shared, userDataURL: root,
-                               activeGenerationProvider: { nil })
+    let engine = try Self.preparedSeed.makeEngine(sharedSupportURL: shared, userDataURL: root)
     let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
     controller.destroySession()
     controller.engineSession = engine.createSession()
@@ -354,7 +360,7 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     for action in ["token", "digit", "backspace", "schema", "focus", "select-before-poll", "page"] {
       let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-settled-host-\(UUID())")
       defer { try? FileManager.default.removeItem(at: root) }
-      let engine = OwlRustEngine(sharedSupportURL: shared, userDataURL: root, activeGenerationProvider: { nil })
+      let engine = try Self.preparedSeed.makeEngine(sharedSupportURL: shared, userDataURL: root)
       let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
       controller.destroySession()
       let session = try XCTUnwrap(engine.createSession() as? OwlRustSession)
@@ -443,7 +449,7 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     let shared = try XCTUnwrap(Bundle.main.sharedSupportURL)
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-smart-punct-\(UUID())")
     defer { try? FileManager.default.removeItem(at: root) }
-    let engine = OwlRustEngine(sharedSupportURL: shared, userDataURL: root)
+    let engine = try Self.preparedSeed.makeEngine(sharedSupportURL: shared, userDataURL: root)
     let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
     controller.destroySession()
     controller.engineSession = engine.createSession()
@@ -477,7 +483,7 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     let shared = try XCTUnwrap(Bundle.main.sharedSupportURL)
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-smart-punct-\(UUID())")
     defer { try? FileManager.default.removeItem(at: root) }
-    let engine = OwlRustEngine(sharedSupportURL: shared, userDataURL: root)
+    let engine = try Self.preparedSeed.makeEngine(sharedSupportURL: shared, userDataURL: root)
     let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
     controller.destroySession()
     controller.engineSession = engine.createSession()
@@ -510,7 +516,7 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     let shared = try XCTUnwrap(Bundle.main.sharedSupportURL)
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-smart-punct-\(UUID())")
     defer { try? FileManager.default.removeItem(at: root) }
-    let engine = OwlRustEngine(sharedSupportURL: shared, userDataURL: root)
+    let engine = try Self.preparedSeed.makeEngine(sharedSupportURL: shared, userDataURL: root)
     let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
     controller.destroySession()
     controller.engineSession = engine.createSession()
@@ -551,7 +557,7 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     defer {
       if let previousUserDir { setenv("OWL_TEST_USER_DIR", previousUserDir, 1) } else { unsetenv("OWL_TEST_USER_DIR") }
     }
-    let engine = OwlRustEngine(sharedSupportURL: shared, userDataURL: root)
+    let engine = try Self.preparedSeed.makeEngine(sharedSupportURL: shared, userDataURL: root)
     engine.setup(
       OwlEngineTraits(
         sharedDataDir: shared,

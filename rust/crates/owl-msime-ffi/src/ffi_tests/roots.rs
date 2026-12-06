@@ -11,6 +11,174 @@ use crate::sessions::with_session;
 use crate::*;
 
 #[test]
+fn fresh_explicit_dictionary_is_untouched_and_reopen_reconciles() {
+    let tmp = TempDir::new().unwrap();
+    let pinyin = tmp.path().join("seed.db");
+    build_minimal_test_pinyin_db(&pinyin);
+    Connection::open(&pinyin)
+        .unwrap()
+        .execute_batch(
+            r#"DROP TABLE quick_parases;
+               CREATE TABLE quick_parases (
+                   "key" TEXT NOT NULL, "value" TEXT NOT NULL, "weight" INTEGER NOT NULL DEFAULT 0,
+                   UNIQUE("key", "value")
+               );
+               CREATE INDEX idx_quick_parases_key_weight ON quick_parases("key", "weight" DESC);"#,
+        )
+        .unwrap();
+    let dictionaries = tmp.path().join("dictionaries");
+    let staged = dictionaries.join(msime_engine::assets::MAIN_DICTIONARY);
+    let open = || {
+        create_with_explicit_roots(
+            &pinyin,
+            &tmp.path().join("resources"),
+            &tmp.path().join("user"),
+            &tmp.path().join("cache"),
+            &dictionaries,
+        )
+    };
+
+    let (session, error) = open();
+    assert!(!session.is_null(), "{error:?}");
+    owl_msime_session_destroy(session);
+    assert!(fs::read(&pinyin).unwrap() == fs::read(&staged).unwrap());
+
+    Connection::open(&staged)
+        .unwrap()
+        .execute("INSERT INTO quick_parases VALUES ('ni', '过期短语', 1)", [])
+        .unwrap();
+    let (session, error) = open();
+    assert!(!session.is_null(), "{error:?}");
+    owl_msime_session_destroy(session);
+    let stale: i64 = Connection::open(staged)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM quick_parases WHERE value='过期短语'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stale, 0);
+}
+
+#[test]
+fn fresh_explicit_dictionary_normalizes_a_custom_quick_phrase_collation() {
+    let tmp = TempDir::new().unwrap();
+    let pinyin = tmp.path().join("seed.db");
+    build_minimal_test_pinyin_db(&pinyin);
+    Connection::open(&pinyin)
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE quick_parases;
+             CREATE TABLE quick_parases (key TEXT COLLATE NOCASE, value TEXT, weight INTEGER);
+             CREATE INDEX idx_quick_parases_key_weight ON quick_parases (key, weight DESC);
+             INSERT INTO quick_parases VALUES ('NI', '自定短语', 1);",
+        )
+        .unwrap();
+    let dictionaries = tmp.path().join("dictionaries");
+    let (session, error) = create_with_explicit_roots(
+        &pinyin,
+        &tmp.path().join("resources"),
+        &tmp.path().join("user"),
+        &tmp.path().join("cache"),
+        &dictionaries,
+    );
+    assert!(!session.is_null(), "{error:?}");
+    owl_msime_session_destroy(session);
+    let staged =
+        Connection::open(dictionaries.join(msime_engine::assets::MAIN_DICTIONARY)).unwrap();
+    for (key, count) in [("ni", 0), ("NI", 1)] {
+        let matches: i64 = staged
+            .query_row("SELECT count(*) FROM quick_parases WHERE key=?1", [key], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(matches, count, "{key}");
+    }
+}
+
+#[test]
+fn fresh_dictionary_reconciles_noncanonical_quick_phrase_sql() {
+    use crate::session_roots::{reconcile_quick_phrases, QuickPhraseReconciliation};
+
+    for (constraint, index_columns, extra_schema) in [
+        ("CHECK(weight >= 0)", "\"key\", \"weight\" DESC", ""),
+        ("UNIQUE(\"key\")", "\"key\", \"weight\" DESC", ""),
+        ("", "\"value\", \"weight\" DESC", ""),
+        (
+            "",
+            "\"key\", \"weight\" DESC",
+            "CREATE INDEX extra ON quick_parases(value);",
+        ),
+        (
+            "",
+            "\"key\", \"weight\" DESC",
+            "CREATE TRIGGER custom AFTER UPDATE ON QUICK_PARASES BEGIN SELECT 1; END;",
+        ),
+        (
+            "",
+            "\"key\", \"weight\" DESC",
+            "CREATE TABLE OWL_HOST_QUICK_PHRASES (key TEXT);",
+        ),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let source = tmp.path().join("seed.db");
+        let staged = tmp.path().join("staged.db");
+        let suffix = if constraint.is_empty() {
+            String::new()
+        } else {
+            format!(", {constraint}")
+        };
+        let conn = Connection::open(&source).unwrap();
+        conn.execute_batch(&format!(
+            "CREATE TABLE quick_parases (\"key\" TEXT, \"value\" TEXT, \"weight\" INTEGER DEFAULT 0{suffix});
+             CREATE INDEX idx_quick_parases_key_weight ON quick_parases({index_columns});
+             {extra_schema}
+             INSERT INTO quick_parases VALUES ('ni', 'sample', 1);"
+        ))
+        .unwrap();
+        drop(conn);
+        fs::copy(&source, &staged).unwrap();
+        assert!(
+            reconcile_quick_phrases(
+                &source,
+                &staged,
+                &tmp.path().join("absent-journal"),
+                QuickPhraseReconciliation::FreshStage
+            )
+            .unwrap(),
+            "accepted custom schema: {constraint} {index_columns} {extra_schema}"
+        );
+        let conn = Connection::open(&staged).unwrap();
+        conn.execute("INSERT INTO quick_parases VALUES ('ni', 'another', -1)", [])
+            .unwrap();
+        let objects: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE tbl_name='quick_parases' COLLATE NOCASE",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(objects, 2);
+        let legacy_exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='owl_host_quick_phrases' COLLATE NOCASE)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!legacy_exists);
+        assert!(!reconcile_quick_phrases(
+            &source,
+            &staged,
+            &tmp.path().join("absent-journal"),
+            QuickPhraseReconciliation::FreshStage
+        )
+        .unwrap());
+    }
+}
+
+#[test]
 fn explicit_roots_reject_overlap_and_report_creation_errors() {
     let tmp = TempDir::new().unwrap();
     let pinyin = tmp.path().join("test-pinyin.db");
