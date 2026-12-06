@@ -206,17 +206,36 @@ final class OwlAIWritebackCoordinator {
     }
   }
 
-  private func canWrite(to hostApp: HostTarget?, capturedField: OwlTemplateHostDelivery.Field?, generation: UInt64) -> Bool {
-    guard !isSecureInputEnabled(), capturedField?.isSecure != true, generation == writebackGeneration else { return false }
-    guard let hostApp else { return true }
-    guard hostApp.canReceiveWriteback else { return false }
+  private enum WriteValidation {
+    case denied
+    case allowed(verifiedSameField: Bool)
+  }
+
+  private func validateWrite(
+    to hostApp: HostTarget?,
+    capturedField: OwlTemplateHostDelivery.Field?,
+    generation: UInt64
+  ) -> WriteValidation {
+    guard !isSecureInputEnabled(), capturedField?.isSecure != true, generation == writebackGeneration else { return .denied }
+    guard let hostApp else { return .allowed(verifiedSameField: false) }
+    guard hostApp.canReceiveWriteback else { return .denied }
 
     let currentField = hostApp.focusedField()
-    guard currentField?.isSecure != true else { return false }
-    if let capturedField, let currentField, !CFEqual(capturedField.element, currentField.element) {
-      return false
+    guard currentField?.isSecure != true else { return .denied }
+    let verifiedSameField: Bool
+    if let capturedField, let currentField {
+      guard CFEqual(capturedField.element, currentField.element) else { return .denied }
+      verifiedSameField = true
+    } else {
+      verifiedSameField = false
     }
-    return hostApp.canReceiveWriteback && !isSecureInputEnabled() && generation == writebackGeneration
+    guard hostApp.canReceiveWriteback, !isSecureInputEnabled(), generation == writebackGeneration else { return .denied }
+    return .allowed(verifiedSameField: verifiedSameField)
+  }
+
+  private func canWrite(to hostApp: HostTarget?, capturedField: OwlTemplateHostDelivery.Field?, generation: UInt64) -> Bool {
+    if case .allowed = validateWrite(to: hostApp, capturedField: capturedField, generation: generation) { return true }
+    return false
   }
 
   private func copy(_ text: String, generation: UInt64) -> Bool {
@@ -237,10 +256,12 @@ final class OwlAIWritebackCoordinator {
     generation: UInt64
   ) -> Outcome {
     let resolvedBundleID = bundleID ?? frontApp?.bundleIdentifier ?? client?.bundleIdentifier()
+    let validation = validateWrite(to: hostApp, capturedField: capturedField, generation: generation)
+    guard case let .allowed(verifiedSameField) = validation else { return copyOutcome(text, generation: generation) }
     let canPost = { self.canWrite(to: hostApp, capturedField: capturedField, generation: generation) }
-    guard canPost() else { return copyOutcome(text, generation: generation) }
 
-    let deliveryClient = activeClientProvider(resolvedBundleID) ?? client
+    // Only swap to a rebound live IMK client when AX proved the same field is still focused.
+    let deliveryClient = (verifiedSameField ? activeClientProvider(resolvedBundleID) : nil) ?? client
     let targetPID = hostApp?.processIdentifier
     switch OwlTemplateHostDelivery.insertCaretOrFallback(
       text,

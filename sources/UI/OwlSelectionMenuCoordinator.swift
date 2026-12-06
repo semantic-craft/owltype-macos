@@ -269,7 +269,7 @@ final class OwlSelectionMenuCoordinator {
     let description = copyString(element, kAXDescriptionAttribute) ?? ""
     let field = OwlTemplateHostDelivery.Field(
       element: element,
-      isSecure: OwlTemplateHostDelivery.isSecureField(role: role, subrole: subrole, description: description)
+      isSecure: OwlTemplateHostDelivery.classifyFocusedElement(role: role, subrole: subrole) == true
     )
     guard !field.isSecure else { return nil }
     let capabilities = OwlClientCapabilityPolicy().evaluate(

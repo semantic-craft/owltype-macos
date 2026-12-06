@@ -33,10 +33,15 @@ final class OwlTextInserter {
 // MARK: - Unified Host Delivery Service (.caretInsertion & .selectionReplacement)
 
 extension OwlTemplateHostDelivery {
-  static func isSecureField(role: String?, subrole: String?, description: String?) -> Bool {
-    subrole == kAXSecureTextFieldSubrole
-      || role?.localizedCaseInsensitiveContains("password") == true
-      || description?.localizedCaseInsensitiveContains("password") == true
+  /// Classifies a focused AX element: `true` for explicit secure/password fields (checked before
+  /// the writable-role whitelist so non-standard password roles are never dropped), `false` for
+  /// ordinary writable text fields, and `nil` for non-text elements.
+  static func classifyFocusedElement(role: String?, subrole: String?) -> Bool? {
+    if subrole == kAXSecureTextFieldSubrole || role?.localizedCaseInsensitiveContains("password") == true {
+      return true
+    }
+    guard let role, [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) else { return nil }
+    return false
   }
 
   @MainActor

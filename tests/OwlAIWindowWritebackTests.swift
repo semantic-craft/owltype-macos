@@ -1248,14 +1248,17 @@ extension OwlAIWindowWritebackTests {
     XCTAssertEqual(privacyReads, 0)
   }
 
-  func testSecureFieldClassificationDetectsPasswordDescriptionAndRole() {
-    XCTAssertTrue(OwlTemplateHostDelivery.isSecureField(role: kAXTextFieldRole, subrole: kAXSecureTextFieldSubrole, description: ""))
-    XCTAssertTrue(OwlTemplateHostDelivery.isSecureField(role: kAXTextFieldRole, subrole: nil, description: "Account Password"))
-    XCTAssertTrue(OwlTemplateHostDelivery.isSecureField(role: "AXPasswordField", subrole: nil, description: nil))
-    XCTAssertFalse(OwlTemplateHostDelivery.isSecureField(role: kAXTextFieldRole, subrole: nil, description: "Search"))
+  func testFocusedElementClassificationFlagsSecureBeforeRoleWhitelistAndAllowsOrdinaryText() {
+    XCTAssertEqual(OwlTemplateHostDelivery.classifyFocusedElement(role: kAXTextFieldRole, subrole: kAXSecureTextFieldSubrole), true)
+    XCTAssertEqual(OwlTemplateHostDelivery.classifyFocusedElement(role: "AXPasswordField", subrole: nil), true)
+    XCTAssertEqual(OwlTemplateHostDelivery.classifyFocusedElement(role: "AXCustomControl", subrole: kAXSecureTextFieldSubrole), true)
+    XCTAssertEqual(OwlTemplateHostDelivery.classifyFocusedElement(role: kAXTextAreaRole, subrole: nil), false)
+    XCTAssertNil(OwlTemplateHostDelivery.classifyFocusedElement(role: kAXButtonRole, subrole: nil))
   }
 
-  func testTypingWritebackRebindsToLiveActivatedClientForSameBundle() {
+  func testTypingWritebackRebindsLiveClientOnlyWhenAXProvesSameField() {
+    let fieldElement = AXUIElementCreateApplication(404)
+    let capturedField = OwlTemplateHostDelivery.Field(element: fieldElement, isSecure: false)
     let staleClient = MockAIWritebackTextInputClient()
     let liveClient = MockAIWritebackTextInputClient()
     let coordinator = OwlAIWritebackCoordinator(
@@ -1263,13 +1266,37 @@ extension OwlAIWindowWritebackTests {
         bundleID == "com.apple.Notes" ? liveClient : nil
       }
     )
-    let outcome = coordinator.writeback(
-      text: "重绑定上屏",
+
+    // Without verified AX field identity (e.g. AX untrusted), never swap to another client.
+    let unverifiedOutcome = coordinator.writeback(
+      text: "未验字段保持原客户端",
       context: .typing(client: staleClient, preedit: "", frontmostApp: nil, bundleID: "com.apple.Notes")
     )
-    XCTAssertEqual(outcome, .insertedToClient)
-    XCTAssertTrue(staleClient.insertedTexts.isEmpty)
-    XCTAssertEqual(liveClient.insertedTexts, ["重绑定上屏"])
+    XCTAssertEqual(unverifiedOutcome, .insertedToClient)
+    XCTAssertEqual(staleClient.insertedTexts, ["未验字段保持原客户端"])
+    XCTAssertTrue(liveClient.insertedTexts.isEmpty)
+
+    // With verified same AX field on an active host, rebinding adopts the live client.
+    let host = OwlAIWritebackCoordinator.HostTarget(
+      processIdentifier: 404,
+      isActive: { true },
+      isTerminated: { false },
+      activate: {},
+      focusedField: { OwlTemplateHostDelivery.Field(element: fieldElement, isSecure: false) }
+    )
+    coordinator.writebackAfterDismiss(
+      text: "同字段重绑定上屏",
+      context: .typing(
+        client: staleClient,
+        preedit: "",
+        frontmostApp: nil,
+        bundleID: "com.apple.Notes",
+        capturedField: capturedField
+      ),
+      hostApp: host
+    )
+    XCTAssertEqual(staleClient.insertedTexts, ["未验字段保持原客户端"])
+    XCTAssertEqual(liveClient.insertedTexts, ["同字段重绑定上屏"])
   }
 
   func testDeferredIMKSummonDropsWhenHostEventGenerationAdvances() async throws {
