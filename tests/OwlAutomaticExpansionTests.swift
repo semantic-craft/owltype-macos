@@ -239,7 +239,7 @@ final class OwlAutomaticExpansionTests: XCTestCase {
   func testControllerSingleSemicolonKeepsOriginalPunctuationBeforeShift() {
     let engineSession = FakeEngineSession(composition: context(), input: "", optionState: [.asciiMode: false])
     var document = ""
-    OwlAutomaticExpansionControllerEntry.processModifiers(pending: ";", finishSemicolon: {
+    OwlAutomaticExpansionControllerEntry.processModifiers(pending: ";", shouldFinish: true, finishSemicolon: {
       OwlAutomaticExpansionControllerEntry.replaySemicolon(keycode: 59, modifiers: 2, process: { code, modifiers in
         let handled = engineSession.process(keycode: code, modifiers: modifiers)
         engineSession.pendingCommit = engineSession.option(.asciiMode) ? ";" : "；"
@@ -664,4 +664,451 @@ final class OwlAutomaticExpansionTests: XCTestCase {
     }
   }
 
+  func testDefaultEnabledIsTrueWhenUnsetAndDynamicPrefixLookupMatchesIndex() throws {
+    let defaults = makeIsolatedDefaults(prefix: "OwlAutoDefaultOn")
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("OwlAutoDefaultOn-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    XCTAssertTrue(OwlAutomaticExpansionRuntime.isEnabled(in: defaults))
+    let runtime = OwlAutomaticExpansionRuntime()
+    try runtime.reload(dataDir: root, defaults: defaults)
+    XCTAssertTrue(runtime.enabled)
+
+    defaults.set(false, forKey: OwlAutomaticExpansionRuntime.enabledKey)
+    XCTAssertFalse(OwlAutomaticExpansionRuntime.isEnabled(in: defaults))
+    try runtime.reload(dataDir: root, defaults: defaults)
+    XCTAssertFalse(runtime.enabled)
+
+    let index = try OwlAutomaticExpansionIndex(entries: [entry(";system1"), entry("/eli5"), entry(":sig")])
+    XCTAssertTrue(index.hasPrefix(";"))
+    XCTAssertTrue(index.hasPrefix("/"))
+    XCTAssertTrue(index.hasPrefix(":"))
+    XCTAssertFalse(index.hasPrefix("\\"))
+    XCTAssertFalse(index.hasPrefix("a"))
+    XCTAssertFalse(index.hasPrefix(";;"))
+
+    var finished = false
+    OwlAutomaticExpansionControllerEntry.processModifiers(pending: "/", shouldFinish: false, finishSemicolon: { finished = true }, process: {})
+    XCTAssertFalse(finished)
+    OwlAutomaticExpansionControllerEntry.processModifiers(pending: "/", shouldFinish: true, finishSemicolon: { finished = true }, process: {})
+    XCTAssertTrue(finished)
+  }
+
+  private func keyEvent(_ text: String, code: UInt16 = 0, flags: NSEvent.ModifierFlags = []) -> NSEvent {
+    NSEvent.keyEvent(
+      with: .keyDown,
+      location: .zero,
+      modifierFlags: flags,
+      timestamp: 0,
+      windowNumber: 0,
+      context: nil,
+      characters: text,
+      charactersIgnoringModifiers: text,
+      isARepeat: false,
+      keyCode: code
+    )!
+  }
+
+  @MainActor
+  private func withSharedAutomaticEntries(_ entries: [OwlTemplateEntry], body: () throws -> Void) throws {
+    let runtime = OwlAutomaticExpansionRuntime.shared
+    let previousEnabled = runtime.enabled
+    let previousDisabled = runtime.disabledBundleIDs
+    try runtime.publish(entries: entries, enabled: true, disabledBundleIDs: [])
+    defer { try? runtime.publish(entries: [], enabled: previousEnabled, disabledBundleIDs: previousDisabled) }
+    try body()
+  }
+
+  @MainActor
+  func testPreeditAutomaticExpansionWorksInElectronAndChromiumWithoutIMKReadbackOrAX() throws {
+    let system1 = entry(";system1", body: "系统一提示词")
+    let idea = entry(";;idea", body: "灵感模板")
+    let eli5 = entry("/eli5", body: "五岁孩子也能懂")
+    let sig = entry(":sig", body: "此致敬礼", mode: .delimiterKeep)
+
+    try withSharedAutomaticEntries([system1, idea, eli5, sig]) {
+      for bundleID in ["com.microsoft.VSCode", "com.google.Chrome", "com.apple.TextEdit"] {
+        let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+        controller.destroySession()
+        defer { controller.destroySession() }
+        let session = FakeEngineSession(
+          status: EngineStatus(schemaId: "rime_ice", isASCIIMode: false, isASCIIPunct: false, isFullShape: false),
+          composition: context(),
+          input: "",
+          optionState: [.asciiMode: false]
+        )
+        controller.engineSession = session
+        let client = HabitsTextClient()
+        client.appID = bundleID
+        client.exposesText = false
+        controller.client = client
+
+        var presentedCount = 0
+        controller.templateInvocationPresenter = { invocation in
+          invocation.start { _ in presentedCount += 1 }
+        }
+
+        for (typed, expected) in [
+          (";system1", "系统一提示词"),
+          (";;idea", "灵感模板"),
+          ("/eli5", "五岁孩子也能懂"),
+          (":sig ", "此致敬礼 ")
+        ] {
+          client.text.string = ""
+          client.text.setSelectedRange(NSRange(location: 0, length: 0))
+          for ch in typed {
+            let code: UInt16 = ch == " " ? 49 : 0
+            XCTAssertTrue(controller.handle(keyEvent(String(ch), code: code), client: client),
+                          "Expected \(typed) char '\(ch)' handled in \(bundleID)")
+          }
+          XCTAssertEqual(client.text.string, expected, "Failed expansion of \(typed) in \(bundleID)")
+          XCTAssertFalse(client.text.hasMarkedText(), "Marked text must be cleared after \(typed) in \(bundleID)")
+          XCTAssertEqual(presentedCount, 0, "No unverified sheet may appear for \(typed) in \(bundleID)")
+        }
+      }
+    }
+  }
+
+  @MainActor
+  func testChineseAdjacentAutomaticExpansionWorksWithoutLeadingWhitespace() throws {
+    let system1 = entry(";system1", body: "【展开内容】")
+    try withSharedAutomaticEntries([system1]) {
+      let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+      controller.destroySession()
+      defer { controller.destroySession() }
+      controller.engineSession = FakeEngineSession(composition: context(), input: "", optionState: [.asciiMode: false])
+      let client = HabitsTextClient()
+      client.appID = "com.google.Chrome"
+      client.exposesText = false
+      client.text.string = "测试"
+      client.text.setSelectedRange(NSRange(location: 2, length: 0))
+      controller.client = client
+      controller.templateInvocationPresenter = { invocation in
+        invocation.start { _ in XCTFail("Immediate expansion must not open sheet") }
+      }
+
+      for ch in ";system1" {
+        XCTAssertTrue(controller.handle(keyEvent(String(ch)), client: client))
+      }
+      XCTAssertEqual(client.text.string, "测试【展开内容】")
+      XCTAssertFalse(client.text.hasMarkedText())
+    }
+  }
+
+  @MainActor
+  func testSinglePrefixMissReplaysRealCharacterAndMultiCharMissFlushesWithoutDrops() throws {
+    let system1 = entry(";system1", body: "系统一")
+    let eli5 = entry("/eli5", body: "简化解释")
+    try withSharedAutomaticEntries([system1, eli5]) {
+      let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+      controller.destroySession()
+      defer { controller.destroySession() }
+      let session = FakeEngineSession(composition: context(), input: "", optionState: [.asciiMode: false])
+      controller.engineSession = session
+      let client = HabitsTextClient()
+      client.appID = "com.google.Chrome"
+      client.exposesText = false
+      controller.client = client
+
+      // Single ';' followed by non-matching 'x': replays ';' into Rime (fullwidth '；') and passes 'x' through.
+      XCTAssertTrue(controller.handle(keyEvent(";", code: 41), client: client))
+      XCTAssertEqual(client.text.string, ";")
+      XCTAssertTrue(client.text.hasMarkedText())
+      session.pendingCommit = "；"
+      _ = controller.handle(keyEvent("x", code: 7), client: client)
+      XCTAssertEqual(client.text.string, "；", "Single ';' miss must replay through Rime into fullwidth '；'")
+      XCTAssertFalse(client.text.hasMarkedText())
+      XCTAssertEqual(session.processedKeys.first?.keycode, 59)
+
+      // Single '/' miss when engine rejects (ASCII mode): falls back to literal '/', never hardcoded ';'.
+      client.text.string = ""
+      client.text.setSelectedRange(NSRange(location: 0, length: 0))
+      session.setOption(.asciiMode, true)
+      session.processResult = false
+      XCTAssertTrue(controller.handle(keyEvent("/", code: 44), client: client))
+      XCTAssertFalse(controller.handle(keyEvent("z", code: 6), client: client))
+      XCTAssertEqual(client.text.string, "/", "Single '/' miss must insert literal '/', not ';'")
+      XCTAssertFalse(client.text.hasMarkedText())
+
+      // Multi-char miss ';sysz' flushes all typed characters without dropping 'z'.
+      client.text.string = ""
+      client.text.setSelectedRange(NSRange(location: 0, length: 0))
+      for ch in ";sys" {
+        XCTAssertTrue(controller.handle(keyEvent(String(ch)), client: client))
+      }
+      XCTAssertTrue(controller.handle(keyEvent("z", code: 6), client: client))
+      XCTAssertEqual(client.text.string, ";sysz")
+      XCTAssertFalse(client.text.hasMarkedText())
+    }
+  }
+
+  @MainActor
+  func testSecureInputAndPasswordFieldsStrictlyBlockAutomaticExpansion() throws {
+    let system1 = entry(";system1", body: "敏感展开")
+    try withSharedAutomaticEntries([system1]) {
+      for privacy in [
+        OwlClientPrivacyState(isSecureInputEnabled: true),
+        OwlClientPrivacyState(isPasswordLike: true)
+      ] {
+        let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+        controller.destroySession()
+        defer { controller.destroySession() }
+        controller.engineSession = FakeEngineSession(composition: context(), input: "", optionState: [.asciiMode: true])
+        controller.privacyStateProvider = { privacy }
+        let client = HabitsTextClient()
+        client.appID = "com.google.Chrome"
+        controller.client = client
+
+        XCTAssertFalse(controller.handleAutomaticExpansion(keyEvent(";", code: 41)))
+        XCTAssertFalse(controller.automaticRecognizer.isRecognizing)
+        XCTAssertEqual(client.text.string, "")
+      }
+    }
+  }
+
+  @MainActor
+  func testParameterizedPreeditAutomaticExpansionClearsMarkedTriggerBeforeSheet() throws {
+    var paramEntry = entry(";review", body: "审阅：{argument name=topic}")
+    paramEntry.bodyType = .template
+    try withSharedAutomaticEntries([paramEntry]) {
+      let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+      controller.destroySession()
+      defer { controller.destroySession() }
+      controller.engineSession = FakeEngineSession(composition: context(), input: "", optionState: [.asciiMode: true])
+      let client = HabitsTextClient()
+      client.appID = "com.microsoft.VSCode"
+      client.exposesText = false
+      controller.client = client
+
+      let presented = expectation(description: "fill sheet presented")
+      var capturedInvocation: OwlTemplateInvocation?
+      controller.templateInvocationPresenter = { invocation in
+        capturedInvocation = invocation
+        invocation.start { _ in
+          XCTAssertFalse(client.text.hasMarkedText(), "Marked trigger must be cleared before sheet takes focus")
+          XCTAssertEqual(client.text.string, "", "Trigger text must not remain in document before sheet")
+          presented.fulfill()
+        }
+      }
+
+      for ch in ";review" {
+        XCTAssertTrue(controller.handle(keyEvent(String(ch)), client: client))
+      }
+      // Synchronous clear already happened before handle() returned.
+      XCTAssertFalse(client.text.hasMarkedText())
+      XCTAssertEqual(client.text.string, "")
+      wait(for: [presented], timeout: 2)
+      XCTAssertEqual(capturedInvocation?.state, .awaitingConfirmation)
+      capturedInvocation?.cancel()
+    }
+  }
+
+}
+
+extension OwlAutomaticExpansionTests {
+  @MainActor
+  func testShiftReleaseKeepsShiftedAutomaticTriggersAndASCIIMode() throws {
+    try withSharedAutomaticEntries([entry(":sig", body: "Signature"), entry(";A", body: "Uppercase")]) {
+      for startsWithColon in [true, false] {
+        try withShiftTapSession { controller, client, session in
+          if !startsWithColon {
+            XCTAssertTrue(controller.handle(keyEvent(";", code: 41), client: client))
+          }
+          _ = controller.handle(try shiftEvent(down: true), client: client)
+          let shifted = startsWithColon ? keyEvent(":", code: 41, flags: .shift) : keyEvent("A", flags: .shift)
+          XCTAssertTrue(controller.handle(shifted, client: client))
+          _ = controller.handle(try shiftEvent(down: false), client: client)
+          XCTAssertFalse(session.option(.asciiMode))
+
+          if startsWithColon {
+            for character in "sig" {
+              XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
+            }
+          }
+          XCTAssertEqual(client.text.string, startsWithColon ? "Signature" : "Uppercase")
+          XCTAssertFalse(client.text.hasMarkedText())
+        }
+      }
+    }
+  }
+
+  @MainActor
+  func testBareShiftTapReplaysSemicolonBeforeSwitchingMode() throws {
+    try withSharedAutomaticEntries([entry(";A")]) {
+      try withShiftTapSession { controller, client, session in
+        XCTAssertTrue(controller.handle(keyEvent(";", code: 41), client: client))
+        _ = controller.handle(try shiftEvent(down: true), client: client)
+        XCTAssertTrue(client.text.hasMarkedText(), "Shift down must keep the pending semicolon")
+        _ = controller.handle(try shiftEvent(down: false), client: client)
+        XCTAssertEqual(client.text.string, "；")
+        XCTAssertFalse(client.text.hasMarkedText())
+        XCTAssertTrue(session.option(.asciiMode))
+      }
+    }
+  }
+
+  @MainActor
+  private func withShiftTapSession(_ body: (OwlInputController, HabitsTextClient, OwlRustSession) throws -> Void) throws {
+    let previousShiftTap = OwlKeyboardPreferences.shiftSwitchCJK
+    OwlKeyboardPreferences.shiftSwitchCJK = true
+    defer { OwlKeyboardPreferences.shiftSwitchCJK = previousShiftTap }
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    controller.destroySession()
+    defer { controller.destroySession() }
+    let client = HabitsTextClient()
+    client.appID = "com.google.Chrome"
+    client.exposesText = false
+    controller.client = client
+    controller.privacyStateProvider = { OwlClientPrivacyState() }
+    controller.createSession()
+    let session = try XCTUnwrap(controller.engineSession)
+    XCTAssertTrue(session.isValid)
+    session.setOption(.asciiMode, false)
+    session.setOption(.asciiPunct, false)
+    controller.templateInvocationPresenter = { invocation in
+      invocation.start { _ in XCTFail("Immediate expansion must not open sheet") }
+    }
+    try body(controller, client, session)
+  }
+
+  private func shiftEvent(down: Bool) throws -> NSEvent {
+    let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Shift), keyDown: down))
+    event.type = .flagsChanged
+    event.flags = down ? .maskShift : []
+    return try XCTUnwrap(NSEvent(cgEvent: event))
+  }
+
+  @MainActor
+  func testSlashSnippetAndBuiltInAICommandBothWork() throws {
+    let previous = OwlAIWritingSettings.isEnabled
+    OwlAIWritingSettings.isEnabled = true
+    defer { OwlAIWritingSettings.isEnabled = previous }
+
+    for trigger in ["/eli5", "/ask", "/ai"] {
+      try withSharedAutomaticEntries([entry(trigger, body: "Snippet")]) {
+        let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+        controller.destroySession()
+        defer { controller.destroySession(); OwlAIWindow.shared.close() }
+        let session = FakeEngineSession(composition: context(), input: "", optionState: [.asciiMode: true])
+        session.processResult = false
+        controller.engineSession = session
+        let client = HabitsTextClient()
+        client.appID = "com.google.Chrome"
+        client.exposesText = false
+        controller.client = client
+        controller.privacyStateProvider = { OwlClientPrivacyState() }
+        controller.templateInvocationPresenter = { invocation in
+          invocation.start { _ in XCTFail("Immediate expansion must not open sheet") }
+        }
+
+        for character in "/ai" {
+          XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client), trigger)
+        }
+        XCTAssertEqual(OwlAIWindow.shared.window?.isVisible, trigger != "/ai")
+        XCTAssertEqual(client.text.string, trigger == "/ai" ? "Snippet" : "")
+        XCTAssertFalse(client.text.hasMarkedText())
+        if trigger == "/eli5" {
+          OwlAIWindow.shared.close()
+          assertSlashMissAndSnippet(controller, client: client)
+        }
+      }
+    }
+  }
+
+  @MainActor
+  func testSlashHandoffFlushesPriorBufferedAICommand() throws {
+    try withAutomaticAIHost(trigger: "/eli5") { controller, client in
+      for character in "/a/ai" {
+        XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
+      }
+      XCTAssertEqual(client.text.string, "/a")
+      XCTAssertEqual(OwlAIWindow.shared.window?.isVisible, true)
+      XCTAssertFalse(client.text.hasMarkedText())
+    }
+  }
+
+  @MainActor
+  func testSlashSnippetFlushesOlderAICommandBeforeMarkingNewPrefix() throws {
+    try withAutomaticAIHost(trigger: "/eli5") { controller, client in
+      for character in "/a/eli5" {
+        XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
+      }
+      XCTAssertEqual(client.text.string, "/aSnippet")
+      let handled = controller.handle(keyEvent("i"), client: client)
+      XCTAssertFalse(handled)
+      if !handled { client.insertText("i", replacementRange: .empty) }
+      XCTAssertEqual(client.text.string, "/aSnippeti")
+      XCTAssertNotEqual(OwlAIWindow.shared.window?.isVisible, true)
+      XCTAssertFalse(client.text.hasMarkedText())
+    }
+  }
+
+  @MainActor
+  func testExpiredAutomaticSlashPrefixRestoresTextInsteadOfInvokingAI() throws {
+    try withAutomaticAIHost(trigger: "/ask") { controller, client in
+      for character in "/a" {
+        XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
+      }
+      controller.aiCommandDetector.timeout = 0.01
+      Thread.sleep(forTimeInterval: 0.02)
+      XCTAssertTrue(controller.handle(keyEvent("i"), client: client))
+      XCTAssertEqual(client.text.string, "/ai")
+      XCTAssertNotEqual(OwlAIWindow.shared.window?.isVisible, true)
+      XCTAssertFalse(client.text.hasMarkedText())
+    }
+  }
+
+  @MainActor
+  func testExpiredSlashHandoffRestoresOlderAITextBeforeNewPrefix() throws {
+    try withAutomaticAIHost(trigger: "/eli5") { controller, client in
+      for character in "/a/" {
+        XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
+      }
+      controller.aiCommandDetector.timeout = 0.01
+      Thread.sleep(forTimeInterval: 0.02)
+      XCTAssertFalse(controller.handle(keyEvent("a"), client: client))
+      client.insertText("a", replacementRange: .empty)
+      XCTAssertEqual(client.text.string, "/a/a")
+      XCTAssertNotEqual(OwlAIWindow.shared.window?.isVisible, true)
+    }
+  }
+
+  @MainActor
+  private func withAutomaticAIHost(trigger: String, body: (OwlInputController, HabitsTextClient) -> Void) throws {
+    let previous = OwlAIWritingSettings.isEnabled
+    OwlAIWritingSettings.isEnabled = true
+    OwlAIWindow.shared.close()
+    defer { OwlAIWritingSettings.isEnabled = previous; OwlAIWindow.shared.close() }
+    try withSharedAutomaticEntries([entry(trigger, body: "Snippet")]) {
+      let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+      controller.destroySession()
+      defer { controller.destroySession() }
+      let session = FakeEngineSession(composition: context(), input: "", optionState: [.asciiMode: true])
+      session.processResult = false
+      controller.engineSession = session
+      let client = HabitsTextClient()
+      client.appID = "com.google.Chrome"
+      client.exposesText = false
+      controller.client = client
+      controller.privacyStateProvider = { OwlClientPrivacyState() }
+      body(controller, client)
+    }
+  }
+
+  @MainActor
+  private func assertSlashMissAndSnippet(_ controller: OwlInputController, client: HabitsTextClient) {
+    for character in "/a" {
+      XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
+    }
+    XCTAssertFalse(controller.handle(keyEvent("x", code: 7), client: client))
+    XCTAssertEqual(client.text.string, "/a")
+    XCTAssertFalse(client.text.hasMarkedText())
+    client.insertText("x", replacementRange: .empty)
+    for character in "/eli5" {
+      XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
+    }
+    XCTAssertEqual(client.text.string, "/axSnippet")
+    XCTAssertFalse(client.text.hasMarkedText())
+  }
 }

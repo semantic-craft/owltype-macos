@@ -5,6 +5,7 @@ struct OwlRaycastImportView: View {
   let onImport: (OwlRaycastImport.Preview) throws -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var error = ""
+  @State private var enableAutomatic = true
 
   var body: some View {
     let review = preview.assessment
@@ -13,8 +14,15 @@ struct OwlRaycastImportView: View {
       Text("导入 Raycast 模板").font(.title2)
       Text("共 \(preview.rows.count) 项 · 重复/已导入 \(review.duplicates.count) · 字段错误 \(invalidCount) · 待处理 \(pendingCount) · 冲突 \(review.conflicts.count)")
         .font(.caption)
-      Text("仅支持基础 JSON 的 name、text 和 keyword。新条目默认仅搜索，不启用自动展开；标签、图标、富文本等扩展元数据不导入，Markdown 原文保留。诊断计数可能重叠。")
+      Text("仅支持基础 JSON 的 name、text 和 keyword。合法符号前缀（;、;;、/、\\、:）且无冲突的触发词默认启用自动展开，非符号前缀或冲突条目保持仅搜索；标签、图标、富文本等扩展元数据不导入，Markdown 原文保留。诊断计数可能重叠。")
         .font(.caption).foregroundStyle(.secondary)
+      Toggle("为合法符号触发词自动启用展开", isOn: Binding(
+        get: { enableAutomatic },
+        set: { enabled in
+          enableAutomatic = enabled
+          preview.setAutomatic(enabled)
+        }
+      )).accessibilityIdentifier("raycast-import-automatic")
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 14) {
           ForEach(preview.rows.indices, id: \.self) { index in
@@ -31,8 +39,7 @@ struct OwlRaycastImportView: View {
         Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
         Spacer()
         Button("导入所选 \(review.selectedIndices.count) 项") {
-          do { try onImport(preview); dismiss() }
-          catch { self.error = error.localizedDescription }
+          do { try onImport(preview); dismiss() } catch { self.error = error.localizedDescription }
         }.disabled(review.selectedIndices.count == 0 || validation != nil)
           .keyboardShortcut(.defaultAction).accessibilityIdentifier("raycast-import-confirm")
       }

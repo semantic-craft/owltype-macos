@@ -26,7 +26,8 @@ struct OwlRaycastImport {
     let id = UUID()
     let baseline: OwlTemplateLibrary
     var rows: [Row]
-    enum CodingKeys: String, CodingKey { case baseline, rows }
+    private var enableAutomatic: Bool?
+    enum CodingKeys: String, CodingKey { case baseline, rows, enableAutomatic }
     struct Assessment: Codable {
       var duplicates: [Int: DuplicateKind] = [:]
       var conflicts: [Int: [String]] = [:]
@@ -49,9 +50,16 @@ struct OwlRaycastImport {
     mutating func makeSearchOnly(at index: Int) { change(at: index, action: "search") }
     mutating func changeTrigger(at index: Int, to trigger: String) { change(at: index, action: "trigger", trigger: trigger) }
     mutating func convertToPlainText(at index: Int) { change(at: index, action: "plain") }
+    mutating func setAutomatic(_ enabled: Bool) {
+      let result: Preview = OwlTemplateStore.core("import_set_automatic", ["preview": OwlAppCore.payload(self), "enabled": enabled])
+      rows = result.rows
+      enableAutomatic = result.enableAutomatic
+    }
   }
   let dataDir: URL
-  func preview(data: Data) throws -> Preview { try OwlTemplateStore.storage(dataDir: dataDir).call("import_preview", ["bytes": Array(data)]) }
+  func preview(data: Data, enableAutomatic: Bool = true) throws -> Preview {
+    try OwlTemplateStore.storage(dataDir: dataDir).call("import_preview", ["bytes": Array(data), "enableAutomatic": enableAutomatic])
+  }
   func commit(_ preview: Preview, checkpoint: @escaping (String) throws -> Void = { _ in }) throws -> OwlTemplateLibrary {
     try OwlTemplateStore
       .storage(dataDir: dataDir, checkpointItems: [OwlTemplateStore.fileName], checkpoint: checkpoint)

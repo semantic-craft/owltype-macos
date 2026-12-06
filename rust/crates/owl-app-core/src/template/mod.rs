@@ -47,6 +47,10 @@ fn library_rule(operation: &str, args: Value) -> Result<Value> {
             Ok(json!({"entry":library::resolve(&library()?, text, code)}))
         }
         "library_projection" => Ok(json!(projection(&library()?))),
+        "library_automatic_valid" => {
+            let text = args["text"].as_str().unwrap_or("");
+            Ok(json!(library::automatic_valid(text)))
+        }
         _ => Err("unknown_operation".into()),
     }
 }

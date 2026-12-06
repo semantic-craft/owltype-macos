@@ -1,5 +1,7 @@
 //! Ephemeral template sessions. No platform callbacks or storage on the event path.
-use super::library::{automatic_index, AutomaticNode, Entry, Expansion};
+use super::library::{
+    automatic_index, is_automatic_prefix_byte, AutomaticNode, Entry, Expansion,
+};
 use super::parser::{self, Diagnostic, Evaluation, Parsed, TemporalFact};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -46,13 +48,25 @@ impl Session {
                 Ok(json!(valid))
             }
             Self::Invocation(invocation) => invocation.event(event, args),
-            Self::Index(nodes) => {
-                if event == "empty" {
-                    Ok(json!(nodes.len() == 1))
-                } else {
-                    Err("invalid_event".into())
+            Self::Index(nodes) => match event {
+                "empty" => Ok(json!(nodes.len() == 1)),
+                "has_prefix" => {
+                    let bytes = args["text"].as_str().unwrap_or("").as_bytes();
+                    Ok(json!(
+                        bytes.len() == 1 && nodes[0].children.contains_key(&bytes[0].to_string())
+                    ))
                 }
-            }
+                "prefixes" => {
+                    let prefixes: Vec<String> = nodes[0]
+                        .children
+                        .keys()
+                        .filter_map(|k| k.parse::<u8>().ok())
+                        .map(|b| (b as char).to_string())
+                        .collect();
+                    Ok(json!(prefixes))
+                }
+                _ => Err("invalid_event".into()),
+            },
             Self::Recognizer { buffer, path } => {
                 if event == "buffer" {
                     return Ok(json!(buffer));
@@ -71,16 +85,18 @@ impl Session {
                     path.clear();
                     path.push(0);
                     let text = std::mem::take(buffer);
-                    json!({"kind":"restore","replay":text == ";","text":text,"consume":consume})
+                    let replay = text.len() == 1 && is_automatic_prefix_byte(text.as_bytes()[0]);
+                    json!({"kind":"restore","replay":replay,"text":text,"consume":consume})
                 };
                 if buffer.is_empty() {
-                    if args["canStart"] != true || input != "text" || text != ";" {
+                    let bytes = text.as_bytes();
+                    if args["canStart"] != true || input != "text" || bytes.len() != 1 {
                         return Ok(json!({"kind":"pass"}));
                     }
-                    let Some(next) = nodes[0].children.get("59") else {
+                    let Some(next) = nodes[0].children.get(&bytes[0].to_string()) else {
                         return Ok(json!({"kind":"pass"}));
                     };
-                    buffer.push(';');
+                    buffer.push_str(text);
                     path.push(*next);
                     return Ok(json!({"kind":"mark","text":buffer}));
                 }
@@ -98,37 +114,42 @@ impl Session {
                     "escape" => Ok(restore(buffer, path, true)),
                     "interrupt" => Ok(restore(buffer, path, false)),
                     "text" => {
-                        let delimiter = matches!(
-                            text,
-                            " " | "\t"
-                                | "\n"
-                                | ","
-                                | "."
-                                | "?"
-                                | "!"
-                                | ":"
-                                | "，"
-                                | "。"
-                                | "？"
-                                | "！"
-                                | "："
-                        );
+                        let bytes = text.as_bytes();
+                        let has_child = bytes.len() == 1
+                            && nodes[node].children.contains_key(&bytes[0].to_string());
+                        let delimiter = !has_child
+                            && matches!(
+                                text,
+                                " " | "\t"
+                                    | "\n"
+                                    | ","
+                                    | "."
+                                    | "?"
+                                    | "!"
+                                    | ":"
+                                    | "，"
+                                    | "。"
+                                    | "？"
+                                    | "！"
+                                    | "："
+                            );
                         let entry = if delimiter {
                             match nodes[node].entry.as_ref() {
                                 Some(e) if e.expansion_mode != Expansion::Immediate => Some(e),
                                 _ => return Ok(restore(buffer, path, false)),
                             }
                         } else {
-                            let bytes = text.as_bytes();
-                            if bytes.len() != 1
-                                || (buffer == ";" && bytes[0] != b';')
-                                || (buffer != ";"
-                                    && !bytes[0].is_ascii_alphanumeric()
-                                    && !matches!(bytes[0], b'_' | b'-'))
-                            {
+                            let valid_continuation = bytes.len() == 1
+                                && (bytes[0].is_ascii_alphanumeric()
+                                    || matches!(bytes[0], b'_' | b'-')
+                                    || (buffer.len() == 1 && is_automatic_prefix_byte(bytes[0])));
+                            if !valid_continuation {
                                 return Ok(restore(buffer, path, false));
                             }
                             let Some(next) = nodes[node].children.get(&bytes[0].to_string()) else {
+                                if buffer.len() == 1 {
+                                    return Ok(restore(buffer, path, false));
+                                }
                                 buffer.push_str(text);
                                 let mut result = restore(buffer, path, true);
                                 result["replay"] = json!(false);
@@ -473,22 +494,6 @@ pub fn rule(operation: &str, args: Value) -> Value {
         }
     };
     match operation {
-        "ax_fallback" => json!(
-            args["selected"] == "deniedChromiumClient"
-                && args["surrounding"] == "deniedChromiumClient"
-        ),
-        "committed_observe" => json!(
-            args["allowed"] == true
-                && args["axFallback"] == true
-                && args["engineValid"] == true
-                && args["input"] == ""
-                && args["preedit"] == ""
-        ),
-        "committed_original" => json!(format!(
-            "{}{}",
-            args["trigger"].as_str().unwrap_or(""),
-            args["delimiter"].as_str().unwrap_or("")
-        )),
         "engine_idle" => json!(
             args["valid"] == true
                 && args["input"] == ""

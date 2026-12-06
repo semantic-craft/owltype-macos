@@ -1,6 +1,53 @@
 import AppKit
 import Combine
 
+enum OwlTemplateDeliveryOutcome: Equatable {
+  enum Reason: String, Equatable {
+    case missingHost, focusNotRestored, targetChanged, unverifiableTarget, secureInput
+    case originalNotPreserved, selectionNotPrepared
+  }
+  enum Cursor: Equatable { case positioned, leftAtEnd, positionUnverified }
+  case notAttempted(Reason)
+  case attemptedUnverified
+  case confirmed
+  case confirmedWithCursor(Cursor)
+  // The uncertain write was original trigger preservation, NOT template result delivery.
+  case originalPreservationUnverified
+
+  var finishesPresentation: Bool {
+    self == .confirmed || self == .confirmedWithCursor(.positioned)
+  }
+  var keepsHostFocus: Bool {
+    switch self {
+    case .attemptedUnverified, .originalPreservationUnverified, .confirmed, .confirmedWithCursor: return true
+    case .notAttempted: return false
+    }
+  }
+  var message: String {
+    switch self {
+    case .confirmed: return "已确认插入。"
+    case .confirmedWithCursor(.positioned): return "已插入，光标已定位。"
+    case .confirmedWithCursor(.leftAtEnd): return "正文已插入，光标仍在末尾；此输入框未完成指定位置定位。"
+    case .confirmedWithCursor(.positionUnverified): return "正文已插入，光标位置未能确认；请检查原输入框。"
+    case .attemptedUnverified: return "已尝试插入，暂无法确认。若有光标字段，定位也未确认。请先检查原输入框；需要时复制结果。"
+    case .originalPreservationUnverified: return "已尝试保留原触发文本，暂无法确认；模板结果未插入。请检查原输入框，结果可复制使用。"
+    case .notAttempted(.selectionNotPrepared): return "未能确认原触发文本的选区，未插入。结果已保留，可复制使用。"
+    case .notAttempted(.originalNotPreserved): return "未能安全保留原触发文本，模板结果未插入；请检查原输入框，结果可复制使用。"
+    case .notAttempted(.missingHost): return "没有可用的原输入框，未插入。结果已保留，可复制使用。"
+    case .notAttempted(.focusNotRestored): return "未能恢复原应用焦点，未插入。结果已保留，可复制使用。"
+    case .notAttempted(.targetChanged): return "原输入目标已改变，未插入。结果已保留，可复制使用。"
+    case .notAttempted(.unverifiableTarget): return "无法确认原输入框，未插入。结果已保留，可复制使用。"
+    case .notAttempted(.secureInput): return "当前输入环境不能安全插入。结果已保留，可复制使用。"
+    }
+  }
+}
+
+enum OwlTemplatePresentationPreparation: Equatable {
+  case ready
+  case originalNotAttempted(OwlTemplateDeliveryOutcome.Reason)
+  case originalAttemptedUnverified
+}
+
 /// One invocation owns the exact selected value (the legacy stores have no revision IDs),
 /// captured host/focus, parameter requirements and terminal outcome. No storage reads.
 /// Explicit preview/use captures only the requested context, once.
@@ -64,7 +111,8 @@ final class OwlTemplateInvocation: ObservableObject {
   private let broker: OwlPanelInsertionBroker
   /// Writes a result into the host and reports once, possibly after the host has processed it.
   typealias HostDelivery = (Result, @escaping (OwlTemplateDeliveryOutcome) -> Void) -> Void
-  private var deliver: HostDelivery?
+  private typealias NativeDelivery = (Result, @escaping () -> Bool, @escaping (OwlTemplateDeliveryOutcome) -> Void) -> Void
+  private var deliver: NativeDelivery?
   private let isHostReady: () -> Bool
   private let mayRestoreFocus: () -> Bool
   private let presentationTransition: ((NSWindow, Bool) -> Void)?
@@ -79,15 +127,19 @@ final class OwlTemplateInvocation: ObservableObject {
   /// user's preview: a failed original-text preservation must still retain a copyable result.
   convenience init(content: Content, broker: OwlPanelInsertionBroker, delivery: OwlTemplateHostDelivery,
                    trailingText: String = "", intent: Intent = .insert, prepareAutomaticSource: Bool = false,
+                   preparePresentationAsync: ((@escaping (OwlTemplatePresentationPreparation) -> Void) -> Void)? = nil,
                    onFinish: @escaping () -> Void = {},
                    captureContext: @escaping (Set<OwlTemplateEngine.Requirement>) -> OwlTemplateEngine.FrozenContext = { OwlTemplateContextCapture.capture($0) }) {
-    self.init(content: content, broker: broker, hostDelivery: { delivery.deliver($0, completion: $1) },
+    self.init(content: content, broker: broker, hostDelivery: nil,
       trailingText: trailingText, intent: intent, isHostReady: { delivery.isReadyForDelivery() },
       mayRestoreFocus: { delivery.mayRestoreFocus() },
       presentationTransition: { delivery.presentationTransition(window: $0, active: $1) },
       onFinish: { delivery.invalidate(); onFinish() }, captureContext: captureContext)
-    if prepareAutomaticSource {
-      preparePresentationAsync = { completion in
+    deliver = { delivery.deliver($0, beforeNativeWrite: $1, completion: $2) }
+    if let preparePresentationAsync {
+      self.preparePresentationAsync = preparePresentationAsync
+    } else if prepareAutomaticSource {
+      self.preparePresentationAsync = { completion in
         broker.capture()
         delivery.prepareForPresentation(completion: completion)
       }
@@ -118,7 +170,12 @@ final class OwlTemplateInvocation: ObservableObject {
        captureContext: @escaping (Set<OwlTemplateEngine.Requirement>) -> OwlTemplateEngine.FrozenContext = { OwlTemplateContextCapture.capture($0) }) {
     self.content = content
     self.broker = broker
-    self.deliver = deliver
+    self.deliver = deliver.map { host in
+      { result, claimDispatch, completion in
+        guard claimDispatch() else { completion(.notAttempted(.targetChanged)); return }
+        host(result, completion)
+      }
+    }
     self.isHostReady = isHostReady
     self.mayRestoreFocus = mayRestoreFocus
     self.presentationTransition = presentationTransition
@@ -230,7 +287,19 @@ final class OwlTemplateInvocation: ObservableObject {
     }
   }
 
-  /// Admission is not delivery success. Occupy the one dispatch slot before restoring focus.
+  private func claimDispatch() -> Bool {
+    guard refreshBinding() else { return false }
+    return core.call("dispatch")
+  }
+
+  private func guardedHost(_ host: @escaping NativeDelivery) -> HostDelivery {
+    { [weak self] result, completion in
+      guard let self, self.refreshBinding() else { completion(.notAttempted(.targetChanged)); return }
+      host(result, { [weak self] in self?.claimDispatch() == true }, completion)
+    }
+  }
+
+  /// Confirm before restoring focus. Claim dispatch at the native write boundary.
   @discardableResult
   func confirm(values: [String: String]) -> Bool {
     prepareForResultPreview()
@@ -242,20 +311,13 @@ final class OwlTemplateInvocation: ObservableObject {
     state = .delivering(result)
     let failure = preparationFailure
     let host: HostDelivery?
-    if let failure { host = { $1(failure) } } else { host = deliver }
+    if let failure {
+      host = { $1(failure) }
+    } else {
+      host = deliver.map(guardedHost)
+    }
     deliver = nil
     if failure != nil { broker.drop() }
-    let guardedHost: HostDelivery? = host.map { host in
-      { [weak self] result, completion in
-        guard let self else { completion(.notAttempted(.targetChanged)); return }
-        guard self.refreshBinding() else { completion(.notAttempted(.targetChanged)); return }
-        let accepted: Bool = self.core.call("dispatch")
-        guard accepted else {
-          completion(.notAttempted(.targetChanged)); return
-        }
-        host(result, completion)
-      }
-    }
     if !mayRestoreFocus(), failure == nil {
       broker.drop()
       let accepted: Bool = core.call("complete", ["generation": snapshot.generation])
@@ -266,7 +328,7 @@ final class OwlTemplateInvocation: ObservableObject {
       presentation = nil
       return true
     }
-    broker.restoreAndDeliver(result, host: guardedHost, isHostReady: isHostReady, isPending: { [weak self] in
+    broker.restoreAndDeliver(result, host: host, isHostReady: isHostReady, isPending: { [weak self] in
       guard let self, self.refreshBinding() else { return false }
       return self.core.call("pending")
     }, completion: { [self] outcome in

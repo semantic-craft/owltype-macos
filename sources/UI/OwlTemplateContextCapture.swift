@@ -5,7 +5,7 @@ import AppKit
 enum OwlTemplateContextCapture {
   static func capture(
     _ requirements: Set<OwlTemplateEngine.Requirement>,
-    readClipboard: () -> String? = { NSPasteboard.general.string(forType: .string) },
+    readClipboard: () -> String? = { OwlPasteInserter.userVisibleString(from: .general) },
     now: () -> Date = { Date() },
     timeZone: () -> TimeZone = { .current },
     locale: () -> Locale = { .current },
@@ -24,5 +24,31 @@ enum OwlTemplateContextCapture {
       context.temporal = .init(date: now(), timeZone: timeZone(), locale: locale(), calendar: calendar())
     }
     return context
+  }
+}
+
+struct OwlPasteboardSnapshot {
+  private let items: [[NSPasteboard.PasteboardType: Data]]
+
+  init(from pasteboard: NSPasteboard) {
+    items = (pasteboard.pasteboardItems ?? []).compactMap { item in
+      let payload = item.types.reduce(into: [NSPasteboard.PasteboardType: Data]()) { result, type in
+        if let data = item.data(forType: type) { result[type] = data }
+      }
+      return payload.isEmpty ? nil : payload
+    }
+  }
+
+  var plainText: String? {
+    items.lazy.compactMap { $0[.string] }.first.flatMap { String(data: $0, encoding: .utf8) }
+  }
+
+  func restore(to pasteboard: NSPasteboard, ifUnchangedSince changeCount: Int) {
+    let restored: [NSPasteboardItem] = items.map { payload in
+      let item = NSPasteboardItem()
+      for (type, data) in payload { item.setData(data, forType: type) }
+      return item
+    }
+    if !restored.isEmpty, pasteboard.changeCount == changeCount { pasteboard.writeObjects(restored) }
   }
 }

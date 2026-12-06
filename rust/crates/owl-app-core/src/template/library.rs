@@ -83,14 +83,14 @@ pub enum Category {
     General,
     Prompt,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Invocation {
     SearchOnly,
     Candidate,
     Automatic,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Expansion {
     Immediate,
@@ -214,6 +214,12 @@ impl Default for Library {
         }
     }
 }
+pub const AUTOMATIC_PREFIX_BYTES: &[u8] = b";/\\:";
+
+pub fn is_automatic_prefix_byte(byte: u8) -> bool {
+    AUTOMATIC_PREFIX_BYTES.contains(&byte)
+}
+
 pub fn code_valid(s: &str) -> bool {
     let b = s.as_bytes();
     !b.is_empty()
@@ -223,11 +229,123 @@ pub fn code_valid(s: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 pub fn automatic_valid(s: &str) -> bool {
-    s.starts_with(";;")
-        && s.len() > 2
-        && s.as_bytes()[2..]
+    let b = s.as_bytes();
+    let prefix_len = b
+        .iter()
+        .take_while(|byte| is_automatic_prefix_byte(**byte))
+        .count();
+    if !(1..=2).contains(&prefix_len) {
+        return false;
+    }
+    let body = &b[prefix_len..];
+    !body.is_empty()
+        && body
             .iter()
-            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_' || *byte == b'-')
+}
+
+pub(crate) struct AutomaticConflictTracker {
+    active_triggers: BTreeSet<String>,
+    automatic_entries: Vec<(String, Expansion)>,
+}
+
+impl AutomaticConflictTracker {
+    pub fn from_entries<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Self {
+        let mut active_triggers = BTreeSet::new();
+        let mut automatic_entries = Vec::new();
+        for e in entries {
+            if e.invocation_mode != Invocation::SearchOnly {
+                if let Some(t) = e.trigger.as_deref().filter(|s| !s.is_empty()) {
+                    active_triggers.insert(nfc(t));
+                    if e.invocation_mode == Invocation::Automatic && e.review_state.is_none() {
+                        automatic_entries.push((t.to_owned(), e.expansion_mode));
+                    }
+                }
+                if e.invocation_mode == Invocation::Candidate {
+                    for alias in &e.candidate_aliases {
+                        active_triggers.insert(nfc(alias));
+                    }
+                }
+            }
+        }
+        Self {
+            active_triggers,
+            automatic_entries,
+        }
+    }
+
+    pub fn try_register_immediate(&mut self, trigger: &str) -> bool {
+        if !automatic_valid(trigger) {
+            return false;
+        }
+        let normalized = nfc(trigger);
+        if self.active_triggers.contains(&normalized) {
+            return false;
+        }
+        let prefix_conflict = self.automatic_entries.iter().any(|(existing, mode)| {
+            existing.starts_with(trigger)
+                || (trigger.starts_with(existing.as_str()) && *mode == Expansion::Immediate)
+        });
+        if prefix_conflict {
+            return false;
+        }
+        self.active_triggers.insert(normalized);
+        self.automatic_entries
+            .push((trigger.to_owned(), Expansion::Immediate));
+        true
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomaticMigrationResult {
+    pub library: Library,
+    pub enabled_count: usize,
+    pub skipped_conflict_count: usize,
+    pub skipped_invalid_count: usize,
+    pub enabled_ids: Vec<String>,
+    pub skipped_conflict_ids: Vec<String>,
+}
+
+pub fn enable_automatic_entries(library: &Library) -> AutomaticMigrationResult {
+    let mut next = library.clone();
+    let mut tracker = AutomaticConflictTracker::from_entries(&next.entries);
+    let mut enabled_ids = Vec::new();
+    let mut skipped_conflict_ids = Vec::new();
+    let mut skipped_invalid_count = 0;
+
+    for entry in &mut next.entries {
+        if entry.invocation_mode != Invocation::SearchOnly {
+            continue;
+        }
+        let Some(trigger) = entry.trigger.as_deref().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if !automatic_valid(trigger)
+            || entry.review_state.is_some()
+            || entry.execution_issue().is_some()
+        {
+            skipped_invalid_count += 1;
+            continue;
+        }
+        if tracker.try_register_immediate(trigger) {
+            entry.invocation_mode = Invocation::Automatic;
+            entry.expansion_mode = Expansion::Immediate;
+            entry.candidate_aliases.clear();
+            enabled_ids.push(entry.id.clone());
+        } else {
+            skipped_conflict_ids.push(entry.id.clone());
+        }
+    }
+
+    AutomaticMigrationResult {
+        library: next,
+        enabled_count: enabled_ids.len(),
+        skipped_conflict_count: skipped_conflict_ids.len(),
+        skipped_invalid_count,
+        enabled_ids,
+        skipped_conflict_ids,
+    }
 }
 #[derive(Clone, Default, Serialize)]
 pub struct AutomaticNode {

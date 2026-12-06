@@ -60,7 +60,8 @@ final class OwlRaycastImportTests: XCTestCase {
     XCTAssertEqual(Data(entry.body.utf8), Data(text.utf8))
     XCTAssertEqual(entry.bodyType, .plainText)
     XCTAssertEqual(entry.trigger, ";;literal")
-    XCTAssertEqual(entry.invocationMode, .searchOnly)
+    XCTAssertEqual(entry.invocationMode, .automatic)
+    XCTAssertEqual(entry.expansionMode, .immediate)
     XCTAssertTrue(entry.tags.isEmpty)
     XCTAssertFalse(OwlTemplateStore.renderCandidateProjection(.init(entries: [entry])).contains(entry.id.uuidString))
   }
@@ -71,7 +72,7 @@ final class OwlRaycastImportTests: XCTestCase {
     let id = library.entries[0].id
     library.entries[0].title = "我的修改"
     library.entries[0].body = "不同正文"
-    library.entries[0].trigger = "changed"
+    library.entries[0].trigger = ";;changed"
     try OwlTemplateStore.save(library, dataDir: root)
     let before = try snapshot()
     let repeated = try importer.preview(data: source)
@@ -308,7 +309,7 @@ final class OwlRaycastImportTests: XCTestCase {
 
   func testCandidateRequiresExplicitChoiceAndValidCode() throws {
     var preview = try importer.preview(data: data([["name": "普通", "text": "正文", "keyword": ";;literal"]]))
-    XCTAssertEqual(preview.rows[0].entry?.invocationMode, .searchOnly)
+    XCTAssertEqual(preview.rows[0].entry?.invocationMode, .automatic)
     preview.rows[0].entry?.invocationMode = .candidate
     XCTAssertNotNil(preview.validationMessage)
     preview.changeTrigger(at: 0, to: "valid1")
@@ -317,6 +318,61 @@ final class OwlRaycastImportTests: XCTestCase {
     let entry = try XCTUnwrap(OwlTemplateStore.load(dataDir: root).entries.first)
     XCTAssertEqual(entry.invocationMode, .candidate)
     XCTAssertTrue(OwlTemplateStore.renderCandidateProjection(.init(entries: [entry])).contains("\tvalid1\t"))
+  }
+
+  func testAutomaticDefaultsForValidPrefixesOptOutAndConflictSkipping() throws {
+    var preview = try importer.preview(data: data([
+      ["name": "系统一", "text": "正文1", "keyword": ";system1"],
+      ["name": "灵感", "text": "正文2", "keyword": ";;idea"],
+      ["name": "解释", "text": "正文3", "keyword": "/eli5"],
+      ["name": "命令", "text": "正文4", "keyword": "\\tex"],
+      ["name": "签名", "text": "正文5", "keyword": ":sig"],
+      ["name": "前缀短", "text": "短", "keyword": ";a"],
+      ["name": "前缀冲突长", "text": "长", "keyword": ";ab"],
+      ["name": "普通词", "text": "仅搜索", "keyword": "plain"]
+    ]))
+    for index in 0...5 {
+      XCTAssertEqual(preview.rows[index].entry?.invocationMode, .automatic, "row \(index)")
+      XCTAssertEqual(preview.rows[index].entry?.expansionMode, .immediate, "row \(index)")
+    }
+    XCTAssertEqual(preview.rows[6].entry?.invocationMode, .searchOnly, "prefix conflict stays searchOnly")
+    XCTAssertEqual(preview.rows[7].entry?.invocationMode, .searchOnly, "non-prefixed stays searchOnly")
+    XCTAssertNil(preview.validationMessage)
+
+    preview.setAutomatic(false)
+    for index in 0..<preview.rows.count {
+      XCTAssertEqual(preview.rows[index].entry?.invocationMode, .searchOnly, "opt-out row \(index)")
+    }
+    preview.setAutomatic(true)
+    XCTAssertEqual(preview.rows[0].entry?.invocationMode, .automatic)
+    XCTAssertEqual(preview.rows[6].entry?.invocationMode, .searchOnly)
+
+    preview.setAutomatic(false)
+    _ = try importer.commit(preview)
+    let saved = try OwlTemplateStore.load(dataDir: root).entries
+    XCTAssertEqual(saved.count, 8)
+    XCTAssertTrue(saved.allSatisfy { $0.invocationMode == .searchOnly })
+  }
+
+  func testEditingImportedTriggerRespectsAutomaticToggleAndConflicts() throws {
+    let payload = try data([
+      ["name": "Plain", "text": "body", "keyword": "plain"],
+      ["name": "Existing", "text": "existing", "keyword": "/ask"]
+    ])
+    var preview = try importer.preview(data: payload)
+    preview.changeTrigger(at: 0, to: "/asking")
+    XCTAssertEqual(preview.rows[0].entry?.invocationMode, .searchOnly)
+    preview.changeTrigger(at: 0, to: "/eli5")
+    XCTAssertEqual(preview.rows[0].entry?.invocationMode, .automatic)
+    XCTAssertEqual(preview.rows[0].entry?.expansionMode, .immediate)
+
+    var disabled = try importer.preview(data: payload, enableAutomatic: false)
+    disabled.changeTrigger(at: 0, to: "/eli5")
+    XCTAssertEqual(disabled.rows[0].entry?.invocationMode, .searchOnly)
+    disabled.setAutomatic(true)
+    disabled.setAutomatic(false)
+    disabled.changeTrigger(at: 0, to: ":sig")
+    XCTAssertEqual(disabled.rows[0].entry?.invocationMode, .searchOnly)
   }
 
   func testBatchConflictRecomputesAfterSkipAndRename() throws {

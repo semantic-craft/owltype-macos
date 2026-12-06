@@ -20,7 +20,14 @@ pub struct Row {
 pub struct Preview {
     pub baseline: Library,
     pub rows: Vec<Row>,
+    #[serde(default = "default_true", rename = "enableAutomatic")]
+    pub enable_automatic: bool,
 }
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Assessment {
@@ -222,6 +229,39 @@ impl Preview {
         );
         l
     }
+    fn promote_edited_trigger(&mut self, index: usize) {
+        let Some(entry) = &self.rows[index].entry else {
+            return;
+        };
+        if entry.invocation_mode != Invocation::SearchOnly {
+            return;
+        }
+        let Some(trigger) = entry.trigger.as_deref() else {
+            return;
+        };
+        if !self.enable_automatic || entry.review_state.is_some() || !automatic_valid(trigger) {
+            return;
+        }
+        let assessment = self.assessment();
+        let key = index.to_string();
+        if assessment.duplicates.contains_key(&key) || assessment.conflicts.contains_key(&key) {
+            return;
+        }
+        let others = self.baseline.entries.iter().chain(
+            assessment
+                .selected_indices
+                .into_iter()
+                .filter(|&other| other != index)
+                .filter_map(|other| self.rows[other].entry.as_ref()),
+        );
+        if AutomaticConflictTracker::from_entries(others).try_register_immediate(trigger) {
+            if let Some(entry) = &mut self.rows[index].entry {
+                entry.invocation_mode = Invocation::Automatic;
+                entry.expansion_mode = Expansion::Immediate;
+            }
+        }
+    }
+
     pub fn message(&self, a: &Assessment) -> Option<String> {
         for row in self.rows.iter().filter(|r| r.selected) {
             if !row.field_errors.is_empty() {
@@ -247,7 +287,55 @@ impl Preview {
         validate(&self.library(a)).err()
     }
 }
-pub fn preview<H: Host>(host: &mut H, bytes: &[u8]) -> Result<Preview> {
+pub fn apply_automatic_defaults(preview: &mut Preview, enabled: bool) {
+    preview.enable_automatic = enabled;
+    if !enabled {
+        for row in &mut preview.rows {
+            if let Some(e) = &mut row.entry {
+                if e.invocation_mode == Invocation::Automatic {
+                    e.invocation_mode = Invocation::SearchOnly;
+                }
+            }
+        }
+        return;
+    }
+    let assessment = preview.assessment();
+    let mut existing: Vec<Entry> = preview.baseline.entries.clone();
+    for (index, row) in preview.rows.iter().enumerate() {
+        if assessment.duplicates.contains_key(&index.to_string()) {
+            continue;
+        }
+        if let Some(e) = &row.entry {
+            if e.invocation_mode != Invocation::SearchOnly {
+                existing.push(e.clone());
+            }
+        }
+    }
+    let mut tracker = AutomaticConflictTracker::from_entries(&existing);
+    for (index, row) in preview.rows.iter_mut().enumerate() {
+        let key = index.to_string();
+        if assessment.duplicates.contains_key(&key) || assessment.conflicts.contains_key(&key) {
+            continue;
+        }
+        let Some(e) = &mut row.entry else { continue };
+        if e.invocation_mode != Invocation::SearchOnly
+            || e.review_state.is_some()
+            || e.execution_issue().is_some()
+        {
+            continue;
+        }
+        let Some(trigger) = e.trigger.as_deref().filter(|s| automatic_valid(s)) else {
+            continue;
+        };
+        if tracker.try_register_immediate(trigger) {
+            e.invocation_mode = Invocation::Automatic;
+            e.expansion_mode = Expansion::Immediate;
+            e.candidate_aliases.clear();
+        }
+    }
+}
+
+pub fn preview<H: Host>(host: &mut H, bytes: &[u8], enable_automatic: bool) -> Result<Preview> {
     let v: Value =
         serde_json::from_slice(bytes).map_err(|_| "JSON 无法读取，请保留原文件并检查格式。")?;
     let objects = v.as_array().ok_or("Raycast 基础 JSON 须为条目数组。")?;
@@ -258,10 +346,17 @@ pub fn preview<H: Host>(host: &mut H, bytes: &[u8]) -> Result<Preview> {
         r.selected = r.entry.as_ref().is_some_and(|e| e.review_state.is_none());
         rows.push(r)
     }
-    let mut preview = Preview { baseline, rows };
+    let mut preview = Preview {
+        baseline,
+        rows,
+        enable_automatic,
+    };
     let a = preview.assessment();
     for index in a.duplicates.keys() {
         preview.rows[index.parse::<usize>().unwrap()].selected = false
+    }
+    if enable_automatic {
+        apply_automatic_defaults(&mut preview, true);
     }
     Ok(preview)
 }
@@ -307,6 +402,12 @@ pub fn dispatch_rule(operation: &str, args: Value) -> Result<Value> {
             }
             Ok(json!({"enabled":enabled,"entry":e}))
         }
+        "import_set_automatic" => {
+            let mut p: Preview = decode(args["preview"].clone())?;
+            let enabled = args["enabled"].as_bool().unwrap_or(true);
+            apply_automatic_defaults(&mut p, enabled);
+            Ok(json!(p))
+        }
         "import_change" => {
             let mut p: Preview = decode(args["preview"].clone())?;
             let i = args["index"].as_u64().ok_or("invalid_payload")? as usize;
@@ -330,9 +431,11 @@ pub fn dispatch_rule(operation: &str, args: Value) -> Result<Value> {
                             Some(trigger.into())
                         };
                         e.candidate_aliases.clear();
-                        if trigger.is_empty() {
-                            e.invocation_mode = Invocation::SearchOnly
+                        match e.invocation_mode {
+                            Invocation::Candidate if e.trigger.is_some() => {}
+                            _ => e.invocation_mode = Invocation::SearchOnly,
                         }
+                        p.promote_edited_trigger(i);
                     }
                 }
             }
@@ -345,7 +448,8 @@ pub fn dispatch_storage<H: Host>(host: &mut H, operation: &str, args: Value) -> 
     match operation {
         "import_preview" => {
             let bytes: Vec<u8> = decode(args["bytes"].clone())?;
-            Ok(json!(preview(host, &bytes)?))
+            let enable_automatic = args["enableAutomatic"].as_bool().unwrap_or(true);
+            Ok(json!(preview(host, &bytes, enable_automatic)?))
         }
         "import_commit" => {
             let p: Preview = decode(args["preview"].clone())?;

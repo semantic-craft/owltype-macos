@@ -19,7 +19,7 @@ struct OwlAutomaticExpansionIndex {
 
     var errorDescription: String? {
       switch self {
-      case .invalidTrigger: return "自动触发词须为双分号后接字母、数字、下划线或连字符。"
+      case .invalidTrigger: return "自动触发词须以 ;、/、\\ 或 : 开头（最多两个符号），后接字母、数字、下划线或连字符。"
       case .duplicateTrigger: return "生效的自动触发词重复，请修改后保存。"
       case .immediatePrefixConflict: return "立即展开词不能是另一自动触发词的前缀。"
       case .invalidTemplate(let message): return message
@@ -29,6 +29,7 @@ struct OwlAutomaticExpansionIndex {
 
   fileprivate let core: OwlAppSession
   var isEmpty: Bool { core.call("empty") }
+  func hasPrefix(_ text: String) -> Bool { core.call("has_prefix", ["text": text]) }
   static let empty = try! OwlAutomaticExpansionIndex(entries: [])
   init(entries: [OwlTemplateEntry]) throws {
     do { core = try OwlAppSession("index", args: OwlAppCore.payload(entries)) }
@@ -152,7 +153,8 @@ enum OwlAutomaticExpansionScope {
 enum OwlAutomaticExpansionControllerEntry {
   static func start(input: OwlAutomaticExpansionRecognizer.Input, bundleID: @autoclosure () -> String?,
                     runtime: OwlAutomaticExpansionRuntime, engineSession: OwlRustSession?, openHost: () -> Bool) -> Bool {
-    guard case .text(";") = input, runtime.enabled, !runtime.index.isEmpty,
+    guard case .text(let text) = input, runtime.enabled, !runtime.index.isEmpty,
+          runtime.index.hasPrefix(text),
           runtime.allows(bundleID: bundleID()),
           let engineSession, engineSession.isValid, let raw = engineSession.input(),
           let context = engineSession.composition() else { return false }
@@ -163,9 +165,9 @@ enum OwlAutomaticExpansionControllerEntry {
     return openHost()
   }
 
-  /// The first semicolon belongs to the OLD punctuation mode, before Shift changes ascii_mode.
-  static func processModifiers(pending: String, finishSemicolon: () -> Void, process: () -> Void) {
-    if pending == ";" { finishSemicolon() }
+  /// The first prefix char belongs to the OLD punctuation mode, before Shift changes ascii_mode.
+  static func processModifiers(pending: String, shouldFinish: Bool, finishSemicolon: () -> Void, process: () -> Void) {
+    if pending.count == 1 && shouldFinish { finishSemicolon() }
     process()
   }
 
@@ -234,6 +236,10 @@ final class OwlAutomaticExpansionRuntime {
   }
   static let enabledKey = "OwlAutomaticExpansionEnabled"
   static let disabledBundleIDsKey = "OwlAutomaticExpansionDisabledBundleIDs"
+
+  static func isEnabled(in defaults: UserDefaults = OwlDefaults.standard) -> Bool {
+    (defaults.object(forKey: enabledKey) as? Bool) ?? true
+  }
   private var directory: URL?
   private var defaults: UserDefaults = OwlDefaults.standard
   private var commitObserver: NSObjectProtocol?
@@ -265,7 +271,7 @@ final class OwlAutomaticExpansionRuntime {
       case .unified: entries = try OwlTemplateStore.load(dataDir: dataDir).entries
       case .unavailable(let message): throw OwlTemplateError.invalid(message)
       }
-      try publish(entries: entries, enabled: defaults.bool(forKey: Self.enabledKey),
+      try publish(entries: entries, enabled: Self.isEnabled(in: defaults),
                   disabledBundleIDs: Set(defaults.stringArray(forKey: Self.disabledBundleIDsKey) ?? []))
     } catch {
       // A pending recovery or unusable library must never leave an older auto-trigger live.

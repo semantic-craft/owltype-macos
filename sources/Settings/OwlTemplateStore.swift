@@ -115,6 +115,7 @@ enum OwlTemplateStore {
   }
   static func searchText(_ entry: OwlTemplateEntry) -> String { core("library_search_text", ["entry": OwlAppCore.payload(entry)]) }
   static func tags(in entries: [OwlTemplateEntry]) -> [String] { core("library_tags", ["entries": OwlAppCore.payload(entries)]) }
+  static func isValidAutomaticTrigger(_ text: String) -> Bool { core("library_automatic_valid", ["text": text]) }
   static func candidateID(_ text: String) -> UUID? {
     struct Identifier: Decodable { let id: UUID? }
     let value: Identifier = core("library_candidate_id", ["text": text]); return value.id
