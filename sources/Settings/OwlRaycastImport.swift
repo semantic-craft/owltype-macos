@@ -26,7 +26,8 @@ struct OwlRaycastImport {
     let id = UUID()
     let baseline: OwlTemplateLibrary
     var rows: [Row]
-    enum CodingKeys: String, CodingKey { case baseline, rows }
+    private var enableAutomatic: Bool?
+    enum CodingKeys: String, CodingKey { case baseline, rows, enableAutomatic }
     struct Assessment: Codable {
       var duplicates: [Int: DuplicateKind] = [:]
       var conflicts: [Int: [String]] = [:]
@@ -52,6 +53,7 @@ struct OwlRaycastImport {
     mutating func setAutomatic(_ enabled: Bool) {
       let result: Preview = OwlTemplateStore.core("import_set_automatic", ["preview": OwlAppCore.payload(self), "enabled": enabled])
       rows = result.rows
+      enableAutomatic = result.enableAutomatic
     }
   }
   let dataDir: URL

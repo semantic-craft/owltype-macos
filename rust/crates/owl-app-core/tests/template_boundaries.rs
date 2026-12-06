@@ -127,8 +127,8 @@ fn feed_text(recognizer: &mut Session, index: &Session, text: &str, can_start: b
 
 #[test]
 fn automatic_valid_accepts_symbol_prefixes_and_rejects_invalid_shapes() {
-    let max_two_prefix = format!(";;{}", "a".repeat(30));
-    let max_one_prefix = format!(";{}", "a".repeat(30));
+    let long_two_prefix = format!(";;{}", "a".repeat(64));
+    let long_one_prefix = format!(";{}", "a".repeat(64));
     for valid in [
         ";system1",
         ";;system1",
@@ -140,8 +140,8 @@ fn automatic_valid_accepts_symbol_prefixes_and_rejects_invalid_shapes() {
         "//todo",
         "\\\\cmd",
         ";Ab_1-",
-        max_two_prefix.as_str(),
-        max_one_prefix.as_str(),
+        long_two_prefix.as_str(),
+        long_one_prefix.as_str(),
     ] {
         assert!(automatic_valid(valid), "expected valid trigger: {valid}");
         assert_eq!(
@@ -150,8 +150,6 @@ fn automatic_valid_accepts_symbol_prefixes_and_rejects_invalid_shapes() {
         );
     }
 
-    let too_long_two = format!(";;{}", "a".repeat(31));
-    let too_long_one = format!(";{}", "a".repeat(31));
     for invalid in [
         "",
         ";",
@@ -167,8 +165,6 @@ fn automatic_valid_accepts_symbol_prefixes_and_rejects_invalid_shapes() {
         ";;a.",
         ";a:b",
         ";;空",
-        too_long_two.as_str(),
-        too_long_one.as_str(),
     ] {
         assert!(!automatic_valid(invalid), "expected invalid trigger: {invalid}");
         assert_eq!(
@@ -176,6 +172,43 @@ fn automatic_valid_accepts_symbol_prefixes_and_rejects_invalid_shapes() {
             json!(false)
         );
     }
+}
+
+#[test]
+fn legacy_long_automatic_trigger_loads_indexes_and_saves() {
+    let dir = temp_data_dir("legacy-long-trigger");
+    let data_dir = dir.to_str().unwrap();
+    let trigger = ";;abcdefghijklmnopqrstuvwxyz12345";
+    let legacy = Library {
+        entries: vec![auto_entry(
+            "30000000-0000-0000-0000-000000000002",
+            trigger,
+            Expansion::Immediate,
+        )],
+        ..Library::default()
+    };
+    fs::write(
+        dir.join("owl_templates.json"),
+        serde_json::to_vec(&legacy).unwrap(),
+    )
+    .unwrap();
+    let (loaded, _) = dispatch_storage(data_dir, "library_load", json!({}), None)
+        .expect("legacy trigger must load");
+    let mut library: Library = serde_json::from_value(loaded).unwrap();
+    validate(&library).unwrap();
+    let index = Session::create("index", json!(library.entries)).unwrap();
+    let mut recognizer = Session::create("recognizer", Value::Null).unwrap();
+    assert_eq!(
+        feed_text(&mut recognizer, &index, trigger, true)["kind"],
+        "invoke"
+    );
+
+    library.entries[0].title = "Renamed".into();
+    let saved = dispatch_storage(data_dir, "library_save", json!({"library": library}), None);
+    let reloaded = dispatch_storage(data_dir, "library_load", json!({}), None);
+    let _ = fs::remove_dir_all(dir);
+    assert!(saved.unwrap().1);
+    assert_eq!(reloaded.unwrap().0["entries"][0]["trigger"], trigger);
 }
 
 #[test]
@@ -652,4 +685,45 @@ fn raycast_import_enables_valid_automatic_triggers_safely() {
     assert!(validate(&saved).is_ok());
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn raycast_trigger_edit_respects_auto_enable_and_selected_conflicts() {
+    let dir = temp_data_dir("raycast-trigger-edit");
+    let payload = serde_json::to_vec(&json!([
+        {"name": "Plain", "text": "body", "keyword": "plain"},
+        {"name": "Existing", "text": "existing", "keyword": "/ask"},
+    ]))
+    .unwrap();
+    let (enabled, _) = dispatch_storage(
+        dir.to_str().unwrap(),
+        "import_preview",
+        json!({"bytes": payload, "enableAutomatic": true}),
+        None,
+    )
+    .unwrap();
+    let _ = fs::remove_dir_all(dir);
+    let edit = |preview: &Value, trigger| {
+        template_rule(
+            "import_change",
+            json!({"preview": preview, "index": 0, "action": "trigger", "trigger": trigger}),
+        )
+        .unwrap()["rows"][0]["entry"]
+            .clone()
+    };
+    let promoted = edit(&enabled, "/eli5");
+    assert_eq!(promoted["invocationMode"], "automatic");
+    assert_eq!(promoted["expansionMode"], "immediate");
+    assert_eq!(edit(&enabled, "/asking")["invocationMode"], "searchOnly");
+
+    let disabled = template_rule(
+        "import_set_automatic",
+        json!({"preview": enabled, "enabled": false}),
+    )
+    .unwrap();
+    assert_eq!(edit(&disabled, "/eli5")["invocationMode"], "searchOnly");
+
+    let mut skipped = enabled;
+    skipped["rows"][1]["selected"] = json!(false);
+    assert_eq!(edit(&skipped, "/asking")["invocationMode"], "automatic");
 }

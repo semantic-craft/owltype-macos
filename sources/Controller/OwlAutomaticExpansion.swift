@@ -166,8 +166,8 @@ enum OwlAutomaticExpansionControllerEntry {
   }
 
   /// The first prefix char belongs to the OLD punctuation mode, before Shift changes ascii_mode.
-  static func processModifiers(pending: String, finishSemicolon: () -> Void, process: () -> Void) {
-    if pending.count == 1 { finishSemicolon() }
+  static func processModifiers(pending: String, shouldFinish: Bool, finishSemicolon: () -> Void, process: () -> Void) {
+    if pending.count == 1 && shouldFinish { finishSemicolon() }
     process()
   }
 

@@ -203,7 +203,10 @@ final class OwlInputController: IMKInputController {
     if event.type == .keyDown, handlePinHotKey(event) { return true }
 
     if let handled = handleNativePairedClosing(event) { return handled }
-    if handleAutomaticExpansion(event) { return true }
+    if handleAutomaticExpansion(event) {
+      engineSession?.disarmShiftTap()
+      return true
+    }
     if handleInterceptedKeyDown(event) { return true }
 
     // PURE pipeline (task 06-22): de-platform the NSEvent → classify (pure) → feed the engine.
@@ -239,7 +242,8 @@ final class OwlInputController: IMKInputController {
     case let .flagsChanged(capsLockRevert, events, updateLastModifiers, handled):
       // print("[DEBUG] FLAGSCHANGED modifiers: \(updateLastModifiers)")
       var capsLockHandled = false
-      OwlAutomaticExpansionControllerEntry.processModifiers(pending: automaticRecognizer.buffer,
+      let shouldFinish = capsLockRevert != nil || (engineSession?.willToggleASCIIModeOnModifierEvents(events) ?? false)
+      OwlAutomaticExpansionControllerEntry.processModifiers(pending: automaticRecognizer.buffer, shouldFinish: shouldFinish,
         finishSemicolon: { finishAutomaticExpansion(replaySemicolon: true) }, process: {
         if let revert = capsLockRevert {
           capsLockHandled = processKey(revert.keycode, modifiers: revert.modifiers)

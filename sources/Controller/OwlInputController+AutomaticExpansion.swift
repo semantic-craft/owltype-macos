@@ -58,16 +58,16 @@ extension OwlInputController {
         automaticTarget = OwlAutomaticExpansionTarget(client: client, start: 0,
           sessionID: engineSession.sessionID, asciiMode: engineSession.option(.asciiMode), revision: runtime.revision,
           replayKeycode: replayKeycode, replayModifiers: replayModifiers)
-        return applyAutomaticExpansion(automaticRecognizer.consume(input, index: runtime.index, canStart: true))
+        return applyAutomaticExpansion(automaticRecognizer.consume(input, index: runtime.index, canStart: true), event: event)
       }
     }
 
     let step = automaticRecognizer.consume(input, index: runtime.index, canStart: true)
-    return applyAutomaticExpansion(step)
+    return applyAutomaticExpansion(step, event: event)
   }
 
   /// Returns whether the ORIGINAL key was consumed. Terminal state is cleared before side effects.
-  private func applyAutomaticExpansion(_ step: OwlAutomaticExpansionRecognizer.Step) -> Bool {
+  private func applyAutomaticExpansion(_ step: OwlAutomaticExpansionRecognizer.Step, event: NSEvent) -> Bool {
     guard let target = automaticTarget, let client = target.client else {
       discardAutomaticExpansion()
       return false
@@ -86,6 +86,9 @@ extension OwlInputController {
       return true
     case .restore(let text, let replayPrefix, let consumeKey):
       discardAutomaticExpansion()
+      if let handled = handoffAutomaticPrefixToAI(text, consumeKey: consumeKey, event: event, client: client) {
+        return handled
+      }
       restoreAutomaticText(text, target: target, replaySemicolon: replayPrefix)
       return consumeKey
     case .invoke:
@@ -113,6 +116,26 @@ extension OwlInputController {
       invokePreeditAutomaticTemplate(source: source, client: client, isValid: { validity.isValid() })
       return true
     }
+  }
+
+  /// Called after automatic recognition misses in a nonsecure field.
+  private func handoffAutomaticPrefixToAI(_ text: String, consumeKey: Bool, event: NSEvent, client: IMKTextInput) -> Bool? {
+    guard OwlAIWritingSettings.isEnabled,
+          event.modifierFlags.isDisjoint(with: [.control, .option, .command]),
+          let characters = event.characters else { return nil }
+    if !consumeKey, text == "/", characters.caseInsensitiveCompare("a") == .orderedSame {
+      withAutomaticClientAction { apply(.insertText(""), client: client) }
+      _ = aiCommandDetector.process(character: "/")
+      return false
+    }
+    // The recognizer includes the current key in a consumed multi-character miss.
+    let expectedText = consumeKey ? "/ai" : "/a"
+    if text.caseInsensitiveCompare(expectedText) == .orderedSame, characters.caseInsensitiveCompare("i") == .orderedSame {
+      withAutomaticClientAction { apply(.insertText(""), client: client) }
+      invokeAIWritingFromTyping()
+      return true
+    }
+    return nil
   }
 
   private func invokePreeditAutomaticTemplate(source: OwlAutomaticExpansionInvocationSource,
@@ -211,7 +234,9 @@ extension OwlInputController {
       // Keep the old marked text until original Rime punctuation replaces/commits it. Clearing
       // first would lose the character on a synchronous focus/finalize callback.
       OwlAutomaticExpansionControllerEntry.replaySemicolon(keycode: target.replayKeycode, modifiers: target.replayModifiers,
-        process: { processKey($0, modifiers: $1) }, update: { engineUpdate() },
+        process: { code, modifiers in
+          engineSession?.replayPreservingShiftTap { processKey(code, modifiers: modifiers) } ?? false
+        }, update: { engineUpdate() },
         isCurrent: { epoch == automaticEpoch && self.client === client && engineSession?.isValid == true },
         insertLiteral: { withAutomaticClientAction { apply(.insertText(text), client: client) } })
     } else {

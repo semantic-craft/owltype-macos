@@ -204,13 +204,28 @@ class OwlRustSession {
     handle != nil
   }
 
+  func disarmShiftTap() { shiftKeyArmed = false }
+
+  func willToggleASCIIModeOnModifierEvents(_ events: [(keycode: UInt32, modifiers: UInt32)]) -> Bool {
+    shiftKeyArmed && events.contains { Self.isShiftKey($0.keycode) && ($0.modifiers & kReleaseMask.rawValue) != 0 }
+  }
+
+  func replayPreservingShiftTap(_ replay: () -> Bool) -> Bool {
+    let armed = shiftKeyArmed
+    defer { shiftKeyArmed = armed }
+    return replay()
+  }
+
+  private static func isShiftKey(_ keycode: UInt32) -> Bool {
+    keycode == UInt32(XK_Shift_L) || keycode == UInt32(XK_Shift_R)
+  }
+
   func process(keycode: UInt32, modifiers: UInt32) -> Bool {
     guard handle != nil else { return false }
     let isRelease = (modifiers & kReleaseMask.rawValue) != 0
-    let isShiftKey = (keycode == UInt32(XK_Shift_L) || keycode == UInt32(XK_Shift_R))
     let isCapsLockKey = keycode == UInt32(XK_Caps_Lock)
 
-    if isShiftKey {
+    if Self.isShiftKey(keycode) {
       if !isRelease {
         shiftKeyArmed = OwlKeyboardPreferences.shiftSwitchCJK
       } else if shiftKeyArmed {

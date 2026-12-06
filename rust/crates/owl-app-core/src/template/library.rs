@@ -238,7 +238,7 @@ pub fn automatic_valid(s: &str) -> bool {
         return false;
     }
     let body = &b[prefix_len..];
-    (1..=30).contains(&body.len())
+    !body.is_empty()
         && body
             .iter()
             .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_' || *byte == b'-')
@@ -250,7 +250,7 @@ pub(crate) struct AutomaticConflictTracker {
 }
 
 impl AutomaticConflictTracker {
-    pub fn from_entries(entries: &[Entry]) -> Self {
+    pub fn from_entries<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Self {
         let mut active_triggers = BTreeSet::new();
         let mut automatic_entries = Vec::new();
         for e in entries {

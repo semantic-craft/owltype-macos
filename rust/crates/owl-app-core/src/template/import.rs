@@ -20,7 +20,14 @@ pub struct Row {
 pub struct Preview {
     pub baseline: Library,
     pub rows: Vec<Row>,
+    #[serde(default = "default_true", rename = "enableAutomatic")]
+    pub enable_automatic: bool,
 }
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Assessment {
@@ -222,6 +229,36 @@ impl Preview {
         );
         l
     }
+    fn promote_edited_trigger(&mut self, index: usize) {
+        let Some(entry) = &self.rows[index].entry else {
+            return;
+        };
+        let Some(trigger) = entry.trigger.as_deref() else {
+            return;
+        };
+        if !self.enable_automatic || entry.review_state.is_some() || !automatic_valid(trigger) {
+            return;
+        }
+        let assessment = self.assessment();
+        let key = index.to_string();
+        if assessment.duplicates.contains_key(&key) || assessment.conflicts.contains_key(&key) {
+            return;
+        }
+        let others = self.baseline.entries.iter().chain(
+            assessment
+                .selected_indices
+                .into_iter()
+                .filter(|&other| other != index)
+                .filter_map(|other| self.rows[other].entry.as_ref()),
+        );
+        if AutomaticConflictTracker::from_entries(others).try_register_immediate(trigger) {
+            if let Some(entry) = &mut self.rows[index].entry {
+                entry.invocation_mode = Invocation::Automatic;
+                entry.expansion_mode = Expansion::Immediate;
+            }
+        }
+    }
+
     pub fn message(&self, a: &Assessment) -> Option<String> {
         for row in self.rows.iter().filter(|r| r.selected) {
             if !row.field_errors.is_empty() {
@@ -248,6 +285,7 @@ impl Preview {
     }
 }
 pub fn apply_automatic_defaults(preview: &mut Preview, enabled: bool) {
+    preview.enable_automatic = enabled;
     if !enabled {
         for row in &mut preview.rows {
             if let Some(e) = &mut row.entry {
@@ -305,7 +343,11 @@ pub fn preview<H: Host>(host: &mut H, bytes: &[u8], enable_automatic: bool) -> R
         r.selected = r.entry.as_ref().is_some_and(|e| e.review_state.is_none());
         rows.push(r)
     }
-    let mut preview = Preview { baseline, rows };
+    let mut preview = Preview {
+        baseline,
+        rows,
+        enable_automatic,
+    };
     let a = preview.assessment();
     for index in a.duplicates.keys() {
         preview.rows[index.parse::<usize>().unwrap()].selected = false
@@ -392,6 +434,7 @@ pub fn dispatch_rule(operation: &str, args: Value) -> Result<Value> {
                         {
                             e.invocation_mode = Invocation::SearchOnly
                         }
+                        p.promote_edited_trigger(i);
                     }
                 }
             }

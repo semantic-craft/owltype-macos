@@ -1,4 +1,5 @@
 import XCTest
+import ApplicationServices
 @testable import Owltype
 
 @MainActor
@@ -367,5 +368,115 @@ final class OwlTemplateHostDeliveryTests: XCTestCase {
       scheduleRestore: { _ in XCTFail("Failed postKey must not schedule delayed restore") }
     ))
     XCTAssertEqual(pasteboard.string(forType: .string), "保留原值")
+  }
+}
+
+extension OwlTemplateHostDeliveryTests {
+  func testPanelPasteRejectsChangedReadableFieldAndAllowsAnUnreadableField() throws {
+    let app = try runningHost()
+    let captured = OwlTemplateHostDelivery.Field(element: AXUIElementCreateApplication(app.processIdentifier), isSecure: false)
+    let different = OwlTemplateHostDelivery.Field(element: AXUIElementCreateSystemWide(), isSecure: false)
+
+    for (original, current, expected): (OwlTemplateHostDelivery.Field?, OwlTemplateHostDelivery.Field?, OwlTemplateDeliveryOutcome) in [
+      (captured, different, .notAttempted(.targetChanged)), (nil, different, .confirmed), (captured, nil, .confirmed)
+    ] {
+      let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+      defer { controller.destroySession() }
+      var pasted: [String] = []
+      var capturing = true
+      let delivery = OwlTemplateHostDelivery(controller: controller, client: nil, boundField: original, boundApplication: app,
+        environment: .init(hostApp: .init(bundleIdentifier: "com.microsoft.VSCode"), focusedField: { _ in capturing ? nil : current },
+          privacy: { OwlClientPrivacyState() }, paste: { pasted.append($0); return true }, pasteSettle: { $0() }))
+      capturing = false
+      delivery.endImmediateDelivery()
+
+      let done = expectation(description: "panel paste outcome")
+      delivery.deliver(.init(text: "snippet")) { outcome in
+        XCTAssertEqual(outcome, expected)
+        done.fulfill()
+      }
+      wait(for: [done], timeout: 2)
+      XCTAssertEqual(pasted, expected == .confirmed ? ["snippet"] : [])
+    }
+  }
+
+  func testOverlappingPastesRestoreOriginalClipboardOrExternalCopy() throws {
+    for externalCopy in [false, true] {
+      let pasteboard = NSPasteboard.withUniqueName()
+      defer { pasteboard.releaseGlobally() }
+      pasteboard.clearContents()
+      XCTAssertTrue(pasteboard.setString("C", forType: .string))
+      var restores: [() -> Void] = []
+      XCTAssertTrue(OwlPasteInserter.paste("A", pasteboard: pasteboard, postKey: { true }, scheduleRestore: { restores.append($0) }))
+      if externalCopy {
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.setString("X", forType: .string))
+      }
+      XCTAssertTrue(OwlPasteInserter.paste("B", pasteboard: pasteboard, postKey: { true }, scheduleRestore: { restores.append($0) }))
+      XCTAssertEqual(restores.count, 2)
+      try XCTUnwrap(restores.first)()
+      XCTAssertEqual(pasteboard.string(forType: .string), "B")
+      try XCTUnwrap(restores.last)()
+      XCTAssertEqual(pasteboard.string(forType: .string), externalCopy ? "X" : "C")
+    }
+  }
+
+  func testDeniedPostEventPreflightRestoresClipboardImmediately() {
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    pasteboard.clearContents()
+    XCTAssertTrue(pasteboard.setString("original", forType: .string))
+    var posted = 0
+    var scheduled = 0
+    let didPaste = OwlPasteInserter.paste("snippet", pasteboard: pasteboard, postKey: {
+      OwlPasteInserter.postCommandV(preflightPostEvent: { false }, postEvent: { _ in posted += 1 })
+    }, scheduleRestore: { _ in scheduled += 1 })
+    XCTAssertFalse(didPaste)
+    XCTAssertEqual(posted, 0)
+    XCTAssertEqual(scheduled, 0)
+    XCTAssertEqual(pasteboard.string(forType: .string), "original")
+  }
+
+  func testPreeditCursorCapturesReadableFieldAfterImmediateDeliveryWithoutReadingElectronAX() throws {
+    let app = try runningHost()
+    let field = OwlTemplateHostDelivery.Field(element: AXUIElementCreateApplication(app.processIdentifier), isSecure: false)
+    for bundleID in ["com.apple.TextEdit", "com.microsoft.VSCode"] {
+      let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+      defer { controller.destroySession() }
+      let client = HabitsTextClient()
+      client.appID = bundleID
+      client.text.string = "pre"
+      client.text.setSelectedRange(NSRange(location: 3, length: 0))
+      controller.client = client
+      controller.isHandlingKeyEvent = true
+      var reads = 0
+      var cursorTargets: [NSRange] = []
+      let delivery = OwlTemplateHostDelivery(controller: controller, client: client, boundApplication: app,
+        environment: .init(hostApp: .init(bundleIdentifier: bundleID), preeditAutomaticValidity: { true },
+          focusedField: { _ in reads += 1; return field }, privacy: { OwlClientPrivacyState() },
+          cursorMove: { captured, target, _, _ in
+            XCTAssertTrue(CFEqual(captured.element, field.element))
+            cursorTargets.append(target)
+            client.text.setSelectedRange(target)
+            return true
+          }))
+      let done = expectation(description: "preedit delivery with cursor")
+      let rangeReadable = bundleID == "com.apple.TextEdit"
+      delivery.deliver(.init(text: "left-right", cursorOffset: 4)) { outcome in
+        XCTAssertEqual(outcome, rangeReadable ? .confirmedWithCursor(.positioned) : .confirmed)
+        done.fulfill()
+      }
+      XCTAssertEqual(reads, 0)
+      XCTAssertEqual(client.text.string, "preleft-right")
+      delivery.endImmediateDelivery()
+      controller.isHandlingKeyEvent = false
+      wait(for: [done], timeout: 2)
+      XCTAssertEqual(cursorTargets, rangeReadable ? [NSRange(location: 7, length: 0)] : [])
+      if !rangeReadable { XCTAssertEqual(reads, 0) }
+    }
+  }
+
+  private func runningHost() throws -> NSRunningApplication {
+    try XCTUnwrap(NSWorkspace.shared.runningApplications.first { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier })
   }
 }

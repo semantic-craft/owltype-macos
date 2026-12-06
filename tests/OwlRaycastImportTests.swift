@@ -354,6 +354,27 @@ final class OwlRaycastImportTests: XCTestCase {
     XCTAssertTrue(saved.allSatisfy { $0.invocationMode == .searchOnly })
   }
 
+  func testEditingImportedTriggerRespectsAutomaticToggleAndConflicts() throws {
+    let payload = try data([
+      ["name": "Plain", "text": "body", "keyword": "plain"],
+      ["name": "Existing", "text": "existing", "keyword": "/ask"]
+    ])
+    var preview = try importer.preview(data: payload)
+    preview.changeTrigger(at: 0, to: "/asking")
+    XCTAssertEqual(preview.rows[0].entry?.invocationMode, .searchOnly)
+    preview.changeTrigger(at: 0, to: "/eli5")
+    XCTAssertEqual(preview.rows[0].entry?.invocationMode, .automatic)
+    XCTAssertEqual(preview.rows[0].entry?.expansionMode, .immediate)
+
+    var disabled = try importer.preview(data: payload, enableAutomatic: false)
+    disabled.changeTrigger(at: 0, to: "/eli5")
+    XCTAssertEqual(disabled.rows[0].entry?.invocationMode, .searchOnly)
+    disabled.setAutomatic(true)
+    disabled.setAutomatic(false)
+    disabled.changeTrigger(at: 0, to: ":sig")
+    XCTAssertEqual(disabled.rows[0].entry?.invocationMode, .searchOnly)
+  }
+
   func testBatchConflictRecomputesAfterSkipAndRename() throws {
     var preview = try importer.preview(data: data([["name": "一", "text": "甲", "keyword": ";;same"],
                                                   ["name": "二", "text": "乙", "keyword": ";;same"]]))
