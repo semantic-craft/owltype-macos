@@ -247,7 +247,54 @@ impl Preview {
         validate(&self.library(a)).err()
     }
 }
-pub fn preview<H: Host>(host: &mut H, bytes: &[u8]) -> Result<Preview> {
+pub fn apply_automatic_defaults(preview: &mut Preview, enabled: bool) {
+    if !enabled {
+        for row in &mut preview.rows {
+            if let Some(e) = &mut row.entry {
+                if e.invocation_mode == Invocation::Automatic {
+                    e.invocation_mode = Invocation::SearchOnly;
+                }
+            }
+        }
+        return;
+    }
+    let assessment = preview.assessment();
+    let mut existing: Vec<Entry> = preview.baseline.entries.clone();
+    for (index, row) in preview.rows.iter().enumerate() {
+        if assessment.duplicates.contains_key(&index.to_string()) {
+            continue;
+        }
+        if let Some(e) = &row.entry {
+            if e.invocation_mode != Invocation::SearchOnly {
+                existing.push(e.clone());
+            }
+        }
+    }
+    let mut tracker = AutomaticConflictTracker::from_entries(&existing);
+    for (index, row) in preview.rows.iter_mut().enumerate() {
+        let key = index.to_string();
+        if assessment.duplicates.contains_key(&key) || assessment.conflicts.contains_key(&key) {
+            continue;
+        }
+        let Some(e) = &mut row.entry else { continue };
+        if e.invocation_mode != Invocation::SearchOnly
+            || e.review_state.is_some()
+            || e.execution_issue().is_some()
+        {
+            continue;
+        }
+        let Some(trigger) = e.trigger.as_deref().filter(|s| automatic_valid(s)) else {
+            continue;
+        };
+        if tracker.try_register_immediate(trigger) {
+            e.invocation_mode = Invocation::Automatic;
+            e.expansion_mode = Expansion::Immediate;
+            e.candidate_aliases.clear();
+        }
+    }
+}
+
+pub fn preview<H: Host>(host: &mut H, bytes: &[u8], enable_automatic: bool) -> Result<Preview> {
     let v: Value =
         serde_json::from_slice(bytes).map_err(|_| "JSON 无法读取，请保留原文件并检查格式。")?;
     let objects = v.as_array().ok_or("Raycast 基础 JSON 须为条目数组。")?;
@@ -262,6 +309,9 @@ pub fn preview<H: Host>(host: &mut H, bytes: &[u8]) -> Result<Preview> {
     let a = preview.assessment();
     for index in a.duplicates.keys() {
         preview.rows[index.parse::<usize>().unwrap()].selected = false
+    }
+    if enable_automatic {
+        apply_automatic_defaults(&mut preview, true);
     }
     Ok(preview)
 }
@@ -307,6 +357,12 @@ pub fn dispatch_rule(operation: &str, args: Value) -> Result<Value> {
             }
             Ok(json!({"enabled":enabled,"entry":e}))
         }
+        "import_set_automatic" => {
+            let mut p: Preview = decode(args["preview"].clone())?;
+            let enabled = args["enabled"].as_bool().unwrap_or(true);
+            apply_automatic_defaults(&mut p, enabled);
+            Ok(json!(p))
+        }
         "import_change" => {
             let mut p: Preview = decode(args["preview"].clone())?;
             let i = args["index"].as_u64().ok_or("invalid_payload")? as usize;
@@ -330,7 +386,10 @@ pub fn dispatch_rule(operation: &str, args: Value) -> Result<Value> {
                             Some(trigger.into())
                         };
                         e.candidate_aliases.clear();
-                        if trigger.is_empty() {
+                        if trigger.is_empty()
+                            || (e.invocation_mode == Invocation::Automatic
+                                && !automatic_valid(trigger))
+                        {
                             e.invocation_mode = Invocation::SearchOnly
                         }
                     }
@@ -345,7 +404,8 @@ pub fn dispatch_storage<H: Host>(host: &mut H, operation: &str, args: Value) -> 
     match operation {
         "import_preview" => {
             let bytes: Vec<u8> = decode(args["bytes"].clone())?;
-            Ok(json!(preview(host, &bytes)?))
+            let enable_automatic = args["enableAutomatic"].as_bool().unwrap_or(true);
+            Ok(json!(preview(host, &bytes, enable_automatic)?))
         }
         "import_commit" => {
             let p: Preview = decode(args["preview"].clone())?;

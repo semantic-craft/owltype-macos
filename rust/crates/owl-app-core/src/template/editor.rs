@@ -48,6 +48,28 @@ pub fn dispatch(operation: &str, args: Value) -> Result<Value> {
         }
         return Ok(json!(values));
     }
+    if operation == "editor_enable_automatic_all" {
+        let library: Library = decode(args["library"].clone())?;
+        let result = enable_automatic_entries(&library);
+        validate(&result.library)?;
+        let status = match (result.enabled_count, result.skipped_conflict_count) {
+            (0, 0) => "没有待启用的自动触发词条目。".to_owned(),
+            (0, conflicts) => format!("没有可启用的条目，跳过 {conflicts} 条冲突触发词。"),
+            (enabled, 0) => format!("已为 {enabled} 条触发词启用自动展开。"),
+            (enabled, conflicts) => {
+                format!("已为 {enabled} 条触发词启用自动展开，跳过 {conflicts} 条冲突触发词。")
+            }
+        };
+        return Ok(json!({
+            "library": result.library,
+            "enabledCount": result.enabled_count,
+            "skippedConflictCount": result.skipped_conflict_count,
+            "skippedInvalidCount": result.skipped_invalid_count,
+            "enabledIds": result.enabled_ids,
+            "skippedConflictIds": result.skipped_conflict_ids,
+            "status": status,
+        }));
+    }
     let mut draft: Entry = decode(args["draft"].clone())?;
     if operation == "editor_unsaved" {
         let library: Library = decode(args["library"].clone())?;
@@ -93,13 +115,45 @@ pub fn dispatch(operation: &str, args: Value) -> Result<Value> {
             library.entries.push(draft.clone())
         }
         validate(&library)?;
-        return Ok(
-            json!({"draft":draft,"library":library,"status":if draft.review_state.is_some(){"已保存为待处理；修正并启用前不能执行。"}else{"已保存。候选调用在重新部署后生效。"}}),
-        );
+        let status = if draft.review_state.is_some() {
+            "已保存为待处理；修正并启用前不能执行。"
+        } else {
+            match draft.invocation_mode {
+                Invocation::Automatic => "已保存，自动展开立即生效。",
+                Invocation::Candidate => "已保存。候选调用在重新部署后生效。",
+                Invocation::SearchOnly => "已保存。",
+            }
+        };
+        return Ok(json!({"draft":draft,"library":library,"status":status}));
     }
     let mut status: Option<String> = None;
     let mut check = false;
     match args["action"].as_str().unwrap_or("") {
+        "trigger" => {
+            let text = args["text"].as_str().unwrap_or("");
+            let next = if text.is_empty() {
+                None
+            } else {
+                Some(text.to_owned())
+            };
+            if draft.trigger != next {
+                draft.trigger = next;
+                draft.candidate_aliases.clear();
+                match draft.trigger.as_deref() {
+                    None => {
+                        draft.invocation_mode = Invocation::SearchOnly;
+                    }
+                    Some(t)
+                        if draft.invocation_mode == Invocation::SearchOnly
+                            && automatic_valid(t) =>
+                    {
+                        draft.invocation_mode = Invocation::Automatic;
+                        draft.expansion_mode = Expansion::Immediate;
+                    }
+                    _ => {}
+                }
+            }
+        }
         "invocation" => {
             let mode: Invocation = decode(args["mode"].clone())?;
             if mode == Invocation::Automatic && draft.invocation_mode != Invocation::Automatic {
