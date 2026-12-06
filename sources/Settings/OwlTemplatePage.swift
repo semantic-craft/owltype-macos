@@ -3,12 +3,13 @@ import UniformTypeIdentifiers
 
 /// The draft is independent of the saved list. A failed write never clears it or publishes it.
 final class OwlTemplateEditorModel: ObservableObject {
-  @Published var library = OwlTemplateLibrary()
+  @Published var library = OwlTemplateLibrary() { didSet { refreshMigratableAutomaticCount() } }
   @Published var draft = OwlTemplateEntry()
   @Published var status = ""
   @Published var canEdit = true
   @Published private(set) var automaticEnabled: Bool
   @Published private(set) var disabledBundleIDs: [String]
+  @Published private(set) var migratableAutomaticCount = 0
   private let defaults: UserDefaults
   private let automaticRuntime: OwlAutomaticExpansionRuntime
   let dataDir: URL
@@ -57,13 +58,36 @@ final class OwlTemplateEditorModel: ObservableObject {
     status = ""
   }
 
-  func setInvocationMode(_ mode: OwlTemplateEntry.InvocationMode) {
-    _ = edit("invocation", ["mode": mode.rawValue])
+  func setInvocationMode(_ mode: OwlTemplateEntry.InvocationMode) { _ = edit("invocation", ["mode": mode.rawValue]) }
+  func setTrigger(_ text: String) { _ = edit("trigger", ["text": text]) }
+
+  private func refreshMigratableAutomaticCount() {
+    guard library.entries.contains(where: { $0.invocationMode == .searchOnly && !$0.isPendingReview && $0.trigger?.isEmpty == false }) else {
+      migratableAutomaticCount = 0; return
+    }
+    struct Plan: Decodable { let enabledCount: Int }
+    let plan: Plan? = try? OwlTemplateStore.tryCore("editor_enable_automatic_all", ["library": OwlAppCore.payload(library)])
+    migratableAutomaticCount = plan?.enabledCount ?? 0
+  }
+
+  @discardableResult func enableAutomaticAll() -> Bool {
+    guard canEdit else { return false }
+    struct Result: Decodable { let library: OwlTemplateLibrary; let enabledCount: Int; let status: String }
+    do {
+      let result: Result = try OwlTemplateStore.tryCore("editor_enable_automatic_all", ["library": OwlAppCore.payload(library)])
+      let syncDraft = !hasUnsavedChanges
+      if result.enabledCount > 0 {
+        try write(result.library, library)
+        library = result.library
+        if syncDraft, let updated = library.entries.first(where: { $0.id == draft.id }) { draft = updated }
+        reloadAutomaticConfiguration()
+      }
+      status = result.status; return true
+    } catch { status = error.localizedDescription; return false }
   }
 
   func reloadAutomaticConfiguration() {
-    do { try automaticRuntime.reload(dataDir: dataDir, defaults: defaults) }
-    catch { status = "自动展开暂不可用：" + error.localizedDescription }
+    do { try automaticRuntime.reload(dataDir: dataDir, defaults: defaults) } catch { status = "自动展开暂不可用：" + error.localizedDescription }
   }
 
   func setAutomaticEnabled(_ enabled: Bool) {
@@ -119,7 +143,8 @@ final class OwlTemplateEditorModel: ObservableObject {
   func importRaycast(_ preview: OwlRaycastImport.Preview) throws {
     library = try OwlRaycastImport(dataDir: dataDir).commit(preview)
     if let first = preview.selectedIndices.first, let entry = preview.rows[first].entry { draft = entry }
-    status = "已导入 \(preview.selectedCount) 项（待处理 \(preview.pendingCount) 项）。默认仅搜索，未启用自动展开。"
+    let autoCount = preview.selectedIndices.filter { preview.rows[$0].entry?.invocationMode == .automatic }.count
+    status = "已导入 \(preview.selectedCount) 项（自动展开 \(autoCount) 项，待处理 \(preview.pendingCount) 项）。"
   }
 
   @discardableResult
@@ -291,6 +316,16 @@ struct OwlTemplatePage: View {
   private var libraryList: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text("快捷片段").font(.headline)
+      Text("面板快捷键：\(OwlHotKeySlot.quickSendPanel.current?.label ?? "未设置")")
+        .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("template-panel-hotkey")
+      Toggle("启用自动展开", isOn: Binding(get: { model.automaticEnabled }, set: { model.setAutomaticEnabled($0) }))
+        .accessibilityIdentifier("template-automatic-enabled")
+      if hasLoadedLibrary && model.migratableAutomaticCount > 0 {
+        Button("一键启用自动展开（\(model.migratableAutomaticCount) 条）") { if model.enableAutomaticAll() { onTemplatesChanged?() } }
+          .disabled(!model.canEdit).accessibilityIdentifier("template-enable-automatic-all")
+          .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+          .background(palette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+      }
       if !hasLoadedLibrary { ProgressView("正在读取模板…").controlSize(.small) }
       categoryFilter
       TextField("搜索标题、正文、标签或触发词", text: $search)
@@ -383,12 +418,17 @@ struct OwlTemplatePage: View {
       }
       TextField("标题（必填）", text: $model.draft.title).accessibilityIdentifier("template-title")
       TextField("触发词（可留空）", text: Binding(
-        get: { model.draft.trigger ?? "" }, set: { model.draft.trigger = $0.isEmpty ? nil : $0; model.draft.candidateAliases = [] }
+        get: { model.draft.trigger ?? "" }, set: { model.setTrigger($0) }
       )).accessibilityIdentifier("template-trigger")
       Picker("调用方式", selection: Binding(get: { model.draft.invocationMode }, set: { model.setInvocationMode($0) })) {
         Text("仅搜索").tag(OwlTemplateEntry.InvocationMode.searchOnly)
-        Text("候选确认").tag(OwlTemplateEntry.InvocationMode.candidate)
+        Text("候选确认（大写 K）").tag(OwlTemplateEntry.InvocationMode.candidate)
         Text("自动展开").tag(OwlTemplateEntry.InvocationMode.automatic)
+      }
+      if model.draft.invocationMode == .searchOnly,
+         let trigger = model.draft.trigger, !trigger.isEmpty,
+         !OwlTemplateStore.isValidAutomaticTrigger(trigger) {
+        Text("加 ; 或 / 前缀即可自动展开；无前缀时仅面板搜索可用").font(.caption).foregroundStyle(.secondary)
       }
       if model.draft.invocationMode == .candidate {
         Text("输入大写 K 后接触发词，选择候选调用；普通拼音不会混入模板。也可从模板面板搜索调用。")
@@ -400,7 +440,7 @@ struct OwlTemplatePage: View {
           Text("分隔符后保留").tag(OwlTemplateEntry.ExpansionMode.delimiterKeep)
           Text("分隔符后丢弃").tag(OwlTemplateEntry.ExpansionMode.delimiterDrop)
         }.accessibilityIdentifier("template-expansion-mode")
-        Text("自动触发词须为 ;; 后接字母、数字、下划线或连字符，区分大小写。分隔符：空格、Tab、Return，以及中英文逗号、句号、问号、叹号、冒号。保留 Tab 或 Return 是插入文本，不发送消息或表单。")
+        Text("自动触发词须为 ;、;;、/、\\、: 后接字母、数字、下划线或连字符，区分大小写。分隔符：空格、Tab、Return，以及中英文逗号、句号、问号、叹号、冒号。保留 Tab 或 Return 是插入文本，不发送消息或表单。")
           .font(.caption).foregroundStyle(.secondary)
       } else if model.draft.bodyType == .template {
         Text("动态模板可自动展开；宿主无法安全替换时保留原输入并提供结果复制。").font(.caption).foregroundStyle(.secondary)
@@ -436,9 +476,9 @@ struct OwlTemplatePage: View {
         Text("花括号原样插入。使用参数时请明确切换为模板。").font(.caption).foregroundStyle(.secondary)
       }
       Button("插入剪贴板字段到正文末尾") {
-        if model.draft.bodyType == .plainText { showTemplateConversion = true }
-        else if model.draft.syntax == .legacyDoubleBraces { insertingClipboardAfterConversion = true; showSyntaxChange = true }
-        else { model.insertClipboardField() }
+        if model.draft.bodyType == .plainText { showTemplateConversion = true } else if model.draft.syntax == .legacyDoubleBraces {
+          insertingClipboardAfterConversion = true; showSyntaxChange = true
+        } else { model.insertClipboardField() }
       }.accessibilityIdentifier("template-insert-clipboard")
       Text("明确预览或使用时读取一次纯文本；不启用剪贴板历史。").font(.caption).foregroundStyle(.secondary)
       temporalFields
@@ -490,13 +530,10 @@ struct OwlTemplatePage: View {
   }
 
   private var automaticSettings: some View {
-    DisclosureGroup("自动展开设置") {
+    DisclosureGroup("禁用自动展开的应用") {
       VStack(alignment: .leading, spacing: 8) {
-        Toggle("启用自动展开", isOn: Binding(get: { model.automaticEnabled }, set: { model.setAutomaticEnabled($0) }))
-          .accessibilityIdentifier("template-automatic-enabled")
         Text("仅在法墨激活时工作；支持普通文本和动态模板的立即或分隔符展开。多个工具使用同一触发词时，请自行选择由哪个工具处理。")
           .font(.caption).foregroundStyle(.secondary)
-        Text("在以下应用中禁用").font(.caption)
         ForEach(model.disabledBundleIDs, id: \.self) { bundleID in
           VStack(alignment: .leading) {
             Text(bundleID).font(.caption).textSelection(.enabled)
@@ -574,15 +611,15 @@ struct OwlTemplatePage: View {
   }
 
   private func withSavedDraft(_ action: @escaping () -> Void) {
-    if model.hasUnsavedChanges { pendingAction = action; showingUnsaved = true }
-    else { action() }
+    if model.hasUnsavedChanges { pendingAction = action; showingUnsaved = true } else { action() }
   }
 
   private func performPending() {
     let action = pendingAction; pendingAction = nil
     // Discard restores the saved value before an operation such as copying or restoring.
-    if let saved = model.library.entries.first(where: { $0.id == model.draft.id }) { model.draft = saved }
-    else { model.newDraft(category: promptOnly ? .prompt : .general) }
+    if let saved = model.library.entries.first(where: { $0.id == model.draft.id }) { model.draft = saved } else {
+      model.newDraft(category: promptOnly ? .prompt : .general)
+    }
     action?()
   }
 
@@ -607,8 +644,9 @@ struct OwlTemplatePage: View {
     panel.message = "选择 Raycast 基础 JSON；下一步预览并选择要导入的条目。"
     presentFilePanel(panel) { [weak model] url in
       guard let model else { return }
-      do { importPreview = try OwlRaycastImport(dataDir: model.dataDir).preview(data: Data(contentsOf: url)) }
-      catch { model.status = error.localizedDescription }
+      do { importPreview = try OwlRaycastImport(dataDir: model.dataDir).preview(data: Data(contentsOf: url)) } catch {
+        model.status = error.localizedDescription
+      }
     }
   }
 
@@ -644,17 +682,10 @@ private struct OwlTemplateSecondaryButtonStyle: ButtonStyle {
   @Environment(\.isEnabled) private var isEnabled
 
   func makeBody(configuration: Configuration) -> some View {
-    configuration.label
-      .font(.system(size: 14, weight: .medium))
-      .foregroundStyle(palette.ink2)
-      .padding(.horizontal, 12)
-      .padding(.vertical, 9)
-      .background {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-          .fill(palette.ink.opacity(configuration.isPressed ? 0.10 : 0.04))
-      }
-      .opacity(isEnabled ? 1 : 0.4)
-      .contentShape(Rectangle())
+    configuration.label.font(.system(size: 14, weight: .medium)).foregroundStyle(palette.ink2)
+      .padding(.horizontal, 12).padding(.vertical, 9)
+      .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.ink.opacity(configuration.isPressed ? 0.10 : 0.04)))
+      .opacity(isEnabled ? 1 : 0.4).contentShape(Rectangle())
   }
 }
 
@@ -683,8 +714,9 @@ private struct OwlTemplateParameterForm: View {
         Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
         Spacer()
         Button("确定") {
-          if onSave(name, required, hasDefault ? defaultValue : nil, options) { dismiss() }
-          else { error = "参数设置无效或与正文声明冲突，请检查默认值和选项。" }
+          if onSave(name, required, hasDefault ? defaultValue : nil, options) { dismiss() } else {
+            error = "参数设置无效或与正文声明冲突，请检查默认值和选项。"
+          }
         }.keyboardShortcut(.defaultAction)
       }
     }.padding(22).frame(width: 420).onAppear {
@@ -707,15 +739,9 @@ private struct OwlTemplateBodyEditor: NSViewRepresentable {
   func makeNSView(context: Context) -> NSScrollView {
     let scroll = NSTextView.scrollableTextView()
     guard let editor = scroll.documentView as? NSTextView else { return scroll }
-    editor.delegate = context.coordinator
-    editor.isRichText = false
-    editor.isEditable = context.environment.isEnabled
-    editor.allowsUndo = true
-    editor.smartInsertDeleteEnabled = false
-    editor.isAutomaticQuoteSubstitutionEnabled = false
-    editor.isAutomaticDashSubstitutionEnabled = false
-    editor.isAutomaticTextReplacementEnabled = false
-    editor.isAutomaticSpellingCorrectionEnabled = false
+    editor.delegate = context.coordinator; editor.isRichText = false; editor.isEditable = context.environment.isEnabled; editor.allowsUndo = true
+    editor.smartInsertDeleteEnabled = false; editor.isAutomaticQuoteSubstitutionEnabled = false; editor.isAutomaticDashSubstitutionEnabled = false
+    editor.isAutomaticTextReplacementEnabled = false; editor.isAutomaticSpellingCorrectionEnabled = false
     editor.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
     editor.setAccessibilityIdentifier("template-body")
     editor.string = text

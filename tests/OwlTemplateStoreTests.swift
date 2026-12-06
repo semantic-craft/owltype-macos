@@ -309,4 +309,76 @@ final class OwlTemplateStoreTests: XCTestCase {
     picker.layoutSubtreeIfNeeded()
     XCTAssertGreaterThan(picker.fittingSize.height, 0)
   }
+
+  func testEditorSetTriggerAutoSwitchesModeAndClearsBackToSearchOnly() {
+    let editor = OwlTemplateEditorModel(dataDir: root)
+    XCTAssertEqual(editor.draft.invocationMode, .searchOnly)
+    XCTAssertTrue(OwlTemplateStore.isValidAutomaticTrigger(";system1"))
+    XCTAssertTrue(OwlTemplateStore.isValidAutomaticTrigger("/eli5"))
+    XCTAssertFalse(OwlTemplateStore.isValidAutomaticTrigger("plain"))
+
+    editor.setTrigger("plain")
+    XCTAssertEqual(editor.draft.trigger, "plain")
+    XCTAssertEqual(editor.draft.invocationMode, .searchOnly)
+
+    editor.setTrigger(";system1")
+    XCTAssertEqual(editor.draft.trigger, ";system1")
+    XCTAssertEqual(editor.draft.invocationMode, .automatic)
+    XCTAssertEqual(editor.draft.expansionMode, .immediate)
+
+    editor.setInvocationMode(.searchOnly)
+    XCTAssertEqual(editor.draft.invocationMode, .searchOnly)
+    XCTAssertEqual(editor.draft.trigger, ";system1")
+
+    editor.setTrigger("/eli5")
+    XCTAssertEqual(editor.draft.invocationMode, .automatic)
+    XCTAssertEqual(editor.draft.expansionMode, .immediate)
+
+    editor.setTrigger("")
+    XCTAssertNil(editor.draft.trigger)
+    XCTAssertEqual(editor.draft.invocationMode, .searchOnly)
+  }
+
+  func testEditorEnableAutomaticAllMigratesPersistsAndReloadsRuntime() async throws {
+    var first = OwlTemplateEntry(title: "短前缀", body: "展开一")
+    first.trigger = ";a"
+    var second = OwlTemplateEntry(title: "斜杠触发", body: "展开二")
+    second.trigger = "/eli5"
+    var conflict = OwlTemplateEntry(title: "前缀冲突", body: "展开三")
+    conflict.trigger = ";ab"
+    var plain = OwlTemplateEntry(title: "无前缀", body: "展开四")
+    plain.trigger = "plain"
+    var pending = OwlTemplateEntry(title: "待处理", body: "{unsupported}")
+    pending.trigger = ";pending"
+    pending.reviewState = .pending
+
+    try OwlTemplateStore.save(OwlTemplateLibrary(entries: [first, second, conflict, plain, pending]), dataDir: root)
+    let defaults = makeIsolatedDefaults(prefix: "OwlTemplateMigrationTests")
+    let runtime = OwlAutomaticExpansionRuntime()
+    let editor = OwlTemplateEditorModel(dataDir: root, defaults: defaults, automaticRuntime: runtime)
+    await editor.loadLibraryForEditing()
+    editor.draft = first
+
+    XCTAssertEqual(editor.migratableAutomaticCount, 2)
+    XCTAssertTrue(editor.enableAutomaticAll())
+    XCTAssertEqual(editor.migratableAutomaticCount, 0)
+    XCTAssertTrue(editor.status.contains("2"))
+    XCTAssertTrue(editor.status.contains("1"))
+    XCTAssertEqual(editor.draft.invocationMode, .automatic)
+    XCTAssertEqual(editor.draft.expansionMode, .immediate)
+
+    let saved = try OwlTemplateStore.load(dataDir: root).entries
+    let byID = Dictionary(uniqueKeysWithValues: saved.map { ($0.id, $0) })
+    XCTAssertEqual(byID[first.id]?.invocationMode, .automatic)
+    XCTAssertEqual(byID[first.id]?.expansionMode, .immediate)
+    XCTAssertEqual(byID[second.id]?.invocationMode, .automatic)
+    XCTAssertEqual(byID[second.id]?.expansionMode, .immediate)
+    XCTAssertEqual(byID[conflict.id]?.invocationMode, .searchOnly)
+    XCTAssertEqual(byID[plain.id]?.invocationMode, .searchOnly)
+    XCTAssertEqual(byID[pending.id]?.invocationMode, .searchOnly)
+
+    XCTAssertTrue(runtime.enabled)
+    XCTAssertTrue(runtime.index.hasPrefix(";"))
+    XCTAssertTrue(runtime.index.hasPrefix("/"))
+  }
 }

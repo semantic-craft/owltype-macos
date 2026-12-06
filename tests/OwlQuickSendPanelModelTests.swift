@@ -175,17 +175,24 @@ final class OwlQuickSendPanelModelTests: XCTestCase {
 
   // MARK: - Hotkey preference (PR3)
 
-  /// Both slots default to OFF and round-trip a recorded combo through UserDefaults. The read-back
-  /// is the assertion (see owl-app-options-test-fake-coverage — asserting the written string only
-  /// would be fake coverage).
+  /// Selection menu defaults to OFF; quick-send panel defaults to Control+Shift+S when unclaimed
+  /// and yields when another slot claims it; both round-trip recorded combos and explicit off.
   func testHotKeySlotsDefaultToOffAndRoundTripRecordedCombos() {
+    for slot in OwlHotKeySlot.allCases { restoreDefaultsAfterTest(key: slot.defaultsKey) }
+    for slot in OwlHotKeySlot.allCases { OwlDefaults.standard.removeObject(forKey: slot.defaultsKey) }
+
+    let expectedQuickSend = OwlRecordedHotKey(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(controlKey | shiftKey))
+    XCTAssertEqual(OwlHotKeySlot.quickSendPanel.current, expectedQuickSend)
+    XCTAssertEqual(OwlHotKeySlot.quickSendPanel.current?.label, "⌃⇧S")
+    XCTAssertNil(OwlHotKeySlot.selectionMenu.current, "划词工具箱默认应为未设置")
+
+    // Default yields when another slot already claimed Ctrl+Shift+S.
+    OwlHotKeySlot.selectionMenu.current = expectedQuickSend
+    XCTAssertNil(OwlHotKeySlot.quickSendPanel.current)
+    OwlHotKeySlot.selectionMenu.current = nil
+    XCTAssertEqual(OwlHotKeySlot.quickSendPanel.current, expectedQuickSend)
+
     for slot in OwlHotKeySlot.allCases.filter({ $0 != .pinCandidate }) {
-      restoreDefaultsAfterTest(key: slot.defaultsKey)
-
-      // Default (no stored value) = 未设置 — a global hotkey never claims a key uninvited.
-      OwlDefaults.standard.removeObject(forKey: slot.defaultsKey)
-      XCTAssertNil(slot.current, "\(slot.displayName) 默认应为未设置")
-
       let recorded = OwlRecordedHotKey(keyCode: UInt32(kVK_ANSI_K),
                                         modifiers: UInt32(optionKey | cmdKey))
       XCTAssertNotNil(recorded)
@@ -194,7 +201,7 @@ final class OwlQuickSendPanelModelTests: XCTestCase {
       XCTAssertEqual(slot.current?.label, "⌥⌘K")
       XCTAssertEqual(slot.current?.carbonCombo.keyCode, UInt32(kVK_ANSI_K))
 
-      // nil (off) round-trips too.
+      // Explicit nil writes "off" and suppresses any default fallback.
       slot.current = nil
       XCTAssertNil(slot.current)
     }

@@ -27,8 +27,8 @@ import Combine
 import os
 import SwiftUI
 
-/// Hotkey slots share the recorder and conflict checks. Summon shortcuts default to off;
-/// candidate pinning defaults to Control Shift P only when that combination is unclaimed.
+/// Hotkey slots share the recorder and conflict checks. Quick-send defaults to Control Shift S
+/// and candidate pinning defaults to Control Shift P only when unclaimed; selection menu defaults off.
 enum OwlHotKeySlot: CaseIterable, Sendable {
   case quickSendPanel
   case selectionMenu
@@ -81,15 +81,31 @@ enum OwlHotKeySlot: CaseIterable, Sendable {
     OwlHotKeySlot.allCases.filter { $0 != self }
   }
 
-  /// Persisted combo; `nil` = off. Pinning has an unclaimed-combination fallback.
+  private var defaultFallback: OwlRecordedHotKey? {
+    switch self {
+    case .quickSendPanel:
+      return OwlRecordedHotKey(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(controlKey | shiftKey))
+    case .pinCandidate:
+      return OwlRecordedHotKey(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(controlKey | shiftKey))
+    case .selectionMenu:
+      return nil
+    }
+  }
+
+  /// Explicitly persisted combo only (never consults default fallbacks, avoiding cross-slot recursion).
+  private var stored: OwlRecordedHotKey? {
+    guard let raw = OwlDefaults.standard.string(forKey: defaultsKey) else { return nil }
+    return OwlRecordedHotKey.decode(raw, legacyPresets: legacyPresets)
+  }
+
+  /// Persisted combo; `nil` = off. Quick-send and pinning have unclaimed-combination fallbacks.
   var current: OwlRecordedHotKey? {
     get {
-      if let stored = OwlDefaults.standard.string(forKey: defaultsKey) {
-        return OwlRecordedHotKey.decode(stored, legacyPresets: legacyPresets)
+      if let raw = OwlDefaults.standard.string(forKey: defaultsKey) {
+        return OwlRecordedHotKey.decode(raw, legacyPresets: legacyPresets)
       }
-      guard self == .pinCandidate else { return nil }
-      let proposed = OwlRecordedHotKey(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(controlKey | shiftKey))
-      return counterparts.contains(where: { $0.current == proposed }) ? nil : proposed
+      guard let proposed = defaultFallback else { return nil }
+      return counterparts.contains(where: { $0.stored == proposed }) ? nil : proposed
     }
     nonmutating set {
       OwlDefaults.standard.set(newValue.map(OwlRecordedHotKey.encode) ?? "off", forKey: defaultsKey)
@@ -174,25 +190,26 @@ struct OwlRecordedHotKey: Equatable, Sendable {
   static func decode(_ raw: String,
                      legacyPresets: [String: (keyCode: UInt32, modifiers: UInt32)]) -> OwlRecordedHotKey? {
     var legacy: [String: [UInt32]] = [:]
-    for (k, v) in legacyPresets {
-      legacy[k] = [v.keyCode, v.modifiers]
+    for (name, preset) in legacyPresets {
+      legacy[name] = [preset.keyCode, preset.modifiers]
     }
-    struct WireResult: Decodable {
-      let keyCode: UInt32
-      let modifiers: UInt32
-
-      enum CodingKeys: String, CodingKey {
-        case keyCode = "key_code"
-        case modifiers
-      }
-    }
-    let wire: WireResult? = OwlAppCore.required([
+    let wire: HotKeyDecodeWireResult? = OwlAppCore.required([
       "operation": "pure_rule",
       "rule": "hotkey_decode",
       "args": ["raw": raw, "legacy_presets": legacy]
     ])
     guard let wire else { return nil }
     return OwlRecordedHotKey(keyCode: wire.keyCode, modifiers: wire.modifiers)
+  }
+}
+
+private struct HotKeyDecodeWireResult: Decodable {
+  let keyCode: UInt32
+  let modifiers: UInt32
+
+  enum CodingKeys: String, CodingKey {
+    case keyCode = "key_code"
+    case modifiers
   }
 }
 
