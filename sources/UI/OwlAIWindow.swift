@@ -121,9 +121,11 @@ final class OwlAIWindow: NSWindowController {
       toolbox: toolbox,
       onWriteback: { [weak self] answer in
         guard let self else { return }
-        OwlAIWritebackCoordinator.shared.writeback(
+        let targetApp = self.previousApp
+        OwlAIWritebackCoordinator.shared.writebackAfterDismiss(
           text: answer,
           context: context,
+          targetApp: targetApp,
           onDismissWindow: { [weak self] in
             self?.window?.close()
           }

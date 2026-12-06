@@ -10,7 +10,7 @@ enum OwlAIWritingSettings: Sendable {
 
   static var isEnabled: Bool {
     get {
-      OwlDefaults.standard.object(forKey: enabledKey) as? Bool ?? false
+      OwlDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
     }
     set {
       OwlDefaults.standard.set(newValue, forKey: enabledKey)

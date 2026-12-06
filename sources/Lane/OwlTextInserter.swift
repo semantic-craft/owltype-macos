@@ -34,23 +34,55 @@ final class OwlTextInserter {
 
 extension OwlTemplateHostDelivery {
   @MainActor
+  static var electronHostLookup: (String, NSRunningApplication?) -> Bool = { bundleID, frontmostApp in
+    frontmostApp?.bundleURL.map {
+      OwlElectronHostDetector.shared.linksElectron(bundleURL: $0, cacheKey: bundleID)
+    } ?? OwlElectronHostDetector.shared.linksElectron(bundleID: bundleID)
+  }
+
+  @MainActor
   static func insertCaretOrFallback(
     _ text: String,
     client: IMKTextInput? = nil,
     frontmostApp: NSRunningApplication? = nil,
+    bundleID: String? = nil,
+    targetPID: pid_t? = nil,
     imkInsert: ((String) -> Bool)? = nil,
-    paste: (String) -> Bool = { OwlPasteInserter.paste($0) },
+    paste: ((String) -> Bool)? = nil,
     copyOnly: (String) -> Bool = { OwlPasteInserter.copyOnly($0) }
   ) -> OwlInsertOutcome {
+    let effectivePID = targetPID ?? frontmostApp?.processIdentifier
+    let effectivePaste = paste ?? { OwlPasteInserter.paste($0, targetPID: effectivePID) }
     if let imkInsert {
       if imkInsert(text) { return .inserted(.imkInsert) }
-    } else if let client {
+    } else if let client, !Self.prefersPasteAfterPanelFocus(
+      bundleID: bundleID,
+      frontmostApp: frontmostApp
+    ) {
       client.insertText(text, replacementRange: .empty)
       return .inserted(.imkInsert)
     }
     if let app = frontmostApp, !app.isActive { app.activate() }
-    if paste(text) { return .inserted(.paste) }
+    if effectivePaste(text) { return .inserted(.paste) }
     return copyOnly(text) ? .copiedToClipboard : .failed("插入失败。")
+  }
+
+  @MainActor
+  private static func prefersPasteAfterPanelFocus(
+    bundleID: String?,
+    frontmostApp: NSRunningApplication?
+  ) -> Bool {
+    guard let bundleID, !bundleID.isEmpty else { return false }
+    let isElectron = electronHostLookup(bundleID, frontmostApp)
+    let capabilities = OwlClientCapabilityPolicy().evaluate(.init(
+      host: .init(bundleID: bundleID, linksElectronFramework: isElectron)
+    ))
+    switch capabilities.selectedRange.reason {
+    case .deniedChromiumClient, .deniedElectronClient, .deniedGoogleDocsClient:
+      return true
+    default:
+      return false
+    }
   }
 
   @MainActor

@@ -87,6 +87,7 @@ struct OwlKeyboardPage: View {
           pagingAndSelectCard
           OwlPinnedWordsSettings(palette: palette, theme: theme, reduceTransparency: reduceTransparency)
           quickSendPanelHotKeyCard
+          aiWritingPanelHotKeyCard
           selectionMenuPanelHotKeyCard
         }
       }
@@ -562,6 +563,25 @@ struct OwlKeyboardPage: View {
       reduceTransparency: reduceTransparency
     ) {
       OwlHotKeyRecorderRow(slot: .quickSendPanel, palette: palette)
+    }
+  }
+
+  /// AI 写作面板 summon hotkey (default ⌃⇧K when unclaimed; gated by `OwlAIWritingSettings.isEnabled`).
+  private var aiWritingPanelHotKeyCard: some View {
+    SettingsCard(
+      title: "AI 写作面板",
+      palette: palette,
+      theme: theme,
+      reduceTransparency: reduceTransparency
+    ) {
+      VStack(alignment: .leading, spacing: 8) {
+        OwlHotKeyRecorderRow(slot: .aiWritingPanel, palette: palette)
+        Text("默认快捷键为 ⌃⇧K；关闭「AI 配置 → AI 对话面板」总开关时将自动释放该组合键。")
+          .font(.system(size: 12))
+          .foregroundStyle(palette.ink3)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
     }
   }
 

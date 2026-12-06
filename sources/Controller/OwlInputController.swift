@@ -130,9 +130,6 @@ final class OwlInputController: IMKInputController {
   var privacyStateProvider: () -> OwlClientPrivacyState = { OwlClientPrivacyState.current() }
   var lastComposedCandidates: [CandidateViewModel] = []
 
-  // AI writing command detector (/ai sequence) (#394)
-  let aiCommandDetector = OwlAICommandDetector()
-
   // Tokens of the block-based NotificationCenter observers registered in init. Block observers are
   // NOT covered by `removeObserver(self)` — the token must be removed explicitly in deinit, or every
   // dead controller (one per input session, in a process that lives for weeks) stays registered in
@@ -225,8 +222,6 @@ final class OwlInputController: IMKInputController {
     // 热键不响应，还把组合键从所有应用（包括本匹配器）手里偷走。
     guard event.type == .keyDown else { return false }
     if handleGlobalHotKeyViaIMK(event) { return true }
-    if handleAIWritingHotKey(event) { return true }
-    if handleAICommandDetector(event) { return true }
     return false
   }
 

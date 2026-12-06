@@ -272,6 +272,10 @@ final class OwlApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandard
       }
       controller.showOwltypeQuickSend()
     }
+    hotKeyTap.onAIWriting = { [weak self] in
+      guard OwlAIWritingSettings.isEnabled else { return }
+      self?.summonAIWritingPanel()
+    }
     hotKeyTap.onSelectionSummon = { [weak self] in
       guard let coordinator = self?.selectionMenuCoordinator else {
         OwlHotKeyMatcher.log.notice("selectionMenu fired but coordinator=nil — dropped")
@@ -280,6 +284,27 @@ final class OwlApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandard
       coordinator.summonForCurrentSelection()
     }
     hotKeyTap.startIfPossible()
+  }
+
+  /// Unified EventTap entry point for the AI writing panel: delegates to the active input
+  /// controller when present, or falls back to selection / standalone while respecting secure input.
+  func summonAIWritingPanel() {
+    if let controller = runtime.activatedInputController {
+      controller.summonAIWritingPanel()
+      return
+    }
+    _ = MainActor.assumeIsolated {
+      guard !OwlClientPrivacyState.current().isSecureInputEnabled else {
+        OwlAIWindow.shared.show(context: .standalone)
+        return
+      }
+      if let snapshot = selectionMenuCoordinator?.readCurrentSelection(),
+         !snapshot.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        OwlAIWindow.shared.show(context: .selection(snapshot: snapshot))
+        return
+      }
+      OwlAIWindow.shared.show(context: .standalone)
+    }
   }
 
   func stopHotKeyTap() {

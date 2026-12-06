@@ -980,107 +980,16 @@ extension OwlAutomaticExpansionTests {
   }
 
   @MainActor
-  func testSlashSnippetAndBuiltInAICommandBothWork() throws {
-    let previous = OwlAIWritingSettings.isEnabled
-    OwlAIWritingSettings.isEnabled = true
-    defer { OwlAIWritingSettings.isEnabled = previous }
-
-    for trigger in ["/eli5", "/ask", "/ai"] {
-      try withSharedAutomaticEntries([entry(trigger, body: "Snippet")]) {
-        let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
-        controller.destroySession()
-        defer { controller.destroySession(); OwlAIWindow.shared.close() }
-        let session = FakeEngineSession(composition: context(), input: "", optionState: [.asciiMode: true])
-        session.processResult = false
-        controller.engineSession = session
-        let client = HabitsTextClient()
-        client.appID = "com.google.Chrome"
-        client.exposesText = false
-        controller.client = client
-        controller.privacyStateProvider = { OwlClientPrivacyState() }
-        controller.templateInvocationPresenter = { invocation in
-          invocation.start { _ in XCTFail("Immediate expansion must not open sheet") }
-        }
-
-        for character in "/ai" {
-          XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client), trigger)
-        }
-        XCTAssertEqual(OwlAIWindow.shared.window?.isVisible, trigger != "/ai")
-        XCTAssertEqual(client.text.string, trigger == "/ai" ? "Snippet" : "")
-        XCTAssertFalse(client.text.hasMarkedText())
-        if trigger == "/eli5" {
-          OwlAIWindow.shared.close()
-          assertSlashMissAndSnippet(controller, client: client)
-        }
-      }
-    }
-  }
-
-  @MainActor
-  func testSlashHandoffFlushesPriorBufferedAICommand() throws {
-    try withAutomaticAIHost(trigger: "/eli5") { controller, client in
-      for character in "/a/ai" {
-        XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
-      }
-      XCTAssertEqual(client.text.string, "/a")
-      XCTAssertEqual(OwlAIWindow.shared.window?.isVisible, true)
-      XCTAssertFalse(client.text.hasMarkedText())
-    }
-  }
-
-  @MainActor
-  func testSlashSnippetFlushesOlderAICommandBeforeMarkingNewPrefix() throws {
-    try withAutomaticAIHost(trigger: "/eli5") { controller, client in
-      for character in "/a/eli5" {
-        XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
-      }
-      XCTAssertEqual(client.text.string, "/aSnippet")
-      let handled = controller.handle(keyEvent("i"), client: client)
-      XCTAssertFalse(handled)
-      if !handled { client.insertText("i", replacementRange: .empty) }
-      XCTAssertEqual(client.text.string, "/aSnippeti")
-      XCTAssertNotEqual(OwlAIWindow.shared.window?.isVisible, true)
-      XCTAssertFalse(client.text.hasMarkedText())
-    }
-  }
-
-  @MainActor
-  func testExpiredAutomaticSlashPrefixRestoresTextInsteadOfInvokingAI() throws {
-    try withAutomaticAIHost(trigger: "/ask") { controller, client in
-      for character in "/a" {
-        XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
-      }
-      controller.aiCommandDetector.timeout = 0.01
-      Thread.sleep(forTimeInterval: 0.02)
-      XCTAssertTrue(controller.handle(keyEvent("i"), client: client))
-      XCTAssertEqual(client.text.string, "/ai")
-      XCTAssertNotEqual(OwlAIWindow.shared.window?.isVisible, true)
-      XCTAssertFalse(client.text.hasMarkedText())
-    }
-  }
-
-  @MainActor
-  func testExpiredSlashHandoffRestoresOlderAITextBeforeNewPrefix() throws {
-    try withAutomaticAIHost(trigger: "/eli5") { controller, client in
-      for character in "/a/" {
-        XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
-      }
-      controller.aiCommandDetector.timeout = 0.01
-      Thread.sleep(forTimeInterval: 0.02)
-      XCTAssertFalse(controller.handle(keyEvent("a"), client: client))
-      client.insertText("a", replacementRange: .empty)
-      XCTAssertEqual(client.text.string, "/a/a")
-      XCTAssertNotEqual(OwlAIWindow.shared.window?.isVisible, true)
-    }
-  }
-
-  @MainActor
-  private func withAutomaticAIHost(trigger: String, body: (OwlInputController, HabitsTextClient) -> Void) throws {
+  func testSlashSnippetsExpandNormallyWhileRawSlashAIPassesThrough() throws {
     let previous = OwlAIWritingSettings.isEnabled
     OwlAIWritingSettings.isEnabled = true
     OwlAIWindow.shared.close()
-    defer { OwlAIWritingSettings.isEnabled = previous; OwlAIWindow.shared.close() }
-    try withSharedAutomaticEntries([entry(trigger, body: "Snippet")]) {
+    defer {
+      OwlAIWritingSettings.isEnabled = previous
+      OwlAIWindow.shared.close()
+    }
+
+    try withSharedAutomaticEntries([entry("/eli5", body: "简化解释"), entry("/ask", body: "提问模板")]) {
       let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
       controller.destroySession()
       defer { controller.destroySession() }
@@ -1092,23 +1001,31 @@ extension OwlAutomaticExpansionTests {
       client.exposesText = false
       controller.client = client
       controller.privacyStateProvider = { OwlClientPrivacyState() }
-      body(controller, client)
-    }
-  }
+      controller.templateInvocationPresenter = { invocation in
+        invocation.start { _ in XCTFail("Immediate expansion must not open sheet") }
+      }
 
-  @MainActor
-  private func assertSlashMissAndSnippet(_ controller: OwlInputController, client: HabitsTextClient) {
-    for character in "/a" {
-      XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
+      // /eli5 and /ask still expand cleanly via automatic snippet expansion.
+      for (typed, expected) in [("/eli5", "简化解释"), ("/ask", "提问模板")] {
+        client.text.string = ""
+        client.text.setSelectedRange(NSRange(location: 0, length: 0))
+        for character in typed {
+          XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client), typed)
+        }
+        XCTAssertEqual(client.text.string, expected)
+        XCTAssertFalse(client.text.hasMarkedText())
+        XCTAssertNotEqual(OwlAIWindow.shared.window?.isVisible, true)
+      }
+
+      // Raw /ai is no longer intercepted as a built-in AI command; after mismatching /ask it restores "/ai".
+      client.text.string = ""
+      client.text.setSelectedRange(NSRange(location: 0, length: 0))
+      for character in "/ai" {
+        XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
+      }
+      XCTAssertEqual(client.text.string, "/ai")
+      XCTAssertFalse(client.text.hasMarkedText())
+      XCTAssertNotEqual(OwlAIWindow.shared.window?.isVisible, true)
     }
-    XCTAssertFalse(controller.handle(keyEvent("x", code: 7), client: client))
-    XCTAssertEqual(client.text.string, "/a")
-    XCTAssertFalse(client.text.hasMarkedText())
-    client.insertText("x", replacementRange: .empty)
-    for character in "/eli5" {
-      XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
-    }
-    XCTAssertEqual(client.text.string, "/axSnippet")
-    XCTAssertFalse(client.text.hasMarkedText())
   }
 }

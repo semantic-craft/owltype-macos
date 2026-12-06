@@ -10,7 +10,7 @@ import InputMethodKit
 /// The invocation context capturing host state when OwlAIWindow is opened.
 /// Enables context-aware writeback actions ("上屏 (↩)" vs "替换选区 (↩)" vs "复制 (↩)").
 enum OwlAIInvocationContext: Equatable, @unchecked Sendable {
-  /// Invoked during active typing composition (/ai command or Shift+K while composing).
+  /// Invoked while composing or with an active text field cursor (via global hotkey or menu).
   case typing(
     client: IMKTextInput?,
     preedit: String,

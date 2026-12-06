@@ -182,15 +182,21 @@ final class OwlQuickSendPanelModelTests: XCTestCase {
     for slot in OwlHotKeySlot.allCases { OwlDefaults.standard.removeObject(forKey: slot.defaultsKey) }
 
     let expectedQuickSend = OwlRecordedHotKey(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(controlKey | shiftKey))
+    let expectedAIWriting = OwlRecordedHotKey(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(controlKey | shiftKey))
     XCTAssertEqual(OwlHotKeySlot.quickSendPanel.current, expectedQuickSend)
     XCTAssertEqual(OwlHotKeySlot.quickSendPanel.current?.label, "⌃⇧S")
+    XCTAssertEqual(OwlHotKeySlot.aiWritingPanel.current, expectedAIWriting)
+    XCTAssertEqual(OwlHotKeySlot.aiWritingPanel.current?.label, "⌃⇧K")
     XCTAssertNil(OwlHotKeySlot.selectionMenu.current, "划词工具箱默认应为未设置")
 
-    // Default yields when another slot already claimed Ctrl+Shift+S.
+    // Defaults yield when another slot already claimed the combo.
     OwlHotKeySlot.selectionMenu.current = expectedQuickSend
     XCTAssertNil(OwlHotKeySlot.quickSendPanel.current)
+    OwlHotKeySlot.selectionMenu.current = expectedAIWriting
+    XCTAssertNil(OwlHotKeySlot.aiWritingPanel.current)
     OwlHotKeySlot.selectionMenu.current = nil
     XCTAssertEqual(OwlHotKeySlot.quickSendPanel.current, expectedQuickSend)
+    XCTAssertEqual(OwlHotKeySlot.aiWritingPanel.current, expectedAIWriting)
 
     for slot in OwlHotKeySlot.allCases.filter({ $0 != .pinCandidate }) {
       let recorded = OwlRecordedHotKey(keyCode: UInt32(kVK_ANSI_K),
@@ -296,17 +302,31 @@ final class OwlQuickSendPanelModelTests: XCTestCase {
   /// recorder rejects a combo held by ANY other slot; `counterparts` is the set it consults.
   func testSlotCounterpartPairingGuardsAgainstDuplicateCombos() {
     // askAnything 槽已退役（2026-07-26）：任意提问只从划词菜单点进，不再有直达热键。
-    XCTAssertEqual(OwlHotKeySlot.quickSendPanel.counterparts, [.selectionMenu, .pinCandidate])
-    XCTAssertEqual(OwlHotKeySlot.selectionMenu.counterparts, [.quickSendPanel, .pinCandidate])
+    XCTAssertEqual(OwlHotKeySlot.quickSendPanel.counterparts, [.aiWritingPanel, .selectionMenu, .pinCandidate])
+    XCTAssertEqual(OwlHotKeySlot.aiWritingPanel.counterparts, [.quickSendPanel, .selectionMenu, .pinCandidate])
+    XCTAssertEqual(OwlHotKeySlot.selectionMenu.counterparts, [.quickSendPanel, .aiWritingPanel, .pinCandidate])
+    XCTAssertEqual(OwlHotKeySlot.pinCandidate.counterparts, [.quickSendPanel, .aiWritingPanel, .selectionMenu])
 
     restoreDefaultsAfterTest(key: OwlHotKeySlot.quickSendPanel.defaultsKey)
+    restoreDefaultsAfterTest(key: OwlHotKeySlot.aiWritingPanel.defaultsKey)
     restoreDefaultsAfterTest(key: OwlHotKeySlot.selectionMenu.defaultsKey)
+    restoreDefaultsAfterTest(key: OwlHotKeySlot.pinCandidate.defaultsKey)
 
     let combo = OwlRecordedHotKey(keyCode: UInt32(kVK_ANSI_J),
                                    modifiers: UInt32(controlKey | optionKey))
     OwlHotKeySlot.quickSendPanel.current = combo
     XCTAssertTrue(OwlHotKeySlot.selectionMenu.counterparts.contains { $0.current == combo },
                   "划词菜单录制时应能读到快捷短语面板已占用的组合")
+    XCTAssertTrue(OwlHotKeySlot.aiWritingPanel.counterparts.contains { $0.current == combo },
+                  "AI 写作面板录制时应能读到快捷短语面板已占用的组合")
+
+    let aiCombo = OwlRecordedHotKey(keyCode: UInt32(kVK_ANSI_L),
+                                     modifiers: UInt32(controlKey | optionKey))
+    OwlHotKeySlot.aiWritingPanel.current = aiCombo
+    for other in [OwlHotKeySlot.quickSendPanel, .selectionMenu, .pinCandidate] {
+      XCTAssertTrue(other.counterparts.contains { $0.current == aiCombo },
+                    "\(other.displayName) 录制时应能读到 AI 写作面板已占用的组合")
+    }
   }
 
   // MARK: - Helpers
@@ -337,6 +357,7 @@ extension OwlQuickSendPanelModelTests {
                        owltypeIsCurrent: Bool = true) -> OwlHotKeySlot? {
     let combos: [OwlHotKeySlot: (keyCode: UInt32, modifiers: UInt32)] = [
       .quickSendPanel: (UInt32(kVK_ANSI_J), UInt32(controlKey | optionKey)),
+      .aiWritingPanel: (UInt32(kVK_ANSI_K), UInt32(controlKey | shiftKey)),
       .selectionMenu: (UInt32(kVK_ANSI_K), UInt32(controlKey | optionKey)),
       .pinCandidate: (UInt32(kVK_ANSI_P), UInt32(controlKey | shiftKey))
     ]
@@ -347,12 +368,14 @@ extension OwlQuickSendPanelModelTests {
 
   func testEventTapConsumesOnlyAMatchedComboWhileOwltypeIsCurrent() {
     XCTAssertEqual(tapSlot(keyCode: kVK_ANSI_J, flags: [.control, .option]), .quickSendPanel)
+    XCTAssertEqual(tapSlot(keyCode: kVK_ANSI_K, flags: [.control, .shift]), .aiWritingPanel)
     XCTAssertEqual(tapSlot(keyCode: kVK_ANSI_K, flags: [.control, .option]), .selectionMenu)
     XCTAssertNil(tapSlot(keyCode: kVK_ANSI_J, flags: [.control, .option], owltypeIsCurrent: false),
                  "another input source keeps the combo")
     XCTAssertNil(tapSlot(keyCode: kVK_ANSI_J, flags: [.control, .option], suppressed: true),
                  "the recorder must see the combo")
     XCTAssertNil(tapSlot(keyCode: kVK_ANSI_J, flags: [.shift]), "shift-typing passes")
+    XCTAssertNil(tapSlot(keyCode: kVK_ANSI_K, flags: [.shift]), "Shift+K passes")
     XCTAssertNil(tapSlot(keyCode: kVK_ANSI_J, flags: []), "plain typing passes")
     XCTAssertNil(tapSlot(keyCode: kVK_ANSI_P, flags: [.control, .shift]),
                  "pinning belongs to the IMK path with live candidates")

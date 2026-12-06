@@ -9,12 +9,11 @@ final class OwlAutomaticExpansionTarget {
   let asciiMode: Bool
   let replayKeycode: UInt32
   let replayModifiers: UInt32
-  let startedAt: Date
   var markedText = ""
   private let binding: OwlAppSession
 
   init(client: IMKTextInput, start: Int = 0, sessionID: UInt64, asciiMode: Bool, revision: UInt64,
-       replayKeycode: UInt32, replayModifiers: UInt32, startedAt: Date = Date()) {
+       replayKeycode: UInt32, replayModifiers: UInt32) {
     binding = try! OwlAppSession("binding", args: ["session": String(sessionID), "ascii": String(asciiMode),
       "revision": String(revision), "allowed": "true", "input": ""])
     self.client = client
@@ -23,7 +22,6 @@ final class OwlAutomaticExpansionTarget {
     self.asciiMode = asciiMode
     self.replayKeycode = replayKeycode
     self.replayModifiers = replayModifiers
-    self.startedAt = startedAt
   }
   func isCurrent(sessionID: UInt64?, asciiMode: Bool?, revision: UInt64, allowed: Bool, input: String?) -> Bool {
     binding.call("binding", ["session": sessionID.map(String.init) ?? "", "ascii": asciiMode.map(String.init) ?? "",
@@ -58,25 +56,19 @@ extension OwlInputController {
         guard let client, let engineSession, preedit.isEmpty else { return false }
         guard case let .keyDown(replayKeycode, replayModifiers) = OwlUserActionClassifier.classify(
           OwlKeyEvent(event: event, lastModifiers: [])) else { return false }
-        let pending = aiCommandDetector.flushPendingText()
-        if !pending.isEmpty {
-          let epoch = automaticEpoch
-          withAutomaticClientAction { apply(.insertText(pending), client: client) }
-          guard automaticEpoch == epoch, self.client === client else { return false }
-        }
         automaticTarget = OwlAutomaticExpansionTarget(client: client, start: 0,
           sessionID: engineSession.sessionID, asciiMode: engineSession.option(.asciiMode), revision: runtime.revision,
           replayKeycode: replayKeycode, replayModifiers: replayModifiers)
-        return applyAutomaticExpansion(automaticRecognizer.consume(input, index: runtime.index, canStart: true), event: event)
+        return applyAutomaticExpansion(automaticRecognizer.consume(input, index: runtime.index, canStart: true))
       }
     }
 
     let step = automaticRecognizer.consume(input, index: runtime.index, canStart: true)
-    return applyAutomaticExpansion(step, event: event)
+    return applyAutomaticExpansion(step)
   }
 
   /// Returns whether the ORIGINAL key was consumed. Terminal state is cleared before side effects.
-  private func applyAutomaticExpansion(_ step: OwlAutomaticExpansionRecognizer.Step, event: NSEvent) -> Bool {
+  private func applyAutomaticExpansion(_ step: OwlAutomaticExpansionRecognizer.Step) -> Bool {
     guard let target = automaticTarget, let client = target.client else {
       discardAutomaticExpansion()
       return false
@@ -95,13 +87,6 @@ extension OwlInputController {
       return true
     case .restore(let text, let replayPrefix, let consumeKey):
       discardAutomaticExpansion()
-      if let handled = handoffAutomaticPrefixToAI(text, consumeKey: consumeKey, event: event, target: target, client: client) {
-        return handled
-      }
-      let pending = aiCommandDetector.flushPendingText()
-      if !pending.isEmpty {
-        withAutomaticClientAction { apply(.insertText(pending), client: client) }
-      }
       restoreAutomaticText(text, target: target, replaySemicolon: replayPrefix)
       return consumeKey
     case .invoke:
@@ -129,29 +114,6 @@ extension OwlInputController {
       invokePreeditAutomaticTemplate(source: source, client: client, isValid: { validity.isValid() })
       return true
     }
-  }
-
-  /// Called after automatic recognition misses in a nonsecure field.
-  private func handoffAutomaticPrefixToAI(_ text: String, consumeKey: Bool, event: NSEvent, target: OwlAutomaticExpansionTarget, client: IMKTextInput) -> Bool? {
-    guard OwlAIWritingSettings.isEnabled,
-          event.modifierFlags.isDisjoint(with: [.control, .option, .command]),
-          Date().timeIntervalSince(target.startedAt) <= aiCommandDetector.timeout,
-          let characters = event.characters else { return nil }
-    if !consumeKey, text == "/", characters.caseInsensitiveCompare("a") == .orderedSame {
-      let flush = aiCommandDetector.process(character: "/", at: target.startedAt).shouldFlush
-      let pending = flush.slash ? (flush.a ? "/a" : "/") : ""
-      withAutomaticClientAction { apply(.insertText(pending), client: client) }
-      return false
-    }
-    // The recognizer includes the current key in a consumed multi-character miss.
-    let expectedText = consumeKey ? "/ai" : "/a"
-    if text.caseInsensitiveCompare(expectedText) == .orderedSame, characters.caseInsensitiveCompare("i") == .orderedSame {
-      let pending = aiCommandDetector.flushPendingText()
-      withAutomaticClientAction { apply(.insertText(pending), client: client) }
-      invokeAIWritingFromTyping()
-      return true
-    }
-    return nil
   }
 
   private func invokePreeditAutomaticTemplate(source: OwlAutomaticExpansionInvocationSource,
