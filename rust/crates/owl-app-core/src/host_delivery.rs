@@ -379,6 +379,8 @@ impl Delivery {
                     self.verify_pending = self.origin.is_some();
                     if self.verify_pending {
                         json!({})
+                    } else if f["confirmed"] == true {
+                        outcome("confirmed")
                     } else {
                         outcome("attemptedUnverified")
                     }
@@ -1045,6 +1047,35 @@ mod tests {
         assert_eq!(
             panel.event("plan", merge_facts(json!({"text": ";;a", "selection": [4, 0]}))).unwrap()["action"],
             "insert"
+        );
+    }
+
+    #[test]
+    fn delivery_without_origin_honors_confirmed_dispatch_flag() {
+        let mut confirmed = Delivery::new(json!({}));
+        confirmed.event("result_begin", json!({"cursorOffset": Value::Null})).unwrap();
+        confirmed.event("result_chunk", json!({"text": "展开结果"})).unwrap();
+        let plan = confirmed.event("plan", merge_facts(json!({"ranges": false}))).unwrap();
+        assert_eq!(plan["action"], "insert");
+        assert!(plan["origin"].is_null());
+        assert_eq!(confirmed.event("admit", merge_facts(json!({"kind": "result"}))).unwrap(), json!({}));
+        assert_eq!(
+            confirmed
+                .event("write_receipt", json!({"kind": "result", "dispatched": true, "confirmed": true}))
+                .unwrap()["outcome"],
+            "confirmed"
+        );
+
+        let mut unverified = Delivery::new(json!({}));
+        unverified.event("result_begin", json!({"cursorOffset": Value::Null})).unwrap();
+        unverified.event("result_chunk", json!({"text": "展开结果"})).unwrap();
+        unverified.event("plan", merge_facts(json!({"ranges": false}))).unwrap();
+        unverified.event("admit", merge_facts(json!({"kind": "result"}))).unwrap();
+        assert_eq!(
+            unverified
+                .event("write_receipt", json!({"kind": "result", "dispatched": true}))
+                .unwrap()["outcome"],
+            "attemptedUnverified"
         );
     }
 }

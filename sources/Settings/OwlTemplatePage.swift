@@ -21,7 +21,7 @@ final class OwlTemplateEditorModel: ObservableObject {
     self.dataDir = dataDir
     self.defaults = defaults
     self.automaticRuntime = automaticRuntime
-    automaticEnabled = defaults.bool(forKey: OwlAutomaticExpansionRuntime.enabledKey)
+    automaticEnabled = OwlAutomaticExpansionRuntime.isEnabled(in: defaults)
     disabledBundleIDs = defaults.stringArray(forKey: OwlAutomaticExpansionRuntime.disabledBundleIDsKey) ?? []
     self.write = write ?? { try OwlTemplateStore.save($0, dataDir: dataDir, expectedLibrary: $1) }
     draft.category = category

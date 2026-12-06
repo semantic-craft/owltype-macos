@@ -79,6 +79,7 @@ final class OwlTemplateInvocation: ObservableObject {
   /// user's preview: a failed original-text preservation must still retain a copyable result.
   convenience init(content: Content, broker: OwlPanelInsertionBroker, delivery: OwlTemplateHostDelivery,
                    trailingText: String = "", intent: Intent = .insert, prepareAutomaticSource: Bool = false,
+                   preparePresentationAsync: ((@escaping (OwlTemplatePresentationPreparation) -> Void) -> Void)? = nil,
                    onFinish: @escaping () -> Void = {},
                    captureContext: @escaping (Set<OwlTemplateEngine.Requirement>) -> OwlTemplateEngine.FrozenContext = { OwlTemplateContextCapture.capture($0) }) {
     self.init(content: content, broker: broker, hostDelivery: { delivery.deliver($0, completion: $1) },
@@ -86,8 +87,10 @@ final class OwlTemplateInvocation: ObservableObject {
       mayRestoreFocus: { delivery.mayRestoreFocus() },
       presentationTransition: { delivery.presentationTransition(window: $0, active: $1) },
       onFinish: { delivery.invalidate(); onFinish() }, captureContext: captureContext)
-    if prepareAutomaticSource {
-      preparePresentationAsync = { completion in
+    if let preparePresentationAsync {
+      self.preparePresentationAsync = preparePresentationAsync
+    } else if prepareAutomaticSource {
+      self.preparePresentationAsync = { completion in
         broker.capture()
         delivery.prepareForPresentation(completion: completion)
       }

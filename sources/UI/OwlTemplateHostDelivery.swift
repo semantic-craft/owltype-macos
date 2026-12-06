@@ -21,16 +21,48 @@ enum OwlInsertOutcome: Equatable, Sendable {
 }
 
 enum OwlPasteInserter {
-  static func paste(_ text: String) -> Bool {
-    let pasteboard = NSPasteboard.general
-    let saved = pasteboard.string(forType: .string)
+  struct Snapshot: Equatable {
+    let items: [[NSPasteboard.PasteboardType: Data]]
+  }
+
+  static func snapshot(from pasteboard: NSPasteboard) -> Snapshot {
+    let items: [[NSPasteboard.PasteboardType: Data]] = (pasteboard.pasteboardItems ?? []).compactMap { item in
+      let payload = item.types.reduce(into: [NSPasteboard.PasteboardType: Data]()) { result, type in
+        if let data = item.data(forType: type) { result[type] = data }
+      }
+      return payload.isEmpty ? nil : payload
+    }
+    return Snapshot(items: items)
+  }
+
+  static func restore(_ snapshot: Snapshot, to pasteboard: NSPasteboard) {
     pasteboard.clearContents()
-    pasteboard.setString(text, forType: .string)
-    guard postCommandV() else { return false }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-      guard let saved else { return }
-      pasteboard.clearContents()
-      pasteboard.setString(saved, forType: .string)
+    guard !snapshot.items.isEmpty else { return }
+    let restored: [NSPasteboardItem] = snapshot.items.map { payload in
+      let item = NSPasteboardItem()
+      for (type, data) in payload { item.setData(data, forType: type) }
+      return item
+    }
+    pasteboard.writeObjects(restored)
+  }
+
+  static func paste(
+    _ text: String,
+    pasteboard: NSPasteboard = .general,
+    postKey: () -> Bool = postCommandV,
+    scheduleRestore: (@escaping () -> Void) -> Void = { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: $0) }
+  ) -> Bool {
+    let saved = snapshot(from: pasteboard)
+    pasteboard.clearContents()
+    guard pasteboard.setString(text, forType: .string) else { restore(saved, to: pasteboard); return false }
+    let writtenCount = pasteboard.changeCount
+    guard postKey() else {
+      if pasteboard.changeCount == writtenCount { restore(saved, to: pasteboard) }
+      return false
+    }
+    scheduleRestore {
+      guard pasteboard.changeCount == writtenCount else { return }
+      restore(saved, to: pasteboard)
     }
     return true
   }
@@ -137,38 +169,86 @@ final class OwlTemplateHostDelivery {
     var nextTurn: (@escaping () -> Void) -> Void = { $0() }
   }
 
+  struct HostApp {
+    let processIdentifier: pid_t
+    let bundleIdentifier: String?
+    let isTerminated: () -> Bool
+    let isActive: () -> Bool
+
+    init(_ app: NSRunningApplication) {
+      processIdentifier = app.processIdentifier
+      bundleIdentifier = app.bundleIdentifier
+      isTerminated = { app.isTerminated }
+      isActive = { app.isActive }
+    }
+
+    init(processIdentifier: pid_t = 99_999, bundleIdentifier: String?,
+         isTerminated: @escaping () -> Bool = { false }, isActive: @escaping () -> Bool = { true }) {
+      self.processIdentifier = processIdentifier
+      self.bundleIdentifier = bundleIdentifier
+      self.isTerminated = isTerminated
+      self.isActive = isActive
+    }
+  }
+
+  struct Environment {
+    var hostApp: HostApp?
+    var preeditAutomaticValidity: (() -> Bool)?
+    var focusedField: ((NSRunningApplication) -> Field?)?
+    var privacy: (() -> OwlClientPrivacyState)?
+    var paste: ((String) -> Bool)?
+    var pasteSettle: ((@escaping () -> Void) -> Void)?
+  }
+
   private weak var controller: OwlInputController?
   private weak var client: IMKTextInput?
   private var generation: UInt64 = 0
   private var application: NSRunningApplication?
+  private var hostApp: HostApp?
   struct Field { let element: AXUIElement; let isSecure: Bool }
   private var field: Field?
   private var access: Access!
   private let source: AutomaticSource?
+  private let preeditAutomaticValidity: (() -> Bool)?
+  private let focusedFieldReader: (NSRunningApplication) -> Field?
+  private let privacyProvider: () -> OwlClientPrivacyState
+  private let pasteAction: (String) -> Bool
+  private let pasteSettle: (@escaping () -> Void) -> Void
+  private var imkRebindPollsRemaining = 6
   private weak var presentationWindow: NSWindow?
   private var activationObserver: NSObjectProtocol?
   private static let readLimit = 65_536
 
   init(controller: OwlInputController, client: IMKTextInput?, automaticSource: AutomaticSource? = nil,
-       boundField: Field? = nil, boundApplication: NSRunningApplication? = nil) {
+       boundField: Field? = nil, boundApplication: NSRunningApplication? = nil,
+       environment: Environment = .init()) {
     self.controller = controller
     self.client = client
     source = automaticSource
+    preeditAutomaticValidity = environment.preeditAutomaticValidity
+    focusedFieldReader = environment.focusedField ?? { Self.focusedField($0) }
+    privacyProvider = environment.privacy ?? { [weak controller] in controller?.privacyStateProvider() ?? OwlClientPrivacyState.current() }
+    pasteAction = environment.paste ?? { OwlPasteInserter.paste($0) }
+    pasteSettle = environment.pasteSettle ?? { action in
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: action)
+    }
     generation = controller.templateHostGeneration
     field = boundField
     let app = boundApplication ?? NSWorkspace.shared.frontmostApplication
     application = app?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : app
-    if let application, field == nil {
+    hostApp = environment.hostApp ?? application.map(HostApp.init)
+    if let application, field == nil, environment.preeditAutomaticValidity == nil {
+      let reader = focusedFieldReader
       let captureBinding = OwlAutomaticExpansionInvocationValidity(binding: ["event": String(controller.hostEventGeneration),
         "host": String(controller.templateHostGeneration)], current: { [weak controller] in
           guard let controller else { return [:] }
           return ["event": String(controller.hostEventGeneration), "host": String(controller.templateHostGeneration)]
         })
-      Self.captureOutsideKeyEvent({ Self.focusedField(application) }, deferRead: controller.isHandlingKeyEvent) { [weak self] captured in
+      Self.captureOutsideKeyEvent({ reader(application) }, deferRead: controller.isHandlingKeyEvent, store: { [weak self] captured in
         guard let self, self.field == nil, !self.resultReserved, !self.invalid else { return }
         guard captureBinding.isValid() else { self.invalidate(); return }
         self.field = captured
-      }
+      })
     }
     access = Access(
       rejection: { [weak self] immediate in
@@ -194,15 +274,12 @@ final class OwlTemplateHostDelivery {
       isPresentationFocused: { [weak self] in self?.presentationWindow?.isKeyWindow == true },
       canRestore: { [weak self] in
         guard let self, let front = NSWorkspace.shared.frontmostApplication else { return false }
-        return front.processIdentifier == self.application?.processIdentifier ||
+        return front.processIdentifier == self.hostApp?.processIdentifier ||
           (front.processIdentifier == ProcessInfo.processInfo.processIdentifier && self.presentationWindow?.isKeyWindow == true)
       },
       settle: { [weak self] next in self?.awaitReadableHost(polls: Self.settlePolls, next) },
-      needsSelectionPreparation: { [weak self] in self?.policyAllowsRanges(replacement: true) == false },
-      selectionWriter: { [weak self] in
-        guard let field = self?.axField() else { return nil }
-        return { range in Self.axSetSelection(field.element, range: range) }
-      },
+      needsSelectionPreparation: { false },
+      selectionWriter: { nil },
       nextTurn: { next in DispatchQueue.main.asyncAfter(deadline: .now() + 0.025, execute: next) })
     if automaticSource != nil {
       controller.pendingTemplateDelivery?.invalidate()
@@ -210,7 +287,7 @@ final class OwlTemplateHostDelivery {
       activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
         forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] notification in
           guard let self, let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-          self.applicationDidActivate(isOriginal: app.processIdentifier == self.application?.processIdentifier,
+          self.applicationDidActivate(isOriginal: app.processIdentifier == self.hostApp?.processIdentifier,
             isPresentation: app.processIdentifier == ProcessInfo.processInfo.processIdentifier && self.presentationWindow?.isKeyWindow == true)
         }
     }
@@ -318,8 +395,17 @@ final class OwlTemplateHostDelivery {
       "rejection": access.rejection(false)?.rawValue as Any? ?? NSNull()])
   }
   func isReadyForDelivery() -> Bool {
-    core.call("ready", ["sourceValid": source?.isValid() ?? true,
-      "rejection": access.rejection(immediate)?.rawValue as Any? ?? NSNull()])
+    let rejection = access.rejection(immediate)
+    if rejection == nil, source == nil, !immediate, !isPreeditImmediateActive(),
+       let bundleID = hostApp?.bundleIdentifier,
+       policyAllowsRanges(forBundleID: bundleID),
+       !canUseNativeIMKDelivery(forBundleID: bundleID),
+       imkRebindPollsRemaining > 0 {
+      imkRebindPollsRemaining -= 1
+      return false
+    }
+    return core.call("ready", ["sourceValid": source?.isValid() ?? true,
+      "rejection": rejection?.rawValue as Any? ?? NSNull()])
   }
 
   func prepareForPresentation(completion: @escaping (OwlTemplatePresentationPreparation) -> Void) {
@@ -345,6 +431,11 @@ final class OwlTemplateHostDelivery {
   }
 
   func deliver(_ result: OwlTemplateInvocation.Result, completion: @escaping (OwlTemplateDeliveryOutcome) -> Void) {
+    if !immediate { rebindToActivatedClient(bundleID: hostApp?.bundleIdentifier) }
+    if !shouldUseIMKDelivery() {
+      deliverViaPaste(result, completion: completion)
+      return
+    }
     // Stream UTF-8 scalar chunks: expanded output may exceed the bounded request ABI.
     let accepted: Bool = core.call("result_begin", ["cursorOffset": result.cursorOffset as Any? ?? NSNull()])
     guard accepted else { completion(.notAttempted(.targetChanged)); return }
@@ -360,43 +451,56 @@ final class OwlTemplateHostDelivery {
     performDelivery(effect, result: result, completion: completion)
   }
 
+  private func deliverViaPaste(_ result: OwlTemplateInvocation.Result,
+                               completion: @escaping (OwlTemplateDeliveryOutcome) -> Void) {
+    if let reason = liveRejection(immediate: false) {
+      completion(.notAttempted(reason))
+      return
+    }
+    let accepted: Bool = core.call("result_begin", ["cursorOffset": NSNull()])
+    guard accepted else { completion(.notAttempted(.targetChanged)); return }
+    let plan: Effect = core.call("plan", ["sourceValid": true, "rejection": NSNull(), "revision": 0,
+      "ranges": false, "marked": NSNull(), "selection": NSNull(), "replace": false, "needsSelection": false])
+    traceEffect("paste_plan", plan)
+    guard plan.ignored != true else { return }
+    if let code = plan.outcome { completion(Self.outcome(code)); return }
+    pasteSettle { [self] in
+      guard !invalid else { completion(.notAttempted(.targetChanged)); return }
+      if let reason = liveRejection(immediate: false) {
+        invalidate(); completion(.notAttempted(reason)); return
+      }
+      let admission: Effect = core.call("admit", ["kind": "result", "sourceValid": true, "rejection": NSNull(), "revision": 0])
+      traceEffect("paste_admit", admission)
+      if let code = admission.outcome { completion(Self.outcome(code)); return }
+      let pasted = pasteAction(result.text)
+      Self.trace("paste_write dispatched=\(pasted)")
+      let receipt: Effect = core.call("write_receipt", ["kind": "result", "dispatched": pasted, "confirmed": true])
+      traceEffect("paste_receipt", receipt)
+      guard receipt.ignored != true else { return }
+      completion(pasted ? Self.outcome(receipt.outcome ?? "confirmed") : .notAttempted(.missingHost))
+    }
+  }
+
   private func performDelivery(_ effect: Effect, result: OwlTemplateInvocation.Result,
                                completion: @escaping (OwlTemplateDeliveryOutcome) -> Void) {
     traceEffect("delivery", effect)
     guard effect.ignored != true else { return }
     if let code = effect.outcome { completion(Self.outcome(code)); return }
     let origin = Self.nativeRange(effect.origin)
-    switch effect.action {
-    case "select":
-      guard let origin else { completion(.notAttempted(.selectionNotPrepared)); return }
-      // Capturing the AX field may reenter and invalidate the invocation or change its generation.
-      let writer = access.selectionWriter()
-      if let code = admit("selection", read: origin).outcome { completion(Self.outcome(code)); return }
-      // No host query between the final admission and the already-captured setter.
-      let accepted = writer?(origin) ?? false
-      Self.trace("selection_set accepted=\(accepted)")
-      let next: Effect = core.call("selection_set", ["accepted": accepted])
-      performDelivery(next, result: result, completion: completion)
-    case "wait_selection":
-      access.nextTurn { [self] in
-        var observation = facts(read: origin)
-        observation["token"] = effect.token
-        let next: Effect = core.call("selection_poll", observation)
-        traceEffect("selection_ack", next)
-        performDelivery(next, result: result, completion: completion)
-      }
-    default:
-      if let code = admit("result", read: origin).outcome { completion(Self.outcome(code)); return }
-      let replacement = Self.nativeRange(effect.replacement)
-      let dispatched = access.insert(result.text, replacement)
-      Self.trace("result_write dispatched=\(dispatched) explicit_range=\(replacement != nil)")
-      let receipt: Effect = core.call("write_receipt", ["kind": "result", "dispatched": dispatched])
-      traceEffect("result_receipt", receipt)
-      guard receipt.ignored != true else { return }
-      if let code = receipt.outcome { completion(Self.outcome(code)); return }
-      guard let origin else { completion(.attemptedUnverified); return }
-      verifyDelivery(result, origin: origin, completion: completion)
-    }
+    if let code = admit("result", read: origin).outcome { completion(Self.outcome(code)); return }
+    let replacement = Self.nativeRange(effect.replacement)
+    let dispatched = access.insert(result.text, replacement)
+    Self.trace("result_write dispatched=\(dispatched) explicit_range=\(replacement != nil)")
+    let receipt: Effect = core.call("write_receipt", [
+      "kind": "result",
+      "dispatched": dispatched,
+      "confirmed": source == nil && origin == nil
+    ])
+    traceEffect("result_receipt", receipt)
+    guard receipt.ignored != true else { return }
+    if let code = receipt.outcome { completion(Self.outcome(code)); return }
+    guard let origin else { completion(.attemptedUnverified); return }
+    verifyDelivery(result, origin: origin, completion: completion)
   }
 
   private func verifyDelivery(_ result: OwlTemplateInvocation.Result, origin: NSRange,
@@ -421,31 +525,66 @@ final class OwlTemplateHostDelivery {
     if immediate && controller == nil { verify() } else { access.settle(verify) }
   }
 
-  private func liveRejection(immediate: Bool) -> OwlTemplateDeliveryOutcome.Reason? {
-    guard let application, !application.isTerminated else { return .missingHost }
-    if !immediate { rebindToActivatedClient(application) }
-    guard let controller, let client else { return .missingHost }
-    let current = controller.isHandlingKeyEvent ? nil : Self.focusedField(application)
-    guard !OwlClientPrivacyState.current().isSecureInputEnabled,
-          field?.isSecure != true, current?.isSecure != true else { return .secureInput }
-    guard application.isActive,
-          let bundle = client.bundleIdentifier(), bundle == application.bundleIdentifier else { return .targetChanged }
-    let sameActiveClient = controller.client.map { ($0 as AnyObject) === (client as AnyObject) } ?? false
-    if !(immediate && controller.isHandlingKeyEvent && sameActiveClient && generation == controller.templateHostGeneration) {
-      guard let field else { Self.trace("no host field captured at invocation"); return .unverifiableTarget }
-      guard let current else { Self.trace("host field unreadable now"); return .unverifiableTarget }
-      guard CFEqual(field.element, current.element), sameActiveClient else { return .targetChanged }
+  private func isPreeditImmediateActive() -> Bool {
+    guard preeditAutomaticValidity != nil, immediate,
+          let controller, let client,
+          controller.isHandlingKeyEvent,
+          let live = controller.client, (live as AnyObject) === (client as AnyObject),
+          generation == controller.templateHostGeneration else { return false }
+    return true
+  }
+
+  private func canUseNativeIMKDelivery(forBundleID bundleID: String?) -> Bool {
+    guard let controller, let client,
+          let live = controller.client, (live as AnyObject) === (client as AnyObject),
+          let clientBundle = client.bundleIdentifier(),
+          bundleID == nil || clientBundle == bundleID else { return false }
+    return policyAllowsRanges(forBundleID: clientBundle)
+  }
+
+  private func shouldUseIMKDelivery() -> Bool {
+    if isPreeditImmediateActive() || source != nil { return true }
+    if immediate, let controller, let client,
+       let live = controller.client, (live as AnyObject) === (client as AnyObject),
+       generation == controller.templateHostGeneration {
+      return true
     }
-    return nil
+    return canUseNativeIMKDelivery(forBundleID: hostApp?.bundleIdentifier)
+  }
+
+  private func liveRejection(immediate: Bool) -> OwlTemplateDeliveryOutcome.Reason? {
+    let privacy = privacyProvider()
+    if isPreeditImmediateActive() {
+      guard preeditAutomaticValidity?() != false else { return .targetChanged }
+      return (privacy.isSecureInputEnabled || privacy.isPasswordLike) ? .secureInput : nil
+    }
+    guard let hostApp, !hostApp.isTerminated() else { return .missingHost }
+    if !immediate { rebindToActivatedClient(bundleID: hostApp.bundleIdentifier) }
+    let current = (controller?.isHandlingKeyEvent == true) ? nil : application.flatMap(focusedFieldReader)
+    if privacy.isSecureInputEnabled || privacy.isPasswordLike || field?.isSecure == true || current?.isSecure == true {
+      return .secureInput
+    }
+    if preeditAutomaticValidity?() == false || !hostApp.isActive() { return .targetChanged }
+    return source != nil ? legacyAutomaticSourceRejection(immediate: immediate, hostBundleID: hostApp.bundleIdentifier, current: current) : nil
+  }
+
+  private func legacyAutomaticSourceRejection(immediate: Bool, hostBundleID: String?, current: Field?) -> OwlTemplateDeliveryOutcome.Reason? {
+    guard let controller, let client else { return .missingHost }
+    guard let bundle = client.bundleIdentifier(), bundle == hostBundleID else { return .targetChanged }
+    let sameActiveClient = controller.client.map { ($0 as AnyObject) === (client as AnyObject) } ?? false
+    if immediate && controller.isHandlingKeyEvent && sameActiveClient && generation == controller.templateHostGeneration {
+      return nil
+    }
+    guard let field else { Self.trace("no host field captured at invocation"); return .unverifiableTarget }
+    guard let current else { Self.trace("host field unreadable now"); return .unverifiableTarget }
+    return (CFEqual(field.element, current.element) && sameActiveClient) ? nil : .targetChanged
   }
 
   /// A window over the host deactivates its input session. When the field regains focus IMK may
   /// serve it through a new controller or client proxy, so the captured pair no longer matches.
-  /// Re-bind only to the session IMK activated for the captured application; the caller still
-  /// requires the focused accessibility field to be the one captured before the window.
-  private func rebindToActivatedClient(_ application: NSRunningApplication) {
+  private func rebindToActivatedClient(bundleID: String?) {
     guard let activated = Self.rebindTarget(controller: controller, client: client,
-      activated: NSApp.owlAppDelegate.runtime.activatedInputController, bundleID: application.bundleIdentifier) else { return }
+      activated: NSApp.owlAppDelegate.runtime.activatedInputController, bundleID: bundleID) else { return }
     Self.trace("rebind to activated session")
     controller = activated
     client = activated.client
@@ -498,62 +637,11 @@ final class OwlTemplateHostDelivery {
     OwlLiveInputTrace.write({ "template delivery " + message() })
   }
 
-  /// AX identity, readable UTF-16 coordinates and settable selection are independent facts.
-  /// IMK deniedChromiumClient stays intact. Never sample AX while the host waits for a key.
-  private func axField() -> Field? {
-    guard let client, Self.usesAXFallback(client), controller?.isHandlingKeyEvent != true,
-          liveRejection(immediate: false) == nil,
-          let field, !field.isSecure else { return nil }
-    return field
-  }
-  static func usesAXFallback(_ client: IMKTextInput) -> Bool {
-    let bundle = client.bundleIdentifier()
-    let policy = NSApp.owlAppDelegate.clientCapabilityPolicy.evaluate(.init(
-      // Chromium is identified by the policy's bundle facts; no filesystem discovery on keys.
-      host: .init(bundleID: bundle), privacy: .current(), workarounds: NSApp.owlAppDelegate.clientWorkarounds))
-    return OwlAutomaticExpansionScope.rule("ax_fallback", ["selected": policy.selectedRange.reason.rawValue,
-      "surrounding": policy.surroundingText.reason.rawValue])
-  }
-  private func nativeRangesAllowed() -> Bool {
-    if policyAllowsRanges() { return liveRangesAllowed() }
-    guard let field = axField(), let selection = Self.axSelection(field.element),
-          let length = Self.axLength(field.element), NSMaxRange(selection) <= length else { return false }
-    return Self.axText(field.element, range: selection) != nil
-  }
-  private func nativeSelection() -> NSRange? {
-    if policyAllowsRanges() { return client?.selectedRange() }
-    return axField().flatMap { Self.axSelection($0.element) }
-  }
-  private func nativeMarked() -> NSRange? {
-    if policyAllowsRanges() { return client?.markedRange() }
-    // The AX path only starts after our composition has ended or observes committed text.
-    guard let controller, controller.preedit.isEmpty, axField() != nil else { return nil }
-    return NSRange(location: NSNotFound, length: 0)
-  }
-  private func nativeText(_ range: NSRange) -> String? {
-    if policyAllowsRanges() { return client?.attributedSubstring(from: range)?.string }
-    return axField().flatMap { Self.axText($0.element, range: range) }
-  }
-  private func nativeReplacementAllowed() -> Bool {
-    if policyAllowsRanges(replacement: true) { return liveRangesAllowed(replacement: true) }
-    guard let field = axField(), nativeRangesAllowed() else { return false }
-    return Self.axSelectionSettable(field.element)
-  }
-  static func axSelectionSettable(_ field: AXUIElement) -> Bool {
-    var settable = DarwinBoolean(false)
-    return AXUIElementIsAttributeSettable(field, kAXSelectedTextRangeAttribute as CFString, &settable) == .success && settable.boolValue
-  }
-  static func axSetSelection(_ field: AXUIElement, range: NSRange) -> Bool {
-    var range = CFRange(location: range.location, length: range.length)
-    guard let value = AXValueCreate(.cfRange, &range) else { return false }
-    return AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, value) == .success
-  }
-  static func axLength(_ field: AXUIElement) -> Int? {
-    var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(field, kAXNumberOfCharactersAttribute as CFString, &value) == .success,
-          let length = value as? Int, length >= 0, length != NSNotFound else { return nil }
-    return length
-  }
+  private func nativeRangesAllowed() -> Bool { liveRangesAllowed() }
+  private func nativeSelection() -> NSRange? { policyAllowsRanges() ? client?.selectedRange() : nil }
+  private func nativeMarked() -> NSRange? { policyAllowsRanges() ? client?.markedRange() : nil }
+  private func nativeText(_ range: NSRange) -> String? { policyAllowsRanges() ? client?.attributedSubstring(from: range)?.string : nil }
+  private func nativeReplacementAllowed() -> Bool { liveRangesAllowed(replacement: true) }
 
   private func liveRangesAllowed(replacement: Bool = false) -> Bool {
     liveRejection(immediate: immediate) == nil && policyAllowsRanges(replacement: replacement)
@@ -561,16 +649,19 @@ final class OwlTemplateHostDelivery {
 
   private func policyAllowsRanges(replacement: Bool = false) -> Bool {
     guard let client else { return false }
-    let bundle = client.bundleIdentifier()
+    return policyAllowsRanges(forBundleID: client.bundleIdentifier(), replacement: replacement)
+  }
+
+  private func policyAllowsRanges(forBundleID bundle: String?, replacement: Bool = false) -> Bool {
     let policy = NSApp.owlAppDelegate.clientCapabilityPolicy.evaluate(.init(
       host: .init(bundleID: bundle, linksElectronFramework: OwlElectronHostDetector.shared.linksElectron(bundleID: bundle)),
-      privacy: .current(), workarounds: NSApp.owlAppDelegate.clientWorkarounds))
+      privacy: privacyProvider(), workarounds: NSApp.owlAppDelegate.clientWorkarounds))
     return policy.selectedRange.allowed && policy.surroundingText.allowed && (!replacement || policy.replacementRange.allowed)
   }
 
   private func moveCursor(_ target: NSRange, inserted: NSRange, text: String) -> Bool {
     guard !invalid, nativeRangesAllowed(), let application, let field,
-          let current = Self.focusedField(application), CFEqual(field.element, current.element),
+          let current = focusedFieldReader(application), CFEqual(field.element, current.element),
           client != nil else { Self.trace("cursor: host field or range policy unavailable"); return false }
     guard OwlTemplateCursorPlacement.selectionIsAtEnd(Self.axSelection(field.element), inserted: inserted),
           OwlTemplateCursorPlacement.selectionIsAtEnd(nativeSelection(), inserted: inserted) else {
@@ -580,7 +671,7 @@ final class OwlTemplateHostDelivery {
       Self.trace("cursor: accessible text does not match the insert"); return false
     }
     // Check the actual local composed-character boundary, including host neighbors. No full document read.
-    let length = policyAllowsRanges() ? (client?.length() ?? NSNotFound) : (Self.axLength(field.element) ?? NSNotFound)
+    let length = client?.length() ?? NSNotFound
     guard length >= NSMaxRange(inserted), length != NSNotFound else { return false }
     let start = max(0, target.location - 32)
     let count = min(length - start, target.location - start + 32)
@@ -646,9 +737,11 @@ final class OwlTemplateHostDelivery {
     _ = AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole)
     return Field(element: element, isSecure: subrole as? String == kAXSecureTextFieldSubrole)
   }
+}
 
-  // MARK: - Unified Host Delivery Service (.caretInsertion & .selectionReplacement)
+// MARK: - Unified Host Delivery Service (.caretInsertion & .selectionReplacement)
 
+extension OwlTemplateHostDelivery {
   @MainActor
   static func insertCaretOrFallback(
     _ text: String,
@@ -659,19 +752,13 @@ final class OwlTemplateHostDelivery {
     copyOnly: (String) -> Void = { OwlPasteInserter.copyOnly($0) }
   ) -> OwlInsertOutcome {
     if let imkInsert {
-      if imkInsert(text) {
-        return .inserted(.imkInsert)
-      }
+      if imkInsert(text) { return .inserted(.imkInsert) }
     } else if let client {
       client.insertText(text, replacementRange: .empty)
       return .inserted(.imkInsert)
     }
-    if let app = frontmostApp, !app.isActive {
-      app.activate()
-    }
-    if paste(text) {
-      return .inserted(.paste)
-    }
+    if let app = frontmostApp, !app.isActive { app.activate() }
+    if paste(text) { return .inserted(.paste) }
     copyOnly(text)
     return .copiedToClipboard
   }

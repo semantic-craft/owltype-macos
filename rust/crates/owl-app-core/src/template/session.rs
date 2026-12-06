@@ -494,22 +494,6 @@ pub fn rule(operation: &str, args: Value) -> Value {
         }
     };
     match operation {
-        "ax_fallback" => json!(
-            args["selected"] == "deniedChromiumClient"
-                && args["surrounding"] == "deniedChromiumClient"
-        ),
-        "committed_observe" => json!(
-            args["allowed"] == true
-                && args["axFallback"] == true
-                && args["engineValid"] == true
-                && args["input"] == ""
-                && args["preedit"] == ""
-        ),
-        "committed_original" => json!(format!(
-            "{}{}",
-            args["trigger"].as_str().unwrap_or(""),
-            args["delimiter"].as_str().unwrap_or("")
-        )),
         "engine_idle" => json!(
             args["valid"] == true
                 && args["input"] == ""

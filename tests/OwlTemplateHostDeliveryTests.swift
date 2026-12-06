@@ -175,4 +175,197 @@ final class OwlTemplateHostDeliveryTests: XCTestCase {
     wait(for: [delivered], timeout: 2)
     XCTAssertEqual(client.text.string, "")
   }
+
+  func testPanelDeliveryToElectronAndWebViewSucceedsViaLosslessPasteFallback() throws {
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    defer { controller.destroySession() }
+    let client = HabitsTextClient()
+    client.appID = "com.microsoft.VSCode"
+    var pasted: [String] = []
+    let delivery = OwlTemplateHostDelivery(
+      controller: controller,
+      client: client,
+      boundApplication: .current,
+      environment: .init(
+        hostApp: .init(bundleIdentifier: "com.microsoft.VSCode", isActive: { true }),
+        focusedField: { _ in nil },
+        privacy: { OwlClientPrivacyState() },
+        paste: { pasted.append($0); return true },
+        pasteSettle: { $0() }
+      )
+    )
+    delivery.endImmediateDelivery()
+    XCTAssertTrue(delivery.isReadyForDelivery(), "Electron/WebView host must be ready immediately without AXTextField")
+
+    let first = expectation(description: "paste fallback confirmed")
+    delivery.deliver(.init(text: "Electron 面板片段")) { outcome in
+      XCTAssertEqual(outcome, .confirmed)
+      first.fulfill()
+    }
+    wait(for: [first], timeout: 2)
+    XCTAssertEqual(pasted, ["Electron 面板片段"])
+
+    let second = expectation(description: "second delivery refused")
+    delivery.deliver(.init(text: "重复")) { outcome in
+      XCTAssertEqual(outcome, .notAttempted(.targetChanged))
+      second.fulfill()
+    }
+    wait(for: [second], timeout: 2)
+    XCTAssertEqual(pasted, ["Electron 面板片段"])
+
+    // When paste event posting fails, retain result via .notAttempted(.missingHost).
+    let failingDelivery = OwlTemplateHostDelivery(
+      controller: controller,
+      client: client,
+      boundApplication: .current,
+      environment: .init(
+        hostApp: .init(bundleIdentifier: "com.google.Chrome", isActive: { true }),
+        focusedField: { _ in nil },
+        privacy: { OwlClientPrivacyState() },
+        paste: { _ in false },
+        pasteSettle: { $0() }
+      )
+    )
+    failingDelivery.endImmediateDelivery()
+    let failed = expectation(description: "paste failure retains copy sheet")
+    failingDelivery.deliver(.init(text: "保留文本")) { outcome in
+      XCTAssertEqual(outcome, .notAttempted(.missingHost))
+      failed.fulfill()
+    }
+    wait(for: [failed], timeout: 2)
+  }
+
+  func testPanelDeliveryStrictlyBlocksSecureInputAndPasswordFields() throws {
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    defer { controller.destroySession() }
+    let client = HabitsTextClient()
+    client.appID = "com.microsoft.VSCode"
+
+    for privacy in [
+      OwlClientPrivacyState(isSecureInputEnabled: true),
+      OwlClientPrivacyState(isPasswordLike: true)
+    ] {
+      var pasteCalls = 0
+      let delivery = OwlTemplateHostDelivery(
+        controller: controller,
+        client: client,
+        boundApplication: .current,
+        environment: .init(
+          hostApp: .init(bundleIdentifier: "com.microsoft.VSCode", isActive: { true }),
+          focusedField: { _ in nil },
+          privacy: { privacy },
+          paste: { _ in pasteCalls += 1; return true },
+          pasteSettle: { $0() }
+        )
+      )
+      delivery.endImmediateDelivery()
+      XCTAssertFalse(delivery.isReadyForDelivery())
+      let blocked = expectation(description: "secure input blocked")
+      delivery.deliver(.init(text: "秘密")) { outcome in
+        XCTAssertEqual(outcome, .notAttempted(.secureInput))
+        blocked.fulfill()
+      }
+      wait(for: [blocked], timeout: 2)
+      XCTAssertEqual(pasteCalls, 0)
+    }
+  }
+
+  func testPanelDeliveryToNativeAppKitUsesIMKWhenReboundAndConfirmsWithoutCursor() throws {
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    defer { controller.destroySession() }
+    let client = HabitsTextClient()
+    client.appID = "com.apple.TextEdit"
+    controller.client = client
+    let delivery = OwlTemplateHostDelivery(
+      controller: controller,
+      client: client,
+      boundApplication: .current,
+      environment: .init(
+        hostApp: .init(bundleIdentifier: "com.apple.TextEdit", isActive: { true }),
+        focusedField: { _ in nil },
+        privacy: { OwlClientPrivacyState() },
+        paste: { _ in XCTFail("Rebound AppKit IMK client must not fall back to paste"); return false },
+        pasteSettle: { $0() }
+      )
+    )
+    delivery.endImmediateDelivery()
+    XCTAssertTrue(delivery.isReadyForDelivery())
+
+    let done = expectation(description: "AppKit IMK confirmed")
+    delivery.deliver(.init(text: "原生插入")) { outcome in
+      XCTAssertEqual(outcome, .confirmed)
+      done.fulfill()
+    }
+    wait(for: [done], timeout: 2)
+    XCTAssertEqual(client.text.string, "原生插入")
+  }
+
+  func testPasteInserterPreservesMultiTypeClipboardAndRespectsChangeCount() throws {
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+
+    // 1. Multi-type item preservation (string + PNG + custom binary type).
+    let customType = NSPasteboard.PasteboardType("org.owltype.test.rich")
+    let pngBytes = Data([0x89, 0x50, 0x4E, 0x47])
+    let customBytes = Data([1, 2, 3, 4])
+    let originalItem = NSPasteboardItem()
+    originalItem.setString("原始剪贴板", forType: .string)
+    originalItem.setData(pngBytes, forType: .png)
+    originalItem.setData(customBytes, forType: customType)
+    pasteboard.clearContents()
+    XCTAssertTrue(pasteboard.writeObjects([originalItem]))
+
+    var pendingRestore: (() -> Void)?
+    var seenDuringPaste: String?
+    XCTAssertTrue(OwlPasteInserter.paste(
+      "注入内容",
+      pasteboard: pasteboard,
+      postKey: {
+        seenDuringPaste = pasteboard.string(forType: .string)
+        return true
+      },
+      scheduleRestore: { pendingRestore = $0 }
+    ))
+    XCTAssertEqual(seenDuringPaste, "注入内容")
+    try XCTUnwrap(pendingRestore)()
+    XCTAssertEqual(pasteboard.string(forType: .string), "原始剪贴板")
+    XCTAssertEqual(pasteboard.data(forType: .png), pngBytes)
+    XCTAssertEqual(pasteboard.data(forType: customType), customBytes)
+
+    // 2. Respects changeCount: newer user copy is NOT overwritten on restore.
+    pendingRestore = nil
+    XCTAssertTrue(OwlPasteInserter.paste(
+      "模板文本",
+      pasteboard: pasteboard,
+      postKey: { true },
+      scheduleRestore: { pendingRestore = $0 }
+    ))
+    pasteboard.clearContents()
+    XCTAssertTrue(pasteboard.setString("用户新复制", forType: .string))
+    try XCTUnwrap(pendingRestore)()
+    XCTAssertEqual(pasteboard.string(forType: .string), "用户新复制")
+
+    // 3. Originally empty pasteboard is cleared on restore.
+    pasteboard.clearContents()
+    pendingRestore = nil
+    XCTAssertTrue(OwlPasteInserter.paste(
+      "临时文本",
+      pasteboard: pasteboard,
+      postKey: { true },
+      scheduleRestore: { pendingRestore = $0 }
+    ))
+    try XCTUnwrap(pendingRestore)()
+    XCTAssertTrue(pasteboard.pasteboardItems?.isEmpty ?? true)
+
+    // 4. Failed Cmd+V post restores previous clipboard immediately.
+    pasteboard.clearContents()
+    XCTAssertTrue(pasteboard.setString("保留原值", forType: .string))
+    XCTAssertFalse(OwlPasteInserter.paste(
+      "失败文本",
+      pasteboard: pasteboard,
+      postKey: { false },
+      scheduleRestore: { _ in XCTFail("Failed postKey must not schedule delayed restore") }
+    ))
+    XCTAssertEqual(pasteboard.string(forType: .string), "保留原值")
+  }
 }

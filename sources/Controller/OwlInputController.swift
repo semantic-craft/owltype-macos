@@ -39,13 +39,14 @@ final class OwlInputController: IMKInputController {
   var templateHostGeneration: UInt64 = 0
   var isHandlingKeyEvent = false
   var hostEventGeneration: UInt64 = 0
-  let committedAutomaticRecognizer = OwlAutomaticExpansionRecognizer()
-  var committedAutomaticCapture: OwlCommittedAutomaticCapture?
   weak var pendingTemplateDelivery: OwlTemplateHostDelivery?
   let automaticRecognizer = OwlAutomaticExpansionRecognizer()
   var automaticTarget: OwlAutomaticExpansionTarget?
   var automaticApplyingClientAction = false
   var automaticEpoch: UInt64 = 0
+  var templateInvocationPresenter: (OwlTemplateInvocation) -> Void = { invocation in
+    MainActor.assumeIsolated { OwlPromptFillSheet.shared.begin(invocation: invocation) }
+  }
   let smartPunctuation = OwlSmartPunctuation()
   var pendingPairedClosing: String?
   var pairedClosings: [String] = []
@@ -149,7 +150,6 @@ final class OwlInputController: IMKInputController {
     if event.type == .keyDown { hostEventGeneration &+= 1 }
     defer {
       isHandlingKeyEvent = wasHandlingKeyEvent
-      observeCommittedAutomaticExpansion(event)
     }
     if event.type == .keyDown { pendingTemplateDelivery?.invalidate() }
     OwlLatencyTrace.event("key.received")
