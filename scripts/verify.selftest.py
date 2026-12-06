@@ -11,6 +11,8 @@ import tempfile
 import time
 import unittest
 
+from gate_surfaces import FULL_STAGES, QUICK_STAGES, plan_for_files
+
 
 class VerificationTests(unittest.TestCase):
     def setUp(self):
@@ -19,7 +21,9 @@ class VerificationTests(unittest.TestCase):
         self.root = Path(self.temp.name) / 'repo'
         self.root.mkdir()
         (self.root / 'scripts').mkdir()
-        shutil.copy(Path(__file__).with_name('verify.py'), self.root / 'scripts/verify.py')
+        for name in ('verify.py', 'gate_surfaces.py'):
+            shutil.copy(Path(__file__).with_name(name), self.root / 'scripts' / name)
+        (self.root / '.gitignore').write_text('__pycache__/\n')
         for name in ('check-navigation.py', 'check-navigation.selftest.py'):
             (self.root / 'scripts' / name).write_text('print("checked")\n')
         self.git('init', '-q')
@@ -159,13 +163,84 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual([step['status'] for step in receipt['steps']], ['passed', 'passed'])
 
+    def fake_gate(self):
+        (self.root / 'scripts/gate.sh').write_text(
+            '#!/bin/bash\nset -eu\n[[ "$1" == --stages ]]\n'
+            'IFS=, read -ra stages <<<"$2"\n'
+            'for stage in "${stages[@]}"; do printf "OWL_GATE_STAGE\\t%s\\n" "$stage"; done\n'
+            'printf "Full navigation: %s\\n" "$OWL_GATE_FULL_NAVIGATION"\n')
+        self.git('add', '.')
+        self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@users.noreply.github.com',
+                 'commit', '-qm', 'fake gate')
+        self.git('branch', 'base')
+
+    def commit_path(self, name):
+        path = self.root / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('print("fixture")\n')
+        self.git('add', name)
+        self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@users.noreply.github.com',
+                 'commit', '-qm', name)
+
+    def test_auto_records_a_clean_scoped_receipt_and_passes_exact_stages(self):
+        self.fake_gate()
+        self.commit_path('docs/overview.md')
+        expected = plan_for_files(['docs/overview.md'])
+        result, receipt, folder = self.run_check('auto', '--base', 'base')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(receipt['scope'], 'scoped')
+        self.assertEqual(receipt['before']['status'], '')
+        self.assertTrue(receipt['source_unchanged'])
+        self.assertEqual(receipt['routing']['changed_files'], ['docs/overview.md'])
+        self.assertEqual(receipt['routing']['stages_skipped'], expected['stages_skipped'])
+        self.assertEqual([stage['name'] for stage in receipt['gate_stages']], expected['stages_planned'])
+        self.assertTrue(all(stage['status'] == 'passed' for stage in receipt['gate_stages']))
+        self.assertIn('Full navigation: 0', result.stdout)
+        summary = (folder / 'summary.md').read_text()
+        for line in ('Matched surfaces: docs', 'Changed files count: 1', 'Skipped stages:'):
+            self.assertIn(line, summary)
+
+    def test_auto_scripts_request_full_navigation(self):
+        self.fake_gate()
+        self.commit_path('scripts/check-navigation.py')
+        result, receipt, _ = self.run_check('auto', '--base', 'base')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(receipt['scope'], 'scoped')
+        self.assertIn('Full navigation: 1', result.stdout)
+
+    def test_auto_with_missing_base_records_a_full_receipt(self):
+        self.fake_gate()
+        result, receipt, _ = self.run_check('auto', '--base', 'nonexistent')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(receipt['scope'], 'full')
+        self.assertTrue(receipt['routing']['escalated_to_full'])
+        self.assertEqual([stage['name'] for stage in receipt['gate_stages']], list(FULL_STAGES))
+        self.assertIn('Full navigation: 1', result.stdout)
+
+    def test_quick_keeps_both_product_checks_and_lint(self):
+        self.fake_gate()
+        result, receipt, _ = self.run_check('quick')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(receipt['scope'], 'quick')
+        self.assertEqual([stage['name'] for stage in receipt['gate_stages']], list(QUICK_STAGES))
+        for name in ('swift_tests', 'rust_checks', 'swift_lint'):
+            self.assertIn(name, QUICK_STAGES)
+
+    def test_missing_stage_marker_fails_receipt(self):
+        self.fake_gate()
+        (self.root / 'scripts/gate.sh').write_text('printf "OWL_GATE_STAGE\\ttools\\n"\n')
+        result, receipt, _ = self.run_check('full')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(receipt['status'], 'failed')
+        self.assertIn('without executing all planned stages', result.stderr)
+
     def test_gate_initializes_submodules_before_any_check_reads_the_tree(self):
         shutil.copy(Path(__file__).with_name('gate.sh'), self.root / 'scripts/gate.sh')
         for mode in ([], ['--quick']):
             stages = subprocess.check_output(['bash', 'scripts/gate.sh', '--list-stages', *mode],
                                              cwd=self.root, text=True).split()
+            self.assertEqual(stages, list(FULL_STAGES))
             self.assertEqual(stages[:2], ['tools', 'submodules'], stages)
-            self.assertIn('portable_scripts', stages)
 
     def test_gate_failure_records_completed_failed_and_unrun_stages(self):
         shutil.copy(Path(__file__).with_name('gate.sh'), self.root / 'scripts/gate.sh')
@@ -185,14 +260,18 @@ class VerificationTests(unittest.TestCase):
         self.assertTrue(all(stage['status'] == 'not-run' for stage in stages[failed + 1:]))
         self.assertGreaterEqual(stages[failed]['elapsed_seconds'], 0)
 
-    def test_parallel_gate_replays_logs_in_order_and_returns_first_failure(self):
+    def parallel_fixture(self):
         gate = Path(__file__).with_name('gate.sh').read_text()
         definitions = Path(self.temp.name) / 'gate-functions.sh'
-        definitions.write_text(gate.split('\nfor gate_step in ', 1)[0])
+        definitions.write_text(gate[gate.index('\nparallel_checks()'):gate.index('\nrelease_checks()')])
         scratch = Path(self.temp.name) / 'scratch'
         scratch.mkdir()
+        return definitions, scratch
+
+    def test_parallel_gate_replays_logs_in_order_and_returns_first_failure(self):
+        definitions, scratch = self.parallel_fixture()
         result = subprocess.run(
-            ['bash', '-c', 'source "$1" --quick; parallel_checks "$2" "$3" "$4"',
+            ['bash', '-c', 'source "$1"; parallel_checks "$2" "$3" "$4"',
              'parallel fixture', str(definitions),
              'for _ in {1..100}; do [[ ! -f peer-ready ]] || break; sleep 0.02; done; '
              '[[ -f peer-ready ]]; echo "first check failed" >&2; exit 17',
@@ -206,12 +285,50 @@ class VerificationTests(unittest.TestCase):
         ])
         self.assertEqual(list(scratch.iterdir()), [])
 
+    def test_parallel_pool_replenishes_workers_and_isolates_scratch(self):
+        definitions, scratch = self.parallel_fixture()
+        jobs = [
+            'echo "$TMPDIR"; touch "$TMPDIR/private"; '
+            'for _ in {1..100}; do [[ ! -f next-ready ]] || break; sleep 0.02; done; '
+            '[[ -f next-ready ]]',
+            'echo "$TMPDIR"; [[ ! -e "$TMPDIR/private" ]]; touch "$TMPDIR/private"',
+            'echo "$TMPDIR"; [[ ! -e "$TMPDIR/private" ]]; touch next-ready',
+            *['echo "$TMPDIR"; [[ ! -e "$TMPDIR/private" ]]'] * 6,
+        ]
+        result = subprocess.run(
+            ['bash', '-c', 'source "$1"; shift; parallel_checks "$@"', 'pool fixture',
+             str(definitions), *jobs],
+            cwd=self.root, env={**os.environ, 'OWL_GATE_JOBS': '2', 'TMPDIR': str(scratch)},
+            capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        directories = [Path(line) for line in result.stdout.splitlines()]
+        self.assertEqual([directory.name for directory in directories], list(map(str, range(len(jobs)))))
+        self.assertEqual(len(set(directories)), len(jobs))
+        self.assertEqual(list(scratch.iterdir()), [])
+
+    def test_parallel_gate_interrupt_allows_job_cleanup_traps(self):
+        definitions, scratch = self.parallel_fixture()
+        process = subprocess.Popen(
+            ['bash', '-c', 'source "$1"; parallel_checks "$2"', 'pool cleanup fixture',
+             str(definitions), "trap 'touch cleaned; exit 143' TERM; touch ready; sleep 60"],
+            cwd=self.root, env={**os.environ, 'TMPDIR': str(scratch)},
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        try:
+            deadline = time.monotonic() + 5
+            while not (self.root / 'ready').exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue((self.root / 'ready').exists())
+            os.killpg(process.pid, signal.SIGTERM)
+            process.communicate(timeout=10)
+            self.assertTrue((self.root / 'cleaned').exists())
+            self.assertEqual(list(scratch.iterdir()), [])
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
+
     def test_parallel_gate_interrupt_stops_descendants_and_cleans_scratch(self):
-        gate = Path(__file__).with_name('gate.sh').read_text()
-        definitions = Path(self.temp.name) / 'gate-functions.sh'
-        definitions.write_text(gate.split('\nfor gate_step in ', 1)[0])
-        scratch = Path(self.temp.name) / 'scratch'
-        scratch.mkdir()
+        definitions, scratch = self.parallel_fixture()
         exited_leader_pidfile = Path(self.temp.name) / 'exited-leader-child.pid'
         running_pidfile = Path(self.temp.name) / 'parallel-child.pid'
         def child_script(pidfile):
@@ -221,9 +338,11 @@ class VerificationTests(unittest.TestCase):
                 f'Path({str(pidfile)!r}).write_text(str(os.getpid())); time.sleep(60)'
             )
         process = subprocess.Popen(
-            ['bash', '-c', 'source "$1" --quick; parallel_checks "$2" "$3"',
+            ['bash', '-c', 'source "$1"; parallel_checks "$2" "$3"',
              'parallel interrupt fixture', str(definitions),
-             f'{sys.executable} -c {child_script(exited_leader_pidfile)!r} & echo "leader-done"',
+             f'{sys.executable} -c {child_script(exited_leader_pidfile)!r} & '
+             f'for _ in {{1..100}}; do [[ ! -s {str(exited_leader_pidfile)!r} ]] || break; sleep 0.02; done; '
+             'echo "leader-done"',
              f'{sys.executable} -c {child_script(running_pidfile)!r}'],
             cwd=self.root, env={**os.environ, 'OWL_VERIFICATION_ACTIVE': '1', 'TMPDIR': str(scratch)},
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)

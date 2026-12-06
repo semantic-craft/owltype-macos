@@ -1,33 +1,72 @@
 #!/usr/bin/env bash
-# Complete local merge gate; --quick stops after the offline product tests.
-# Installed acceptance is separate: see docs/operations/ci.md.
+# Local merge gate with automatic, full and offline quick modes.
 set -euo pipefail
-mode=full
+
+usage() {
+  echo "usage: scripts/gate.sh [--auto [--base REF] | --full | --quick | --list-stages]" >&2
+  exit 2
+}
+
+mode=auto
+mode_set=0
 list_stages=0
-for argument in "$@"; do
-  case "$argument" in
-    --quick) mode=quick ;;
-    --list-stages) list_stages=1 ;;
-    *) echo "usage: scripts/gate.sh [--quick] [--list-stages]" >&2; exit 2 ;;
+base_args=()
+selected=
+while (($#)); do
+  case "$1" in
+    --auto|--full|--quick)
+      ((mode_set == 0)) || usage
+      mode="${1#--}"
+      mode_set=1
+      shift ;;
+    --base)
+      (($# >= 2 && ${#base_args[@]} == 0)) && [[ -n "$2" ]] || usage
+      base_args=(--base "$2")
+      shift 2 ;;
+    --stages)
+      (($# >= 2)) && [[ -z "$selected" && -n "$2" ]] || usage
+      selected="$2"
+      shift 2 ;;
+    --list-stages)
+      list_stages=1
+      shift ;;
+    *) usage ;;
   esac
 done
+if ((${#base_args[@]})); then
+  [[ "$mode" == auto && -z "$selected" ]] || usage
+fi
 
-# This is the single execution order, also exposed to the verification recorder.
-gate_steps=(tools submodules source_boundary navigation portable_scripts secret_policy
-            history_scan licensing bootstrap_seed lint_release_tests product_tests)
-if [[ "$mode" == full ]]; then
-  gate_steps+=(builds release_checks unused_code)
-fi
-gate_steps+=(report_ls_claims)
-if ((list_stages)); then
-  printf '%s\n' "${gate_steps[@]}"
-  exit 0
-fi
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
-if [[ "${OWL_VERIFICATION_ACTIVE:-}" != 1 ]]; then
-  exec python3 scripts/verify.py "$mode"
+if ((list_stages)); then
+  python3 scripts/gate_surfaces.py --list-stages
+  exit 0
 fi
+if [[ "${OWL_VERIFICATION_ACTIVE:-}" != 1 ]]; then
+  [[ -z "$selected" ]] || usage
+  exec python3 scripts/verify.py "$mode" "${base_args[@]+${base_args[@]}}"
+fi
+if [[ -z "$selected" ]]; then
+  ((${#base_args[@]} == 0)) || usage
+  case "$mode" in
+    quick|full)
+      export_gate_list=FULL_STAGES
+      [[ "$mode" != quick ]] || export_gate_list=QUICK_STAGES
+      selected="$(PYTHONPATH=scripts python3 -c "from gate_surfaces import $export_gate_list; print(','.join($export_gate_list))")" ;;
+    *) usage ;;
+  esac
+fi
+[[ "$selected" =~ ^[a-z_]+(,[a-z_]+)*$ ]] || usage
+IFS=, read -r -a gate_steps <<<"$selected"
+canonical="$(python3 scripts/gate_surfaces.py --list-stages)"
+remaining="$selected,"
+while IFS= read -r name; do
+  if [[ "$remaining" == "$name,"* ]]; then
+    remaining="${remaining#*,}"
+  fi
+done <<<"$canonical"
+[[ -z "$remaining" ]] || usage
 stage() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 need() { command -v "$1" >/dev/null 2>&1 || { echo "missing: $1 ($2)" >&2; exit 1; }; }
 tools() {
@@ -44,7 +83,16 @@ tools() {
 # initialized or not, so this stage is never a source change.
 submodules() {
   stage "submodules at their pinned revisions"
-  git submodule update --init --recursive
+  local status
+  status="$(git submodule status --recursive)"
+  if [[ "$status" =~ (^|$'\n')[-+U] ]]; then
+    git submodule update --init --recursive
+    status="$(git submodule status --recursive)"
+    if [[ "$status" =~ (^|$'\n')[-+U] ]]; then
+      echo "submodules do not match their pinned revisions" >&2
+      return 1
+    fi
+  fi
 }
 
 source_boundary() {
@@ -57,16 +105,21 @@ source_boundary() {
 
 navigation() {
   stage "navigation references"
-  python3 scripts/verify.selftest.py
-  python3 scripts/check-navigation.selftest.py
+  if [[ "${OWL_GATE_FULL_NAVIGATION:-1}" != 0 ]]; then
+    python3 scripts/verify.selftest.py
+    python3 scripts/check-navigation.selftest.py
+  fi
   python3 scripts/check-navigation.py
 }
 
 portable_scripts() {
   stage "portable scripts"
-  bash -n action-install.sh scripts/*.sh package/apple_tool_adapter package/make_package \
-    package/*.command
+  local script
+  for script in action-install.sh scripts/*.sh package/apple_tool_adapter package/make_package package/*.command; do
+    bash -n "$script"
+  done
   python3 -m py_compile \
+    scripts/gate_surfaces.py \
     scripts/owl_distribution.py \
     scripts/owl_bundle.py \
     scripts/check-rust-delivery.py \
@@ -83,31 +136,33 @@ portable_scripts() {
     scripts/release-cohort-state.py \
     scripts/release_source.py \
     scripts/safe-extract-tar.py
-  python3 scripts/check-rust-delivery.selftest.py
-  python3 scripts/fetch-msime-resources.selftest.py
-  python3 scripts/fetch-msime-others.selftest.py
-  python3 scripts/msime_pin.selftest.py
-  python3 scripts/merge-pr.selftest.py
-  python3 scripts/msime_pin.py check
-  python3 scripts/msime-dictionary-diff.selftest.py
-  python3 scripts/fetch-rerank-models.selftest.py
-  python3 scripts/test-defaults-isolation.selftest.py
-  python3 scripts/pinyin-parity.selftest.py
-  python3 scripts/progress-sync.selftest.py
-  python3 scripts/release-bundle.selftest.py
-  python3 scripts/owl-distribution.selftest.py
-  python3 scripts/release-source-archive.selftest.py
-  python3 scripts/build-sparkle.selftest.py
-  bash scripts/check-live-ime-version.sh --self-test
-  python3 scripts/smoke-live.selftest.py
-  bash scripts/install-dev.selftest.sh
-  bash scripts/install-release.selftest.sh
-  bash scripts/pkg-leftovers.selftest.sh
-  bash scripts/uninstall-repair.selftest.sh
-  bash scripts/live-test.selftest.sh
-  bash scripts/clean-dev.selftest.sh
-  python3 scripts/check-ime-host-evidence.selftest.py
-  xcrun swiftc -typecheck scripts/ime-acceptance-host.swift
+  parallel_checks \
+    'python3 scripts/gate_surfaces.selftest.py' \
+    'python3 scripts/check-rust-delivery.selftest.py' \
+    'python3 scripts/fetch-msime-resources.selftest.py' \
+    'python3 scripts/fetch-msime-others.selftest.py' \
+    'python3 scripts/msime_pin.selftest.py' \
+    'python3 scripts/merge-pr.selftest.py' \
+    'python3 scripts/msime_pin.py check' \
+    'python3 scripts/msime-dictionary-diff.selftest.py' \
+    'python3 scripts/fetch-rerank-models.selftest.py' \
+    'python3 scripts/test-defaults-isolation.selftest.py' \
+    'python3 scripts/pinyin-parity.selftest.py' \
+    'python3 scripts/progress-sync.selftest.py' \
+    'python3 scripts/release-bundle.selftest.py' \
+    'python3 scripts/owl-distribution.selftest.py' \
+    'python3 scripts/release-source-archive.selftest.py' \
+    'python3 scripts/build-sparkle.selftest.py' \
+    'bash scripts/check-live-ime-version.sh --self-test' \
+    'python3 scripts/smoke-live.selftest.py' \
+    'bash scripts/install-dev.selftest.sh' \
+    'bash scripts/install-release.selftest.sh' \
+    'bash scripts/pkg-leftovers.selftest.sh' \
+    'bash scripts/uninstall-repair.selftest.sh' \
+    'bash scripts/live-test.selftest.sh' \
+    'bash scripts/clean-dev.selftest.sh' \
+    'python3 scripts/check-ime-host-evidence.selftest.py' \
+    'xcrun swiftc -typecheck scripts/ime-acceptance-host.swift'
 }
 
 secret_policy() {
@@ -139,16 +194,20 @@ bootstrap_seed() {
   make owl-seed
 }
 
-lint_release_tests() {
-  stage "swiftlint and release self-test"
+swift_lint() {
+  stage "swiftlint"
   swiftlint
+}
+
+release_selftest() {
+  stage "release self-test"
   bash scripts/check-release.selftest.sh
 }
 
-product_tests() {
+rust_checks() {
+  python3 scripts/msime_pin.py check
   stage "cargo test (Owltype App business core and ABI)"
   cargo test --locked --manifest-path rust/Cargo.toml --package owl-app-core --package owl-msime-ffi
-  python3 scripts/check-business-boundary.py
   stage "rust architecture boundary (deslop-please)"
   if command -v deslop-please >/dev/null 2>&1; then
     (cd rust && deslop-please owl-app-core && deslop-please owl-agent-mcp && deslop-please owl-msime-ffi --allow .deslop-please.allow)
@@ -163,109 +222,115 @@ product_tests() {
   stage "cargo test (owl-agent-mcp) and helper crate licenses"
   python3 scripts/owl-agent-mcp-licenses.py --check
   cargo test --locked --manifest-path rust/Cargo.toml --package owl-agent-mcp
-  stage "make test"
+}
+
+swift_tests() {
+  stage "business boundary and Swift tests"
+  python3 scripts/check-business-boundary.py
   make test DERIVED_DATA_PATH=build/gate-tests TEST_ONLY=
+  built_test_index=1
 }
 
 builds() {
-  stage "debug and release builds"
-  make debug
+  stage "release build"
   make release \
     RELEASE_OUTPUT_ROOT=build/gate-release \
     BUILD_SETTINGS="COMPILER_INDEX_STORE_ENABLE=NO SWIFT_COMPILATION_MODE=singlefile SWIFT_ENABLE_BATCH_MODE=NO"
   app="$root/build/gate-release/Build/Products/Release/Owltype.app"
 }
 
-# A single batch of up to four isolated checks, listed in reporting order.
+# Run independent checks with private temporary directories and ordered output.
 parallel_checks() {
-  # Isolate each job with POSIX_SPAWN_SETSID via Python rather than Bash 3.2 `set -m`,
-  # which races with fast-exiting children and emits `child setpgid: Operation not permitted`.
-  python3 - "$@" <<'PY'
+  python3 - "$@" <<'PY_POOL'
 import os
+from pathlib import Path
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 
-class Interrupted(BaseException):
-    def __init__(self, code: int) -> None:
-        self.code = code
+def signal_group(proc, signum):
+    try:
+        os.killpg(proc.pid, signum)
+    except ProcessLookupError:
+        return False
+    return True
 
 
-def main(jobs: list[str]) -> int:
-    if len(jobs) > 4:
-        sys.stderr.write("ERROR: parallel_checks accepts at most four jobs\n")
+def main(jobs):
+    setting = os.environ.get("OWL_GATE_JOBS", "6")
+    if setting not in "1 2 3 4 5 6 7 8".split():
+        print("ERROR: OWL_GATE_JOBS must be an integer from 1 to 8", file=sys.stderr)
         return 2
-
+    limit = int(setting)
     interrupted = 0
-    in_wait = False
 
-    def on_signal(signum: int, _frame) -> None:
+    def on_signal(signum, _frame):
         nonlocal interrupted
-        if interrupted == 0:
-            interrupted = 128 + signum
-        if in_wait:
-            raise Interrupted(interrupted)
+        interrupted = 128 + signum
 
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)
 
-    work = None
-    procs: list[subprocess.Popen[bytes]] = []
-    log_paths: list[str] = []
-    try:
-        work = tempfile.mkdtemp(prefix="owl-gate-release.", dir=os.environ.get("TMPDIR") or "/tmp")
-        env = dict(os.environ, TMPDIR=work, PYTHONDONTWRITEBYTECODE="1")
-        for idx, job in enumerate(jobs):
-            if interrupted:
-                raise Interrupted(interrupted)
-            log_path = os.path.join(work, f"{idx}.log")
-            log_paths.append(log_path)
-            with open(log_path, "wb") as log_file:
-                procs.append(subprocess.Popen(
-                    ["bash", "-euo", "pipefail", "-c", job],
-                    stdin=subprocess.DEVNULL,
-                    stdout=log_file,
-                    stderr=subprocess.STDOUT,
-                    env=env,
-                    start_new_session=True,
-                ))
-        in_wait = True
-        if interrupted:
-            raise Interrupted(interrupted)
-        result = 0
-        for proc, log_path in zip(procs, log_paths):
-            status = proc.wait()
-            with open(log_path, "rb") as reader:
-                shutil.copyfileobj(reader, sys.stdout.buffer)
-            sys.stdout.buffer.flush()
-            if result == 0:
-                result = status
-        return result
-    except Interrupted as exc:
-        return exc.code
-    finally:
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        for proc in procs:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                pass
-        for proc in procs:
-            if proc.returncode is None:
-                try:
-                    proc.wait()
-                except OSError:
-                    pass
-        if work is not None:
-            shutil.rmtree(work, ignore_errors=True)
+    running = {}
+    complete = {}
+    started = reported = result = 0
+    with tempfile.TemporaryDirectory(prefix="owl-gate.") as directory:
+        work = Path(directory)
+        try:
+            while reported < len(jobs) and not interrupted:
+                while started < len(jobs) and len(running) < limit and not interrupted:
+                    scratch = work / str(started)
+                    scratch.mkdir()
+                    env = dict(os.environ, TMPDIR=str(scratch), PYTHONDONTWRITEBYTECODE="1")
+                    with (work / f"{started}.log").open("wb") as log:
+                        running[started] = subprocess.Popen(
+                            ["bash", "-euo", "pipefail", "-c", jobs[started]],
+                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                            env=env, start_new_session=True,
+                        )
+                    started += 1
+                for index, proc in list(running.items()):
+                    status = proc.poll()
+                    if status is not None:
+                        signal_group(proc, signal.SIGKILL)
+                        complete[index] = status
+                        del running[index]
+                while reported in complete and not interrupted:
+                    status = complete.pop(reported)
+                    with (work / f"{reported}.log").open("rb") as log:
+                        shutil.copyfileobj(log, sys.stdout.buffer)
+                    sys.stdout.buffer.flush()
+                    result = result or (status if status >= 0 else 128 - status)
+                    reported += 1
+                if running and not interrupted:
+                    time.sleep(0.02)
+        finally:
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            # Let fixtures detach disk images and remove their own scratch before forced cleanup.
+            for proc in running.values():
+                signal_group(proc, signal.SIGTERM)
+            deadline = time.monotonic() + 3
+            while running and time.monotonic() < deadline:
+                for index, proc in list(running.items()):
+                    proc.poll()
+                    if not signal_group(proc, 0):
+                        del running[index]
+                if running:
+                    time.sleep(0.05)
+            for proc in running.values():
+                signal_group(proc, signal.SIGKILL)
+            for proc in running.values():
+                proc.wait()
+    return interrupted or result
 
 
 sys.exit(main(sys.argv[1:]))
-PY
+PY_POOL
 }
 
 release_checks() {
@@ -279,12 +344,10 @@ release_checks() {
     OWL_PKG=/nonexistent \
     OWL_DMG=/nonexistent \
     bash scripts/check-identity-residual.sh
-  bash scripts/check-identity-residual.selftest.sh
-  bash scripts/release-artifact-chain.selftest.sh "$app"
-  bash scripts/release-cohort.selftest.sh
-  # Unlike the real artifact fixtures above, these use private temporary
-  # artifacts or only read the built App; none uses LaunchServices or Keychain.
   OWL_APP="$app" parallel_checks \
+    'bash scripts/check-identity-residual.selftest.sh' \
+    'bash scripts/release-artifact-chain.selftest.sh "$OWL_APP"' \
+    'bash scripts/release-cohort.selftest.sh' \
     'bash scripts/release-cohort-transition.selftest.sh' \
     'python3 scripts/sparkle-key-transition.selftest.py' \
     'bash scripts/release-chain.selftest.sh' \
@@ -293,11 +356,15 @@ release_checks() {
 
 unused_code() {
   stage "periphery"
+  local index_store=build/Index.noindex/DataStore
+  if [[ "${built_test_index:-0}" == 1 ]]; then
+    index_store=build/gate-tests/Index.noindex/DataStore
+  fi
   if command -v periphery >/dev/null 2>&1; then
     periphery scan \
       --relative-results \
       --skip-build \
-      --index-store-path build/Index.noindex/DataStore
+      --index-store-path "$index_store"
   else
     echo "periphery is not installed (brew install peripheryapp/periphery/periphery); unused-code scan skipped." >&2
     exit 1
@@ -362,12 +429,13 @@ report_ls_claims() {
 }
 
 
+progress_check() {
+  stage "progress page"
+  python3 progress/progress.py check
+}
+
 for gate_step in "${gate_steps[@]}"; do
   printf 'OWL_GATE_STAGE\t%s\n' "$gate_step"
   "$gate_step"
 done
-if [[ "$mode" == quick ]]; then
-  echo "gate --quick: ok (debug/release builds, release gates, secret artifact scan and periphery skipped)"
-else
-  echo "gate: ok (the installed input-method smoke is intentionally not part of the gate on a persistent machine)"
-fi
+echo "gate: ok (the installed input-method smoke is intentionally not part of the gate on a persistent machine)"
