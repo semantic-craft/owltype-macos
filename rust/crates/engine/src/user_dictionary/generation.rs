@@ -2,9 +2,12 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
+use std::num::NonZeroUsize;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use lru::LruCache;
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags};
 
@@ -16,7 +19,7 @@ use crate::types::SchemeSet;
 use crate::user_dictionary::journal::{open_database, quarantine_corrupt_journal};
 use crate::user_dictionary::replay::{replay, replay_english};
 use crate::user_dictionary::reset::restore_interrupted_reset;
-use crate::wubi::provider::ensure_reverse_indexes;
+use crate::wubi::provider::{ensure_reverse_indexes, needs_reverse_indexes};
 
 pub const MAX_CONTENT_ID_LENGTH: usize = 128;
 
@@ -49,6 +52,12 @@ pub fn prepare_runtime_paths(
 }
 
 /// 按会话允许的方案准备代次，资源目录只要有这些方案读的词库。`schemes` 读 `msime-pinyin.db`（[`SchemeSet::reads_main_dictionary`]，即含全拼、双拼或五笔）时与 [`prepare_runtime_paths`] 完全相同：`msime-pinyin.db` 和 `msime-english.db` 都必须在资源目录里，都复制进代次。不读它时（只有日文、韩语、越南语、藏文、粤语、注音、笔画这类方案）资源目录不必有它，代次里也没有它；这样的集合也不要求 `msime-english.db`（[`SchemeSet::requires_english_dictionary`]），资源目录带了它就复制进代次、日志只回放英文行（`replay_english`），没带就连它也没有、日志一行也不回放（记录留在日志里，以后带英文库的代次照样回放）。粤语、注音、笔画的语言库和日文模型不经过代次，会话从 `SessionOptions` 给的路径或资源目录直接读。
+pub(crate) struct PreparedGeneration {
+    pub(crate) paths: RuntimePaths,
+    pub(crate) probed_table_exists: bool,
+    pub(crate) freshly_staged: bool,
+}
+
 pub fn prepare_runtime_paths_for(
     resources: &Path,
     user_data: &Path,
@@ -56,6 +65,146 @@ pub fn prepare_runtime_paths_for(
     content_id: &str,
     schemes: SchemeSet,
 ) -> Result<RuntimePaths> {
+    Ok(prepare_runtime_paths_for_impl(
+        resources, user_data, cache, content_id, schemes, false, None,
+    )?
+    .paths)
+}
+
+/// 与 [`prepare_runtime_paths_for`] 相同，但延迟合并拆分发布的 `msime-wubi.db`：
+/// 拼音冷启动不必先复制 135 MB 五笔码表，待宿主真正启用五笔时再调用 [`ensure_wubi_merged`]。
+pub fn prepare_runtime_paths_deferred_wubi(
+    resources: &Path,
+    user_data: &Path,
+    cache: &Path,
+    content_id: &str,
+    schemes: SchemeSet,
+) -> Result<RuntimePaths> {
+    Ok(prepare_runtime_paths_for_impl(
+        resources, user_data, cache, content_id, schemes, true, None,
+    )?
+    .paths)
+}
+
+pub(crate) fn prepare_runtime_paths_deferred_wubi_probing_table(
+    resources: &Path,
+    user_data: &Path,
+    cache: &Path,
+    content_id: &str,
+    schemes: SchemeSet,
+    probe_table: Option<&str>,
+) -> Result<PreparedGeneration> {
+    prepare_runtime_paths_for_impl(
+        resources,
+        user_data,
+        cache,
+        content_id,
+        schemes,
+        true,
+        probe_table,
+    )
+}
+
+/// 公开延迟并表入口：宿主在首次启用五笔时把 `wubi`（`msime-wubi.db`）并入工作主词库并回放日志、补反查索引。
+pub fn ensure_wubi_merged(paths: &RuntimePaths, wubi: &Path) -> Result<bool> {
+    merge_downloaded_wubi(paths, wubi)
+}
+
+/// Owned background `F_RDADVISE` handle for freshly APFS-cloned SQLite dictionaries.
+/// Dropping the handle cancels remaining chunks and joins the worker thread so no
+/// prefetch I/O can outlive a session or race with `TempDir` / Wubi mutations.
+pub struct GenerationPrefetch {
+    #[cfg(target_os = "macos")]
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(target_os = "macos")]
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for GenerationPrefetch {
+    fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        {
+            self.cancelled
+                .store(true, std::sync::atomic::Ordering::Release);
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+}
+
+/// Start cancellable background `F_RDADVISE` on freshly APFS-cloned SQLite dictionaries
+/// (`msime-pinyin.db` and `msime-english.db`). Callers own the returned [`GenerationPrefetch`]
+/// and drop it before mutating or removing the generation directory.
+pub fn advise_generation_page_cache(dictionaries: PathBuf) -> GenerationPrefetch {
+    #[cfg(target_os = "macos")]
+    {
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_cancel = std::sync::Arc::clone(&cancelled);
+        let handle = std::thread::Builder::new()
+            .name("owl-gen-prefetch".to_owned())
+            .spawn(move || {
+                for name in [assets::MAIN_DICTIONARY, assets::ENGLISH_DICTIONARY] {
+                    if worker_cancel.load(std::sync::atomic::Ordering::Acquire) {
+                        break;
+                    }
+                    prefetch_cloned_file(&dictionaries.join(name), &worker_cancel);
+                }
+            })
+            .ok();
+        GenerationPrefetch { cancelled, handle }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = dictionaries;
+        GenerationPrefetch {}
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn prefetch_cloned_file(path: &Path, cancelled: &std::sync::atomic::AtomicBool) {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::io::AsRawFd;
+
+    let Ok(file) = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(path)
+    else {
+        return;
+    };
+    let Ok(metadata) = file.metadata() else {
+        return;
+    };
+    if !metadata.is_file() || metadata.len() == 0 {
+        return;
+    }
+    let mut offset: i64 = 0;
+    let total = i64::try_from(metadata.len()).unwrap_or(i64::MAX);
+    while offset < total {
+        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        let chunk = (total - offset).min(i64::from(i32::MAX)) as i32;
+        let advice = libc::radvisory {
+            ra_offset: offset,
+            ra_count: chunk,
+        };
+        let _ = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_RDADVISE, &advice) };
+        offset = offset.saturating_add(i64::from(chunk));
+    }
+}
+
+fn prepare_runtime_paths_for_impl(
+    resources: &Path,
+    user_data: &Path,
+    cache: &Path,
+    content_id: &str,
+    schemes: SchemeSet,
+    defer_wubi: bool,
+    probe_table: Option<&str>,
+) -> Result<PreparedGeneration> {
     let main_dictionary = schemes.reads_main_dictionary();
     let english_required = main_dictionary || schemes.requires_english_dictionary();
     if !valid_content_id(content_id) {
@@ -101,14 +250,28 @@ pub fn prepare_runtime_paths_for(
 
     let marker = result.dictionaries.join(assets::GENERATION_READY);
     if generation_ready(&marker)? {
-        return open_ready_generation(result, resources, main_dictionary, english_required);
+        return open_ready_generation(
+            result,
+            resources,
+            main_dictionary,
+            english_required,
+            defer_wubi,
+            probe_table,
+        );
     }
     // 旧版本曾经把代次目录直接建成最终名字，进程在写入词库或 n-gram 表时被杀会留下一个没有 `.ready` 的半成品。当前流程只写独有的 `.incoming`，所以这种目录不可能是当前准备中的目标；只在目录内容完全由已知代次文件组成时回收，避免误删用户放入的未知文件。
     remove_obviously_incomplete_generation(&result.dictionaries)?;
     // 回收后仍有同名目录（例如含未知文件）时不要让后面的 `rename` 把底层的“目录非空”错误泄露给宿主；重新检查一次，若另一方已经发布就绪代次则直接打开它。
     if fs::symlink_metadata(&result.dictionaries).is_ok() {
         if generation_ready(&marker)? {
-            return open_ready_generation(result, resources, main_dictionary, english_required);
+            return open_ready_generation(
+                result,
+                resources,
+                main_dictionary,
+                english_required,
+                defer_wubi,
+                probe_table,
+            );
         }
         return Err(EngineError::failed(
             diagnostics::INCOMPLETE_RUNTIME_GENERATION,
@@ -127,22 +290,35 @@ pub fn prepare_runtime_paths_for(
         .prefix(&format!("{content_id}."))
         .suffix(STAGE_SUFFIX)
         .tempdir_in(&parent)?;
-    let staged = (|| -> Result<()> {
+    let staged = (|| -> Result<(bool, bool)> {
+        let mut main_inspection = MainDictionaryInspection::default();
         if main_dictionary {
-            check_dictionary_format(
+            main_inspection = inspect_main_dictionary(
                 &resources.join(assets::MAIN_DICTIONARY),
                 assets::MAIN_DICTIONARY,
+                probe_table,
             )?;
         }
         for name in dictionaries.names() {
             copy_database(&resources.join(name), &stage.path().join(name))?;
         }
-        if main_dictionary {
+        let mut needs_reverse_index = main_inspection.needs_reverse_indexes;
+        let mut main_mutated = false;
+        if main_dictionary && !defer_wubi {
             merge_split_wubi(resources, &stage.path().join(assets::MAIN_DICTIONARY))?;
+            needs_reverse_index = true;
+            main_mutated = true;
         }
         stage_generation_copies(resources, stage.path(), true)?;
+        let journal_present = result.user(assets::USER_JOURNAL).exists();
         replay_into(&result, stage.path(), dictionaries)?;
-        index_reverse_lookup(stage.path(), dictionaries);
+        if journal_present {
+            main_mutated = true;
+        }
+        if main_dictionary && needs_reverse_index {
+            index_reverse_lookup_database(&stage.path().join(assets::MAIN_DICTIONARY));
+            main_mutated = true;
+        }
         write_private_file(
             &stage.path().join(assets::GENERATION_READY),
             format!("{content_id}\n").as_bytes(),
@@ -150,19 +326,40 @@ pub fn prepare_runtime_paths_for(
         .map_err(|_| EngineError::failed(diagnostics::RUNTIME_FINALIZE_FAILED))?;
         // 只把整套做完的目录改名成代次，读的一方要么看不到代次，要么看到带 `.ready` 的完整代次。代次已经存在且非空时改名一定失败（Unix 报 `ENOTEMPTY`/`EEXIST`，Windows 报 `ERROR_DIR_NOT_EMPTY` 或拒绝访问），不会顶掉别人发布的代次。
         fs::rename(stage.path(), &result.dictionaries)?;
-        Ok(())
+        Ok((main_inspection.probed_table_exists, !main_mutated))
     })();
     match staged {
-        Ok(()) => {
+        Ok((probed_table_exists, untouched_clone)) => {
             // 目录已经改名成代次，不能再让 `TempDir` 按原路径去删。
             let _ = stage.keep();
-            Ok(result)
+            if main_dictionary && untouched_clone {
+                record_untouched_main_inspection(
+                    &result.dictionary(assets::MAIN_DICTIONARY),
+                    probe_table,
+                    MainDictionaryInspection {
+                        needs_reverse_indexes: false,
+                        probed_table_exists,
+                    },
+                );
+            }
+            Ok(PreparedGeneration {
+                paths: result,
+                probed_table_exists,
+                freshly_staged: true,
+            })
         }
         Err(error) => {
             drop(stage);
             // 另一个进程同时在准备同一个代次并抢先发布了它（这次的改名因此失败），或者这次停顿太久、暂存目录被当作丢下的清掉了：用已经就绪的那一份，和一开始就看到它一样再回放一遍日志。
             if generation_ready(&marker).unwrap_or(false) {
-                return open_ready_generation(result, resources, main_dictionary, english_required);
+                return open_ready_generation(
+                    result,
+                    resources,
+                    main_dictionary,
+                    english_required,
+                    defer_wubi,
+                    probe_table,
+                );
             }
             Err(error)
         }
@@ -253,7 +450,9 @@ fn open_ready_generation(
     resources: &Path,
     main_dictionary: bool,
     english_required: bool,
-) -> Result<RuntimePaths> {
+    defer_wubi: bool,
+    probe_table: Option<&str>,
+) -> Result<PreparedGeneration> {
     // 重置途中被杀时词库可能还挪在备份里，先放回来再看在不在，见 `restore_interrupted_reset`。
     if main_dictionary {
         restore_interrupted_reset(&result.dictionary(assets::MAIN_DICTIONARY));
@@ -274,21 +473,30 @@ fn open_ready_generation(
         main: main_dictionary,
         english,
     };
+    let mut main_inspection = MainDictionaryInspection::default();
+    let mut needs_reverse_index = false;
     // 拆分五笔码表之后准备的代次也要有五笔表；表已在时这一步只读不写。没有工作主词库的代次没有地方放五笔表。
     if main_dictionary {
+        let main_db = result.dictionary(assets::MAIN_DICTIONARY);
         // 代次里的主库副本带着来源文件的 `metadata`。就绪的代次可能是更新的引擎用更新格式的词库准备的（宿主降级后仍选着那份下载的词库更新），这里不查，会话就会照旧格式去读它。
-        check_dictionary_format(
-            &result.dictionary(assets::MAIN_DICTIONARY),
-            assets::MAIN_DICTIONARY,
-        )?;
-        merge_split_wubi(resources, &result.dictionary(assets::MAIN_DICTIONARY))?;
+        main_inspection = inspect_main_dictionary(&main_db, assets::MAIN_DICTIONARY, probe_table)?;
+        needs_reverse_index = main_inspection.needs_reverse_indexes;
+        if !defer_wubi {
+            merge_split_wubi(resources, &main_db)?;
+            needs_reverse_index = true;
+        }
     }
     // A host can switch back to a previously prepared generation. Replay the current journal again so changes learned on a newer generation survive that switch (RP:143-144).
     replay_into(&result, &result.dictionaries, dictionaries)?;
-    // 旧版本准备的代次没有反查索引，重新打开时补上；已有索引时只读一次 schema。
-    index_reverse_lookup(&result.dictionaries, dictionaries);
+    if main_dictionary && needs_reverse_index {
+        index_reverse_lookup_database(&result.dictionary(assets::MAIN_DICTIONARY));
+    }
     stage_generation_copies(resources, &result.dictionaries, false)?;
-    Ok(result)
+    Ok(PreparedGeneration {
+        paths: result,
+        probed_table_exists: main_inspection.probed_table_exists,
+        freshly_staged: false,
+    })
 }
 
 /// 清掉 `dictionaries` 下被丢下的暂存目录：准备途中被杀的进程留下的 `<id>.<随机串>.incoming`、旧版本固定名字的 `<id>.incoming`，以及上一次清理没删完的 `.removing`。每次准备都先做一遍，出什么错都不影响准备本身。
@@ -451,41 +659,161 @@ fn replay_into(
 ///
 /// 只是提速，从不失败：建索引要写盘（约 1.3 MB 加回滚日志），磁盘满、文件只读或被别的进程长时间锁住时记一条日志、照常用没有索引的副本，反查仍然正确，只是慢。这里报错会让宿主起不来。新词库在 dict-builder 里就带着同名索引，这里只为旧词库和旧代次补建。
 fn index_reverse_lookup(generation: &Path, dictionaries: GenerationDictionaries) {
-    for name in dictionaries.names() {
-        let database = generation.join(name);
-        let indexed = open_database(&database, OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .and_then(|connection| ensure_reverse_indexes(&connection).map_err(Into::into));
-        if let Err(error) = indexed {
+    if dictionaries.main {
+        index_reverse_lookup_database(&generation.join(assets::MAIN_DICTIONARY));
+    }
+}
+
+fn index_reverse_lookup_database(database: &Path) {
+    let needs_index = open_database(database, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|connection| needs_reverse_indexes(&connection).map_err(Into::into));
+    match needs_index {
+        Ok(false) => return,
+        Ok(true) => {}
+        Err(error) => {
             crate::logging::warn(format_args!(
                 "wubi reverse lookup index unavailable in {}, lookups stay unindexed: {error}",
                 database.display()
             ));
+            return;
         }
+    }
+    let indexed = open_database(database, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .and_then(|connection| ensure_reverse_indexes(&connection).map_err(Into::into));
+    if let Err(error) = indexed {
+        crate::logging::warn(format_args!(
+            "wubi reverse lookup index unavailable in {}, lookups stay unindexed: {error}",
+            database.display()
+        ));
     }
 }
 
-/// Copy through the SQLite backup API, which includes committed WAL content that a plain file copy of a live database would lose (RP:38-55).
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn clone_file_no_follow(source: &Path, target: &Path) -> io::Result<()> {
+    use std::ffi::{c_char, c_int, CString};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    const CLONE_NOFOLLOW: u32 = 0x0001;
+    const CLONE_NOOWNERCOPY: u32 = 0x0002;
+
+    unsafe extern "C" {
+        fn clonefile(src: *const c_char, dst: *const c_char, flags: u32) -> c_int;
+    }
+
+    let src = CString::new(source.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(ErrorKind::InvalidInput, "source path contains NUL"))?;
+    let dst = CString::new(target.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(ErrorKind::InvalidInput, "target path contains NUL"))?;
+    let rc = unsafe { clonefile(src.as_ptr(), dst.as_ptr(), CLONE_NOFOLLOW | CLONE_NOOWNERCOPY) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // Bundled resources may be read-only (0444); working copies must stay owner-writable.
+    let post_check = (|| -> io::Result<()> {
+        let metadata = fs::symlink_metadata(target)?;
+        if !metadata.file_type().is_file() {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "cloned destination is not a regular file",
+            ));
+        }
+        let mode = metadata.permissions().mode();
+        let sanitized = (mode & 0o644) | 0o600;
+        if sanitized != (mode & 0o7777) {
+            fs::set_permissions(target, fs::Permissions::from_mode(sanitized))?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = post_check {
+        let _ = fs::remove_file(target);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn has_sqlite_sidecar(path: &Path) -> bool {
+    ["-wal", "-journal"].into_iter().any(|suffix| {
+        let mut sidecar = path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        fs::symlink_metadata(Path::new(&sidecar)).is_ok()
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn has_valid_sqlite_file_header(path: &Path) -> bool {
+    let Ok(mut file) = crate::paths::open_file_no_follow(path) else {
+        return false;
+    };
+    let Ok(metadata) = file.metadata() else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    let file_len = metadata.len();
+    let mut header = [0u8; 101];
+    if file.read_exact(&mut header).is_err() || &header[..16] != b"SQLite format 3\0" {
+        return false;
+    }
+    let raw_page_size = u16::from_be_bytes([header[16], header[17]]);
+    let page_size = if raw_page_size == 1 {
+        65_536u64
+    } else {
+        u64::from(raw_page_size)
+    };
+    if !(512..=65_536).contains(&page_size)
+        || !page_size.is_power_of_two()
+        || file_len < page_size
+        || file_len % page_size != 0
+    {
+        return false;
+    }
+    if !matches!(header[18], 1 | 2) || !matches!(header[19], 1 | 2) {
+        return false;
+    }
+    let db_pages = u32::from_be_bytes([header[28], header[29], header[30], header[31]]);
+    if db_pages != 0 && u64::from(db_pages).saturating_mul(page_size) != file_len {
+        return false;
+    }
+    matches!(header[100], 0x05 | 0x0d)
+}
+
+// SQLite backup fallback includes committed WAL content when sidecars exist (RP:38-55).
 fn copy_database(source: &Path, target: &Path) -> Result<()> {
-    if !is_real_file(source) {
-        return Err(EngineError::failed(format!(
+    let copy_error = || {
+        EngineError::failed(format!(
             "{}{}",
             diagnostics::RUNTIME_COPY_FAILED,
             source.display()
-        )));
+        ))
+    };
+    if !is_real_file(source) {
+        return Err(copy_error());
     }
+    let resolved_source =
+        crate::paths::sqlite_read_only_path_no_follow(source).map_err(|_| copy_error())?;
+    let resolved_target =
+        crate::paths::sqlite_path_no_follow(target).map_err(|_| copy_error())?;
+
+    #[cfg(target_os = "macos")]
+    if !has_sqlite_sidecar(&resolved_source)
+        && has_valid_sqlite_file_header(&resolved_source)
+        && clone_file_no_follow(&resolved_source, &resolved_target).is_ok()
+    {
+        return Ok(());
+    }
+
     let copied = (|| -> rusqlite::Result<StepResult> {
-        let source = crate::paths::sqlite_read_only_path_no_follow(source)
-            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-        let target = crate::paths::sqlite_path_no_follow(target)
-            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
         let input = Connection::open_with_flags(
-            &source,
+            &resolved_source,
             OpenFlags::SQLITE_OPEN_READ_ONLY
                 | OpenFlags::SQLITE_OPEN_NOFOLLOW
                 | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         let mut output = Connection::open_with_flags(
-            &target,
+            &resolved_target,
             OpenFlags::SQLITE_OPEN_READ_WRITE
                 | OpenFlags::SQLITE_OPEN_CREATE
                 | OpenFlags::SQLITE_OPEN_NOFOLLOW
@@ -498,17 +826,28 @@ fn copy_database(source: &Path, target: &Path) -> Result<()> {
         backup.step(-1)
     })();
     if !matches!(copied, Ok(StepResult::Done)) {
-        return Err(EngineError::failed(format!(
-            "{}{}",
-            diagnostics::RUNTIME_COPY_FAILED,
-            source.display()
-        )));
+        return Err(copy_error());
     }
     Ok(())
 }
 
 pub(super) fn copy_private_file(source: &Path, target: &Path) -> io::Result<u64> {
     let mut input = crate::paths::open_file_no_follow(source)?;
+    #[cfg(target_os = "macos")]
+    if let (Ok(resolved_source), Ok(resolved_target)) = (
+        crate::paths::sqlite_read_only_path_no_follow(source),
+        crate::paths::sqlite_path_no_follow(target),
+    ) {
+        if clone_file_no_follow(&resolved_source, &resolved_target).is_ok() {
+            if fs::File::open(&resolved_target)
+                .and_then(|file| file.sync_all())
+                .is_ok()
+            {
+                return Ok(input.metadata()?.len());
+            }
+            let _ = fs::remove_file(&resolved_target);
+        }
+    }
     let mut output = create_private_file(target)?;
     let copied = copy_by_read_write(&mut input, &mut output)?;
     output.sync_all()?;
@@ -553,8 +892,20 @@ fn create_private_file(path: &Path) -> io::Result<fs::File> {
 fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut output = create_private_file(path)?;
     io::Write::write_all(&mut output, bytes)?;
-    output.sync_all()?;
+    sync_marker_file(&output)?;
     Ok(())
+}
+
+// On macOS, `File::sync_all()` issues `F_FULLFSYNC` (flushing the entire NVMe write cache for 3-15 ms).
+// `.ready` is an idempotent marker rebuilt cleanly on power loss; POSIX `fsync` guarantees crash durability without NVMe barrier stalls.
+#[cfg(target_os = "macos")]
+fn sync_marker_file(file: &fs::File) -> io::Result<()> {
+    rustix::fs::fsync(file).map_err(io::Error::from)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn sync_marker_file(file: &fs::File) -> io::Result<()> {
+    file.sync_all()
 }
 
 /// 资源目录不带 `msime-wubi.db`、五笔码表来自宿主另行下载的那份 `wubi`（`EngineOptions::wubi_dictionary`，macOS 的 `wubi` 资源包）时，把它并进代次的工作主词库，再回放一遍日志：准备代次时码表还不在，日志里的五笔行被跳过（`replay`），并进来之后才有地方写。返回是否并入了码表。
@@ -684,6 +1035,32 @@ pub(crate) fn merge_split_wubi(resources: &Path, main_db: &Path) -> Result<()> {
     merge_split_wubi_marked(resources, main_db, false)
 }
 
+fn sqlite_read_only_uri(path: &Path) -> rusqlite::Result<String> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| rusqlite::Error::InvalidPath(path.to_owned()))?;
+    let mut encoded = String::with_capacity(text.len() + 16);
+    encoded.push_str("file:");
+    #[cfg(windows)]
+    let text = {
+        let replaced = text.replace('\\', "/");
+        if !replaced.starts_with('/') {
+            encoded.push('/');
+        }
+        replaced
+    };
+    for ch in text.chars() {
+        match ch {
+            '%' => encoded.push_str("%25"),
+            '?' => encoded.push_str("%3f"),
+            '#' => encoded.push_str("%23"),
+            _ => encoded.push(ch),
+        }
+    }
+    encoded.push_str("?mode=ro");
+    Ok(encoded)
+}
+
 /// [`merge_split_wubi`]；`mark_replay` 为真且确实并进了表时，在同一个事务里建 [`WUBI_REPLAY_PENDING`]，由调用方回放成功后删掉。
 fn merge_split_wubi_marked(resources: &Path, main_db: &Path, mark_replay: bool) -> Result<()> {
     let source = resources.join(assets::WUBI_DICTIONARY);
@@ -696,70 +1073,63 @@ fn merge_split_wubi_marked(resources: &Path, main_db: &Path, mark_replay: bool) 
             .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
         let main_db = crate::paths::sqlite_path_no_follow(main_db)
             .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-        let input = Connection::open_with_flags(
-            &source,
-            OpenFlags::SQLITE_OPEN_READ_ONLY
-                | OpenFlags::SQLITE_OPEN_NOFOLLOW
-                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
+        let source_uri = sqlite_read_only_uri(&source)?;
         let mut output = Connection::open_with_flags(
             &main_db,
             OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_URI
                 | OpenFlags::SQLITE_OPEN_NOFOLLOW
                 | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
-        input.busy_timeout(std::time::Duration::ZERO)?;
         output.busy_timeout(std::time::Duration::ZERO)?;
-        let transaction = output.transaction()?;
-        let mut added = false;
-        for table in SPLIT_WUBI_TABLES {
-            let present: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM main.sqlite_master WHERE type='table' AND name=?1)",
-                [table],
-                |row| row.get(0),
-            )?;
-            if present {
-                continue;
-            }
-            // 先建表（`UNIQUE` 约束的自动索引随表建立），灌完数据再建显式索引。
-            let schema = input
-                .prepare("SELECT sql FROM sqlite_master WHERE tbl_name=?1 AND sql IS NOT NULL ORDER BY type='index', rowid")?
-                .query_map([table], |row| row.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let Some((create, indexes)) = schema.split_first() else {
-                continue;
-            };
-            transaction.execute_batch(create)?;
-            let mut select = input.prepare(&format!("SELECT rowid,* FROM \"{table}\""))?;
-            let columns: Vec<String> = select
-                .column_names()
-                .map(|name| format!("\"{name}\""))
-                .collect();
-            let placeholders = vec!["?"; columns.len()].join(",");
-            // 保留 rowid：反查五笔编码时用 rowid 作最后的排序键。
-            let mut insert = transaction.prepare(&format!(
-                "INSERT INTO \"{table}\"({}) VALUES({placeholders})",
-                columns.join(",")
-            ))?;
-            let mut rows = select.query([])?;
-            while let Some(row) = rows.next()? {
-                let values = (0..columns.len())
-                    .map(|index| row.get::<_, rusqlite::types::Value>(index))
+        output.execute("ATTACH DATABASE ?1 AS wubi_source", [source_uri.as_str()])?;
+        let copy_result = (|| -> rusqlite::Result<()> {
+            let transaction = output.transaction()?;
+            let mut added = false;
+            for table in SPLIT_WUBI_TABLES {
+                let present: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM main.sqlite_master WHERE type='table' AND name=?1)",
+                    [table],
+                    |row| row.get(0),
+                )?;
+                if present {
+                    continue;
+                }
+                let schema = transaction
+                    .prepare("SELECT sql FROM wubi_source.sqlite_master WHERE tbl_name=?1 AND sql IS NOT NULL ORDER BY type='index', rowid")?
+                    .query_map([table], |row| row.get::<_, String>(0))?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
-                insert.execute(rusqlite::params_from_iter(values))?;
+                let Some((create, indexes)) = schema.split_first() else {
+                    continue;
+                };
+                transaction.execute_batch(create)?;
+                let columns: Vec<String> = {
+                    let select = transaction
+                        .prepare(&format!("SELECT rowid,* FROM wubi_source.\"{table}\""))?;
+                    select
+                        .column_names()
+                        .map(|name| format!("\"{}\"", name.replace('"', "\"\"")))
+                        .collect()
+                };
+                let column_list = columns.join(",");
+                transaction.execute_batch(&format!(
+                    "INSERT INTO main.\"{table}\"({column_list}) SELECT {column_list} FROM wubi_source.\"{table}\""
+                ))?;
+                for index in indexes {
+                    transaction.execute_batch(index)?;
+                }
+                transaction.execute_batch(&format!("ANALYZE main.\"{table}\""))?;
+                added = true;
             }
-            for index in indexes {
-                transaction.execute_batch(index)?;
+            if mark_replay && added {
+                transaction.execute_batch(&format!(
+                    "CREATE TABLE IF NOT EXISTS main.\"{WUBI_REPLAY_PENDING}\"(pending INTEGER)"
+                ))?;
             }
-            transaction.execute_batch(&format!("ANALYZE \"{table}\""))?;
-            added = true;
-        }
-        if mark_replay && added {
-            transaction.execute_batch(&format!(
-                "CREATE TABLE IF NOT EXISTS \"{WUBI_REPLAY_PENDING}\"(pending INTEGER)"
-            ))?;
-        }
-        transaction.commit()
+            transaction.commit()
+        })();
+        let detach_result = output.execute_batch("DETACH DATABASE wubi_source");
+        copy_result.and(detach_result)
     })();
     merged.map_err(|_| {
         EngineError::failed(format!(
@@ -768,6 +1138,155 @@ fn merge_split_wubi_marked(resources: &Path, main_db: &Path, mark_replay: bool) 
             source.display()
         ))
     })
+}
+
+#[derive(Clone, Copy, Default)]
+struct MainDictionaryInspection {
+    needs_reverse_indexes: bool,
+    probed_table_exists: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct MainInspectionKey {
+    path: PathBuf,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    len: u64,
+    change_counter: u32,
+    schema_cookie: u32,
+    probe_table: Option<String>,
+}
+
+const MAIN_INSPECTION_CACHE_CAPACITY: usize = 16;
+
+static MAIN_INSPECTION_CACHE: OnceLock<Mutex<LruCache<MainInspectionKey, MainDictionaryInspection>>> =
+    OnceLock::new();
+
+fn main_inspection_cache(
+) -> &'static Mutex<LruCache<MainInspectionKey, MainDictionaryInspection>> {
+    MAIN_INSPECTION_CACHE.get_or_init(|| {
+        Mutex::new(LruCache::new(
+            NonZeroUsize::new(MAIN_INSPECTION_CACHE_CAPACITY).unwrap(),
+        ))
+    })
+}
+
+// SQLite v3 header: change_counter is bytes 24..28 and schema_cookie is bytes 40..44.
+fn sqlite_header_cache_key(
+    resolved: &Path,
+    probe_table: Option<&str>,
+) -> Option<MainInspectionKey> {
+    if has_sqlite_sidecar(resolved) {
+        return None;
+    }
+    let mut file = crate::paths::open_file_no_follow(resolved).ok()?;
+    let metadata = file.metadata().ok()?;
+    let mut header = [0u8; 44];
+    file.read_exact(&mut header).ok()?;
+    if &header[..16] != b"SQLite format 3\0" {
+        return None;
+    }
+    let change_counter = u32::from_be_bytes(header[24..28].try_into().ok()?);
+    let schema_cookie = u32::from_be_bytes(header[40..44].try_into().ok()?);
+    #[cfg(unix)]
+    let (dev, ino) = {
+        use std::os::unix::fs::MetadataExt;
+        (metadata.dev(), metadata.ino())
+    };
+    Some(MainInspectionKey {
+        path: resolved.to_path_buf(),
+        #[cfg(unix)]
+        dev,
+        #[cfg(unix)]
+        ino,
+        len: metadata.len(),
+        change_counter,
+        schema_cookie,
+        probe_table: probe_table.map(str::to_owned),
+    })
+}
+
+fn record_untouched_main_inspection(
+    path: &Path,
+    probe_table: Option<&str>,
+    inspection: MainDictionaryInspection,
+) {
+    let Ok(resolved) = crate::paths::sqlite_read_only_path_no_follow(path) else {
+        return;
+    };
+    if let Some(key) = sqlite_header_cache_key(&resolved, probe_table) {
+        let mut cache = main_inspection_cache()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        cache.put(key, inspection);
+    }
+}
+
+fn inspect_main_dictionary(
+    path: &Path,
+    name: &str,
+    probe_table: Option<&str>,
+) -> Result<MainDictionaryInspection> {
+    let Ok(resolved) = crate::paths::sqlite_read_only_path_no_follow(path) else {
+        return Ok(MainDictionaryInspection {
+            needs_reverse_indexes: true,
+            probed_table_exists: probe_table.is_some(),
+        });
+    };
+    let cache_key = sqlite_header_cache_key(&resolved, probe_table);
+    if let Some(key) = cache_key.as_ref() {
+        let mut cache = main_inspection_cache()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(&cached) = cache.get(key) {
+            return Ok(cached);
+        }
+    }
+    let Ok(connection) = Connection::open_with_flags(
+        &resolved,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) else {
+        return Ok(MainDictionaryInspection {
+            needs_reverse_indexes: true,
+            probed_table_exists: probe_table.is_some(),
+        });
+    };
+    if connection.busy_timeout(Duration::ZERO).is_err() {
+        return Ok(MainDictionaryInspection {
+            needs_reverse_indexes: true,
+            probed_table_exists: probe_table.is_some(),
+        });
+    }
+    match crate::format::check_format_version(&connection, name) {
+        Ok(_) | Err(EngineError::Sqlite(_)) => {}
+        Err(error) => return Err(error),
+    }
+    let needs_reverse = needs_reverse_indexes(&connection).unwrap_or(true);
+    let probed_table_exists = match probe_table {
+        Some(table) => connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1 COLLATE NOCASE)",
+                [table],
+                |row| row.get(0),
+            )
+            .unwrap_or(true),
+        None => false,
+    };
+    let inspection = MainDictionaryInspection {
+        needs_reverse_indexes: needs_reverse,
+        probed_table_exists,
+    };
+    if let Some(key) = cache_key {
+        let mut cache = main_inspection_cache()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        cache.put(key, inspection);
+    }
+    Ok(inspection)
 }
 
 /// 资源目录里的主库或五笔库在复制、合并进代次之前先查文件内版本（[`crate::format::check_format_version`]）：比这个引擎新的格式拒绝，旧格式和没有 `metadata` 表的旧发布照常使用。`name` 只用于错误信息。文件不在、打不开或不是数据库时这里不报错，复制与合并照原来的方式报告它。
@@ -824,15 +1343,28 @@ pub(super) fn stage_generation_copies(
         }
         let mut input = crate::paths::open_file_no_follow(&source)?;
         // 出错时丢弃 `TempPath` 会删掉这次自己的临时文件。写入句柄在块结束时关闭，Windows 不能改名打开着的文件。
-        let incoming = {
-            let (mut output, incoming) = tempfile::Builder::new()
-                .prefix(&format!("{name}."))
-                .suffix(STAGE_SUFFIX)
-                .make_in(generation, create_private_file)?
-                .into_parts();
-            copy_by_read_write(&mut input, &mut output)?;
-            output.sync_all()?;
-            incoming
+        #[cfg(target_os = "macos")]
+        let cloned = tempfile::Builder::new()
+            .prefix(&format!("{name}."))
+            .suffix(STAGE_SUFFIX)
+            .make_in(generation, |path| clone_file_no_follow(&source, path))
+            .ok()
+            .map(|file| file.into_parts().1);
+        #[cfg(not(target_os = "macos"))]
+        let cloned: Option<tempfile::TempPath> = None;
+
+        let incoming = match cloned {
+            Some(incoming) => incoming,
+            None => {
+                let (mut output, incoming) = tempfile::Builder::new()
+                    .prefix(&format!("{name}."))
+                    .suffix(STAGE_SUFFIX)
+                    .make_in(generation, create_private_file)?
+                    .into_parts();
+                copy_by_read_write(&mut input, &mut output)?;
+                output.sync_all()?;
+                incoming
+            }
         };
         match fs::rename(&incoming, &target) {
             Ok(()) => {
@@ -2614,5 +3146,135 @@ mod tests {
             ..paths
         };
         check_read_only_layout(&generation).unwrap();
+    }
+
+    #[test]
+    fn deferred_wubi_preparation_skips_merge_until_activated_then_replays_and_indexes() {
+        let root = tempfile::tempdir().unwrap();
+        let resources = resources(root.path());
+        let wubi = resources.join(assets::WUBI_DICTIONARY);
+        sql(
+            &wubi,
+            "CREATE TABLE wubi86(\"key\" TEXT NOT NULL,\"value\" TEXT NOT NULL,\"weight\" INTEGER NOT NULL DEFAULT 0,UNIQUE(\"key\",\"value\"));
+             CREATE INDEX idx_wubi86_key_weight ON wubi86(\"key\",\"weight\" DESC);
+             INSERT INTO wubi86(rowid,\"key\",\"value\",weight) VALUES(7,'aaaa','工',90),(9,'wqvb','你好',100);",
+        );
+        let user = root.path().join("user");
+        fs::create_dir_all(&user).unwrap();
+        let journal = user.join(assets::USER_JOURNAL);
+        sql(&journal, OPERATIONS_DDL);
+        sql(
+            &journal,
+            "INSERT INTO user_dictionary_operations(dictionary,key,value,operation,weight,user_inserted,updated_at) VALUES
+               ('wubi','wqvb','你好', 'upsert', 555, 0, 1)",
+        );
+        let cache = root.path().join("cache");
+
+        let paths = prepare_runtime_paths_deferred_wubi(
+            &resources,
+            &user,
+            &cache,
+            "deferred-v1",
+            SchemeSet::ALL,
+        )
+        .unwrap();
+        let main = paths.dictionary(assets::MAIN_DICTIONARY);
+        assert_eq!(
+            weight(&main, "SELECT count(*) FROM sqlite_master WHERE name='wubi86'"),
+            Some(0),
+            "cold deferred generation must not eagerly merge wubi86"
+        );
+
+        let reopened = prepare_runtime_paths_deferred_wubi(
+            &resources,
+            &user,
+            &cache,
+            "deferred-v1",
+            SchemeSet::ALL,
+        )
+        .unwrap();
+        assert_eq!(reopened, paths);
+        assert_eq!(
+            weight(&main, "SELECT count(*) FROM sqlite_master WHERE name='wubi86'"),
+            Some(0),
+            "warm deferred reopen must not eagerly merge wubi86"
+        );
+
+        assert!(ensure_wubi_merged(&paths, &wubi).unwrap());
+        assert_eq!(
+            weight(&main, "SELECT rowid FROM wubi86 WHERE value='工'"),
+            Some(7)
+        );
+        assert_eq!(
+            weight(&main, "SELECT weight FROM wubi86 WHERE value='你好'"),
+            Some(555)
+        );
+        assert_eq!(reverse_indexes(&main), ["idx_wubi86_value"]);
+        assert!(!ensure_wubi_merged(&paths, &wubi).unwrap());
+    }
+
+    #[test]
+    fn truncated_sqlite_source_is_rejected_by_prepare_runtime_paths() {
+        for payload in [b"SQLite format 3\0".as_slice(), &[b'S'; 100]] {
+            let root = tempfile::tempdir().unwrap();
+            let res = root.path().join("resources");
+            fs::create_dir_all(&res).unwrap();
+            fs::write(res.join(assets::MAIN_DICTIONARY), payload).unwrap();
+            fs::write(res.join(assets::ENGLISH_DICTIONARY), payload).unwrap();
+            let err = prepare_runtime_paths(
+                &res,
+                &root.path().join("user"),
+                &root.path().join("cache"),
+                "truncated-v1",
+            )
+            .unwrap_err();
+            assert!(
+                err.to_string().contains(diagnostics::RUNTIME_COPY_FAILED),
+                "unexpected error: {err}"
+            );
+            assert!(
+                !root
+                    .path()
+                    .join("user/dictionaries/truncated-v1")
+                    .join(assets::GENERATION_READY)
+                    .exists()
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cloned_databases_strip_group_world_write_bits() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let res = resources(root.path());
+        for name in [assets::MAIN_DICTIONARY, assets::ENGLISH_DICTIONARY] {
+            fs::set_permissions(res.join(name), fs::Permissions::from_mode(0o666)).unwrap();
+        }
+        let paths = prepare_runtime_paths(
+            &res,
+            &root.path().join("user"),
+            &root.path().join("cache"),
+            "perms-v1",
+        )
+        .unwrap();
+        for name in [assets::MAIN_DICTIONARY, assets::ENGLISH_DICTIONARY] {
+            let mode = fs::metadata(paths.dictionary(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777;
+            assert_eq!(mode & 0o022, 0, "group/world write bits leaked: {mode:o}");
+            assert_eq!(mode & 0o600, 0o600, "owner rw missing: {mode:o}");
+        }
+        let copied = root.path().join("copied-private.db");
+        copy_private_file(&res.join(assets::MAIN_DICTIONARY), &copied).unwrap();
+        let private_mode = fs::metadata(&copied).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(
+            private_mode & 0o022,
+            0,
+            "copy_private_file leaked group/world write bits: {private_mode:o}"
+        );
     }
 }

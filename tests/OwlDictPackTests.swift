@@ -26,10 +26,18 @@ final class OwlDictPackTests: XCTestCase {
   }
 
   func testResourceStoreResolvesBundledSQLiteResourcesDirectlyWithoutStagingCopy() throws {
-    let repoRoot = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-    let seedDir = repoRoot.appendingPathComponent("data/owl-rime", isDirectory: true)
+    let seedDir: URL
+    if let bundled = Bundle.main.sharedSupportURL,
+       FileManager.default.fileExists(
+         atPath: bundled.appendingPathComponent("msime/msime-pinyin.db").path
+       ) {
+      seedDir = bundled
+    } else {
+      let repoRoot = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+      seedDir = repoRoot.appendingPathComponent("data/owl-rime", isDirectory: true)
+    }
     let userRoot = FileManager.default.temporaryDirectory
       .appendingPathComponent("owl-bundled-resource-store-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: userRoot) }

@@ -56,7 +56,8 @@ pub use learning_sync::{
 };
 pub use options::{
     downloaded_wubi_merge_pending, merge_downloaded_wubi_dictionary, open_prepared_options_for,
-    prepare_options, prepare_options_for, read_only_layout_options_for, EngineOptions,
+    prepare_options, prepare_options_deferred_wubi, prepare_options_deferred_wubi_probing_table,
+    prepare_options_for, read_only_layout_options_for, DeferredWubiPrepared, EngineOptions,
 };
 pub use session::{
     local_mode_counts_as_typing, Command, EngineResult, EngineSnapshot, OnlineQuerySnapshot,

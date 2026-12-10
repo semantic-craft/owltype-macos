@@ -156,11 +156,21 @@ final class OwlRustEngineTests: XCTestCase {
       .write(to: URL(fileURLWithPath: outputPath), options: .atomic)
   }
 
+  private static func resolveSharedSupportSeedDir(filePath: StaticString = #filePath) -> URL {
+    if let bundled = Bundle.main.sharedSupportURL,
+       FileManager.default.fileExists(
+         atPath: bundled.appendingPathComponent("msime/msime-pinyin.db").path
+       ) {
+      return bundled
+    }
+    return URL(fileURLWithPath: "\(filePath)")
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("data/owl-rime", isDirectory: true)
+  }
+
   private func makeSharedSupportSeedEngine(usePreparedGeneration: Bool = true) throws -> OwlRustEngine {
-    let repoRoot = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-    let seedDir = repoRoot.appendingPathComponent("data/owl-rime")
+    let seedDir = Self.resolveSharedSupportSeedDir()
     let pinyinDB = seedDir.appendingPathComponent("msime/msime-pinyin.db")
     guard FileManager.default.fileExists(atPath: pinyinDB.path) else {
       throw XCTSkip("msime-pinyin.db not generated yet at \(pinyinDB.path)")
@@ -272,10 +282,7 @@ final class OwlRustEngineTests: XCTestCase {
   }
 
   private func makeHostPhraseEngine(userDataURL: URL) throws -> OwlRustEngine {
-    let repoRoot = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-    let seedDir = repoRoot.appendingPathComponent("data/owl-rime")
+    let seedDir = Self.resolveSharedSupportSeedDir()
     let pinyinDB = seedDir.appendingPathComponent("msime/msime-pinyin.db")
     guard FileManager.default.fileExists(atPath: pinyinDB.path) else {
       throw XCTSkip("msime-pinyin.db not generated yet at \(pinyinDB.path)")
@@ -621,8 +628,7 @@ final class OwlRustEngineTests: XCTestCase {
   func testDirectBundledResourceEnvironmentLoadsSharedSupportAndCreatesSession() throws {
     let user = URL(fileURLWithPath: "/private/tmp/owl-pinned-update-\(UUID().uuidString)")
     defer { removeResourceTestTree(user) }
-    let seed = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().appendingPathComponent("data/owl-rime")
+    let seed = Self.resolveSharedSupportSeedDir()
     let environment = OwlRustResourceEnvironment.production(
       userRoot: user,
       sharedSupportURL: seed
@@ -642,8 +648,7 @@ final class OwlRustEngineTests: XCTestCase {
   }
 
   func testActivatedGenerationUsesItsOwnAuxiliaryResources() throws {
-    let seed = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().appendingPathComponent("data/owl-rime")
+    let seed = Self.resolveSharedSupportSeedDir()
     let temporary = FileManager.default.temporaryDirectory
       .appendingPathComponent("owl-complete-generation-\(UUID().uuidString)")
     let resources = temporary.appendingPathComponent("msime")
@@ -853,10 +858,7 @@ final class OwlRustEngineTests: XCTestCase {
   }
 
   func testUpstreamGenerationKeepsJournalUnderMsimeUserAndResourcesUntouched() throws {
-    let repoRoot = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-    let seedDir = repoRoot.appendingPathComponent("data/owl-rime")
+    let seedDir = Self.resolveSharedSupportSeedDir()
     let resourcesDir = seedDir.appendingPathComponent("msime")
     let pinyinURL = resourcesDir.appendingPathComponent("msime-pinyin.db")
     guard FileManager.default.fileExists(atPath: pinyinURL.path) else {
@@ -907,10 +909,7 @@ final class OwlRustEngineTests: XCTestCase {
 
   @MainActor
   func testColdStartAndJournalReplayKeepUserStateAcrossSessions() async throws {
-    let repoRoot = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-    let seedDir = repoRoot.appendingPathComponent("data/owl-rime")
+    let seedDir = Self.resolveSharedSupportSeedDir()
     let seedResources = seedDir.appendingPathComponent("msime", isDirectory: true)
     let pinyinURL = seedResources.appendingPathComponent("msime-pinyin.db")
     let englishURL = seedResources.appendingPathComponent("msime-english.db")

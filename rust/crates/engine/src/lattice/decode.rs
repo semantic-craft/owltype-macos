@@ -190,9 +190,25 @@ pub(crate) struct SentenceNgramTables {
 
 impl SentenceNgramTables {
     pub(crate) fn load(paths: &RuntimePaths) -> Self {
+        let (bigram, trigram) = NgramTable::shared_pair(
+            &paths.dictionary(assets::BIGRAM_TABLE),
+            &paths.dictionary(assets::TRIGRAM_TABLE),
+        );
+        Self::from_tables(bigram, trigram)
+    }
+
+    pub(crate) fn try_load_cached(paths: &RuntimePaths) -> Option<Self> {
+        let (bigram, trigram) = NgramTable::shared_pair_if_cached(
+            &paths.dictionary(assets::BIGRAM_TABLE),
+            &paths.dictionary(assets::TRIGRAM_TABLE),
+        )?;
+        Some(Self::from_tables(bigram, trigram))
+    }
+
+    fn from_tables(bigram: Option<Arc<NgramTable>>, trigram: Option<Arc<NgramTable>>) -> Self {
         Self {
-            bigram: NgramTable::shared(&paths.dictionary(assets::BIGRAM_TABLE)),
-            trigram: NgramTable::shared(&paths.dictionary(assets::TRIGRAM_TABLE)),
+            bigram,
+            trigram,
             offensive: OffensiveWords::default(),
         }
     }

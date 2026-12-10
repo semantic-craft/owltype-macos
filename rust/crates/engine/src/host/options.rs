@@ -21,6 +21,7 @@ use crate::types::{
 };
 use crate::user_dictionary::generation::{
     downloaded_wubi_pending, merge_downloaded_wubi, open_prepared_runtime_paths_for,
+    prepare_runtime_paths_deferred_wubi, prepare_runtime_paths_deferred_wubi_probing_table,
     prepare_runtime_paths_for,
 };
 use crate::vietnamese::{InputMethod as VietnameseInputMethod, ToneStyle as VietnameseToneStyle};
@@ -245,6 +246,53 @@ pub fn prepare_options_for(
         enabled_schemes,
     )?;
     Ok(options_for_paths(&paths, enabled_schemes))
+}
+
+/// [`prepare_options_deferred_wubi_probing_table`] 的返回：包含就绪选项、是否在本次调用新暂存了代次，以及在同一次主词库只读检查中探测到的表是否存在。
+pub struct DeferredWubiPrepared {
+    pub options: EngineOptions,
+    pub probed_table_exists: bool,
+    pub freshly_staged: bool,
+}
+
+/// [`prepare_options`] 的延迟五笔版本：跳过冷建与热开阶段的 `msime-wubi.db` 并表，待宿主启用五笔时再调用 [`crate::ensure_wubi_merged`]。
+pub fn prepare_options_deferred_wubi(
+    resources: &str,
+    user_data: &str,
+    cache: &str,
+    content_id: &str,
+) -> Result<EngineOptions> {
+    let paths = prepare_runtime_paths_deferred_wubi(
+        Path::new(resources),
+        Path::new(user_data),
+        Path::new(cache),
+        content_id,
+        SchemeSet::ALL,
+    )?;
+    Ok(options_for_paths(&paths, SchemeSet::ALL))
+}
+
+/// 与 [`prepare_options_deferred_wubi`] 相同，并在主词库的单次只读打开中同时检查 `probe_table` 是否存在。
+pub fn prepare_options_deferred_wubi_probing_table(
+    resources: &str,
+    user_data: &str,
+    cache: &str,
+    content_id: &str,
+    probe_table: Option<&str>,
+) -> Result<DeferredWubiPrepared> {
+    let prepared = prepare_runtime_paths_deferred_wubi_probing_table(
+        Path::new(resources),
+        Path::new(user_data),
+        Path::new(cache),
+        content_id,
+        SchemeSet::ALL,
+        probe_table,
+    )?;
+    Ok(DeferredWubiPrepared {
+        options: options_for_paths(&prepared.paths, SchemeSet::ALL),
+        probed_table_exists: prepared.probed_table_exists,
+        freshly_staged: prepared.freshly_staged,
+    })
 }
 
 /// [`prepare_options_for`] 的只读版本：打开别的进程已经准备好的代次，不写 `user_data` 和代次（`open_prepared_runtime_paths_for`），产品默认值相同。给对共享状态目录没有写权限的宿主用（iOS 键盘没有完全访问）；代次没准备好或缺东西时报错，调用方改用 [`read_only_layout_options_for`]。

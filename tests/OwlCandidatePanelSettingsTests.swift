@@ -3,6 +3,8 @@
 //  OwltypeTests — #112 candidate-panel font lifecycle seam
 //
 
+import AppKit
+import CoreText
 import XCTest
 @testable import Owltype
 
@@ -295,6 +297,51 @@ final class OwlCandidatePanelSettingsTests: XCTestCase {
     let maple = settings.resolveFont(.mapleMono)
     XCTAssertEqual(maple.resolution, .fallback(.monospaced))
     XCTAssertEqual(maple.unavailableSelection, .mapleMono)
+  }
+
+  func testLocalFontCatalogCachesAvailableFamiliesAndInvalidatesOnNotifications() {
+    let center = NotificationCenter()
+    var installed = ["PingFang SC", "nOtO SeRiF cJk Sc"]
+    var loadCount = 0
+    let catalog = OwlLocalCandidateFontCatalog(notificationCenter: center) {
+      loadCount += 1
+      return installed
+    }
+    let settings = OwlCandidatePanelSettings(defaults: defaults, fontCatalog: catalog)
+
+    XCTAssertEqual(settings.resolveFont(.notoSerifSC).resolution, .installedFamily("nOtO SeRiF cJk Sc"))
+    XCTAssertEqual(settings.resolveFont(.mapleMono).resolution, .fallback(.monospaced))
+    XCTAssertEqual(settings.resolveFont(.notoSerifSC).resolution, .installedFamily("nOtO SeRiF cJk Sc"))
+    XCTAssertEqual(catalog.availableFontFamilies(), installed)
+    XCTAssertEqual(loadCount, 1)
+
+    installed.append("Maple Mono CN")
+    center.post(name: NSFontCollection.didChangeNotification, object: nil)
+    XCTAssertEqual(settings.resolveFont(.mapleMono).resolution, .installedFamily("Maple Mono CN"))
+    XCTAssertEqual(loadCount, 2)
+
+    installed.removeAll { $0 == "Maple Mono CN" }
+    center.post(name: kCTFontManagerRegisteredFontsChangedNotification as Notification.Name, object: nil)
+    XCTAssertEqual(settings.resolveFont(.mapleMono).resolution, .fallback(.monospaced))
+    XCTAssertEqual(loadCount, 3)
+  }
+
+  func testLocalFontCatalogAllowsReentrantInvalidationDuringLoadWithoutDeadlocking() {
+    let center = NotificationCenter()
+    var loadCount = 0
+    let catalog = OwlLocalCandidateFontCatalog(notificationCenter: center) {
+      loadCount += 1
+      if loadCount == 1 {
+        center.post(name: NSFontCollection.didChangeNotification, object: nil)
+        return ["PingFang SC"]
+      }
+      return ["PingFang SC", "Maple Mono CN"]
+    }
+    let settings = OwlCandidatePanelSettings(defaults: defaults, fontCatalog: catalog)
+
+    XCTAssertEqual(settings.resolveFont(.mapleMono).resolution, .fallback(.monospaced))
+    XCTAssertEqual(settings.resolveFont(.mapleMono).resolution, .installedFamily("Maple Mono CN"))
+    XCTAssertEqual(loadCount, 2)
   }
 }
 

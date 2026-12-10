@@ -81,7 +81,9 @@ struct OwlRerankConfiguration: Codable, Equatable {
       let descriptor = OwlRerankModelDescriptor.descriptor(for: kind)
       return Model(
         enabled: OwlExperimentalPreferences.rerankEnabled(for: kind),
-        path: resourcesURL?.appendingPathComponent("models/" + descriptor.fileName).path
+        path: resourcesURL?
+          .appendingPathComponent("models", isDirectory: true)
+          .appendingPathComponent(descriptor.fileName, isDirectory: false).path
           ?? descriptor.url(sharedSupportURL: sharedSupportURL)?.path ?? "",
         source: descriptor.source,
         version: descriptor.version,

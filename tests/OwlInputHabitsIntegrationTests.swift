@@ -547,6 +547,102 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
   }
 
   @MainActor
+  func testSmartPunctuationSkipsClientIPCForOrdinaryLetters() throws {
+    let shared = try XCTUnwrap(Bundle.main.sharedSupportURL)
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-smart-punct-ipc-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let engine = try Self.preparedSeed.makeEngine(sharedSupportURL: shared, userDataURL: root)
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    controller.destroySession()
+    controller.engineSession = engine.createSession()
+    let client = HabitsTextClient()
+    client.appID = "com.apple.TextEdit"
+    controller.client = client
+    defer { controller.destroySession(); NSApp.owlAppDelegate.owlPanel?.hidePanel() }
+    controller.engineSession?.setOption(.asciiMode, false)
+    controller.engineSession?.setOption(.asciiPunct, false)
+
+    client.selectedRangeCallCount = 0
+    client.attributedSubstringCallCount = 0
+    for scalar in UnicodeScalar("a").value...UnicodeScalar("z").value {
+      let letter = String(UnicodeScalar(scalar)!)
+      XCTAssertTrue(controller.handle(try key(letter, code: 0), client: client))
+      if scalar % 6 == 0 {
+        controller.engineSession?.clearComposition()
+        controller.engineUpdate()
+      }
+    }
+    XCTAssertEqual(client.selectedRangeCallCount, 0)
+    XCTAssertEqual(client.attributedSubstringCallCount, 0)
+    controller.engineSession?.clearComposition()
+    controller.engineUpdate()
+
+    client.text.string = "3"
+    client.text.setSelectedRange(NSRange(location: 1, length: 0))
+    client.selectedRangeCallCount = 0
+    client.attributedSubstringCallCount = 0
+    XCTAssertTrue(controller.handle(try key(".", code: 47), client: client))
+    XCTAssertEqual(client.text.string, "3.")
+    XCTAssertGreaterThan(client.selectedRangeCallCount, 0)
+    XCTAssertGreaterThan(client.attributedSubstringCallCount, 0)
+
+    client.selectedRangeCallCount = 0
+    client.attributedSubstringCallCount = 0
+    XCTAssertFalse(controller.handle(try key("1", code: 18), client: client))
+    XCTAssertFalse(controller.handle(try key("4", code: 21), client: client))
+    XCTAssertEqual(client.selectedRangeCallCount, 0)
+    XCTAssertEqual(client.attributedSubstringCallCount, 0)
+
+    client.text.string = "3"
+    client.text.setSelectedRange(NSRange(location: 1, length: 0))
+    XCTAssertTrue(controller.handle(try key(",", code: 43), client: client))
+    XCTAssertEqual(client.text.string, "3,")
+    client.text.string = "3"
+    client.text.setSelectedRange(NSRange(location: 1, length: 0))
+    XCTAssertTrue(controller.handle(try key(":", code: 41), client: client))
+    XCTAssertEqual(client.text.string, "3:")
+    XCTAssertTrue(controller.handle(try key(":", code: 41), client: client))
+    XCTAssertEqual(client.text.string, "3：")
+  }
+
+  @MainActor
+  func testRerankConfigurationSyncAdvancesEpochOnlyWhenConfigChanges() throws {
+    let shared = try XCTUnwrap(Bundle.main.sharedSupportURL)
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-rerank-sync-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let savedKeyboard = OwlExperimentalPreferences.keyboardRerankEnabled
+    let savedSettled = OwlExperimentalPreferences.settledRerankEnabled
+    OwlExperimentalPreferences.keyboardRerankEnabled = false
+    OwlExperimentalPreferences.settledRerankEnabled = false
+    defer {
+      OwlExperimentalPreferences.keyboardRerankEnabled = savedKeyboard
+      OwlExperimentalPreferences.settledRerankEnabled = savedSettled
+    }
+
+    let engine = try Self.preparedSeed.makeEngine(sharedSupportURL: shared, userDataURL: root)
+    let session = try XCTUnwrap(engine.createSession() as? OwlRustSession)
+    defer { session.destroy() }
+
+    XCTAssertTrue(session.process(keycode: UInt32(UnicodeScalar("n").value), modifiers: 0))
+    let initialEpoch = session.rerankConfigurationEpoch
+    XCTAssertEqual(initialEpoch, 1)
+    for ch in "ihao" {
+      XCTAssertTrue(session.process(keycode: UInt32(ch.unicodeScalars.first!.value), modifiers: 0))
+      XCTAssertEqual(session.rerankConfigurationEpoch, initialEpoch)
+    }
+
+    OwlExperimentalPreferences.keyboardRerankEnabled = true
+    session.syncRerankPreferences()
+    XCTAssertEqual(session.rerankConfigurationEpoch, initialEpoch + 1)
+    XCTAssertTrue(session.process(keycode: UInt32(UnicodeScalar("a").value), modifiers: 0))
+    XCTAssertEqual(session.rerankConfigurationEpoch, initialEpoch + 1)
+
+    OwlExperimentalPreferences.keyboardRerankEnabled = false
+    session.syncRerankPreferences()
+    XCTAssertEqual(session.rerankConfigurationEpoch, initialEpoch + 2)
+  }
+
+  @MainActor
   func testControllerRoundTrip() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-habits-integration-\(UUID())")
     let shared = try XCTUnwrap(Bundle.main.sharedSupportURL)
@@ -874,9 +970,15 @@ final class HabitsTextClient: NSObject, IMKTextInput {
   func setMarkedText(_ string: Any!, selectionRange: NSRange, replacementRange: NSRange) {
     text.setMarkedText(string as Any, selectedRange: selectionRange, replacementRange: replacementRange)
   }
-  func selectedRange() -> NSRange { exposesText ? text.selectedRange() : NSRange(location: NSNotFound, length: 0) }
+  var selectedRangeCallCount = 0
+  var attributedSubstringCallCount = 0
+  func selectedRange() -> NSRange {
+    selectedRangeCallCount += 1
+    return exposesText ? text.selectedRange() : NSRange(location: NSNotFound, length: 0)
+  }
   func markedRange() -> NSRange { text.markedRange() }
   func attributedSubstring(from range: NSRange) -> NSAttributedString! {
+    attributedSubstringCallCount += 1
     guard exposesText, range.location != NSNotFound, NSMaxRange(range) <= text.string.utf16.count else { return nil }
     return text.textStorage?.attributedSubstring(from: range)
   }

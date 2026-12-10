@@ -229,6 +229,95 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
     XCTAssertFalse(panel.hasRenderedComposition)
   }
 
+  func testCandidatePanelCoalescesAsyncReframeAndKeepsGeometryRefit() throws {
+    let panel = OwlSwiftUICandidatePanel()
+    defer { panel.hidePanel() }
+
+    let snapshot = OwlCandidatePanelSettings(
+      defaults: defaults,
+      fontCatalog: AppearanceLifecycleFontCatalog([])
+    ).snapshot()
+    let pageZero = OwlPanelContent(
+      preedit: "ni",
+      cursor: 2,
+      selStart: 0,
+      selEnd: 2,
+      candidates: [
+        CandidateViewModel(id: 0, label: "1", text: "你"),
+        CandidateViewModel(id: 1, label: "2", text: "拟")
+      ],
+      highlightedIndex: 0,
+      page: 0,
+      hasPrevPage: false,
+      hasNextPage: true,
+      isVertical: false,
+      schemaID: "rime_ice",
+      anchor: NSRect(x: 200, y: 200, width: 1, height: 18)
+    )
+
+    XCTAssertTrue(panel.update(pageZero, settings: snapshot))
+    XCTAssertTrue(panel.hasPendingReframe)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    XCTAssertFalse(panel.hasPendingReframe)
+
+    let steadyState = OwlPanelContent(
+      preedit: "nihaoshijie",
+      cursor: 11,
+      selStart: 0,
+      selEnd: 11,
+      candidates: [
+        CandidateViewModel(id: 0, label: "1", text: "你好世界"),
+        CandidateViewModel(id: 1, label: "2", text: "你好时间"),
+        CandidateViewModel(id: 2, label: "3", text: "你好事件")
+      ],
+      highlightedIndex: 0,
+      page: 0,
+      hasPrevPage: false,
+      hasNextPage: true,
+      isVertical: false,
+      schemaID: "rime_ice",
+      anchor: NSRect(x: 200, y: 200, width: 1, height: 18)
+    )
+    XCTAssertFalse(panel.update(steadyState, settings: snapshot))
+    XCTAssertTrue(panel.hasPendingReframe)
+
+    let scrollTwoRows = OwlPanelContent(
+      preedit: "nihaoshijie",
+      cursor: 11,
+      selStart: 0,
+      selEnd: 11,
+      candidates: [
+        CandidateViewModel(id: 0, label: "1", text: "你好世界"),
+        CandidateViewModel(id: 1, label: "2", text: "你好时间")
+      ],
+      highlightedIndex: 0,
+      page: 0,
+      hasPrevPage: false,
+      hasNextPage: true,
+      isVertical: false,
+      schemaID: "rime_ice",
+      anchor: NSRect(x: 200, y: 200, width: 1, height: 18),
+      scrollRows: [
+        OwlScrollRow(id: 1, candidates: [CandidateViewModel(id: 2, label: "", text: "你好事件")]),
+        OwlScrollRow(id: 2, candidates: [CandidateViewModel(id: 3, label: "", text: "你好十节")])
+      ]
+    )
+    XCTAssertFalse(panel.update(scrollTwoRows, settings: snapshot))
+    XCTAssertTrue(panel.hasPendingReframe)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    XCTAssertFalse(panel.hasPendingReframe)
+    let settledFitting = try XCTUnwrap(panel.contentView?.fittingSize)
+    XCTAssertEqual(panel.frame.size.width, settledFitting.width, accuracy: 1.0)
+    XCTAssertEqual(panel.frame.size.height, settledFitting.height, accuracy: 1.0)
+
+    panel.panelState.isExpanded = true
+    XCTAssertFalse(panel.update(steadyState, settings: snapshot))
+    XCTAssertFalse(panel.panelState.isExpanded)
+    XCTAssertTrue(panel.hasPendingReframe)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    XCTAssertFalse(panel.hasPendingReframe)
+  }
+
   func testSwitchingOrientationFromVerticalToAutoClearsVerticalAfterRefreshPreferences() throws {
     let delegate = NSApp.owlAppDelegate
     let previousOrientation = OwlDefaults.standard.object(forKey: "OwlPanelOrientation")

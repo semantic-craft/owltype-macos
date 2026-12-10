@@ -5,10 +5,13 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::{Arc, Mutex};
 
-use msime_engine::host::{prepare_options, Command, EngineOptions, Session as EngineSession};
+use msime_engine::host::{
+    prepare_options_deferred_wubi_probing_table, Command, EngineOptions, Session as EngineSession,
+};
 use msime_engine::{
-    ensure_english_schema, reject_redirected_directory, roots_overlap, SchemeType,
-    ShuangpinCustomTable, ShuangpinProfileKind,
+    advise_generation_page_cache, ensure_english_schema, ensure_wubi_merged,
+    reject_redirected_directory, roots_overlap, GenerationPrefetch, RuntimePaths, SchemeSet,
+    SchemeType, ShuangpinCustomTable, ShuangpinProfileKind,
 };
 use msime_input_runtime::{Action, Runtime, View};
 use serde::{Deserialize, Serialize};
@@ -18,8 +21,9 @@ use crate::pinned_transform::{OwlPinnedState, OwlPinnedTransform};
 use crate::punctuation_menu::PunctuationMenu;
 use crate::rerank;
 use crate::session_roots::{
-    prepare_explicit_roots, product_engine_options, reconcile_quick_phrases, resolve_pinyin_source,
-    stage_file_if_needed, QuickPhraseReconciliation, SessionRoots, StageOutcome,
+    prepare_explicit_roots, product_engine_options, reconcile_generation_quick_phrases,
+    reconcile_quick_phrases, resolve_pinyin_source, stage_file_if_needed,
+    QuickPhraseReconciliation, SessionRoots, StageOutcome,
 };
 
 pub struct OwlMsimeSession {
@@ -28,6 +32,8 @@ pub struct OwlMsimeSession {
     pub(crate) options: EngineOptions,
     pub(crate) source_pinyin_path: PathBuf,
     pub(crate) staged_pinyin_path: PathBuf,
+    pub(crate) wubi_source_path: Option<PathBuf>,
+    pub(crate) wubi_merged: bool,
     pub(crate) page_size: u8,
     pub(crate) input_mode: String,
     pub(crate) pinyin_scheme: String,
@@ -41,6 +47,7 @@ pub struct OwlMsimeSession {
     pub(crate) pinned_state: Arc<Mutex<OwlPinnedState>>,
     pub(crate) punctuation_menu: Option<PunctuationMenu>,
     pub(crate) punctuation_menu_generation: u64,
+    pub(crate) page_cache_prefetch: Option<GenerationPrefetch>,
     pub(crate) _temp_dir: Option<TempDir>,
 }
 
@@ -457,19 +464,32 @@ impl OwlMsimeSession {
             }
         }
 
-        let prepared = prepare_options(resources_dir, user_data_dir, cache_dir, content_id)
-            .map_err(|e| format!("failed to prepare dictionary generation: {e}"))?;
+        let prepared_result = prepare_options_deferred_wubi_probing_table(
+            resources_dir,
+            user_data_dir,
+            cache_dir,
+            content_id,
+            Some("owl_host_quick_phrases"),
+        )
+        .map_err(|e| format!("failed to prepare dictionary generation: {e}"))?;
+        let prepared = prepared_result.options;
         let resources = PathBuf::from(&prepared.resources);
         let user = PathBuf::from(&prepared.user_data);
         let cache = PathBuf::from(&prepared.cache);
         let dictionaries = PathBuf::from(&prepared.dictionaries);
         let source_pinyin = resources.join(msime_engine::assets::MAIN_DICTIONARY);
         let staged_pinyin = dictionaries.join(msime_engine::assets::MAIN_DICTIONARY);
-        reconcile_quick_phrases(
+        let wubi_candidate = resources.join(msime_engine::assets::WUBI_DICTIONARY);
+        let wubi_source_path = fs::symlink_metadata(&wubi_candidate)
+            .is_ok_and(|metadata| metadata.file_type().is_file())
+            .then_some(wubi_candidate);
+        let user_journal = user.join(msime_engine::assets::USER_JOURNAL);
+        reconcile_generation_quick_phrases(
             &source_pinyin,
             &staged_pinyin,
-            &user.join(msime_engine::assets::USER_JOURNAL),
-            QuickPhraseReconciliation::Always,
+            &user_journal,
+            prepared_result.freshly_staged,
+            prepared_result.probed_table_exists,
         )?;
 
         // Dictionary generations own only the mutable working dictionaries. Auxiliary
@@ -489,7 +509,18 @@ impl OwlMsimeSession {
         }
         let page_size = clamp_page_size(page_size);
         let options = product_engine_options(&auxiliary, &user, &cache, &dictionaries, page_size);
-        Self::create_with_options(options, source_pinyin, staged_pinyin, page_size, None)
+        let mut session = Self::create_with_options(
+            options,
+            source_pinyin,
+            staged_pinyin,
+            wubi_source_path,
+            page_size,
+            None,
+        )?;
+        if prepared_result.freshly_staged {
+            session.page_cache_prefetch = Some(advise_generation_page_cache(dictionaries));
+        }
+        Ok(session)
     }
 
     fn create_with_prepared_roots(
@@ -534,6 +565,7 @@ impl OwlMsimeSession {
             options,
             pinyin_src.to_path_buf(),
             staged_pinyin,
+            None,
             page_size,
             temp_dir,
         )
@@ -543,6 +575,7 @@ impl OwlMsimeSession {
         options: EngineOptions,
         source_pinyin_path: PathBuf,
         staged_pinyin_path: PathBuf,
+        wubi_source_path: Option<PathBuf>,
         page_size: u8,
         temp_dir: Option<TempDir>,
     ) -> Result<Self, String> {
@@ -572,6 +605,8 @@ impl OwlMsimeSession {
             options,
             source_pinyin_path,
             staged_pinyin_path,
+            wubi_merged: wubi_source_path.is_none(),
+            wubi_source_path,
             page_size,
             input_mode: "chinese".to_owned(),
             pinyin_scheme: "quanpin".to_owned(),
@@ -585,6 +620,7 @@ impl OwlMsimeSession {
             pinned_state,
             punctuation_menu: None,
             punctuation_menu_generation: 0,
+            page_cache_prefetch: None,
             _temp_dir: temp_dir,
         })
     }
@@ -847,18 +883,41 @@ impl OwlMsimeSession {
         }
     }
 
+    pub(crate) fn ensure_wubi_ready(&mut self) -> Result<bool, String> {
+        if self.wubi_merged {
+            return Ok(false);
+        }
+        let Some(wubi_source) = self.wubi_source_path.as_ref() else {
+            self.wubi_merged = true;
+            return Ok(false);
+        };
+        let paths = RuntimePaths {
+            resources: PathBuf::from(&self.options.resources),
+            user_data: PathBuf::from(&self.options.user_data),
+            cache: PathBuf::from(&self.options.cache),
+            dictionaries: PathBuf::from(&self.options.dictionaries),
+        };
+        self.page_cache_prefetch = None;
+        let merged = ensure_wubi_merged(&paths, wubi_source)
+            .map_err(|e| format!("failed to merge wubi dictionary: {e}"))?;
+        self.wubi_merged = true;
+        Ok(merged)
+    }
+
     pub(crate) fn rebuild_engine_if_needed(&mut self) -> Result<(), String> {
         self.rebuild_engine_if_needed_with_force(false)
     }
 
     pub(crate) fn rebuild_engine_if_needed_with_force(&mut self, force: bool) -> Result<(), String> {
-        let desired_scheme = if self.input_mode == "wubi" {
-            SchemeType::Wubi as u8
+        let desired_scheme_kind = if self.input_mode == "wubi" {
+            SchemeType::Wubi
         } else if shuangpin_profile_for_name(&self.pinyin_scheme).is_some() {
-            SchemeType::Shuangpin as u8
+            SchemeType::Shuangpin
         } else {
-            SchemeType::Quanpin as u8
+            SchemeType::Quanpin
         };
+        let desired_scheme = desired_scheme_kind as u8;
+        let desired_enabled = SchemeSet::of(&[desired_scheme_kind]);
         let desired_profile = shuangpin_profile_for_name(&self.pinyin_scheme)
             .unwrap_or(ShuangpinProfileKind::Xiaohe) as u8;
         let desired_wubi_mixed = self.input_mode == "wubi" && self.pinyin_scheme == "wubi_pinyin";
@@ -872,6 +931,7 @@ impl OwlMsimeSession {
 
         if force
             || self.options.scheme != desired_scheme
+            || self.options.enabled_schemes != desired_enabled
             || self.options.shuangpin_profile != desired_profile
             || self.options.wubi_mixed_pinyin != desired_wubi_mixed
             || self.options.single_character_only != desired_single_only
@@ -879,6 +939,7 @@ impl OwlMsimeSession {
         {
             let _ = self.runtime.dispatch(Action::Command(Command::Cancel));
             self.options.scheme = desired_scheme;
+            self.options.enabled_schemes = desired_enabled;
             self.options.quick_phrase_candidates = self.quick_phrase_candidates;
             self.options.shuangpin_profile = desired_profile;
             self.options.wubi_mixed_pinyin = desired_wubi_mixed;

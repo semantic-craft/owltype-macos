@@ -1,6 +1,9 @@
+use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
 
 use msime_engine::host::EngineOptions;
 use msime_engine::{
@@ -254,12 +257,208 @@ fn has_seed_quick_phrase_schema(conn: &Connection) -> rusqlite::Result<bool> {
     Ok(index && table_requires_autoindex == Some(autoindex))
 }
 
-fn has_sqlite_sidecar(path: &Path) -> bool {
+pub(crate) fn has_sqlite_sidecar(path: &Path) -> bool {
     ["-wal", "-journal"].into_iter().any(|suffix| {
         let mut sidecar = path.as_os_str().to_owned();
         sidecar.push(suffix);
         Path::new(&sidecar).exists()
     })
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct SeedSchemaKey {
+    path: PathBuf,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    len: u64,
+    change_counter: u32,
+    schema_cookie: u32,
+}
+
+fn seed_schema_key(path: &Path) -> Option<SeedSchemaKey> {
+    if has_sqlite_sidecar(path) {
+        return None;
+    }
+    let mut file = fs::File::open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    let mut header = [0u8; 44];
+    file.read_exact(&mut header).ok()?;
+    if &header[..16] != b"SQLite format 3\0" {
+        return None;
+    }
+    let change_counter = u32::from_be_bytes(header[24..28].try_into().ok()?);
+    let schema_cookie = u32::from_be_bytes(header[40..44].try_into().ok()?);
+    #[cfg(unix)]
+    let (dev, ino) = {
+        use std::os::unix::fs::MetadataExt;
+        (metadata.dev(), metadata.ino())
+    };
+    Some(SeedSchemaKey {
+        path: path.to_path_buf(),
+        #[cfg(unix)]
+        dev,
+        #[cfg(unix)]
+        ino,
+        len: metadata.len(),
+        change_counter,
+        schema_cookie,
+    })
+}
+
+pub(crate) fn source_has_clean_seed_quick_phrase_schema(source: &Path) -> Result<bool, String> {
+    static CACHE: OnceLock<Mutex<HashMap<SeedSchemaKey, bool>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = seed_schema_key(source);
+    if let Some(key) = key.as_ref() {
+        let guard = cache.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(&clean) = guard.get(key) {
+            return Ok(clean);
+        }
+    }
+    let conn = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| format!("HOST_PHRASE_CLEANUP_FAILED: open database: {e}"))?;
+    let clean = !has_legacy_tracking(&conn)?
+        && has_seed_quick_phrase_schema(&conn)
+            .map_err(|e| format!("HOST_PHRASE_CLEANUP_FAILED: inspect base schema: {e}"))?;
+    if let Some(key) = key {
+        let mut guard = cache.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.len() >= 16 {
+            guard.clear();
+        }
+        guard.insert(key, clean);
+    }
+    Ok(clean)
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct JournalFileStamp {
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    len: u64,
+    modified_secs: u64,
+    modified_nanos: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ReconciledQuickPhraseKey {
+    source: SeedSchemaKey,
+    staged: SeedSchemaKey,
+    journal: Option<JournalFileStamp>,
+}
+
+fn journal_file_stamp(path: &Path) -> Option<Option<JournalFileStamp>> {
+    if has_sqlite_sidecar(path) {
+        return None;
+    }
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
+        Err(_) => None,
+        Ok(metadata) => {
+            if !metadata.file_type().is_file() {
+                return None;
+            }
+            let modified = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+            #[cfg(unix)]
+            let (dev, ino) = {
+                use std::os::unix::fs::MetadataExt;
+                (metadata.dev(), metadata.ino())
+            };
+            Some(Some(JournalFileStamp {
+                #[cfg(unix)]
+                dev,
+                #[cfg(unix)]
+                ino,
+                len: metadata.len(),
+                modified_secs: modified.as_secs(),
+                modified_nanos: modified.subsec_nanos(),
+            }))
+        }
+    }
+}
+
+fn reconciled_quick_phrase_cache() -> &'static Mutex<HashMap<ReconciledQuickPhraseKey, ()>> {
+    static CACHE: OnceLock<Mutex<HashMap<ReconciledQuickPhraseKey, ()>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(crate) fn reconcile_generation_quick_phrases(
+    source: &Path,
+    staged: &Path,
+    user_journal: &Path,
+    freshly_staged: bool,
+    legacy_table_exists: bool,
+) -> Result<bool, String> {
+    if source == staged {
+        return Ok(false);
+    }
+    if !legacy_table_exists {
+        if let (Some(source_key), Some(staged_key), Some(journal_stamp)) = (
+            seed_schema_key(source),
+            seed_schema_key(staged),
+            journal_file_stamp(user_journal),
+        ) {
+            let key = ReconciledQuickPhraseKey {
+                source: source_key.clone(),
+                staged: staged_key.clone(),
+                journal: journal_stamp.clone(),
+            };
+            {
+                let cache = reconciled_quick_phrase_cache()
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                if cache.contains_key(&key) {
+                    return Ok(false);
+                }
+            }
+            let untouched_from_seed = journal_stamp.is_none()
+                && staged_key.len == source_key.len
+                && staged_key.change_counter == source_key.change_counter
+                && staged_key.schema_cookie == source_key.schema_cookie
+                && source_has_clean_seed_quick_phrase_schema(source)?;
+            if untouched_from_seed {
+                let mut cache = reconciled_quick_phrase_cache()
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                if cache.len() >= 16 {
+                    cache.clear();
+                }
+                cache.insert(key, ());
+                return Ok(false);
+            }
+        }
+    }
+
+    let mode = if freshly_staged {
+        QuickPhraseReconciliation::FreshStage
+    } else {
+        QuickPhraseReconciliation::Always
+    };
+    let changed = reconcile_quick_phrases(source, staged, user_journal, mode)?;
+    if let (Some(source_key), Some(staged_key), Some(journal_stamp)) = (
+        seed_schema_key(source),
+        seed_schema_key(staged),
+        journal_file_stamp(user_journal),
+    ) {
+        let mut cache = reconciled_quick_phrase_cache()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if cache.len() >= 16 {
+            cache.clear();
+        }
+        cache.insert(
+            ReconciledQuickPhraseKey {
+                source: source_key,
+                staged: staged_key,
+                journal: journal_stamp,
+            },
+            (),
+        );
+    }
+    Ok(changed)
 }
 
 pub(crate) fn reconcile_quick_phrases(
@@ -285,11 +484,15 @@ pub(crate) fn reconcile_quick_phrases(
             return Ok(false);
         }
     }
+    if matches!(mode, QuickPhraseReconciliation::LegacyOnly) {
+        let conn = Connection::open_with_flags(staged, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| format!("HOST_PHRASE_CLEANUP_FAILED: open database: {e}"))?;
+        if !has_legacy_tracking(&conn)? {
+            return Ok(false);
+        }
+    }
     let mut conn = Connection::open(staged)
         .map_err(|e| format!("HOST_PHRASE_CLEANUP_FAILED: open database: {e}"))?;
-    if matches!(mode, QuickPhraseReconciliation::LegacyOnly) && !has_legacy_tracking(&conn)? {
-        return Ok(false);
-    }
 
     conn.execute(
         "ATTACH DATABASE ?1 AS owl_seed_source",
@@ -437,7 +640,7 @@ pub(crate) fn product_engine_options(
         cache: cache.to_string_lossy().into_owned(),
         dictionaries: dictionaries.to_string_lossy().into_owned(),
         scheme: SchemeType::Quanpin as u8,
-        enabled_schemes: SchemeSet::ALL,
+        enabled_schemes: SchemeSet::of(&[SchemeType::Quanpin]),
         shuangpin_profile: ShuangpinProfileKind::Xiaohe as u8,
         shuangpin_custom_profile: None,
         shuangpin_preedit_uses_raw: true,

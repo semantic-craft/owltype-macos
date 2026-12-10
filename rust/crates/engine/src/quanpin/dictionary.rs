@@ -293,11 +293,36 @@ impl QuanpinDictionary {
 
     /// Opens the generation's `msime-pinyin.db`, loads the n-gram tables, the personal context store and the typo profile off the keystroke path, and warms the statement cache (QD:231-268).
     pub fn new(paths: &RuntimePaths) -> Self {
-        let database = PinyinDatabase::open(&paths.dictionary(MAIN_DICTIONARY));
-        database.warm_up();
-        // 构造时预热并保留表；共享缓存淘汰不能让按键查询重新映射和检查整张表。
-        let mut sentence_tables = SentenceNgramTables::load(paths);
-        sentence_tables.set_offensive_words(database.offensive_words());
+        let (database, sentence_tables) =
+            if let Some(mut sentence_tables) = SentenceNgramTables::try_load_cached(paths) {
+                let database = PinyinDatabase::open(&paths.dictionary(MAIN_DICTIONARY));
+                database.warm_up();
+                sentence_tables.set_offensive_words(database.offensive_words());
+                (database, sentence_tables)
+            } else {
+                #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+                {
+                    let database = PinyinDatabase::open(&paths.dictionary(MAIN_DICTIONARY));
+                    database.warm_up();
+                    let mut sentence_tables = SentenceNgramTables::load(paths);
+                    sentence_tables.set_offensive_words(database.offensive_words());
+                    (database, sentence_tables)
+                }
+                #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+                {
+                    std::thread::scope(|scope| {
+                        let tables_handle = scope.spawn(|| SentenceNgramTables::load(paths));
+                        let database = PinyinDatabase::open(&paths.dictionary(MAIN_DICTIONARY));
+                        database.warm_up();
+                        let offensive = database.offensive_words();
+                        let mut sentence_tables = tables_handle
+                            .join()
+                            .unwrap_or_else(|_| SentenceNgramTables::load(paths));
+                        sentence_tables.set_offensive_words(offensive);
+                        (database, sentence_tables)
+                    })
+                }
+            };
         let journal = paths.user(USER_JOURNAL);
         let personal = PersonalNgramStore::for_journal(&journal);
         drop(personal.model());

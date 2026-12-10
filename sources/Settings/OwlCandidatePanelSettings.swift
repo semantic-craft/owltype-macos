@@ -4,6 +4,7 @@
 //
 
 import AppKit
+import CoreText
 import SwiftUI
 
 /// Candidate-panel appearance mode. `system` follows the host environment; `light` / `dark`
@@ -82,11 +83,100 @@ struct OwlCandidateFont: Sendable, Equatable {
 /// `NSFontManager.shared`; lifecycle tests substitute a deterministic in-memory catalog.
 protocol OwlCandidateFontCatalog {
   func availableFontFamilies() -> [String]
+  func matchingFontFamily(from preferredFamilies: [String]) -> String?
 }
 
-struct OwlLocalCandidateFontCatalog: OwlCandidateFontCatalog {
+extension OwlCandidateFontCatalog {
+  func matchingFontFamily(from preferredFamilies: [String]) -> String? {
+    let available = availableFontFamilies()
+    return preferredFamilies.lazy.compactMap { preferred in
+      available.first { $0.caseInsensitiveCompare(preferred) == .orderedSame }
+    }.first
+  }
+}
+
+final class OwlLocalCandidateFontCatalog: OwlCandidateFontCatalog {
+  static let shared = OwlLocalCandidateFontCatalog()
+
+  private let lock = NSLock()
+  private let notificationCenter: NotificationCenter
+  private let loader: () -> [String]
+  private var cacheGeneration: UInt64 = 0
+  private var cachedFamilies: [String]?
+  private var cachedByLowercased: [String: String]?
+  private var observers: [NSObjectProtocol] = []
+
+  init(
+    notificationCenter: NotificationCenter = .default,
+    loader: @escaping () -> [String] = { NSFontManager.shared.availableFontFamilies }
+  ) {
+    self.notificationCenter = notificationCenter
+    self.loader = loader
+    let names: [Notification.Name] = [
+      NSFontCollection.didChangeNotification,
+      kCTFontManagerRegisteredFontsChangedNotification as Notification.Name
+    ]
+    observers = names.map { name in
+      notificationCenter.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+        self?.invalidate()
+      }
+    }
+  }
+
+  deinit {
+    for observer in observers {
+      notificationCenter.removeObserver(observer)
+    }
+  }
+
+  func invalidate() {
+    lock.lock()
+    cacheGeneration &+= 1
+    cachedFamilies = nil
+    cachedByLowercased = nil
+    lock.unlock()
+  }
+
   func availableFontFamilies() -> [String] {
-    NSFontManager.shared.availableFontFamilies
+    loadSnapshot().0
+  }
+
+  func matchingFontFamily(from preferredFamilies: [String]) -> String? {
+    let lookup = loadSnapshot().1
+    for preferred in preferredFamilies {
+      if let match = lookup[preferred.lowercased()] {
+        return match
+      }
+    }
+    return nil
+  }
+
+  private func loadSnapshot() -> ([String], [String: String]) {
+    lock.lock()
+    if let families = cachedFamilies, let lookup = cachedByLowercased {
+      lock.unlock()
+      return (families, lookup)
+    }
+    let generation = cacheGeneration
+    lock.unlock()
+
+    let families = loader()
+    var lookup: [String: String] = [:]
+    lookup.reserveCapacity(families.count)
+    for family in families {
+      let key = family.lowercased()
+      if lookup[key] == nil {
+        lookup[key] = family
+      }
+    }
+
+    lock.lock()
+    if cacheGeneration == generation {
+      cachedFamilies = families
+      cachedByLowercased = lookup
+    }
+    lock.unlock()
+    return (families, lookup)
   }
 }
 
@@ -142,7 +232,7 @@ struct OwlCandidatePanelSettings {
 
   static let live = OwlCandidatePanelSettings(
     defaults: OwlDefaults.standard,
-    fontCatalog: OwlLocalCandidateFontCatalog()
+    fontCatalog: OwlLocalCandidateFontCatalog.shared
   )
 
   private static let appearanceKey = "OwlPanelAppearance"
@@ -184,6 +274,7 @@ struct OwlCandidatePanelSettings {
 
   /// Settings-window reopen/reseed boundary.
   func seed(_ state: OwlSettingsState) {
+    (fontCatalog as? OwlLocalCandidateFontCatalog)?.invalidate()
     let snapshot = snapshot()
     state.panelAppearance = snapshot.appearance
     state.skin = snapshot.skin
@@ -379,10 +470,7 @@ struct OwlCandidatePanelSettings {
     preferredFamilies: [String],
     fallback: OwlCandidateFont.SystemDesign
   ) -> OwlCandidateFont {
-    let available = fontCatalog.availableFontFamilies()
-    let family = preferredFamilies.lazy.compactMap { preferred in
-      available.first { $0.caseInsensitiveCompare(preferred) == .orderedSame }
-    }.first
+    let family = fontCatalog.matchingFontFamily(from: preferredFamilies)
     let resolution: OwlCandidateFont.Resolution = family.map { .installedFamily($0) }
       ?? .fallback(fallback)
     return OwlCandidateFont(selection: selection, resolution: resolution)

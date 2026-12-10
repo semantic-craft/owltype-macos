@@ -69,49 +69,155 @@ impl NgramTable {
         if needed as u64 > size {
             return None;
         }
+        // Scan keys sequentially via chunked `read` before mapping: avoids hundreds of
+        // cold vnode page faults on newly APFS-cloned files while populating the kernel
+        // buffer cache for the subsequent mapping, and still refuses unsorted tables.
+        let mut index = Vec::with_capacity((1 << INDEX_BITS) + 1);
+        let mut previous = 0u64;
+        let mut position = 0usize;
+        let mut remaining = count * 8;
+        if remaining > 0 {
+            const CHUNK_BYTES: usize = 512 * 1024;
+            let mut buffer = vec![0u8; remaining.min(CHUNK_BYTES)];
+            while remaining > 0 {
+                let to_read = remaining.min(buffer.len());
+                file.read_exact(&mut buffer[..to_read]).ok()?;
+                let (chunks, _) = buffer[..to_read].as_chunks::<8>();
+                for bytes in chunks {
+                    let key = u64::from_le_bytes(*bytes);
+                    if position > 0 && previous > key {
+                        return None;
+                    }
+                    previous = key;
+                    let bucket = (key >> INDEX_SHIFT) as usize;
+                    while index.len() <= bucket {
+                        index.push(position as u32);
+                    }
+                    position += 1;
+                }
+                remaining -= to_read;
+            }
+        }
+        index.resize((1 << INDEX_BITS) + 1, count as u32);
         // Only `needed` bytes are mapped: trailing bytes are legal (NG:124-126), and the header alone bounds the mapping, so a foreign file cannot make it larger than the largest valid table.
         // SAFETY: a mapping is only sound while nothing changes the file underneath it. Tables reach a generation as `<name>.incoming` and are renamed into place, never written in place (module doc, assets.rs), so the mapped inode keeps its bytes for as long as the map lives; `needed <= size` was checked above.
         let bytes = unsafe { MmapOptions::new().len(needed).map(&file) }.ok()?;
         if bytes.len() != needed {
             return None;
         }
-        let mut table = NgramTable {
+        Some(NgramTable {
             bytes,
             count,
-            index: Vec::new(),
-        };
-        // Binary search returns wrong answers rather than misses on an unsorted file, so a file built by a different tool is refused here (NG:131-134). 桶索引在同一遍里建好，不再多扫一遍映射。
-        let mut index = Vec::with_capacity((1 << INDEX_BITS) + 1);
-        let mut previous = 0;
-        for position in 0..count {
-            let key = table.key_at(position);
-            if position > 0 && previous > key {
-                return None;
-            }
-            previous = key;
-            let bucket = (key >> INDEX_SHIFT) as usize;
-            while index.len() <= bucket {
-                index.push(position as u32);
-            }
-        }
-        index.resize((1 << INDEX_BITS) + 1, count as u32);
-        table.index = index;
-        Some(table)
+            index,
+        })
+    }
+
+    fn shared_cache() -> &'static Mutex<LruCache<PathBuf, Option<Arc<NgramTable>>>> {
+        SHARED.get_or_init(|| {
+            Mutex::new(LruCache::new(
+                NonZeroUsize::new(SHARED_CACHE_CAPACITY).unwrap(),
+            ))
+        })
     }
 
     /// Cache recent tables by path, remembering a missing file too, so a generation without tables is not probed on every query (NG:138-147).
+    #[cfg(test)]
     pub fn shared(path: &Path) -> Option<Arc<NgramTable>> {
-        let mut loaded = SHARED
-            .get_or_init(|| {
-                Mutex::new(LruCache::new(
-                    NonZeroUsize::new(SHARED_CACHE_CAPACITY).unwrap(),
-                ))
-            })
+        {
+            let mut loaded = Self::shared_cache()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(cached) = loaded.get(path) {
+                return cached.clone();
+            }
+        }
+        let table = NgramTable::load(path).map(Arc::new);
+        let mut loaded = Self::shared_cache()
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        Self::shared_cached(&mut loaded, path)
+        if let Some(cached) = loaded.get(path) {
+            return cached.clone();
+        }
+        loaded.put(path.to_path_buf(), table.clone());
+        table
     }
 
+    pub(crate) fn shared_pair_if_cached(
+        first: &Path,
+        second: &Path,
+    ) -> Option<(Option<Arc<NgramTable>>, Option<Arc<NgramTable>>)> {
+        let mut loaded = Self::shared_cache()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let a = loaded.get(first)?.clone();
+        let b = loaded.get(second)?.clone();
+        Some((a, b))
+    }
+
+    pub(crate) fn shared_pair(
+        first: &Path,
+        second: &Path,
+    ) -> (Option<Arc<NgramTable>>, Option<Arc<NgramTable>>) {
+        let (cached_first, cached_second) = {
+            let mut loaded = Self::shared_cache()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            (loaded.get(first).cloned(), loaded.get(second).cloned())
+        };
+        let (first_state, second_state) = match (cached_first, cached_second) {
+            (Some(a), Some(b)) => return (a, b),
+            (Some(a), None) => (Ok(a), Err(NgramTable::load(second).map(Arc::new))),
+            (None, Some(b)) => (Err(NgramTable::load(first).map(Arc::new)), Ok(b)),
+            (None, None) => {
+                #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+                {
+                    (
+                        Err(NgramTable::load(first).map(Arc::new)),
+                        Err(NgramTable::load(second).map(Arc::new)),
+                    )
+                }
+                #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+                {
+                    std::thread::scope(|scope| {
+                        let first_handle = scope.spawn(|| NgramTable::load(first).map(Arc::new));
+                        let second_table = NgramTable::load(second).map(Arc::new);
+                        let first_table = first_handle
+                            .join()
+                            .unwrap_or_else(|_| NgramTable::load(first).map(Arc::new));
+                        (Err(first_table), Err(second_table))
+                    })
+                }
+            }
+        };
+        let mut loaded = Self::shared_cache()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let resolved_first = match first_state {
+            Ok(cached) => cached,
+            Err(table) => {
+                if let Some(existing) = loaded.get(first) {
+                    existing.clone()
+                } else {
+                    loaded.put(first.to_path_buf(), table.clone());
+                    table
+                }
+            }
+        };
+        let resolved_second = match second_state {
+            Ok(cached) => cached,
+            Err(table) => {
+                if let Some(existing) = loaded.get(second) {
+                    existing.clone()
+                } else {
+                    loaded.put(second.to_path_buf(), table.clone());
+                    table
+                }
+            }
+        };
+        (resolved_first, resolved_second)
+    }
+
+    #[cfg(test)]
     fn shared_cached(
         loaded: &mut LruCache<PathBuf, Option<Arc<NgramTable>>>,
         path: &Path,
@@ -167,6 +273,7 @@ impl NgramTable {
         self.lookup(fnv1a_words(&[before, previous, next]))
     }
 
+    #[cfg(test)]
     fn key_at(&self, index: usize) -> u64 {
         let at = HEADER_BYTES + index * 8;
         u64::from_le_bytes(self.bytes[at..at + 8].try_into().expect("eight key bytes"))

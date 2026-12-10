@@ -131,6 +131,46 @@ extension OwlInputController {
     preedit = ""
   }
 
+  private static func isASCIIPunctuationOrSymbol(_ character: UInt8) -> Bool {
+    !((character >= 97 && character <= 122)
+      || (character >= 65 && character <= 90)
+      || (character >= 48 && character <= 57)
+      || character == 32)
+  }
+
+  private func skipSmartPunctuationClientRead(
+    character: UInt8,
+    state: OwlSmartPunctuation,
+    client: IMKTextInput,
+    session: OwlRustSession
+  ) -> Bool {
+    let isRouteTrigger = character == 44 || character == 46 || character == 58
+    let canTriggerArmed = state.revert?.ascii == character
+      || (state.spaceSnapshot != nil && character == 32)
+      || (state.repeatSnapshot != nil && isRouteTrigger)
+    guard !isRouteTrigger && !canTriggerArmed else { return false }
+    let isPunctuationOrSymbol = Self.isASCIIPunctuationOrSymbol(character)
+    if isPunctuationOrSymbol {
+      let policy = clientCapabilityDecisions(for: client)
+      guard policy.selectedRange.allowed, policy.surroundingText.allowed else {
+        state.reset()
+        return true
+      }
+    }
+    if state.owner !== client {
+      state.reset()
+    }
+    state.owner = client
+    state.revert = nil
+    state.spaceSnapshot = nil
+    state.repeatSnapshot = nil
+    state.source = isPunctuationOrSymbol ? character : nil
+    if state.shadow != nil, session.input()?.isEmpty ?? true {
+      state.shadow = nil
+    }
+    return true
+  }
+
   /// Runs before engine punctuation so document context never changes candidate identities.
   func handleSmartPunctuation(_ key: UInt32, modifiers: UInt32) -> Bool {
     guard (modifiers & kReleaseMask.rawValue) == 0 else { return false }
@@ -140,6 +180,10 @@ extension OwlInputController {
           !session.option(.asciiMode), session.acceptsHostSmartPunctuation, pendingPairedClosing == nil,
           (modifiers & (kControlMask.rawValue | kAltMask.rawValue | kSuperMask.rawValue)) == 0,
           key >= 32, key < 127 else { state.reset(); return false }
+    let character = UInt8(key)
+    if skipSmartPunctuationClientRead(character: character, state: state, client: client, session: session) {
+      return false
+    }
     let policy = clientCapabilityDecisions(for: client)
     guard policy.selectedRange.allowed, policy.surroundingText.allowed else {
       state.reset(); return false
@@ -151,7 +195,6 @@ extension OwlInputController {
     state.owner = client
     let composing = !(session.input()?.isEmpty ?? true)
     let candidates = session.composition()?.candidates.count ?? 0
-    let character = UInt8(key)
     let text = String(UnicodeScalar(key)!)
     var preceding: String?
     if selected.location != NSNotFound, selected.length == 0, selected.location > 0 {

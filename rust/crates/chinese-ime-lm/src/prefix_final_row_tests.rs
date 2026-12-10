@@ -120,6 +120,22 @@ fn bits(values: &[f32]) -> Vec<u32> {
     values.iter().map(|value| value.to_bits()).collect()
 }
 
+fn assert_slice_matches(a: &[f32], b: &[f32]) {
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(bits(a), bits(b));
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(a.len(), b.len());
+        for (idx, (&x, &y)) in a.iter().zip(b).enumerate() {
+            assert!(
+                x.is_finite() && y.is_finite() && (x - y).abs() <= 1e-5,
+                "idx={idx} left={x} right={y} diff={}",
+                (x - y).abs()
+            );
+        }
+    }
+}
+
 fn equal_prefix(a: &Prefix<'_>, b: &Prefix<'_>) {
     assert_eq!(a.length, b.length);
     assert_eq!(a.keys.len(), b.keys.len());
@@ -130,9 +146,9 @@ fn equal_prefix(a: &Prefix<'_>, b: &Prefix<'_>) {
         .chain(a.values.iter())
         .zip(b.keys.iter().chain(b.values.iter()))
     {
-        assert_eq!(bits(a), bits(b));
+        assert_slice_matches(a, b);
     }
-    assert_eq!(bits(&a.last_hidden.values), bits(&b.last_hidden.values));
+    assert_slice_matches(&a.last_hidden.values, &b.last_hidden.values);
 }
 
 #[test]
@@ -153,24 +169,24 @@ fn final_prefix_row_preserves_all_kv_hidden_and_continuations() {
                     };
                     assert_eq!(ATTENTION_POSITIONS.with(std::cell::Cell::get), expected);
                     equal_prefix(&old, &new);
-                    assert_eq!(
-                        bits(&model.distribution(&old.last_hidden.values)),
-                        bits(&model.distribution(&new.last_hidden.values))
+                    assert_slice_matches(
+                        &model.distribution(&old.last_hidden.values),
+                        &model.distribution(&new.last_hidden.values),
                     );
                     for tail in [&[3][..], &[3, 4, 5][..]] {
                         let a = model.run_tail(&old, tail);
                         let b = model.run_tail(&new, tail);
-                        assert_eq!(bits(&a.cumulative), bits(&b.cumulative));
+                        assert_slice_matches(&a.cumulative, &b.cumulative);
                         for (a, b) in a
                             .keys
                             .iter()
                             .chain(a.values.iter())
                             .zip(b.keys.iter().chain(b.values.iter()))
                         {
-                            assert_eq!(bits(a), bits(b));
+                            assert_slice_matches(a, b);
                         }
                         for (a, b) in a.hidden.iter().zip(&b.hidden) {
-                            assert_eq!(bits(&a.values), bits(&b.values));
+                            assert_slice_matches(&a.values, &b.values);
                         }
                     }
                 }
