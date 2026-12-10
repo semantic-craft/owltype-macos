@@ -527,21 +527,21 @@ final class OwlTemplateStoreTests: XCTestCase {
     try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
     let theme = OwlCandidateTheme.shenda
 
-    func renderSnapshot(_ name: String, scheme: ColorScheme, model: OwlTemplateEditorModel) throws {
+    func renderSnapshot(_ name: String, scheme: ColorScheme, model: OwlTemplateEditorModel, height: CGFloat = 660) throws {
       let palette = theme.palette(for: scheme)
       let view = OwlTemplatePage(palette: palette, theme: theme, reduceTransparency: false, model: model, hasLoadedLibrary: true)
         .background(palette.card2)
         .environment(\.colorScheme, scheme)
       let host = NSHostingView(rootView: view)
       let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 720, height: 660),
+        contentRect: NSRect(x: 0, y: 0, width: 720, height: height),
         styleMask: [.borderless], backing: .buffered, defer: false
       )
       window.isReleasedWhenClosed = false
       window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
       window.backgroundColor = NSColor(palette.card2)
       window.contentView = host
-      host.frame = NSRect(x: 0, y: 0, width: 720, height: 660)
+      host.frame = NSRect(x: 0, y: 0, width: 720, height: height)
       host.layoutSubtreeIfNeeded()
       RunLoop.current.run(until: Date().addingTimeInterval(0.35))
       host.layoutSubtreeIfNeeded()
@@ -611,6 +611,6 @@ final class OwlTemplateStoreTests: XCTestCase {
     advancedModel.draft.bodyType = .template
     advancedModel.draft.isExposedToAgents = true
     advancedModel.setBody("请将以下合同条款润色为严谨书面措辞：\n{clipboard}")
-    try renderSnapshot("after_advanced_light.png", scheme: .light, model: advancedModel)
+    try renderSnapshot("after_advanced_light.png", scheme: .light, model: advancedModel, height: 960)
   }
 }

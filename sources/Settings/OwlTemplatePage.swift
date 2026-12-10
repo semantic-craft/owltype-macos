@@ -40,7 +40,6 @@ final class OwlTemplateEditorModel: ObservableObject {
   private let automaticRuntime: OwlAutomaticExpansionRuntime
   let dataDir: URL
   private let write: (OwlTemplateLibrary, OwlTemplateLibrary) throws -> Void
-
   init(dataDir: URL = OwlApp.userDir, defaults: UserDefaults = OwlDefaults.standard,
        automaticRuntime: OwlAutomaticExpansionRuntime = .shared, category: OwlTemplateEntry.Category = .general,
        write: ((OwlTemplateLibrary, OwlTemplateLibrary) throws -> Void)? = nil) {
@@ -50,7 +49,6 @@ final class OwlTemplateEditorModel: ObservableObject {
     self.write = write ?? { try OwlTemplateStore.save($0, dataDir: dataDir, expectedLibrary: $1) }
     draft.category = category
   }
-
   @MainActor
   func loadLibraryForEditing(read: @escaping @Sendable (URL) throws -> OwlTemplateLibrary = { try OwlTemplateStore.load(dataDir: $0) }) async {
     let directory = dataDir
@@ -61,12 +59,10 @@ final class OwlTemplateEditorModel: ObservableObject {
     case .failure(let error): canEdit = false; status = error.localizedDescription
     }
   }
-
   func select(_ entry: OwlTemplateEntry) { draft = entry; status = ""; bodySelection = NSRange(location: (entry.body as NSString).length, length: 0); pendingCaretLocation = nil }
   func newDraft(category: OwlTemplateEntry.Category = .general) {
     draft = OwlTemplateEntry(); draft.category = category; status = ""; bodySelection = NSRange(location: 0, length: 0); pendingCaretLocation = nil
   }
-
   func setInvocationMode(_ mode: OwlTemplateEntry.InvocationMode) { _ = edit("invocation", ["mode": mode.rawValue]) }
   func setTrigger(_ text: String) { _ = edit("trigger", ["text": text]) }
   func setCategory(_ category: OwlTemplateEntry.Category) { _ = edit("category", ["category": category.rawValue]) }
@@ -125,7 +121,6 @@ final class OwlTemplateEditorModel: ObservableObject {
   }
   var presentation: OwlTemplateEditorPresentation { OwlTemplateEditorPresentation(entry: draft, parsed: parsed) }
   var automaticTriggerSuggestion: String? { if case .searchOnly(let suggestion) = presentation.triggerStatus { return suggestion }; return nil }
-
   @discardableResult private func edit(_ action: String, _ values: [String: Any] = [:]) -> Bool {
     struct Result: Decodable { let draft: OwlTemplateEntry; let status: String?; let caret: Int? }
     var args = values; args["action"] = action; args["draft"] = OwlAppCore.payload(draft)
@@ -137,7 +132,6 @@ final class OwlTemplateEditorModel: ObservableObject {
       return true
     } catch { status = error.localizedDescription; return false }
   }
-
   private func mergedRange(_ base: [String: Any], at range: NSRange?) -> [String: Any] {
     guard let range, range.location != NSNotFound, range.length != NSNotFound else { return base }
     var args = base; args["range"] = [range.location, range.length]; return args
@@ -185,11 +179,9 @@ final class OwlTemplateEditorModel: ObservableObject {
     } catch { status = error.localizedDescription; return false }
   }
 }
-
 private enum OwlTemplateLegacyInsertion {
   case parameter, clipboard, quickDate, cursor; case temporal(kind: OwlTemplateEngine.TemporalKind, format: String, offset: String)
 }
-
 struct OwlTemplatePage: View {
   let palette: OwlCandidatePalette; let theme: OwlCandidateTheme; let reduceTransparency: Bool
   @State private var promptOnly = false
@@ -255,7 +247,6 @@ struct OwlTemplatePage: View {
     } message: { Text($0.title + " · " + String($0.id.uuidString.prefix(8)) + "\n" + ($0.trigger ?? "仅搜索") + " · " + $0.tags.joined(separator: "、") + "\n" + String($0.body.prefix(160))) }
     .sheet(item: $importPreview) { OwlRaycastImportView(preview: $0) { try model.importRaycast($0); onTemplatesChanged?() } }
   }
-
   private var libraryHeaderControls: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(alignment: .center, spacing: 8) {
@@ -283,10 +274,11 @@ struct OwlTemplatePage: View {
         .accessibilityElement(children: .contain).accessibilityLabel("内容筛选").accessibilityIdentifier("snippet-category-filter")
       TextField("搜索标题、正文、标签或触发词", text: $search).textFieldStyle(.roundedBorder)
       let tags = OwlTemplateStore.tags(in: model.library.entries)
-      if !tags.isEmpty { Picker("标签筛选", selection: $selectedTag) { Text("全部标签").tag(nil as String?); ForEach(tags, id: \.self) { Text($0).tag(Optional($0)) } } }
+      if tags.count > 1 || (tags.count == 1 && !model.library.entries.allSatisfy { $0.tags.contains(tags[0]) }) {
+        Picker("标签筛选", selection: $selectedTag) { Text("全部标签").tag(nil as String?); ForEach(tags, id: \.self) { Text($0).tag(Optional($0)) } }
+      }
     }
   }
-
   @ViewBuilder
   private func libraryBodyContent(compact: Bool) -> some View {
     if !hasLoadedLibrary { ProgressView("正在读取模板…").controlSize(.small) } else if model.library.entries.isEmpty {
@@ -301,7 +293,6 @@ struct OwlTemplatePage: View {
       }.frame(maxHeight: compact ? 220 : .infinity)
     }
   }
-
   private var libraryManagementDisclosure: some View {
     DisclosureGroup("库管理与导入导出") {
       VStack(alignment: .leading, spacing: 8) {
@@ -311,20 +302,23 @@ struct OwlTemplatePage: View {
           VStack(alignment: .leading, spacing: 8) {
             Text("仅在法墨激活时工作。多个工具使用同一触发词时，请自行选择由哪个工具处理。").font(.caption).foregroundStyle(palette.ink3)
             ForEach(model.disabledBundleIDs, id: \.self) { bundleID in
-              HStack { Text(bundleID).font(.caption).textSelection(.enabled); Spacer(); Button("移除") { model.removeDisabledBundleID(bundleID) }.font(.caption) }
+              let label = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map { "\($0.deletingPathExtension().lastPathComponent) · \(bundleID)" } ?? bundleID
+              HStack { Text(label).font(.caption).lineLimit(1).textSelection(.enabled); Spacer(); Button("移除") { model.removeDisabledBundleID(bundleID) }.font(.caption) }
             }
-            TextField("com.apple.TextEdit", text: $disabledBundleIDInput).textFieldStyle(.roundedBorder).accessibilityIdentifier("template-automatic-disabled-app")
-            Button("添加禁用应用") { if model.addDisabledBundleID(disabledBundleIDInput) { disabledBundleIDInput = "" } }
+            HStack(spacing: 6) {
+              Button("选择应用…", action: chooseDisabledApp).accessibilityIdentifier("template-pick-disabled-app")
+              Button("添加 ID") { if model.addDisabledBundleID(disabledBundleIDInput) { disabledBundleIDInput = "" } }
+                .disabled(disabledBundleIDInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            TextField("或手动输入 bundle ID（如 com.apple.TextEdit）", text: $disabledBundleIDInput).textFieldStyle(.roundedBorder).accessibilityIdentifier("template-automatic-disabled-app")
           }.padding(.top, 6)
         }
       }.padding(.top, 8)
     }.font(.system(size: 12.5, weight: .medium)).foregroundStyle(palette.ink2)
   }
-
   private var stickySaveBar: some View {
     VStack(spacing: 0) { SettingsCardDivider(palette: palette); saveBar.padding(.horizontal, 16).padding(.vertical, 12) }.background(palette.card2)
   }
-
   private var editorCards: some View {
     let parsed = model.parsed; let presentation = model.presentation
     return VStack(alignment: .leading, spacing: 14) {
@@ -351,7 +345,6 @@ struct OwlTemplatePage: View {
       )
     }
   }
-
   private var reviewCard: some View {
     SettingsCard(title: "待处理核对", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
       VStack(alignment: .leading, spacing: 8) {
@@ -552,9 +545,17 @@ struct OwlTemplatePage: View {
       } catch { model.status = error.localizedDescription }
     }
   }
+  private func chooseDisabledApp() {
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [.application]; panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true); panel.message = "选择要禁用自动展开的应用。"
+    presentFilePanel(panel) { [weak model] url in
+      guard let model else { return }
+      guard let id = Bundle(url: url)?.bundleIdentifier else { model.status = "无法读取该应用的 bundle ID。"; return }
+      _ = model.addDisabledBundleID(id)
+    }
+  }
   private func chooseRaycastImport() {
-    let panel = NSOpenPanel(); panel.allowedContentTypes = [.json]; panel.allowsMultipleSelection = false; panel.canChooseDirectories = false
-    panel.message = "选择 Raycast 基础 JSON；下一步预览并选择要导入的条目。"
+    let panel = NSOpenPanel(); panel.allowedContentTypes = [.json]; panel.message = "选择 Raycast 基础 JSON；下一步预览并选择要导入的条目。"
     presentFilePanel(panel) { [weak model] url in
       guard let model else { return }
       do { importPreview = try OwlRaycastImport(dataDir: model.dataDir).preview(data: Data(contentsOf: url)) } catch { model.status = error.localizedDescription }
@@ -564,12 +565,10 @@ struct OwlTemplatePage: View {
     guard let window = filePanelHost.window, window.isVisible, !filePanelHost.isPresenting else { model.status = "请先返回设置窗口，再打开文件选择。"; return }
     filePanelHost.isPresenting = true; let host = filePanelHost
     DispatchQueue.main.async { [weak window, weak host] in
-      guard let host else { return }
-      guard let window, window.isVisible, host.window === window, window.attachedSheet == nil else { host.isPresenting = false; return }
+      guard let host, let window, window.isVisible, host.window === window, window.attachedSheet == nil else { host?.isPresenting = false; return }
       host.activePanel = panel
       panel.beginSheetModal(for: window) { [weak panel, weak window, weak host] response in
-        host?.isPresenting = false; host?.activePanel = nil
-        guard response == .OK, let url = panel?.url else { return }
+        host?.isPresenting = false; host?.activePanel = nil; guard response == .OK, let url = panel?.url else { return }
         DispatchQueue.main.async { [weak window, weak host] in guard let window, window.isVisible, host?.window === window else { return }; selection(url) }
       }
     }
@@ -584,14 +583,13 @@ private struct OwlTemplateStarterCard: View {
         Image(systemName: "sparkles").font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.accent)
         Text("快速上手").font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.ink)
       }
-      Text("还没有快捷片段。可直接右侧新建，或载入 3 条示例，输入 ;today、;clip、;brainstorm 体验。").font(.system(size: 12)).foregroundStyle(palette.ink2).fixedSize(horizontal: false, vertical: true)
-      Button("载入 3 条入门示例", action: onInstall).buttonStyle(OwlFilledButtonStyle(palette: palette))
-        .disabled(!canEdit).accessibilityIdentifier("template-install-starters")
+      Text("还没有快捷片段。可直接在右侧新建，或载入 3 条示例体验：").font(.system(size: 12)).foregroundStyle(palette.ink2).fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: 5) { ForEach([";today", ";clip", ";brainstorm"], id: \.self) { Text($0).owlTriggerChip(palette) } }
+      Button("载入 3 条入门示例", action: onInstall).buttonStyle(OwlFilledButtonStyle(palette: palette)).disabled(!canEdit).accessibilityIdentifier("template-install-starters")
     }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
       .owlSurface(reduceTransparency ? palette.card : palette.card.opacity(0.92), border: palette.accent.opacity(0.22), radius: theme.cornerRadius)
   }
 }
-
 private struct OwlTemplateEntryRow: View {
   let entry: OwlTemplateEntry; let selected: Bool; let palette: OwlCandidatePalette; let onSelect: () -> Void
   var body: some View {
@@ -599,15 +597,11 @@ private struct OwlTemplateEntryRow: View {
       VStack(alignment: .leading, spacing: 3) {
         HStack(spacing: 5) {
           if entry.isPinned { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(palette.accent).accessibilityHidden(true) }
-          Text(entry.title).font(.system(size: 13, weight: selected ? .semibold : .medium)).foregroundStyle(palette.ink).lineLimit(1)
-          Spacer(minLength: 4)
+          Text(entry.title).font(.system(size: 13, weight: selected ? .semibold : .medium)).foregroundStyle(palette.ink).lineLimit(1); Spacer(minLength: 4)
           if entry.category == .prompt { Image(systemName: "sparkles").font(.system(size: 10)).foregroundStyle(palette.accent).accessibilityHidden(true) }
         }
         if entry.isPendingReview { Text("待处理 · 不可执行").font(.caption2).foregroundStyle(.orange) }
-        if let trigger = entry.trigger {
-          Text(trigger).font(.system(size: 11, design: .monospaced)).foregroundStyle(palette.ink2)
-            .padding(.horizontal, 6).padding(.vertical, 1.5).background(palette.ink.opacity(0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-        }
+        if let trigger = entry.trigger { Text(trigger).owlTriggerChip(palette) }
         if !entry.tags.isEmpty { Text(entry.tags.joined(separator: " · ")).font(.caption2).foregroundStyle(palette.ink3).lineLimit(1) }
       }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
         .owlSurface(selected ? palette.accent.opacity(0.12) : .clear, border: selected ? palette.accent.opacity(0.28) : .clear).contentShape(Rectangle())
@@ -688,6 +682,10 @@ private extension View {
     background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(fill))
       .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
       .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(border, lineWidth: 1))
+  }
+  func owlTriggerChip(_ palette: OwlCandidatePalette) -> some View {
+    font(.system(size: 11, design: .monospaced)).foregroundStyle(palette.ink2)
+      .padding(.horizontal, 6).padding(.vertical, 1.5).background(palette.ink.opacity(0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
   }
 }
 private struct OwlTemplateSecondaryButtonStyle: ButtonStyle {
