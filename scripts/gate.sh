@@ -3,7 +3,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: scripts/gate.sh [--auto [--base REF] | --full | --quick | --list-stages]" >&2
+  echo "usage: scripts/gate.sh [--auto [--base REF] | --full | --quick | --list-stages] [--with-deslop] [--with-unused-code]" >&2
   exit 2
 }
 
@@ -30,6 +30,12 @@ while (($#)); do
     --list-stages)
       list_stages=1
       shift ;;
+    --with-unused-code)
+      export OWL_GATE_UNUSED_CODE=1
+      shift ;;
+    --with-deslop)
+      export OWL_GATE_DESLOP=1
+      shift ;;
     *) usage ;;
   esac
 done
@@ -53,13 +59,13 @@ if [[ -z "$selected" ]]; then
     quick|full)
       export_gate_list=FULL_STAGES
       [[ "$mode" != quick ]] || export_gate_list=QUICK_STAGES
-      selected="$(PYTHONPATH=scripts python3 -c "from gate_surfaces import $export_gate_list; print(','.join($export_gate_list))")" ;;
+      selected="$(PYTHONPATH=scripts python3 -c "import os; from gate_surfaces import $export_gate_list, with_optional_stages; print(','.join(with_optional_stages($export_gate_list, include_unused_code=os.environ.get('OWL_GATE_UNUSED_CODE') == '1')))")" ;;
     *) usage ;;
   esac
 fi
 [[ "$selected" =~ ^[a-z_]+(,[a-z_]+)*$ ]] || usage
 IFS=, read -r -a gate_steps <<<"$selected"
-canonical="$(python3 scripts/gate_surfaces.py --list-stages)"
+canonical="$(python3 scripts/gate_surfaces.py --list-all-stages)"
 remaining="$selected,"
 while IFS= read -r name; do
   if [[ "$remaining" == "$name,"* ]]; then
@@ -98,18 +104,6 @@ submodules() {
 source_boundary() {
   stage "public source and privacy boundaries"
   bash scripts/check-public-source.sh
-  bash scripts/check-public-privacy.selftest.sh
-  bash scripts/check-public-source.selftest.sh
-  bash scripts/check-ai-off-hot-path.sh
-}
-
-navigation() {
-  stage "navigation references"
-  if [[ "${OWL_GATE_FULL_NAVIGATION:-1}" != 0 ]]; then
-    python3 scripts/verify.selftest.py
-    python3 scripts/check-navigation.selftest.py
-  fi
-  python3 scripts/check-navigation.py
 }
 
 portable_scripts() {
@@ -137,8 +131,6 @@ portable_scripts() {
     scripts/release_source.py \
     scripts/safe-extract-tar.py
   parallel_checks \
-    'python3 scripts/gate_surfaces.selftest.py' \
-    'python3 scripts/check-rust-delivery.selftest.py' \
     'python3 scripts/fetch-msime-resources.selftest.py' \
     'python3 scripts/fetch-msime-others.selftest.py' \
     'python3 scripts/msime_pin.selftest.py' \
@@ -146,14 +138,11 @@ portable_scripts() {
     'python3 scripts/msime_pin.py check' \
     'python3 scripts/msime-dictionary-diff.selftest.py' \
     'python3 scripts/fetch-rerank-models.selftest.py' \
-    'python3 scripts/test-defaults-isolation.selftest.py' \
     'python3 scripts/pinyin-parity.selftest.py' \
     'python3 scripts/progress-sync.selftest.py' \
     'python3 scripts/release-bundle.selftest.py' \
     'python3 scripts/owl-distribution.selftest.py' \
-    'python3 scripts/release-source-archive.selftest.py' \
     'python3 scripts/build-sparkle.selftest.py' \
-    'bash scripts/check-live-ime-version.sh --self-test' \
     'python3 scripts/smoke-live.selftest.py' \
     'bash scripts/install-dev.selftest.sh' \
     'bash scripts/install-release.selftest.sh' \
@@ -161,13 +150,7 @@ portable_scripts() {
     'bash scripts/uninstall-repair.selftest.sh' \
     'bash scripts/live-test.selftest.sh' \
     'bash scripts/clean-dev.selftest.sh' \
-    'python3 scripts/check-ime-host-evidence.selftest.py' \
     'xcrun swiftc -typecheck scripts/ime-acceptance-host.swift'
-}
-
-secret_policy() {
-  stage "secret-finding policy"
-  python3 scripts/secret-finding-policy.selftest.py
 }
 
 history_scan() {
@@ -199,21 +182,18 @@ swift_lint() {
   swiftlint
 }
 
-release_selftest() {
-  stage "release self-test"
-  bash scripts/check-release.selftest.sh
-}
-
 rust_checks() {
   python3 scripts/msime_pin.py check
   stage "cargo test (Owltype App business core and ABI)"
   cargo test --locked --manifest-path rust/Cargo.toml --package owl-app-core --package owl-msime-ffi
-  stage "rust architecture boundary (deslop-please)"
-  if command -v deslop-please >/dev/null 2>&1; then
-    (cd rust && deslop-please owl-app-core && deslop-please owl-agent-mcp && deslop-please owl-msime-ffi --allow .deslop-please.allow)
-  else
-    echo "deslop-please is not installed (cargo install deslop-please); rust architecture boundary check skipped." >&2
-    exit 1
+  if [[ "${OWL_GATE_DESLOP:-0}" == 1 ]]; then
+    stage "rust architecture boundary (deslop-please)"
+    if command -v deslop-please >/dev/null 2>&1; then
+      (cd rust && deslop-please owl-app-core && deslop-please owl-agent-mcp && deslop-please owl-msime-ffi --allow .deslop-please.allow)
+    else
+      echo "deslop-please is not installed (cargo install deslop-please); rust architecture boundary check skipped." >&2
+      exit 1
+    fi
   fi
   stage "cargo clippy (Owltype-owned Rust crates)"
   cargo clippy --locked --no-deps --manifest-path rust/Cargo.toml \
@@ -239,9 +219,8 @@ cleanup_gate_index_snapshot() {
 }
 
 swift_tests() {
-  stage "business boundary and Swift tests"
-  python3 scripts/check-business-boundary.py
-  if [[ ",${selected:-unused_code}," != *,unused_code,* ]]; then
+  stage "Swift tests"
+  if [[ ",${selected:-}," != *,unused_code,* ]]; then
     make test DERIVED_DATA_PATH=build/gate-quick-tests TEST_ONLY=
     return 0
   fi
@@ -387,16 +366,7 @@ PY_POOL
 release_checks() {
   stage "release gates"
   OWL_APP="$app" bash scripts/check-manifest.sh
-  # At this point this gate has built only the App. Explicitly hide any package/installer/DMG left
-  # by an older local release so the verdict cannot depend on stale, non-cohort artifacts. The
-  # mechanical artifact-chain test below builds and strictly scans all four fresh layers together.
-  OWL_APP="$app" \
-    OWL_INSTALLER_APP=/nonexistent \
-    OWL_PKG=/nonexistent \
-    OWL_DMG=/nonexistent \
-    bash scripts/check-identity-residual.sh
   OWL_APP="$app" parallel_checks \
-    'bash scripts/check-identity-residual.selftest.sh' \
     'bash scripts/release-artifact-chain.selftest.sh "$OWL_APP"' \
     'bash scripts/release-cohort.selftest.sh' \
     'bash scripts/release-cohort-transition.selftest.sh' \

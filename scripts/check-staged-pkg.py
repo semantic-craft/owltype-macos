@@ -238,8 +238,6 @@ def extract_for_scan(component, destination):
 
 
 def main():
-    if sys.argv[1:] == ['--self-test']:
-        return subprocess.call([sys.executable, str(pathlib.Path(__file__).with_name('check-staged-pkg.selftest.py'))])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('component', type=pathlib.Path)
     parser.add_argument('--extract-to', type=pathlib.Path)

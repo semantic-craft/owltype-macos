@@ -33,8 +33,7 @@ privacy_matches="$(
   git grep -I -l -E \
     '(-----BEGIN ([A-Z0-9]+ )?PRIVATE KEY-----|(^|[[:space:]="'\''(=])(/Users/[^/[:space:]]+/|/home/[^/[:space:]]+/|[A-Za-z]:\\Users\\[^\\[:space:]]+\\))' \
     -- . \
-    ':(exclude)scripts/check-public-privacy.sh' \
-    ':(exclude)scripts/check-public-privacy.selftest.sh' || true
+    ':(exclude)scripts/check-public-privacy.sh' || true
 )"
 if [[ -n "$privacy_matches" ]]; then
   printf 'private key material or personal home-directory path found in:\n%s\n' \
@@ -46,8 +45,7 @@ private_repo_matches="$(
   git grep -I -l -E \
     'semantic-craft/(famoime-mac|famotype-mac-private|famotype-macos|famotype-macos-retired-private|famotype-macos-merge-metadata|agent-fleet|TeslaHub)|_shared-work|xw-notary|(owltype|owl-app)[-]notary' \
     -- . \
-    ':(exclude)scripts/check-public-privacy.sh' \
-    ':(exclude)scripts/check-public-privacy.selftest.sh' || true
+    ':(exclude)scripts/check-public-privacy.sh' || true
 )"
 if [[ -n "$private_repo_matches" ]]; then
   printf 'private repository identity found in:\n%s\n' "$private_repo_matches" >&2
