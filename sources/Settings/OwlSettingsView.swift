@@ -224,7 +224,12 @@ struct OwlSettingsView: View {
       case .schemes:
         schemesPage
       case .quickSend:
-        OwlTemplatePage(palette: palette, onTemplatesChanged: onTemplatesChanged)
+        OwlTemplatePage(
+          palette: palette,
+          theme: theme,
+          reduceTransparency: reduceTransparency,
+          onTemplatesChanged: onTemplatesChanged
+        )
       case .clipboard:
         OwlClipboardPage(
           palette: palette,
