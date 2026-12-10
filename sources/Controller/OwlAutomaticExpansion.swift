@@ -28,12 +28,16 @@ struct OwlAutomaticExpansionIndex {
   }
 
   fileprivate let core: OwlAppSession
-  var isEmpty: Bool { core.call("empty") }
-  func hasPrefix(_ text: String) -> Bool { core.call("has_prefix", ["text": text]) }
+  let isEmpty: Bool
+  private let prefixes: Set<String>
+  func hasPrefix(_ text: String) -> Bool { prefixes.contains(text) }
   static let empty = try! OwlAutomaticExpansionIndex(entries: [])
   init(entries: [OwlTemplateEntry]) throws {
-    do { core = try OwlAppSession("index", args: OwlAppCore.payload(entries)) }
-    catch let error as OwlAppCore.Failure { throw ValidationError(coreCode: error.code) ?? error }
+    do {
+      core = try OwlAppSession("index", args: OwlAppCore.payload(entries))
+      isEmpty = core.call("empty")
+      prefixes = isEmpty ? [] : Set(core.call("prefixes") as [String])
+    } catch let error as OwlAppCore.Failure { throw ValidationError(coreCode: error.code) ?? error }
   }
 }
 
@@ -57,10 +61,12 @@ final class OwlAutomaticExpansionRecognizer {
   }
 
   private let core = try! OwlAppSession("recognizer")
-  var buffer: String { core.call("buffer") }
+  private(set) var buffer = ""
   var isRecognizing: Bool { !buffer.isEmpty }
   func takePending() -> String? {
+    guard !buffer.isEmpty else { return nil }
     let text: String = core.call("take")
+    buffer = ""
     return text.isEmpty ? nil : text
   }
   private struct WireStep: Decodable {
@@ -82,11 +88,21 @@ final class OwlAutomaticExpansionRecognizer {
     }
     let result: WireStep = core.call("consume", args, index: index.core)
     switch result.kind {
-    case "mark": return .mark(result.text!)
-    case "clear": return .clear
-    case "restore": return .restore(result.text!, replaySemicolon: result.replay!, consumeKey: result.consume!)
-    case "invoke": return .invoke(result.entry!, trigger: result.trigger!, delimiter: result.delimiter)
-    default: return .passThrough
+    case "mark":
+      let marked = result.text!
+      buffer = marked
+      return .mark(marked)
+    case "clear":
+      buffer = ""
+      return .clear
+    case "restore":
+      buffer = ""
+      return .restore(result.text!, replaySemicolon: result.replay!, consumeKey: result.consume!)
+    case "invoke":
+      buffer = ""
+      return .invoke(result.entry!, trigger: result.trigger!, delimiter: result.delimiter)
+    default:
+      return .passThrough
     }
   }
 }
@@ -226,10 +242,10 @@ final class OwlAutomaticExpansionRuntime {
   static let shared = OwlAutomaticExpansionRuntime()
   static let willChange = Notification.Name("OwlAutomaticExpansionWillChange")
   private(set) var index = OwlAutomaticExpansionIndex.empty
+  private(set) var enabled = false
   private let core = try! OwlAppSession("runtime")
   var revision: UInt64 { core.call("revision") }
   var policyRevision: UInt64 { core.call("policy_revision") }
-  var enabled: Bool { core.call("enabled") }
   var disabledBundleIDs: Set<String> { Set(core.call("disabled") as [String]) }
   func binding(for entry: OwlTemplateEntry) -> [String: String] {
     core.call("entry_binding", ["id": entry.id.uuidString, "entry": OwlAppCore.payload(entry)])
@@ -292,5 +308,6 @@ final class OwlAutomaticExpansionRuntime {
     index = next
     let _: Bool = core.call("publish", ["entries": OwlAppCore.payload(entries), "enabled": enabled,
       "disabled": Array(disabledBundleIDs)])
+    self.enabled = enabled
   }
 }

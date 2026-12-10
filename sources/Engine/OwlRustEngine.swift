@@ -141,7 +141,7 @@ class OwlRustSession {
     repeating: nil, count: OwlKeyboardSettingsCatalog.engineOptions.count
   )
   private var lastAppliedHostPhrases: String = ""
-  private var lastAppliedRerankConfiguration: String?
+  private var lastAppliedRerankConfiguration: OwlRerankConfiguration?
   private var lastRerankStatusRefresh: UInt64 = 0
   private let resourceRoot: URL?
   private(set) var rerankConfigurationEpoch: UInt64 = 0
@@ -875,9 +875,9 @@ class OwlRustSession {
   private func syncRerankConfiguration(forceStatus: Bool = false) {
     guard handle != nil, let ownerEngine else { return }
     let configuration = ownerEngine.rerankConfiguration(resourcesURL: resourceRoot)
-    guard let serialized = configuration.serialized() else { return }
-    if serialized != lastAppliedRerankConfiguration {
-      lastAppliedRerankConfiguration = serialized
+    if configuration != lastAppliedRerankConfiguration {
+      guard let serialized = configuration.serialized() else { return }
+      lastAppliedRerankConfiguration = configuration
       rerankConfigurationEpoch &+= 1
       let status = serialized.withCString { config in
         decodeRerankStatus(owl_msime_session_configure_rerank_json(handle, config))
