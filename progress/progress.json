@@ -309,7 +309,7 @@
         "updated_at": "2026-11-13T08:53:17Z"
       }
     ],
-    "main": "ef440db2625e10675d76652e390d37a85a815e8b",
+    "main": "6f54aedd648cc3570cd869badaa49b9d6a642ce8",
     "open_pulls": [],
     "pulls": [
       {
@@ -647,6 +647,14 @@
         "merged": true,
         "number": 466,
         "state": "closed"
+      },
+      {
+        "base": "ef440db2625e10675d76652e390d37a85a815e8b",
+        "head": "baac5d45b4ca5aff5f2beb24196b4bc13e109207",
+        "merge_commit": "6f54aedd648cc3570cd869badaa49b9d6a642ce8",
+        "merged": true,
+        "number": 467,
+        "state": "closed"
       }
     ],
     "releases": []
@@ -654,7 +662,7 @@
   "inputs": [
     "progress/sync.py"
   ],
-  "observed_at": "2026-12-10T11:36:37.801465Z",
+  "observed_at": "2026-12-10T12:35:48.730731Z",
   "outputs": [
     "progress/index.html"
   ],
@@ -705,21 +713,26 @@
               "ref": "ef440db2625e10675d76652e390d37a85a815e8b"
             },
             {
-              "kind": "file",
-              "note": "全部 12 处版本号更新至 2.5.12。",
-              "ref": "Owltype.xcodeproj/project.pbxproj"
+              "kind": "pull",
+              "note": "PR #467 补录 #466 至 2.5.12 更新说明与进度页，合入 main（6f54aed）。",
+              "ref": 467
             },
             {
-              "kind": "file",
-              "note": "新增 2.5.12（2026-12-10）中英文更新说明（含 #462-#464 与 #466）。",
-              "ref": "CHANGELOG.md"
+              "kind": "commit",
+              "note": "2.5.12 正式签名发布精确提交。",
+              "ref": "6f54aedd648cc3570cd869badaa49b9d6a642ce8"
+            },
+            {
+              "kind": "note",
+              "note": "downloads.responsay.com latest.json 与 v3/appcast.xml 已公开发布 2.5.12（cohort eaf50de85ed20dc2db1c64ec52bae30370f8119bce7c1e6b2452e878be1f00dd，App/PKG/update-PKG/DMG 均已签名公证装订并完成公网 SHA-256 回读）；Karios 已通过 scripts/install-release.sh --version 2.5.12 升级至 2.5.12（PID 91417，inode 94662525，PASS_VERSION_ONLY）。",
+              "ref": "https://downloads.responsay.com/owltype/latest.json"
             }
           ],
           "id": "release-2-5-12-prep",
-          "next": "在 Helios 执行 scripts/release.sh 签名公证、owl_distribution.py --publish 发布并通过 scripts/install-release.sh 在 Helios 与 Karios 安装验收。",
-          "status": "in_progress",
-          "summary": "在 main（ef440db）基础上准备 2.5.12（2026-12-10）正式发版，涵盖 PR #464 零卡顿打字优化（冷建代 320x、热开 5.95x、4.3M 键盘模型 P95 1.41 ms、24M 停顿模型 P95 4.59 ms、常规字母 IMK IPC 26 -> 0）、PR #466 快捷片段新手工作台重设计以及门禁提速 PR #462、#463。",
-          "title": "2.5.12 零卡顿打字与快捷片段工作台发版准备"
+          "next": "在 Helios 本机执行 bash scripts/install-release.sh --version 2.5.12（或经 Sparkle 升级），并在 Karios/Helios 完成物理打字（可运行 bash scripts/perf-live-sanity.sh）与快捷片段工作台真机验收。",
+          "status": "unverified",
+          "summary": "2.5.12（#462–#467，6f54aed，cohort eaf50de85ed20dc2db1c64ec52bae30370f8119bce7c1e6b2452e878be1f00dd）已在 Helios 完成 8/8 签名、公证、装订与零密钥扫描，并通过 owl_distribution.py --publish 公开发布至 downloads.responsay.com（含 v3/appcast.xml 与公网 SHA-256 回读）。Karios 已通过 scripts/install-release.sh 安装并核验活跃进程（2.5.12，PID 91417，PASS_VERSION_ONLY）；Helios 升级及用户物理打字与快捷片段真机验收待完成。",
+          "title": "2.5.12 零卡顿打字与快捷片段工作台已发布并完成 Karios 升级"
         },
         {
           "evidence": [
@@ -2690,7 +2703,8 @@
       463,
       464,
       465,
-      466
+      466,
+      467
     ]
   }
 }
