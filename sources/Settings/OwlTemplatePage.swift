@@ -412,7 +412,11 @@ struct OwlTemplatePage: View {
   }
 
   private func bodyAndVariablesCard(parsed: OwlTemplateEngine.Parsed, presentation: OwlTemplateEditorPresentation) -> some View {
-    let preview = OwlTemplateEngine.render(parsed, values: previewValues)
+    let previewContext = OwlTemplateEngine.FrozenContext(
+      clipboard: .text("【触发时读取剪贴板】"),
+      temporal: .init(date: Date(), timeZone: .current, locale: .current, calendar: .current)
+    )
+    let preview = OwlTemplateEngine.render(parsed, values: previewValues, context: previewContext)
     let brackets = model.detectedBrackets
     return SettingsCard(title: "正文与动态变量", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
       VStack(alignment: .leading, spacing: 10) {
@@ -427,7 +431,7 @@ struct OwlTemplatePage: View {
         OwlTemplateBodyEditor(
           documentID: model.draft.id, text: Binding(get: { model.draft.body }, set: { model.setBody($0) }),
           selectedRange: $model.bodySelection, pendingCaretLocation: $model.pendingCaretLocation, diagnosticSelection: $diagnosticSelection, palette: palette
-        ).frame(height: 196).owlSurface(palette.card2, border: palette.ink.opacity(0.14)).accessibilityIdentifier("template-body")
+        ).frame(height: 172).owlSurface(palette.card2, border: palette.ink.opacity(0.14)).accessibilityIdentifier("template-body")
         if !preview.diagnostics.isEmpty { diagnosticsView(preview.diagnostics) }
         if presentation.showPreviewSection { SettingsCardDivider(palette: palette); previewSection(parsed: parsed, preview: preview) }
       }
@@ -580,7 +584,7 @@ private struct OwlTemplateStarterCard: View {
         Image(systemName: "sparkles").font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.accent)
         Text("快速上手").font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.ink)
       }
-      Text("还没有快捷片段。你可以直接在右侧新建，或载入 3 条开箱即用示例，输入 ;today、;clip、;brainstorm 即可体验。").font(.system(size: 12)).foregroundStyle(palette.ink2).fixedSize(horizontal: false, vertical: true)
+      Text("还没有快捷片段。可直接右侧新建，或载入 3 条示例，输入 ;today、;clip、;brainstorm 体验。").font(.system(size: 12)).foregroundStyle(palette.ink2).fixedSize(horizontal: false, vertical: true)
       Button("载入 3 条入门示例", action: onInstall).buttonStyle(OwlFilledButtonStyle(palette: palette))
         .disabled(!canEdit).accessibilityIdentifier("template-install-starters")
     }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
