@@ -67,7 +67,6 @@ const REVERSE_INDEXES: [(&str, &str, &str); 3] = [
     ),
 ];
 
-/// 检查库里是否还有已存在但缺少反查索引的五笔表，只读连接即可调用。
 pub(crate) fn needs_reverse_indexes(connection: &Connection) -> rusqlite::Result<bool> {
     let mut statement = connection.prepare(
         "SELECT type, name FROM sqlite_master \

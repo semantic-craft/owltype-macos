@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Offline self-test for scripts/perf-acceptance-board.py."""
 from __future__ import annotations
 
 import importlib.util
@@ -411,6 +410,32 @@ class CompareEndToEndTests(unittest.TestCase):
             bad_png = png_bad.read_bytes()
             self.assertTrue(bad_png.startswith(b"\x89PNG\r\n\x1a\n"))
             self.assertGreater(len(bad_png), 10_240)
+
+    def test_reject_host_tax_provenance_mismatch_or_probe_target(self) -> None:
+        base = make_measurement("baseline")
+        cand = make_measurement("candidate", overrides={"host_tax_ms": (0.001, 0.0008, 0.0012)})
+        base["host_tax_source"] = "standalone_ffi_probe"
+        cand["host_tax_source"] = "xctest_owltype_module"
+        ev_mismatch = BOARD.evaluate_verdict(
+            baseline=base,
+            candidate=cand,
+            target_metrics=["host_tax_ms"],
+            parity_ok=True,
+            learning_ok=True,
+        )
+        self.assertFalse(ev_mismatch["passed"])
+        self.assertTrue(any("provenance mismatch" in r for r in ev_mismatch["reasons"]))
+
+        cand["host_tax_source"] = "standalone_ffi_probe"
+        ev_probe = BOARD.evaluate_verdict(
+            baseline=base,
+            candidate=cand,
+            target_metrics=["host_tax_ms"],
+            parity_ok=True,
+            learning_ok=True,
+        )
+        self.assertFalse(ev_probe["passed"])
+        self.assertTrue(any("standalone_ffi_probe" in r for r in ev_probe["reasons"]))
 
 
 if __name__ == "__main__":

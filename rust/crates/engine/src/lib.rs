@@ -110,9 +110,9 @@ pub use user_dictionary::bundled::{
     DictionaryTablePage,
 };
 pub use user_dictionary::generation::{
-    ensure_wubi_merged, prepare_runtime_paths, prepare_runtime_paths_deferred_wubi,
-    prepare_runtime_paths_for, reject_redirected_directory, roots_overlap,
-    warm_generation_page_cache_async, weakly_canonical,
+    advise_generation_page_cache, ensure_wubi_merged, prepare_runtime_paths,
+    prepare_runtime_paths_deferred_wubi, prepare_runtime_paths_for, reject_redirected_directory,
+    roots_overlap, weakly_canonical, GenerationPrefetch,
 };
 pub use user_dictionary::journal::quarantine_corrupt_journal;
 pub use user_dictionary::learning_sync::{

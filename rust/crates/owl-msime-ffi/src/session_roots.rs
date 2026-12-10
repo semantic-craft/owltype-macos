@@ -3,6 +3,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
 
 use msime_engine::host::EngineOptions;
 use msime_engine::{
@@ -329,6 +330,135 @@ pub(crate) fn source_has_clean_seed_quick_phrase_schema(source: &Path) -> Result
         guard.insert(key, clean);
     }
     Ok(clean)
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct JournalFileStamp {
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    len: u64,
+    modified_secs: u64,
+    modified_nanos: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ReconciledQuickPhraseKey {
+    source: SeedSchemaKey,
+    staged: SeedSchemaKey,
+    journal: Option<JournalFileStamp>,
+}
+
+fn journal_file_stamp(path: &Path) -> Option<Option<JournalFileStamp>> {
+    if has_sqlite_sidecar(path) {
+        return None;
+    }
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
+        Err(_) => None,
+        Ok(metadata) => {
+            if !metadata.file_type().is_file() {
+                return None;
+            }
+            let modified = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+            #[cfg(unix)]
+            let (dev, ino) = {
+                use std::os::unix::fs::MetadataExt;
+                (metadata.dev(), metadata.ino())
+            };
+            Some(Some(JournalFileStamp {
+                #[cfg(unix)]
+                dev,
+                #[cfg(unix)]
+                ino,
+                len: metadata.len(),
+                modified_secs: modified.as_secs(),
+                modified_nanos: modified.subsec_nanos(),
+            }))
+        }
+    }
+}
+
+fn reconciled_quick_phrase_cache() -> &'static Mutex<HashMap<ReconciledQuickPhraseKey, ()>> {
+    static CACHE: OnceLock<Mutex<HashMap<ReconciledQuickPhraseKey, ()>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(crate) fn reconcile_generation_quick_phrases(
+    source: &Path,
+    staged: &Path,
+    user_journal: &Path,
+    freshly_staged: bool,
+    legacy_table_exists: bool,
+) -> Result<bool, String> {
+    if source == staged {
+        return Ok(false);
+    }
+    if !legacy_table_exists {
+        if let (Some(source_key), Some(staged_key), Some(journal_stamp)) = (
+            seed_schema_key(source),
+            seed_schema_key(staged),
+            journal_file_stamp(user_journal),
+        ) {
+            let key = ReconciledQuickPhraseKey {
+                source: source_key.clone(),
+                staged: staged_key.clone(),
+                journal: journal_stamp.clone(),
+            };
+            {
+                let cache = reconciled_quick_phrase_cache()
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                if cache.contains_key(&key) {
+                    return Ok(false);
+                }
+            }
+            let untouched_from_seed = journal_stamp.is_none()
+                && staged_key.len == source_key.len
+                && staged_key.change_counter == source_key.change_counter
+                && staged_key.schema_cookie == source_key.schema_cookie
+                && source_has_clean_seed_quick_phrase_schema(source)?;
+            if untouched_from_seed {
+                let mut cache = reconciled_quick_phrase_cache()
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                if cache.len() >= 16 {
+                    cache.clear();
+                }
+                cache.insert(key, ());
+                return Ok(false);
+            }
+        }
+    }
+
+    let mode = if freshly_staged {
+        QuickPhraseReconciliation::FreshStage
+    } else {
+        QuickPhraseReconciliation::Always
+    };
+    let changed = reconcile_quick_phrases(source, staged, user_journal, mode)?;
+    if let (Some(source_key), Some(staged_key), Some(journal_stamp)) = (
+        seed_schema_key(source),
+        seed_schema_key(staged),
+        journal_file_stamp(user_journal),
+    ) {
+        let mut cache = reconciled_quick_phrase_cache()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if cache.len() >= 16 {
+            cache.clear();
+        }
+        cache.insert(
+            ReconciledQuickPhraseKey {
+                source: source_key,
+                staged: staged_key,
+                journal: journal_stamp,
+            },
+            (),
+        );
+    }
+    Ok(changed)
 }
 
 pub(crate) fn reconcile_quick_phrases(

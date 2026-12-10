@@ -188,8 +188,11 @@ impl SettledJob {
     }
 
     fn finish_cancelled(&self, request: SettledRerankRequest) {
-        let score = score_settled_rerank_cancellable(request, &|| true);
-        self.finish(Ok(score));
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            score_settled_rerank_cancellable(request, &|| true)
+        }))
+        .map_err(|_| "settled rerank worker panicked".to_owned());
+        self.finish(result);
     }
 
     fn take(&self) -> SettledPhase {

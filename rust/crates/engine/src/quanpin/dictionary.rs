@@ -310,8 +310,6 @@ impl QuanpinDictionary {
                 }
                 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
                 {
-                    // Overlap cold PinyinDatabase open + warm-up with parallel bigram/trigram
-                    // indexing on freshly created generations without shifting work to keystrokes.
                     std::thread::scope(|scope| {
                         let tables_handle = scope.spawn(|| SentenceNgramTables::load(paths));
                         let database = PinyinDatabase::open(&paths.dictionary(MAIN_DICTIONARY));

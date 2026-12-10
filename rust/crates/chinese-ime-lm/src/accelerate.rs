@@ -1,11 +1,10 @@
-#![allow(unsafe_code)]
-
 use std::ffi::c_int;
 
 const CBLAS_ROW_MAJOR: c_int = 101;
 const CBLAS_NO_TRANS: c_int = 111;
 const CBLAS_TRANS: c_int = 112;
 
+#[allow(unsafe_code)]
 #[link(name = "Accelerate", kind = "framework")]
 extern "C" {
     #[link_name = "cblas_sgemm$NEWLAPACK"]
@@ -51,8 +50,7 @@ extern "C" {
     fn vDSP_sve(a: *const f32, ia: isize, c: *mut f32, n: usize);
 }
 
-/// Computes `out[m, o] = dot(x[m], w[o]) + bias[o]` for row-major `x[rows, inputs]`
-/// and `w[outputs, inputs]`.
+#[allow(unsafe_code)]
 pub(crate) fn sgemm_nt_add_bias(
     x: &[f32],
     w: &[f32],
@@ -84,7 +82,6 @@ pub(crate) fn sgemm_nt_add_bias(
     let n = c_int::try_from(outputs).expect("outputs exceeds c_int::MAX");
     let k = c_int::try_from(inputs).expect("inputs exceeds c_int::MAX");
 
-    // Safety: slice lengths above guarantee all pointer ranges are valid and non-overlapping.
     unsafe {
         if rows == 1 {
             cblas_sgemv(
@@ -122,7 +119,7 @@ pub(crate) fn sgemm_nt_add_bias(
     }
 }
 
-/// Computes `out[m, o] = dot(x[m], w[o])` for row-major `x[rows, inputs]` and `w[outputs, inputs]`.
+#[allow(unsafe_code)]
 pub(crate) fn sgemm_nt(
     x: &[f32],
     w: &[f32],
@@ -150,7 +147,6 @@ pub(crate) fn sgemm_nt(
     let n = c_int::try_from(outputs).expect("outputs exceeds c_int::MAX");
     let k = c_int::try_from(inputs).expect("inputs exceeds c_int::MAX");
 
-    // Safety: slice lengths above guarantee all pointer ranges are valid and non-overlapping.
     unsafe {
         if rows == 1 {
             cblas_sgemv(
@@ -188,6 +184,7 @@ pub(crate) fn sgemm_nt(
     }
 }
 
+#[allow(unsafe_code)]
 pub(crate) fn exp_in_place(values: &mut [f32]) {
     if values.is_empty() {
         return;
@@ -200,6 +197,7 @@ pub(crate) fn exp_in_place(values: &mut [f32]) {
     }
 }
 
+#[allow(unsafe_code)]
 pub(crate) fn log_sum_exp_in_place(logits: &mut [f32]) -> f32 {
     if logits.is_empty() {
         return f32::NEG_INFINITY;
@@ -220,12 +218,12 @@ pub(crate) fn log_sum_exp_in_place(logits: &mut [f32]) -> f32 {
     highest + sum.ln()
 }
 
+#[allow(unsafe_code)]
 pub(crate) fn log_sum_exp_readonly(logits: &[f32]) -> f32 {
     if logits.is_empty() {
         return f32::NEG_INFINITY;
     }
     let mut highest = f32::NEG_INFINITY;
-    // Safety: `logits` is non-empty and contiguous.
     unsafe {
         vDSP_maxv(logits.as_ptr(), 1, &mut highest, logits.len());
     }
@@ -237,7 +235,6 @@ pub(crate) fn log_sum_exp_readonly(logits: &[f32]) -> f32 {
         let n = len as c_int;
         let dst = scratch.as_mut_ptr();
         let mut chunk_sum = 0.0f32;
-        // Safety: `chunk` has `len <= 1024` and `scratch` has length 1024.
         unsafe {
             vDSP_vsadd(chunk.as_ptr(), 1, &neg_highest, dst, 1, len);
             vvexpf(dst, dst as *const f32, &n);

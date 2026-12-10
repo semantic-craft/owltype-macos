@@ -315,9 +315,6 @@ final class OwlSwiftUICandidatePanel: OwlFloatingPanel {
       || settingsChanged
       || content.isVertical != lastEngineVertical
       || content.schemaID != lastSchemaID
-    let needsAsyncReframe = geometryChanged
-      || lastContent?.page != content.page
-      || content.scrollRows.isEmpty != (lastContent?.scrollRows.isEmpty ?? true)
     lastEngineVertical = content.isVertical
     lastSchemaID = content.schemaID
     panelState.preedit = content.preedit
@@ -335,9 +332,6 @@ final class OwlSwiftUICandidatePanel: OwlFloatingPanel {
     }
 
     lastAnchor = content.anchor
-    // Force the hosting view to lay out the NEW candidates before measuring; otherwise
-    // fittingSize returns the previous page's size and the panel shows clipped ("half")
-    // while fast-paging.
     contentView?.layoutSubtreeIfNeeded()
     let fittingSize = contentView?.fittingSize ?? NSSize(width: 320, height: 120)
     setFrameAndShadow(clampedFrame(anchor: content.anchor, size: fittingSize))
@@ -346,9 +340,7 @@ final class OwlSwiftUICandidatePanel: OwlFloatingPanel {
       orderFrontRegardless()
       OwlLatencyTrace.event("candidatePanel.firstVisible")
     }
-    if needsAsyncReframe {
-      reframeToFit()
-    }
+    reframeToFit()
     // B5: remember what we just rendered so an identical re-push can early-out next time.
     lastContent = content
     lastSettings = settings

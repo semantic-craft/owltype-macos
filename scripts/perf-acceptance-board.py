@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Deterministic typing performance benchmark and 3-second System-1 acceptance board."""
 from __future__ import annotations
 
 import argparse
@@ -9,6 +8,7 @@ import html
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import statistics
 import subprocess
@@ -280,6 +280,18 @@ def evaluate_verdict(
                 }
             )
 
+    base_host_src = baseline.get("host_tax_source")
+    cand_host_src = candidate.get("host_tax_source")
+    if "host_tax_ms" in target_set:
+        if cand_host_src == "standalone_ffi_probe":
+            reasons.append(
+                "host_tax_ms target requires real Swift host measurement (--host-tax-xctest or matched --extra-metrics), not standalone_ffi_probe"
+            )
+        elif base_host_src and cand_host_src and base_host_src != cand_host_src:
+            reasons.append(
+                f"host_tax_ms provenance mismatch: baseline={base_host_src} vs candidate={cand_host_src}"
+            )
+
     evaluated_slices: list[dict[str, Any]] = []
     for raw_slice in slices or []:
         s_name = str(raw_slice.get("name", "unnamed"))
@@ -328,7 +340,6 @@ def evaluate_verdict(
 
 
 def scale_fraction(value: float, max_val: float) -> tuple[float, bool]:
-    """Maps latency ms onto [0, 1], keeping 8.33 ms prominent when outliers exceed 30 ms."""
     clamped = max(0.0, value)
     if max_val <= 30.0:
         cap = max(12.0, max_val * 1.12)
@@ -1995,6 +2006,38 @@ def render_png(
         subprocess.run([str(binary), str(payload_path), str(out_png)], check=True)
 
 
+def measure_xctest_host_tax_ms() -> dict[str, Any]:
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "verify.py"),
+            "swift",
+            "--test",
+            "HotPathLatencyTests/testWave3HostHotPathSubtractionStaysUnderFiftyMicroseconds",
+        ],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    combined = proc.stdout + "\n" + proc.stderr
+    match = re.search(
+        r"WAVE3_REAL_HOST_TAX_MS\s+median=([0-9.]+)\s+min=([0-9.]+)\s+max=([0-9.]+)",
+        combined,
+    )
+    if not match:
+        raise RuntimeError(
+            "HotPathLatencyTests did not emit WAVE3_REAL_HOST_TAX_MS line"
+        )
+    med, lo, hi = (float(match.group(1)), float(match.group(2)), float(match.group(3)))
+    return {
+        "median": round(med, 4),
+        "min": round(lo, 4),
+        "max": round(hi, 4),
+        "runs": [round(lo, 4), round(med, 4), round(hi, 4)],
+    }
+
+
 def cmd_measure(args: argparse.Namespace) -> int:
     if args.rounds < 1:
         raise SystemExit("--rounds must be >= 1")
@@ -2089,10 +2132,18 @@ def cmd_measure(args: argparse.Namespace) -> int:
         else:
             metrics[key] = summarize_runs(vals)
 
+    host_tax_source = "standalone_ffi_probe"
+    if args.host_tax_xctest:
+        metrics["host_tax_ms"] = measure_xctest_host_tax_ms()
+        host_tax_source = "xctest_owltype_module"
+
     if args.extra_metrics:
         extra_path = resolve_repo_path(args.extra_metrics)
         extra_doc = json.loads(extra_path.read_text(encoding="utf-8"))
         merge_extra_metrics(metrics, extra_doc)
+        extra_payload = extra_doc.get("metrics") if isinstance(extra_doc.get("metrics"), dict) else extra_doc
+        if isinstance(extra_payload, dict) and "host_tax_ms" in extra_payload:
+            host_tax_source = str(extra_doc.get("host_tax_source") or "extra_metrics")
 
     samples = raw.get("samples", {"short": [], "long": []})
     if not samples.get("short") or not samples.get("long"):
@@ -2104,6 +2155,7 @@ def cmd_measure(args: argparse.Namespace) -> int:
         "git_sha": git_head_sha(),
         "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "host": collect_host_info(),
+        "host_tax_source": host_tax_source,
         "rounds": args.rounds,
         "errors": errors,
         "samples": samples,
@@ -2177,6 +2229,11 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--lib", default="lib/libowl_msime_ffi.a", help="Static Rust FFI library.")
     m.add_argument("--header", default="include/owl_msime_ffi.h", help="C FFI header.")
     m.add_argument("--extra-metrics", default=None, help="Optional JSON file overriding/adding metrics.")
+    m.add_argument(
+        "--host-tax-xctest",
+        action="store_true",
+        help="Measure host_tax_ms via real Owltype HotPathLatencyTests XCTest instead of standalone FFI probe.",
+    )
     m.set_defaults(func=cmd_measure)
 
     c = sub.add_parser("compare", help="Compare baseline vs candidate JSON and render acceptance board.")

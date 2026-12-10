@@ -52,6 +52,12 @@ pub fn prepare_runtime_paths(
 }
 
 /// 按会话允许的方案准备代次，资源目录只要有这些方案读的词库。`schemes` 读 `msime-pinyin.db`（[`SchemeSet::reads_main_dictionary`]，即含全拼、双拼或五笔）时与 [`prepare_runtime_paths`] 完全相同：`msime-pinyin.db` 和 `msime-english.db` 都必须在资源目录里，都复制进代次。不读它时（只有日文、韩语、越南语、藏文、粤语、注音、笔画这类方案）资源目录不必有它，代次里也没有它；这样的集合也不要求 `msime-english.db`（[`SchemeSet::requires_english_dictionary`]），资源目录带了它就复制进代次、日志只回放英文行（`replay_english`），没带就连它也没有、日志一行也不回放（记录留在日志里，以后带英文库的代次照样回放）。粤语、注音、笔画的语言库和日文模型不经过代次，会话从 `SessionOptions` 给的路径或资源目录直接读。
+pub(crate) struct PreparedGeneration {
+    pub(crate) paths: RuntimePaths,
+    pub(crate) probed_table_exists: bool,
+    pub(crate) freshly_staged: bool,
+}
+
 pub fn prepare_runtime_paths_for(
     resources: &Path,
     user_data: &Path,
@@ -62,7 +68,7 @@ pub fn prepare_runtime_paths_for(
     Ok(prepare_runtime_paths_for_impl(
         resources, user_data, cache, content_id, schemes, false, None,
     )?
-    .0)
+    .paths)
 }
 
 /// 与 [`prepare_runtime_paths_for`] 相同，但延迟合并拆分发布的 `msime-wubi.db`：
@@ -77,10 +83,9 @@ pub fn prepare_runtime_paths_deferred_wubi(
     Ok(prepare_runtime_paths_for_impl(
         resources, user_data, cache, content_id, schemes, true, None,
     )?
-    .0)
+    .paths)
 }
 
-/// [`prepare_runtime_paths_deferred_wubi`]，同时在主词库的同一条只读连接上探测 `probe_table` 是否存在，避免宿主重复打开主词库解析全部 schema。
 pub(crate) fn prepare_runtime_paths_deferred_wubi_probing_table(
     resources: &Path,
     user_data: &Path,
@@ -88,7 +93,7 @@ pub(crate) fn prepare_runtime_paths_deferred_wubi_probing_table(
     content_id: &str,
     schemes: SchemeSet,
     probe_table: Option<&str>,
-) -> Result<(RuntimePaths, bool)> {
+) -> Result<PreparedGeneration> {
     prepare_runtime_paths_for_impl(
         resources,
         user_data,
@@ -105,34 +110,60 @@ pub fn ensure_wubi_merged(paths: &RuntimePaths, wubi: &Path) -> Result<bool> {
     merge_downloaded_wubi(paths, wubi)
 }
 
-/// Issue non-blocking background `F_RDADVISE` on freshly APFS-cloned generation files so
-/// macOS populates the new vnode's UBC page cache without blocking session open or
-/// stalling the first keystrokes on cold page faults.
-pub fn warm_generation_page_cache_async(dictionaries: PathBuf) {
+/// Owned background `F_RDADVISE` handle for freshly APFS-cloned SQLite dictionaries.
+/// Dropping the handle cancels remaining chunks and joins the worker thread so no
+/// prefetch I/O can outlive a session or race with `TempDir` / Wubi mutations.
+pub struct GenerationPrefetch {
+    #[cfg(target_os = "macos")]
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(target_os = "macos")]
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for GenerationPrefetch {
+    fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        {
+            self.cancelled
+                .store(true, std::sync::atomic::Ordering::Release);
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+}
+
+/// Start cancellable background `F_RDADVISE` on freshly APFS-cloned SQLite dictionaries
+/// (`msime-pinyin.db` and `msime-english.db`). Callers own the returned [`GenerationPrefetch`]
+/// and drop it before mutating or removing the generation directory.
+pub fn advise_generation_page_cache(dictionaries: PathBuf) -> GenerationPrefetch {
     #[cfg(target_os = "macos")]
     {
-        let _ = std::thread::Builder::new()
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_cancel = std::sync::Arc::clone(&cancelled);
+        let handle = std::thread::Builder::new()
             .name("owl-gen-prefetch".to_owned())
             .spawn(move || {
-                for name in [
-                    assets::MAIN_DICTIONARY,
-                    assets::ENGLISH_DICTIONARY,
-                    assets::BIGRAM_TABLE,
-                    assets::TRIGRAM_TABLE,
-                ] {
-                    prefetch_cloned_file(&dictionaries.join(name));
+                for name in [assets::MAIN_DICTIONARY, assets::ENGLISH_DICTIONARY] {
+                    if worker_cancel.load(std::sync::atomic::Ordering::Acquire) {
+                        break;
+                    }
+                    prefetch_cloned_file(&dictionaries.join(name), &worker_cancel);
                 }
-            });
+            })
+            .ok();
+        GenerationPrefetch { cancelled, handle }
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = dictionaries;
+        GenerationPrefetch {}
     }
 }
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
-fn prefetch_cloned_file(path: &Path) {
+fn prefetch_cloned_file(path: &Path, cancelled: &std::sync::atomic::AtomicBool) {
     use std::os::unix::fs::OpenOptionsExt;
     use std::os::unix::io::AsRawFd;
 
@@ -152,6 +183,9 @@ fn prefetch_cloned_file(path: &Path) {
     let mut offset: i64 = 0;
     let total = i64::try_from(metadata.len()).unwrap_or(i64::MAX);
     while offset < total {
+        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
         let chunk = (total - offset).min(i64::from(i32::MAX)) as i32;
         let advice = libc::radvisory {
             ra_offset: offset,
@@ -170,7 +204,7 @@ fn prepare_runtime_paths_for_impl(
     schemes: SchemeSet,
     defer_wubi: bool,
     probe_table: Option<&str>,
-) -> Result<(RuntimePaths, bool)> {
+) -> Result<PreparedGeneration> {
     let main_dictionary = schemes.reads_main_dictionary();
     let english_required = main_dictionary || schemes.requires_english_dictionary();
     if !valid_content_id(content_id) {
@@ -308,7 +342,11 @@ fn prepare_runtime_paths_for_impl(
                     },
                 );
             }
-            Ok((result, probed_table_exists))
+            Ok(PreparedGeneration {
+                paths: result,
+                probed_table_exists,
+                freshly_staged: true,
+            })
         }
         Err(error) => {
             drop(stage);
@@ -414,7 +452,7 @@ fn open_ready_generation(
     english_required: bool,
     defer_wubi: bool,
     probe_table: Option<&str>,
-) -> Result<(RuntimePaths, bool)> {
+) -> Result<PreparedGeneration> {
     // 重置途中被杀时词库可能还挪在备份里，先放回来再看在不在，见 `restore_interrupted_reset`。
     if main_dictionary {
         restore_interrupted_reset(&result.dictionary(assets::MAIN_DICTIONARY));
@@ -450,12 +488,15 @@ fn open_ready_generation(
     }
     // A host can switch back to a previously prepared generation. Replay the current journal again so changes learned on a newer generation survive that switch (RP:143-144).
     replay_into(&result, &result.dictionaries, dictionaries)?;
-    // 旧版本准备的代次没有反查索引，重新打开时补上；已有索引时已在上面只读检查过，不再二次开库。
     if main_dictionary && needs_reverse_index {
         index_reverse_lookup_database(&result.dictionary(assets::MAIN_DICTIONARY));
     }
     stage_generation_copies(resources, &result.dictionaries, false)?;
-    Ok((result, main_inspection.probed_table_exists))
+    Ok(PreparedGeneration {
+        paths: result,
+        probed_table_exists: main_inspection.probed_table_exists,
+        freshly_staged: false,
+    })
 }
 
 /// 清掉 `dictionaries` 下被丢下的暂存目录：准备途中被杀的进程留下的 `<id>.<随机串>.incoming`、旧版本固定名字的 `<id>.incoming`，以及上一次清理没删完的 `.removing`。每次准备都先做一遍，出什么错都不影响准备本身。
@@ -679,8 +720,9 @@ fn clone_file_no_follow(source: &Path, target: &Path) -> io::Result<()> {
             ));
         }
         let mode = metadata.permissions().mode();
-        if mode & 0o200 == 0 {
-            fs::set_permissions(target, fs::Permissions::from_mode(mode | 0o600))?;
+        let sanitized = (mode & 0o644) | 0o600;
+        if sanitized != (mode & 0o7777) {
+            fs::set_permissions(target, fs::Permissions::from_mode(sanitized))?;
         }
         Ok(())
     })();
@@ -700,15 +742,45 @@ fn has_sqlite_sidecar(path: &Path) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn has_sqlite_header(path: &Path) -> bool {
+fn has_valid_sqlite_file_header(path: &Path) -> bool {
     let Ok(mut file) = crate::paths::open_file_no_follow(path) else {
         return false;
     };
-    let mut header = [0u8; 16];
-    file.read_exact(&mut header).is_ok() && &header == b"SQLite format 3\0"
+    let Ok(metadata) = file.metadata() else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    let file_len = metadata.len();
+    let mut header = [0u8; 101];
+    if file.read_exact(&mut header).is_err() || &header[..16] != b"SQLite format 3\0" {
+        return false;
+    }
+    let raw_page_size = u16::from_be_bytes([header[16], header[17]]);
+    let page_size = if raw_page_size == 1 {
+        65_536u64
+    } else {
+        u64::from(raw_page_size)
+    };
+    if !(512..=65_536).contains(&page_size)
+        || !page_size.is_power_of_two()
+        || file_len < page_size
+        || file_len % page_size != 0
+    {
+        return false;
+    }
+    if !matches!(header[18], 1 | 2) || !matches!(header[19], 1 | 2) {
+        return false;
+    }
+    let db_pages = u32::from_be_bytes([header[28], header[29], header[30], header[31]]);
+    if db_pages != 0 && u64::from(db_pages).saturating_mul(page_size) != file_len {
+        return false;
+    }
+    matches!(header[100], 0x05 | 0x0d)
 }
 
-/// Copy through APFS `clonefile` when safe (macOS, same volume, no live WAL/journal), falling back to the SQLite backup API which includes committed WAL content (RP:38-55).
+// SQLite backup fallback includes committed WAL content when sidecars exist (RP:38-55).
 fn copy_database(source: &Path, target: &Path) -> Result<()> {
     let copy_error = || {
         EngineError::failed(format!(
@@ -727,7 +799,7 @@ fn copy_database(source: &Path, target: &Path) -> Result<()> {
 
     #[cfg(target_os = "macos")]
     if !has_sqlite_sidecar(&resolved_source)
-        && has_sqlite_header(&resolved_source)
+        && has_valid_sqlite_file_header(&resolved_source)
         && clone_file_no_follow(&resolved_source, &resolved_target).is_ok()
     {
         return Ok(());
@@ -762,8 +834,19 @@ fn copy_database(source: &Path, target: &Path) -> Result<()> {
 pub(super) fn copy_private_file(source: &Path, target: &Path) -> io::Result<u64> {
     let mut input = crate::paths::open_file_no_follow(source)?;
     #[cfg(target_os = "macos")]
-    if clone_file_no_follow(source, target).is_ok() {
-        return Ok(input.metadata()?.len());
+    if let (Ok(resolved_source), Ok(resolved_target)) = (
+        crate::paths::sqlite_read_only_path_no_follow(source),
+        crate::paths::sqlite_path_no_follow(target),
+    ) {
+        if clone_file_no_follow(&resolved_source, &resolved_target).is_ok() {
+            if fs::File::open(&resolved_target)
+                .and_then(|file| file.sync_all())
+                .is_ok()
+            {
+                return Ok(input.metadata()?.len());
+            }
+            let _ = fs::remove_file(&resolved_target);
+        }
     }
     let mut output = create_private_file(target)?;
     let copied = copy_by_read_write(&mut input, &mut output)?;
@@ -813,18 +896,11 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// On macOS, `File::sync_all()` issues `F_FULLFSYNC` (flushing the entire NVMe write cache for 3-15 ms).
-/// `.ready` is an idempotent marker rebuilt cleanly on power loss; POSIX `fsync` guarantees crash durability without NVMe barrier stalls.
+// On macOS, `File::sync_all()` issues `F_FULLFSYNC` (flushing the entire NVMe write cache for 3-15 ms).
+// `.ready` is an idempotent marker rebuilt cleanly on power loss; POSIX `fsync` guarantees crash durability without NVMe barrier stalls.
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
 fn sync_marker_file(file: &fs::File) -> io::Result<()> {
-    use std::os::unix::io::AsRawFd;
-    let rc = unsafe { libc::fsync(file.as_raw_fd()) };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
+    rustix::fs::fsync(file).map_err(io::Error::from)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1019,7 +1095,6 @@ fn merge_split_wubi_marked(resources: &Path, main_db: &Path, mark_replay: bool) 
                 if present {
                     continue;
                 }
-                // 先建表（`UNIQUE` 约束的自动索引随表建立），灌完数据再建显式索引。
                 let schema = transaction
                     .prepare("SELECT sql FROM wubi_source.sqlite_master WHERE tbl_name=?1 AND sql IS NOT NULL ORDER BY type='index', rowid")?
                     .query_map([table], |row| row.get::<_, String>(0))?
@@ -1037,7 +1112,6 @@ fn merge_split_wubi_marked(resources: &Path, main_db: &Path, mark_replay: bool) 
                         .collect()
                 };
                 let column_list = columns.join(",");
-                // 保留 rowid：反查五笔编码时用 rowid 作最后的排序键。
                 transaction.execute_batch(&format!(
                     "INSERT INTO main.\"{table}\"({column_list}) SELECT {column_list} FROM wubi_source.\"{table}\""
                 ))?;
@@ -1099,8 +1173,7 @@ fn main_inspection_cache(
     })
 }
 
-/// Read the SQLite header's `(change_counter, schema_cookie)` + inode identity when no `-wal`/`-journal` sidecar exists.
-/// Any SQLite write increments `change_counter` (bytes 24..28) and any DDL increments `schema_cookie` (bytes 40..44).
+// SQLite v3 header: change_counter is bytes 24..28 and schema_cookie is bytes 40..44.
 fn sqlite_header_cache_key(
     resolved: &Path,
     probe_table: Option<&str>,
@@ -1151,8 +1224,6 @@ fn record_untouched_main_inspection(
     }
 }
 
-/// 单次只读打开主词库，合并检查格式版本、缺失五笔反查索引及宿主指定的遗留表探测。
-/// 文件无旁路日志且 `(inode, len, change_counter, schema_cookie)` 未变化时复用已验证结果，避免重复解析 558 行 schema。
 fn inspect_main_dictionary(
     path: &Path,
     name: &str,
@@ -3140,5 +3211,70 @@ mod tests {
         );
         assert_eq!(reverse_indexes(&main), ["idx_wubi86_value"]);
         assert!(!ensure_wubi_merged(&paths, &wubi).unwrap());
+    }
+
+    #[test]
+    fn truncated_sqlite_source_is_rejected_by_prepare_runtime_paths() {
+        for payload in [b"SQLite format 3\0".as_slice(), &[b'S'; 100]] {
+            let root = tempfile::tempdir().unwrap();
+            let res = root.path().join("resources");
+            fs::create_dir_all(&res).unwrap();
+            fs::write(res.join(assets::MAIN_DICTIONARY), payload).unwrap();
+            fs::write(res.join(assets::ENGLISH_DICTIONARY), payload).unwrap();
+            let err = prepare_runtime_paths(
+                &res,
+                &root.path().join("user"),
+                &root.path().join("cache"),
+                "truncated-v1",
+            )
+            .unwrap_err();
+            assert!(
+                err.to_string().contains(diagnostics::RUNTIME_COPY_FAILED),
+                "unexpected error: {err}"
+            );
+            assert!(
+                !root
+                    .path()
+                    .join("user/dictionaries/truncated-v1")
+                    .join(assets::GENERATION_READY)
+                    .exists()
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cloned_databases_strip_group_world_write_bits() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let res = resources(root.path());
+        for name in [assets::MAIN_DICTIONARY, assets::ENGLISH_DICTIONARY] {
+            fs::set_permissions(res.join(name), fs::Permissions::from_mode(0o666)).unwrap();
+        }
+        let paths = prepare_runtime_paths(
+            &res,
+            &root.path().join("user"),
+            &root.path().join("cache"),
+            "perms-v1",
+        )
+        .unwrap();
+        for name in [assets::MAIN_DICTIONARY, assets::ENGLISH_DICTIONARY] {
+            let mode = fs::metadata(paths.dictionary(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777;
+            assert_eq!(mode & 0o022, 0, "group/world write bits leaked: {mode:o}");
+            assert_eq!(mode & 0o600, 0o600, "owner rw missing: {mode:o}");
+        }
+        let copied = root.path().join("copied-private.db");
+        copy_private_file(&res.join(assets::MAIN_DICTIONARY), &copied).unwrap();
+        let private_mode = fs::metadata(&copied).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(
+            private_mode & 0o022,
+            0,
+            "copy_private_file leaked group/world write bits: {private_mode:o}"
+        );
     }
 }

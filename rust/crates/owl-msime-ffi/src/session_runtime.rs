@@ -9,9 +9,9 @@ use msime_engine::host::{
     prepare_options_deferred_wubi_probing_table, Command, EngineOptions, Session as EngineSession,
 };
 use msime_engine::{
-    ensure_english_schema, ensure_wubi_merged, reject_redirected_directory, roots_overlap,
-    warm_generation_page_cache_async, RuntimePaths, SchemeSet, SchemeType, ShuangpinCustomTable,
-    ShuangpinProfileKind,
+    advise_generation_page_cache, ensure_english_schema, ensure_wubi_merged,
+    reject_redirected_directory, roots_overlap, GenerationPrefetch, RuntimePaths, SchemeSet,
+    SchemeType, ShuangpinCustomTable, ShuangpinProfileKind,
 };
 use msime_input_runtime::{Action, Runtime, View};
 use serde::{Deserialize, Serialize};
@@ -21,8 +21,8 @@ use crate::pinned_transform::{OwlPinnedState, OwlPinnedTransform};
 use crate::punctuation_menu::PunctuationMenu;
 use crate::rerank;
 use crate::session_roots::{
-    has_sqlite_sidecar, prepare_explicit_roots, product_engine_options, reconcile_quick_phrases,
-    resolve_pinyin_source, source_has_clean_seed_quick_phrase_schema, stage_file_if_needed,
+    prepare_explicit_roots, product_engine_options, reconcile_generation_quick_phrases,
+    reconcile_quick_phrases, resolve_pinyin_source, stage_file_if_needed,
     QuickPhraseReconciliation, SessionRoots, StageOutcome,
 };
 
@@ -47,6 +47,7 @@ pub struct OwlMsimeSession {
     pub(crate) pinned_state: Arc<Mutex<OwlPinnedState>>,
     pub(crate) punctuation_menu: Option<PunctuationMenu>,
     pub(crate) punctuation_menu_generation: u64,
+    pub(crate) page_cache_prefetch: Option<GenerationPrefetch>,
     pub(crate) _temp_dir: Option<TempDir>,
 }
 
@@ -463,13 +464,6 @@ impl OwlMsimeSession {
             }
         }
 
-        let generation_marker = Path::new(user_data_dir)
-            .join("dictionaries")
-            .join(content_id)
-            .join(msime_engine::assets::GENERATION_READY);
-        let was_ready = fs::symlink_metadata(&generation_marker)
-            .is_ok_and(|metadata| metadata.file_type().is_file());
-
         let prepared_result = prepare_options_deferred_wubi_probing_table(
             resources_dir,
             user_data_dir,
@@ -490,28 +484,13 @@ impl OwlMsimeSession {
             .is_ok_and(|metadata| metadata.file_type().is_file())
             .then_some(wubi_candidate);
         let user_journal = user.join(msime_engine::assets::USER_JOURNAL);
-        if !was_ready {
-            let untouched_clean_seed = !user_journal.is_file()
-                && !prepared_result.probed_table_exists
-                && !has_sqlite_sidecar(&source_pinyin)
-                && !has_sqlite_sidecar(&staged_pinyin)
-                && source_has_clean_seed_quick_phrase_schema(&source_pinyin)?;
-            if !untouched_clean_seed {
-                reconcile_quick_phrases(
-                    &source_pinyin,
-                    &staged_pinyin,
-                    &user_journal,
-                    QuickPhraseReconciliation::FreshStage,
-                )?;
-            }
-        } else if prepared_result.probed_table_exists {
-            reconcile_quick_phrases(
-                &source_pinyin,
-                &staged_pinyin,
-                &user_journal,
-                QuickPhraseReconciliation::LegacyOnly,
-            )?;
-        }
+        reconcile_generation_quick_phrases(
+            &source_pinyin,
+            &staged_pinyin,
+            &user_journal,
+            prepared_result.freshly_staged,
+            prepared_result.probed_table_exists,
+        )?;
 
         // Dictionary generations own only the mutable working dictionaries. Auxiliary
         // catalogs remain in the signed application, including for existing 2.1.0 packs.
@@ -530,7 +509,7 @@ impl OwlMsimeSession {
         }
         let page_size = clamp_page_size(page_size);
         let options = product_engine_options(&auxiliary, &user, &cache, &dictionaries, page_size);
-        let session = Self::create_with_options(
+        let mut session = Self::create_with_options(
             options,
             source_pinyin,
             staged_pinyin,
@@ -538,8 +517,8 @@ impl OwlMsimeSession {
             page_size,
             None,
         )?;
-        if !was_ready {
-            warm_generation_page_cache_async(dictionaries);
+        if prepared_result.freshly_staged {
+            session.page_cache_prefetch = Some(advise_generation_page_cache(dictionaries));
         }
         Ok(session)
     }
@@ -641,6 +620,7 @@ impl OwlMsimeSession {
             pinned_state,
             punctuation_menu: None,
             punctuation_menu_generation: 0,
+            page_cache_prefetch: None,
             _temp_dir: temp_dir,
         })
     }
@@ -917,6 +897,7 @@ impl OwlMsimeSession {
             cache: PathBuf::from(&self.options.cache),
             dictionaries: PathBuf::from(&self.options.dictionaries),
         };
+        self.page_cache_prefetch = None;
         let merged = ensure_wubi_merged(&paths, wubi_source)
             .map_err(|e| format!("failed to merge wubi dictionary: {e}"))?;
         self.wubi_merged = true;

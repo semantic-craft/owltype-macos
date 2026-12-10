@@ -737,17 +737,22 @@ impl OwlMsimeSession {
                 else {
                     return error_response("set_wubi_profile requires wubi86 or wubi98 profile");
                 };
-                let merged = match self.ensure_wubi_ready() {
-                    Ok(merged) => merged,
-                    Err(err) => return error_response(err),
-                };
                 let previous = self.options.wubi_profile;
-                if previous != profile as u8 || merged {
-                    self.options.wubi_profile = profile as u8;
-                    if let Err(error) = self.force_rebuild_engine() {
-                        self.options.wubi_profile = previous;
-                        let _ = self.force_rebuild_engine();
-                        return error_response(error);
+                self.options.wubi_profile = profile as u8;
+                if self.input_mode == "wubi" {
+                    let merged = match self.ensure_wubi_ready() {
+                        Ok(merged) => merged,
+                        Err(err) => {
+                            self.options.wubi_profile = previous;
+                            return error_response(err);
+                        }
+                    };
+                    if previous != profile as u8 || merged {
+                        if let Err(error) = self.force_rebuild_engine() {
+                            self.options.wubi_profile = previous;
+                            let _ = self.force_rebuild_engine();
+                            return error_response(error);
+                        }
                     }
                 }
                 self.build_snapshot(self.runtime.view(), true, None, false)

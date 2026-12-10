@@ -142,7 +142,6 @@ impl NgramTable {
         table
     }
 
-    /// Return both tables immediately when both are already present in the shared cache (zero disk I/O, zero thread spawn).
     pub(crate) fn shared_pair_if_cached(
         first: &Path,
         second: &Path,
@@ -155,7 +154,6 @@ impl NgramTable {
         Some((a, b))
     }
 
-    /// Load a pair of n-gram tables (bigram + trigram) under one cache lookup, loading both in parallel when neither is cached yet.
     pub(crate) fn shared_pair(
         first: &Path,
         second: &Path,

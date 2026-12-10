@@ -101,6 +101,7 @@ final class OwlLocalCandidateFontCatalog: OwlCandidateFontCatalog {
   private let lock = NSLock()
   private let notificationCenter: NotificationCenter
   private let loader: () -> [String]
+  private var cacheGeneration: UInt64 = 0
   private var cachedFamilies: [String]?
   private var cachedByLowercased: [String: String]?
   private var observers: [NSObjectProtocol] = []
@@ -130,21 +131,18 @@ final class OwlLocalCandidateFontCatalog: OwlCandidateFontCatalog {
 
   func invalidate() {
     lock.lock()
+    cacheGeneration &+= 1
     cachedFamilies = nil
     cachedByLowercased = nil
     lock.unlock()
   }
 
   func availableFontFamilies() -> [String] {
-    lock.lock()
-    defer { lock.unlock() }
-    return loadLocked().0
+    loadSnapshot().0
   }
 
   func matchingFontFamily(from preferredFamilies: [String]) -> String? {
-    lock.lock()
-    let lookup = loadLocked().1
-    lock.unlock()
+    let lookup = loadSnapshot().1
     for preferred in preferredFamilies {
       if let match = lookup[preferred.lowercased()] {
         return match
@@ -153,10 +151,15 @@ final class OwlLocalCandidateFontCatalog: OwlCandidateFontCatalog {
     return nil
   }
 
-  private func loadLocked() -> ([String], [String: String]) {
+  private func loadSnapshot() -> ([String], [String: String]) {
+    lock.lock()
     if let families = cachedFamilies, let lookup = cachedByLowercased {
+      lock.unlock()
       return (families, lookup)
     }
+    let generation = cacheGeneration
+    lock.unlock()
+
     let families = loader()
     var lookup: [String: String] = [:]
     lookup.reserveCapacity(families.count)
@@ -166,8 +169,13 @@ final class OwlLocalCandidateFontCatalog: OwlCandidateFontCatalog {
         lookup[key] = family
       }
     }
-    cachedFamilies = families
-    cachedByLowercased = lookup
+
+    lock.lock()
+    if cacheGeneration == generation {
+      cachedFamilies = families
+      cachedByLowercased = lookup
+    }
+    lock.unlock()
     return (families, lookup)
   }
 }

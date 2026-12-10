@@ -974,7 +974,6 @@ fn deferred_wubi_generation_merges_lazily_replays_journal_and_persists_learning(
         )
         .unwrap();
 
-    // (a) Fresh Pinyin generation succeeds without eagerly merging wubi86.
     let (session, error) = create_with_generation(&resources, &user, &cache, "lazy-wubi");
     assert!(error.is_none(), "{error:?}");
     assert!(!session.is_null());
@@ -994,7 +993,20 @@ fn deferred_wubi_generation_merges_lazily_replays_journal_and_persists_learning(
         "Pinyin generation creation must defer merging wubi86"
     );
 
-    // Pinyin typing works immediately without Wubi tables.
+    assert!(call_action(session, r#"{"op":"set_wubi_profile","profile":"wubi86"}"#).ok);
+    let wubi_tables_after_profile_in_pinyin: i64 = Connection::open(&staged_main)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='wubi86'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        wubi_tables_after_profile_in_pinyin, 0,
+        "set_wubi_profile in Pinyin mode must not eagerly merge wubi86"
+    );
+
     for ch in ['n', 'i'] {
         assert!(call_action(session, &format!(r#"{{"op":"insert","ch":"{ch}"}}"#)).ok);
     }
@@ -1007,8 +1019,6 @@ fn deferred_wubi_generation_merges_lazily_replays_journal_and_persists_learning(
     );
     assert!(call_action(session, r#"{"op":"clear"}"#).ok);
 
-    // (b) Switching to Wubi lazily merges msime-wubi.db, replays prior journal rows,
-    // serves exact Wubi candidates, and persists learning across reopen.
     assert!(call_action(session, r#"{"op":"set_input_mode","mode":"wubi"}"#).ok);
     assert!(call_action(session, r#"{"op":"set_pinyin_scheme","scheme":"wubi"}"#).ok);
 
@@ -1041,7 +1051,6 @@ fn deferred_wubi_generation_merges_lazily_replays_journal_and_persists_learning(
     );
     assert!(call_action(session, r#"{"op":"clear"}"#).ok);
 
-    // Learn a selection on gggg (promote 五一 over 王), then reopen and verify persistence.
     for ch in ['g', 'g', 'g', 'g'] {
         assert!(call_action(session, &format!(r#"{{"op":"insert","ch":"{ch}"}}"#)).ok);
     }
@@ -1073,4 +1082,46 @@ fn deferred_wubi_generation_merges_lazily_replays_journal_and_persists_learning(
         "learned Wubi selection must persist across warm reopen"
     );
     owl_msime_session_destroy(reopened);
+}
+
+#[test]
+fn warm_reopen_reconciles_externally_mutated_quick_phrases() {
+    let tmp = TempDir::new().unwrap();
+    let resources = build_minimal_test_resources(&tmp.path().join("resources"));
+    let user = tmp.path().join("user");
+    let cache = tmp.path().join("cache");
+
+    let (first, error) = create_with_generation(&resources, &user, &cache, "qp-stale");
+    assert!(error.is_none(), "{error:?}");
+    assert!(!first.is_null());
+    owl_msime_session_destroy(first);
+
+    let staged_main = user
+        .join("dictionaries/qp-stale")
+        .join(msime_engine::assets::MAIN_DICTIONARY);
+    Connection::open(&staged_main)
+        .unwrap()
+        .execute(
+            "INSERT INTO quick_parases(\"key\",\"value\",\"weight\") VALUES ('stale_key','stale_val',1)",
+            [],
+        )
+        .unwrap();
+
+    let (reopened, error) = create_with_generation(&resources, &user, &cache, "qp-stale");
+    assert!(error.is_none(), "{error:?}");
+    assert!(!reopened.is_null());
+    owl_msime_session_destroy(reopened);
+
+    let stale_count: i64 = Connection::open(&staged_main)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM quick_parases WHERE \"key\"='stale_key'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        stale_count, 0,
+        "warm reopen must reconcile externally mutated quick_parases rows"
+    );
 }

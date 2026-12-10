@@ -325,6 +325,24 @@ final class OwlCandidatePanelSettingsTests: XCTestCase {
     XCTAssertEqual(settings.resolveFont(.mapleMono).resolution, .fallback(.monospaced))
     XCTAssertEqual(loadCount, 3)
   }
+
+  func testLocalFontCatalogAllowsReentrantInvalidationDuringLoadWithoutDeadlocking() {
+    let center = NotificationCenter()
+    var loadCount = 0
+    let catalog = OwlLocalCandidateFontCatalog(notificationCenter: center) {
+      loadCount += 1
+      if loadCount == 1 {
+        center.post(name: NSFontCollection.didChangeNotification, object: nil)
+        return ["PingFang SC"]
+      }
+      return ["PingFang SC", "Maple Mono CN"]
+    }
+    let settings = OwlCandidatePanelSettings(defaults: defaults, fontCatalog: catalog)
+
+    XCTAssertEqual(settings.resolveFont(.mapleMono).resolution, .fallback(.monospaced))
+    XCTAssertEqual(settings.resolveFont(.mapleMono).resolution, .installedFamily("Maple Mono CN"))
+    XCTAssertEqual(loadCount, 2)
+  }
 }
 
 private final class StubCandidateFontCatalog: OwlCandidateFontCatalog {

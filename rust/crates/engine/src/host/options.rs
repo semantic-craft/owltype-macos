@@ -248,10 +248,11 @@ pub fn prepare_options_for(
     Ok(options_for_paths(&paths, enabled_schemes))
 }
 
-/// [`prepare_options_deferred_wubi_probing_table`] 的返回：包含就绪选项及在同一次主词库只读检查中探测到的表是否存在。
+/// [`prepare_options_deferred_wubi_probing_table`] 的返回：包含就绪选项、是否在本次调用新暂存了代次，以及在同一次主词库只读检查中探测到的表是否存在。
 pub struct DeferredWubiPrepared {
     pub options: EngineOptions,
     pub probed_table_exists: bool,
+    pub freshly_staged: bool,
 }
 
 /// [`prepare_options`] 的延迟五笔版本：跳过冷建与热开阶段的 `msime-wubi.db` 并表，待宿主启用五笔时再调用 [`crate::ensure_wubi_merged`]。
@@ -279,7 +280,7 @@ pub fn prepare_options_deferred_wubi_probing_table(
     content_id: &str,
     probe_table: Option<&str>,
 ) -> Result<DeferredWubiPrepared> {
-    let (paths, probed_table_exists) = prepare_runtime_paths_deferred_wubi_probing_table(
+    let prepared = prepare_runtime_paths_deferred_wubi_probing_table(
         Path::new(resources),
         Path::new(user_data),
         Path::new(cache),
@@ -288,8 +289,9 @@ pub fn prepare_options_deferred_wubi_probing_table(
         probe_table,
     )?;
     Ok(DeferredWubiPrepared {
-        options: options_for_paths(&paths, SchemeSet::ALL),
-        probed_table_exists,
+        options: options_for_paths(&prepared.paths, SchemeSet::ALL),
+        probed_table_exists: prepared.probed_table_exists,
+        freshly_staged: prepared.freshly_staged,
     })
 }
 
