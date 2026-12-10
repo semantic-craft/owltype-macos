@@ -381,4 +381,236 @@ final class OwlTemplateStoreTests: XCTestCase {
     XCTAssertTrue(runtime.index.hasPrefix(";"))
     XCTAssertTrue(runtime.index.hasPrefix("/"))
   }
+
+  func testInstallStarterPackInstallsValidEntriesReloadsAndIsIdempotent() async throws {
+    let defaults = makeIsolatedDefaults(prefix: "OwlTemplateStarterPackTests")
+    let runtime = OwlAutomaticExpansionRuntime()
+    let editor = OwlTemplateEditorModel(dataDir: root, defaults: defaults, automaticRuntime: runtime)
+    await editor.loadLibraryForEditing()
+
+    XCTAssertTrue(editor.installStarterPack())
+    XCTAssertEqual(editor.library.entries.count, 3)
+    XCTAssertEqual(Set(editor.library.entries.compactMap(\.trigger)), [";today", ";clip", ";brainstorm"])
+    XCTAssertEqual(editor.draft.trigger, ";today")
+    XCTAssertFalse(editor.presentation.hasAdvancedSettings)
+    XCTAssertEqual(try OwlTemplateStore.load(dataDir: root).entries.count, 3)
+    XCTAssertTrue(runtime.enabled)
+    XCTAssertTrue(runtime.index.hasPrefix(";"))
+
+    XCTAssertFalse(editor.installStarterPack())
+    XCTAssertEqual(editor.library.entries.count, 3)
+  }
+
+  func testSetCategoryPersistsAndUpdatesPromptFilter() async throws {
+    let editor = OwlTemplateEditorModel(dataDir: root)
+    await editor.loadLibraryForEditing()
+    editor.draft = OwlTemplateEntry(title: "工作提示词", body: "请帮我总结")
+    XCTAssertEqual(editor.draft.category, .general)
+
+    editor.setCategory(.prompt)
+    XCTAssertEqual(editor.draft.category, .prompt)
+    XCTAssertTrue(editor.save())
+    XCTAssertEqual(OwlTemplateStore.filtered(editor.library.entries, promptOnly: true).map(\.title), ["工作提示词"])
+
+    let reopened = try OwlTemplateStore.load(dataDir: root)
+    XCTAssertEqual(reopened.entries.first?.category, .prompt)
+
+    editor.setCategory(.general)
+    XCTAssertTrue(editor.save())
+    XCTAssertTrue(OwlTemplateStore.filtered(editor.library.entries, promptOnly: true).isEmpty)
+  }
+
+  func testDetectAndConvertBracketsIgnoresMarkdownLinks() {
+    let editor = OwlTemplateEditorModel(write: { _, _ in })
+    editor.draft = OwlTemplateEntry(
+      title: "Felix Prompt",
+      body: "围绕 [topic] 给 [audience] 写提纲，参考 [docs](https://example.com) 与 [ref][1] 和 [x] 待办。"
+    )
+    XCTAssertEqual(editor.detectedBrackets, ["topic", "audience"])
+
+    XCTAssertTrue(editor.convertBracketsToParameters())
+    XCTAssertEqual(editor.draft.bodyType, .template)
+    XCTAssertTrue(editor.draft.body.contains("{argument name=\"topic\"}"))
+    XCTAssertTrue(editor.draft.body.contains("{argument name=\"audience\"}"))
+    XCTAssertTrue(editor.draft.body.contains("[docs](https://example.com)"))
+    XCTAssertTrue(editor.draft.body.contains("[ref][1]"))
+    XCTAssertTrue(editor.draft.body.contains("[x]"))
+    XCTAssertTrue(editor.detectedBrackets.isEmpty)
+    XCTAssertEqual(editor.parsed.parameters.map(\.name), ["topic", "audience"])
+
+    var legacy = OwlTemplateEntry(title: "旧式", body: "[topic]")
+    legacy.bodyType = .template
+    legacy.syntax = .legacyDoubleBraces
+    editor.draft = legacy
+    XCTAssertTrue(editor.detectedBrackets.isEmpty)
+    XCTAssertFalse(editor.convertBracketsToParameters())
+
+    var pending = OwlTemplateEntry(title: "待审", body: "[topic]")
+    pending.reviewState = .pending
+    editor.draft = pending
+    XCTAssertTrue(editor.detectedBrackets.isEmpty)
+    XCTAssertFalse(editor.convertBracketsToParameters())
+  }
+
+  func testEditorPresentationDetectsTriggerSuggestionAdvancedAndPreview() {
+    let basic = OwlTemplateEntry(title: "基础", body: "普通正文")
+    let basicPres = OwlTemplateEditorPresentation(entry: basic, parsed: OwlTemplateEngine.parse(basic))
+    XCTAssertFalse(basicPres.hasAdvancedSettings)
+    XCTAssertFalse(basicPres.showPreviewSection)
+    XCTAssertEqual(basicPres.triggerStatus, .searchOnly(suggestion: nil))
+
+    var missingPrefix = OwlTemplateEntry(title: "思辨", body: "内容")
+    missingPrefix.trigger = "think"
+    let missingPres = OwlTemplateEditorPresentation(entry: missingPrefix, parsed: OwlTemplateEngine.parse(missingPrefix))
+    XCTAssertEqual(missingPres.triggerStatus, .searchOnly(suggestion: ";think"))
+
+    var nonAscii = OwlTemplateEntry(title: "中文", body: "内容")
+    nonAscii.trigger = "思考"
+    XCTAssertEqual(
+      OwlTemplateEditorPresentation(entry: nonAscii, parsed: OwlTemplateEngine.parse(nonAscii)).triggerStatus,
+      .searchOnly(suggestion: nil)
+    )
+
+    var alreadyValidInSearch = OwlTemplateEntry(title: "有前缀", body: "内容")
+    alreadyValidInSearch.trigger = ";think"
+    alreadyValidInSearch.invocationMode = .searchOnly
+    XCTAssertEqual(
+      OwlTemplateEditorPresentation(entry: alreadyValidInSearch, parsed: OwlTemplateEngine.parse(alreadyValidInSearch)).triggerStatus,
+      .searchOnly(suggestion: nil)
+    )
+
+    var immediateAuto = OwlTemplateEntry(title: "自动", body: "内容")
+    immediateAuto.trigger = ";think"
+    immediateAuto.invocationMode = .automatic
+    immediateAuto.expansionMode = .immediate
+    let autoPres = OwlTemplateEditorPresentation(entry: immediateAuto, parsed: OwlTemplateEngine.parse(immediateAuto))
+    XCTAssertEqual(autoPres.triggerStatus, .automatic(";think"))
+    XCTAssertFalse(autoPres.hasAdvancedSettings)
+
+    var candidate = OwlTemplateEntry(title: "候选", body: "内容")
+    candidate.trigger = "think"
+    candidate.invocationMode = .candidate
+    let candPres = OwlTemplateEditorPresentation(entry: candidate, parsed: OwlTemplateEngine.parse(candidate))
+    XCTAssertEqual(candPres.triggerStatus, .candidate("think"))
+    XCTAssertTrue(candPres.hasAdvancedSettings)
+
+    var delimiterAuto = immediateAuto
+    delimiterAuto.expansionMode = .delimiterDrop
+    XCTAssertTrue(OwlTemplateEditorPresentation(entry: delimiterAuto, parsed: OwlTemplateEngine.parse(delimiterAuto)).hasAdvancedSettings)
+
+    var legacy = basic
+    legacy.syntax = .legacyDoubleBraces
+    XCTAssertTrue(OwlTemplateEditorPresentation(entry: legacy, parsed: OwlTemplateEngine.parse(legacy)).hasAdvancedSettings)
+
+    var tagged = basic
+    tagged.tags = ["写作"]
+    XCTAssertTrue(OwlTemplateEditorPresentation(entry: tagged, parsed: OwlTemplateEngine.parse(tagged)).hasAdvancedSettings)
+
+    var agent = basic
+    agent.isExposedToAgents = true
+    XCTAssertTrue(OwlTemplateEditorPresentation(entry: agent, parsed: OwlTemplateEngine.parse(agent)).hasAdvancedSettings)
+
+    var pending = basic
+    pending.reviewState = .pending
+    XCTAssertTrue(OwlTemplateEditorPresentation(entry: pending, parsed: OwlTemplateEngine.parse(pending)).hasAdvancedSettings)
+
+    var template = basic
+    template.bodyType = .template
+    XCTAssertTrue(OwlTemplateEditorPresentation(entry: template, parsed: OwlTemplateEngine.parse(template)).showPreviewSection)
+  }
+
+  func testExportBeginnerStudioSnapshotsIfRequested() throws {
+    guard let outDir = ProcessInfo.processInfo.environment["OWL_TEMPLATE_SNAPSHOT_DIR"], !outDir.isEmpty else {
+      throw XCTSkip("OWL_TEMPLATE_SNAPSHOT_DIR not set")
+    }
+    let dirURL = URL(fileURLWithPath: outDir, isDirectory: true)
+    try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+    let theme = OwlCandidateTheme.shenda
+
+    func renderSnapshot(_ name: String, scheme: ColorScheme, model: OwlTemplateEditorModel, height: CGFloat = 660) throws {
+      let palette = theme.palette(for: scheme)
+      let view = OwlTemplatePage(palette: palette, theme: theme, reduceTransparency: false, model: model, hasLoadedLibrary: true)
+        .background(palette.card2)
+        .environment(\.colorScheme, scheme)
+      let host = NSHostingView(rootView: view)
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 720, height: height),
+        styleMask: [.borderless], backing: .buffered, defer: false
+      )
+      window.isReleasedWhenClosed = false
+      window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+      window.backgroundColor = NSColor(palette.card2)
+      window.contentView = host
+      host.frame = NSRect(x: 0, y: 0, width: 720, height: height)
+      host.layoutSubtreeIfNeeded()
+      RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+      host.layoutSubtreeIfNeeded()
+      let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+      host.cacheDisplay(in: host.bounds, to: bitmap)
+      try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        .write(to: dirURL.appendingPathComponent(name))
+      window.close()
+    }
+
+    let emptyDefaults = makeIsolatedDefaults(prefix: "OwlSnapshotEmpty")
+    let emptyModel = OwlTemplateEditorModel(dataDir: root, defaults: emptyDefaults, automaticRuntime: OwlAutomaticExpansionRuntime())
+    try renderSnapshot("after_empty_light.png", scheme: .light, model: emptyModel)
+    try renderSnapshot("after_empty_dark.png", scheme: .dark, model: emptyModel)
+
+    let startersDir = root.appendingPathComponent("starters", isDirectory: true)
+    try FileManager.default.createDirectory(at: startersDir, withIntermediateDirectories: true)
+    let startersModel = OwlTemplateEditorModel(
+      dataDir: startersDir,
+      defaults: makeIsolatedDefaults(prefix: "OwlSnapshotStarters"),
+      automaticRuntime: OwlAutomaticExpansionRuntime()
+    )
+    XCTAssertTrue(startersModel.installStarterPack())
+    if let brainstorm = startersModel.library.entries.first(where: { $0.trigger == ";brainstorm" }) {
+      startersModel.select(brainstorm)
+    }
+    try renderSnapshot("after_starters_light.png", scheme: .light, model: startersModel)
+
+    let bracketsModel = OwlTemplateEditorModel(
+      dataDir: startersDir,
+      defaults: makeIsolatedDefaults(prefix: "OwlSnapshotBrackets"),
+      automaticRuntime: OwlAutomaticExpansionRuntime(),
+      write: { _, _ in }
+    )
+    bracketsModel.library = startersModel.library
+    bracketsModel.newDraft(category: .prompt)
+    bracketsModel.draft.title = "Felix 深度追问"
+    bracketsModel.setTrigger(";felix")
+    bracketsModel.setBody("请围绕 [topic] 从三个反常识视角分析，先用一句话复述我的想法，再参考 [docs](https://example.com) 追问我。")
+    try renderSnapshot("after_brackets_light.png", scheme: .light, model: bracketsModel)
+
+    let triggerFixModel = OwlTemplateEditorModel(
+      dataDir: startersDir,
+      defaults: makeIsolatedDefaults(prefix: "OwlSnapshotTriggerFix"),
+      automaticRuntime: OwlAutomaticExpansionRuntime(),
+      write: { _, _ in }
+    )
+    triggerFixModel.library = startersModel.library
+    triggerFixModel.newDraft()
+    triggerFixModel.draft.title = "二阶推演"
+    triggerFixModel.setTrigger("think")
+    triggerFixModel.setBody("请列出解决当前问题的一阶与二阶后果。")
+    try renderSnapshot("after_trigger_fix_light.png", scheme: .light, model: triggerFixModel)
+
+    let advancedModel = OwlTemplateEditorModel(
+      dataDir: startersDir,
+      defaults: makeIsolatedDefaults(prefix: "OwlSnapshotAdvanced"),
+      automaticRuntime: OwlAutomaticExpansionRuntime(),
+      write: { _, _ in }
+    )
+    advancedModel.library = startersModel.library
+    advancedModel.newDraft(category: .prompt)
+    advancedModel.draft.title = "合同条款润色"
+    advancedModel.setTrigger("ls")
+    advancedModel.setInvocationMode(.candidate)
+    advancedModel.addTag("法律")
+    advancedModel.draft.bodyType = .template
+    advancedModel.draft.isExposedToAgents = true
+    advancedModel.setBody("请将以下合同条款润色为严谨书面措辞：\n{clipboard}")
+    try renderSnapshot("after_advanced_light.png", scheme: .light, model: advancedModel, height: 960)
+  }
 }

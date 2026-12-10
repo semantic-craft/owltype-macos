@@ -227,4 +227,48 @@ final class OwlTemplateEngineTests: XCTestCase {
     XCTAssertFalse(model.save())
     XCTAssertEqual(model.library.entries.count, 1)
   }
+
+  func testCursorInsertionAutoPromotesAndPreservesUTF16AcrossChineseAndEmoji() {
+    let model = OwlTemplateEditorModel(write: { _, _ in })
+    model.draft = OwlTemplateEntry(title: "光标插入", body: "中😀尾")
+    XCTAssertEqual(model.draft.bodyType, .plainText)
+
+    XCTAssertTrue(model.insertClipboardField(at: NSRange(location: 3, length: 0)))
+    XCTAssertEqual(model.draft.bodyType, .template)
+    XCTAssertEqual(model.draft.body, "中😀{clipboard}尾")
+    let expectedClipboardCaret = 3 + "{clipboard}".utf16.count
+    XCTAssertEqual(model.pendingCaretLocation, expectedClipboardCaret)
+    XCTAssertEqual(model.bodySelection, NSRange(location: expectedClipboardCaret, length: 0))
+
+    model.draft = OwlTemplateEntry(title: "参数插入", body: "中文内容")
+    XCTAssertTrue(model.insertParameter(name: "主题", required: true, defaultValue: "默认", options: "默认, 备选", at: NSRange(location: 2, length: 0)))
+    XCTAssertEqual(model.draft.bodyType, .template)
+    let paramTag = "{argument name=\"主题\" default=\"默认\" options=\"默认, 备选\"}"
+    XCTAssertEqual(model.draft.body, "中文\(paramTag)内容")
+    XCTAssertEqual(model.pendingCaretLocation, 2 + paramTag.utf16.count)
+
+    model.draft = OwlTemplateEntry(title: "日期替换", body: "甲乙丙")
+    XCTAssertTrue(model.insertTemporalField(kind: .date, format: "yyyy-MM-dd", offset: "", at: NSRange(location: 1, length: 1)))
+    XCTAssertEqual(model.draft.bodyType, .template)
+    let dateTag = "{date format=\"yyyy-MM-dd\"}"
+    XCTAssertEqual(model.draft.body, "甲\(dateTag)丙")
+    XCTAssertEqual(model.pendingCaretLocation, 1 + dateTag.utf16.count)
+
+    model.draft = OwlTemplateEntry(title: "光标定位", body: "前后")
+    XCTAssertTrue(model.insertCursorField(at: NSRange(location: 1, length: 0)))
+    XCTAssertEqual(model.draft.bodyType, .template)
+    XCTAssertEqual(model.draft.body, "前{cursor}后")
+    XCTAssertEqual(model.pendingCaretLocation, 1 + "{cursor}".utf16.count)
+
+    var legacy = entry("{{x}}", legacy: true)
+    legacy.title = "旧式语法"
+    model.draft = legacy
+    XCTAssertFalse(model.insertClipboardField(at: NSRange(location: 0, length: 0)))
+    XCTAssertEqual(model.draft.body, "{{x}}")
+    XCTAssertFalse(model.status.isEmpty)
+
+    model.draft = OwlTemplateEntry(title: "代理对边界", body: "中😀尾")
+    XCTAssertFalse(model.insertClipboardField(at: NSRange(location: 2, length: 0)))
+    XCTAssertEqual(model.draft.body, "中😀尾")
+  }
 }

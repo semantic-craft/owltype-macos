@@ -796,3 +796,440 @@ fn raycast_edit_of_automatic_trigger_downgrades_when_it_conflicts_with_baseline(
     assert_eq!(saved.entries.len(), 2);
     assert!(validate(&saved).is_ok());
 }
+
+#[test]
+fn editor_cursor_insertion_and_plaintext_promotion_preserve_utf16_and_guard_legacy() {
+    let mut plain = Entry::new(
+        "40000000-0000-0000-0000-000000000001".into(),
+        "Cursor".into(),
+        "中😀尾".into(),
+    );
+    assert!(plain.body_type == BodyType::PlainText);
+
+    // 1. Auto-promote PlainText + Standard on dynamic insertion at UTF-16 offset 3 (after "中😀").
+    let dyn_res = template_rule(
+        "editor_edit",
+        json!({
+            "action": "dynamic",
+            "draft": plain,
+            "text": "{clipboard}",
+            "range": [3, 0]
+        }),
+    )
+    .unwrap();
+    assert_eq!(dyn_res["status"], "已插入并切换为动态模板，保存后生效。");
+    assert_eq!(dyn_res["caret"], 3 + "{clipboard}".encode_utf16().count());
+    let promoted_draft: Entry = serde_json::from_value(dyn_res["draft"].clone()).unwrap();
+    assert!(promoted_draft.body_type == BodyType::Template);
+    assert_eq!(promoted_draft.body, "中😀{clipboard}尾");
+
+    // 2. Subsequent insertion on an already-Template entry returns non-promotion status.
+    let temporal_res = template_rule(
+        "editor_edit",
+        json!({
+            "action": "temporal",
+            "draft": promoted_draft,
+            "kind": "date",
+            "format": "yyyy-MM-dd",
+            "offset": "+1d",
+            "range": [dyn_res["caret"], 1]
+        }),
+    )
+    .unwrap();
+    assert_eq!(temporal_res["status"], "已插入，保存后生效。");
+    let temporal_draft: Entry = serde_json::from_value(temporal_res["draft"].clone()).unwrap();
+    assert_eq!(
+        temporal_draft.body,
+        "中😀{clipboard}{date format=\"yyyy-MM-dd\" offset=\"+1d\"}"
+    );
+    assert_eq!(
+        temporal_res["caret"],
+        temporal_draft.body.encode_utf16().count()
+    );
+
+    // 3. PlainText + Standard also auto-promotes on temporal and insert_parameter (with None range).
+    let plain_temporal = template_rule(
+        "editor_edit",
+        json!({
+            "action": "temporal",
+            "draft": plain,
+            "kind": "time",
+            "format": "",
+            "offset": ""
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        plain_temporal["status"],
+        "已插入并切换为动态模板，保存后生效。"
+    );
+    assert_eq!(plain_temporal["draft"]["bodyType"], "template");
+    assert_eq!(plain_temporal["draft"]["body"], "中😀尾{time}");
+    assert_eq!(
+        plain_temporal["caret"],
+        "中😀尾{time}".encode_utf16().count()
+    );
+
+    let plain_param = template_rule(
+        "editor_edit",
+        json!({
+            "action": "insert_parameter",
+            "draft": plain,
+            "name": "主题",
+            "required": false,
+            "defaultValue": "默认",
+            "options": "默认, 备选",
+            "range": [1, 2]
+        }),
+    )
+    .unwrap();
+    assert_eq!(plain_param["status"], "已插入并切换为动态模板，保存后生效。");
+    assert_eq!(plain_param["draft"]["bodyType"], "template");
+    assert_eq!(
+        plain_param["draft"]["body"],
+        "中{argument name=\"主题\" default=\"默认\" options=\"默认, 备选\"}尾"
+    );
+
+    // 4. Reject surrogate split and out-of-bounds UTF-16 ranges.
+    for bad_range in [json!([2, 0]), json!([1, 1]), json!([99, 0])] {
+        let err = template_rule(
+            "editor_edit",
+            json!({
+                "action": "dynamic",
+                "draft": plain,
+                "text": "{clipboard}",
+                "range": bad_range
+            }),
+        )
+        .unwrap_err();
+        assert_eq!(err, "插入位置无效。");
+    }
+
+    // 5. LegacyDoubleBraces must never auto-promote on PlainText or Template.
+    plain.syntax = owl_app_core::template::library::Syntax::LegacyDoubleBraces;
+    for action in [
+        json!({"action": "dynamic", "draft": plain, "text": "{clipboard}"}),
+        json!({"action": "temporal", "draft": plain, "kind": "date", "format": "", "offset": ""}),
+        json!({"action": "insert_parameter", "draft": plain, "name": "x", "required": true, "defaultValue": Value::Null, "options": ""}),
+    ] {
+        let err = template_rule("editor_edit", action).unwrap_err();
+        assert_eq!(err, "请先明确切换到模板及动态字段语法。");
+    }
+}
+
+#[test]
+fn editor_insert_anonymous_parameter_before_existing_resets_stale_a_and_keeps_named() {
+    let mut draft = Entry::new(
+        "40000000-0000-0000-0000-000000000002".into(),
+        "Anon".into(),
+        "前{argument name=\"保留\"}中{argument}后".into(),
+    );
+    draft.body_type = BodyType::Template;
+    draft.parameters = vec![
+        owl_app_core::template::library::Parameter {
+            key: "n:保留".into(),
+            name: "保留".into(),
+            is_required: false,
+            default_value: Some("原值".into()),
+            options: vec![],
+        },
+        owl_app_core::template::library::Parameter {
+            key: "a:1".into(),
+            name: "参数 1".into(),
+            is_required: false,
+            default_value: None,
+            options: vec![],
+        },
+    ];
+
+    // Insert anonymous parameter at offset 0 (before existing {argument}).
+    let edited = template_rule(
+        "editor_edit",
+        json!({
+            "action": "insert_parameter",
+            "draft": draft,
+            "name": "",
+            "required": false,
+            "defaultValue": "新",
+            "options": "",
+            "range": [0, 0]
+        }),
+    )
+    .unwrap();
+    let next: Entry = serde_json::from_value(edited["draft"].clone()).unwrap();
+    assert_eq!(
+        next.body,
+        "{argument default=\"新\"}前{argument name=\"保留\"}中{argument}后"
+    );
+    assert_eq!(edited["caret"], "{argument default=\"新\"}".encode_utf16().count());
+
+    // Named parameter is intact; old a:1 was reset and new a:1 holds the new settings; no duplicate a: keys.
+    let named = next.parameters.iter().find(|p| p.key == "n:保留").unwrap();
+    assert!(!named.is_required);
+    assert_eq!(named.default_value.as_deref(), Some("原值"));
+
+    let anon_defs: Vec<_> = next
+        .parameters
+        .iter()
+        .filter(|p| p.key.starts_with("a:"))
+        .collect();
+    assert_eq!(anon_defs.len(), 1);
+    assert_eq!(anon_defs[0].key, "a:1");
+    assert!(!anon_defs[0].is_required);
+    assert_eq!(anon_defs[0].default_value.as_deref(), Some("新"));
+
+    // Parsed result stays consistent with zero errors/warnings and saves cleanly.
+    let parsed = next.parsed(false);
+    assert!(parsed.diagnostics.is_empty());
+    assert_eq!(parsed.parameters.len(), 3);
+    assert_eq!(parsed.parameters[0].key, "a:1");
+    assert!(!parsed.parameters[0].is_required);
+    assert_eq!(parsed.parameters[2].key, "a:2");
+    assert!(parsed.parameters[2].is_required);
+
+    let lib = Library {
+        format_version: 1,
+        entries: vec![next],
+    };
+    assert!(validate(&lib).is_ok());
+
+    // Appending an anonymous parameter at the end preserves existing unshifted a:1.
+    let base_from_saved = lib.entries[0].clone();
+    let appended = template_rule(
+        "editor_edit",
+        json!({
+            "action": "insert_parameter",
+            "draft": base_from_saved,
+            "name": "",
+            "required": false,
+            "defaultValue": "尾",
+            "options": ""
+        }),
+    )
+    .unwrap();
+    let appended_draft: Entry = serde_json::from_value(appended["draft"].clone()).unwrap();
+    let keys: Vec<_> = appended_draft
+        .parameters
+        .iter()
+        .map(|p| p.key.as_str())
+        .collect();
+    assert_eq!(keys, vec!["n:保留", "a:1", "a:3"]);
+    assert!(appended_draft.parsed(false).diagnostics.is_empty());
+
+    // Replacing existing a:1 with {clipboard} resets shifted a:3 cleanly while keeping n:保留.
+    let replaced_a1 = template_rule(
+        "editor_edit",
+        json!({
+            "action": "dynamic",
+            "draft": appended_draft,
+            "text": "{clipboard}",
+            "range": [0, "{argument default=\"新\"}".encode_utf16().count()]
+        }),
+    )
+    .unwrap();
+    let replaced_draft: Entry = serde_json::from_value(replaced_a1["draft"].clone()).unwrap();
+    assert_eq!(
+        replaced_draft
+            .parameters
+            .iter()
+            .map(|p| p.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["n:保留"]
+    );
+    assert!(replaced_draft.parsed(false).diagnostics.is_empty());
+
+    // Inserting an anonymous parameter inside an existing {argument name="..."} tag is rejected.
+    let inside_tag_err = template_rule(
+        "editor_edit",
+        json!({
+            "action": "insert_parameter",
+            "draft": draft,
+            "name": "",
+            "required": true,
+            "defaultValue": Value::Null,
+            "options": "",
+            "range": [3, 0]
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(inside_tag_err, "插入位置无效。");
+}
+
+#[test]
+fn editor_category_brackets_detection_and_conversion_rules() {
+    let mut draft = Entry::new(
+        "40000000-0000-0000-0000-000000000003".into(),
+        "Brackets".into(),
+        "你好 [Name] 和 [name] 以及 [e\u{301}] 和 [\u{00e9}]，[收件人 (中文)]，还有 ![图](https://example.com/a.png) [文档](https://example.com) [ref][1] [ ] [x] [X] {argument name=\"[已存在]\"}。\n[1]: https://example.com".into(),
+    );
+
+    // 1. Category toggle via editor_edit (and rejection of invalid category).
+    assert!(template_rule(
+        "editor_edit",
+        json!({"action": "category", "draft": draft, "category": "invalid"})
+    )
+    .is_err());
+    let cat = template_rule(
+        "editor_edit",
+        json!({"action": "category", "draft": draft, "category": "prompt"}),
+    )
+    .unwrap();
+    assert_eq!(cat["draft"]["category"], "prompt");
+    draft = serde_json::from_value(cat["draft"].clone()).unwrap();
+
+    // 2. Bracket detection deduplicates case-insensitively with NFC and honors pending=true.
+    let detected = template_rule(
+        "editor_detect_brackets",
+        json!({"body": draft.body, "pending": false}),
+    )
+    .unwrap();
+    assert_eq!(detected, json!(["Name", "e\u{301}", "收件人 (中文)"]));
+
+    let pending_detected = template_rule(
+        "editor_detect_brackets",
+        json!({"body": draft.body, "pending": true}),
+    )
+    .unwrap();
+    assert_eq!(pending_detected, json!([]));
+
+    // 3. Preserve existing Parameter with matching nfc(&p.key) while converting right-to-left.
+    draft.parameters.push(owl_app_core::template::library::Parameter {
+        key: "n:Name".into(),
+        name: "Name".into(),
+        is_required: false,
+        default_value: Some("默认值".into()),
+        options: vec![],
+    });
+    let converted = template_rule(
+        "editor_edit",
+        json!({"action": "convert_brackets", "draft": draft}),
+    )
+    .unwrap();
+    assert_eq!(converted["status"], "已将 5 处占位符转为可填参数，保存后生效。");
+    let next: Entry = serde_json::from_value(converted["draft"].clone()).unwrap();
+    assert!(next.body_type == BodyType::Template);
+    assert!(next.body.contains("你好 {argument name=\"Name\"} 和 {argument name=\"name\"}"));
+    assert!(next.body.contains("{argument name=\"收件人 (中文)\"}"));
+    assert!(next.body.contains("![图](https://example.com/a.png) [文档](https://example.com) [ref][1] [ ] [x] [X] {argument name=\"[已存在]\"}"));
+    assert!(next.body.contains("\n[1]: https://example.com"));
+
+    // Existing n:Name settings preserved; n:e\u{301} and n:\u{00e9} collapsed via NFC.
+    let param_keys: Vec<_> = next.parameters.iter().map(|p| p.key.as_str()).collect();
+    assert_eq!(
+        param_keys,
+        vec!["n:Name", "n:name", "n:e\u{301}", "n:收件人 (中文)"]
+    );
+    assert!(!next.parameters[0].is_required);
+    assert_eq!(next.parameters[0].default_value.as_deref(), Some("默认值"));
+    assert!(next.parameters[2].is_required);
+    assert!(next.parsed(false).diagnostics.is_empty());
+
+    // 4. Converting when 0 placeholders match is a no-op (keeps PlainText, status null).
+    let noop_draft = Entry::new(
+        "40000000-0000-0000-0000-000000000004".into(),
+        "NoBrackets".into(),
+        "仅普通文本 [a](b) [x]".into(),
+    );
+    let noop = template_rule(
+        "editor_edit",
+        json!({"action": "convert_brackets", "draft": noop_draft}),
+    )
+    .unwrap();
+    assert_eq!(noop["draft"]["bodyType"], "plainText");
+    assert!(noop["status"].is_null());
+
+    // 5. Pending review and legacy syntax are rejected on convert_brackets.
+    let mut pending = draft.clone();
+    pending.review_state = Some(Review::Pending);
+    assert!(template_rule(
+        "editor_edit",
+        json!({"action": "convert_brackets", "draft": pending})
+    )
+    .is_err());
+
+    let mut legacy = draft;
+    legacy.syntax = owl_app_core::template::library::Syntax::LegacyDoubleBraces;
+    assert_eq!(
+        template_rule(
+            "editor_edit",
+            json!({"action": "convert_brackets", "draft": legacy})
+        )
+        .unwrap_err(),
+        "请先明确切换到模板及动态字段语法。"
+    );
+}
+
+#[test]
+fn editor_starter_pack_installs_valid_entries_and_skips_trigger_conflicts() {
+    let ids = [
+        "50000000-0000-0000-0000-000000000001",
+        "50000000-0000-0000-0000-000000000002",
+        "50000000-0000-0000-0000-000000000003",
+    ];
+    let installed = template_rule(
+        "editor_starter_pack",
+        json!({"library": Library::default(), "ids": ids}),
+    )
+    .unwrap();
+    assert_eq!(installed["addedCount"], 3);
+    assert_eq!(installed["firstId"], ids[0]);
+    assert!(installed["status"].as_str().unwrap().contains('3'));
+
+    let lib: Library = serde_json::from_value(installed["library"].clone()).unwrap();
+    assert!(validate(&lib).is_ok());
+    assert_eq!(lib.entries.len(), 3);
+    assert_eq!(lib.entries[0].title, "今日日期 · Today");
+    assert_eq!(lib.entries[0].trigger.as_deref(), Some(";today"));
+    assert_eq!(lib.entries[0].tags, vec!["示例"]);
+    assert_eq!(lib.entries[1].trigger.as_deref(), Some(";clip"));
+    assert_eq!(lib.entries[2].trigger.as_deref(), Some(";brainstorm"));
+    assert_eq!(lib.entries[2].parameters.len(), 1);
+    assert_eq!(lib.entries[2].parameters[0].key, "n:主题");
+    assert!(lib.entries[2].parsed(false).diagnostics.is_empty());
+
+    // Installing again on the same library skips all 3 colliding triggers cleanly.
+    let second_ids = [
+        "50000000-0000-0000-0000-000000000011",
+        "50000000-0000-0000-0000-000000000012",
+        "50000000-0000-0000-0000-000000000013",
+    ];
+    let second = template_rule(
+        "editor_starter_pack",
+        json!({"library": lib, "ids": second_ids}),
+    )
+    .unwrap();
+    assert_eq!(second["addedCount"], 0);
+    assert!(second["firstId"].is_null());
+    let second_lib: Library = serde_json::from_value(second["library"].clone()).unwrap();
+    assert_eq!(second_lib.entries.len(), 3);
+
+    // Prefix conflict on ";to" (Immediate) skips only ";today" and installs ";clip" + ";brainstorm".
+    let partial_base = Library {
+        format_version: 1,
+        entries: vec![auto_entry(
+            "50000000-0000-0000-0000-000000000020",
+            ";to",
+            Expansion::Immediate,
+        )],
+    };
+    let partial = template_rule(
+        "editor_starter_pack",
+        json!({"library": partial_base, "ids": second_ids}),
+    )
+    .unwrap();
+    assert_eq!(partial["addedCount"], 2);
+    assert_eq!(partial["firstId"], second_ids[1]);
+    let partial_lib: Library = serde_json::from_value(partial["library"].clone()).unwrap();
+    assert!(validate(&partial_lib).is_ok());
+    assert_eq!(partial_lib.entries.len(), 3);
+
+    // Invalid UUID is rejected cleanly.
+    assert!(template_rule(
+        "editor_starter_pack",
+        json!({
+            "library": Library::default(),
+            "ids": ["not-a-uuid", second_ids[1], second_ids[2]]
+        })
+    )
+    .is_err());
+}

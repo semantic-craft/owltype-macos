@@ -865,6 +865,7 @@ private extension OwlApplicationDelegate {
     print("Reloading the engine on demand.")
     // 送达凭据：通知丢失时 app 侧和 引擎侧都零日志（2026-07-24 静默 reload 排查的盲区）。
     EngineRuntime.deployLog.notice("OwlReloadNotification received — starting full deploy")
+    _ = try? OwlAutomaticExpansionRuntime.shared.reload(dataDir: OwlApp.userDir, defaults: OwlDefaults.standard)
     let ok = self.runtime.redeploy()
     if ok {
       EngineRuntime.deployLog.notice("reload deploy succeeded")
