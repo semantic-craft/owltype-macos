@@ -309,7 +309,7 @@
         "updated_at": "2026-11-13T08:53:17Z"
       }
     ],
-    "main": "bf44254f754b109f4e3f1a4b8d690590fff2b15a",
+    "main": "ef440db2625e10675d76652e390d37a85a815e8b",
     "open_pulls": [],
     "pulls": [
       {
@@ -631,6 +631,22 @@
         "merged": true,
         "number": 464,
         "state": "closed"
+      },
+      {
+        "base": "bf44254f754b109f4e3f1a4b8d690590fff2b15a",
+        "head": "bbf034cbb95254fd4c601f123b2635f1309d7f1b",
+        "merge_commit": "831195faad3ced123adc058448a64a7df756172f",
+        "merged": true,
+        "number": 465,
+        "state": "closed"
+      },
+      {
+        "base": "831195faad3ced123adc058448a64a7df756172f",
+        "head": "91ccc1369338c9221d7499a0da332013d54b3f5f",
+        "merge_commit": "ef440db2625e10675d76652e390d37a85a815e8b",
+        "merged": true,
+        "number": 466,
+        "state": "closed"
       }
     ],
     "releases": []
@@ -638,7 +654,7 @@
   "inputs": [
     "progress/sync.py"
   ],
-  "observed_at": "2026-12-10T10:21:04.164429Z",
+  "observed_at": "2026-12-10T11:36:37.801465Z",
   "outputs": [
     "progress/index.html"
   ],
@@ -674,21 +690,36 @@
               "ref": "bf44254f754b109f4e3f1a4b8d690590fff2b15a"
             },
             {
+              "kind": "pull",
+              "note": "PR #465 2.5.12 版本号与初始发版说明合入 main（831195f）。",
+              "ref": 465
+            },
+            {
+              "kind": "pull",
+              "note": "PR #466 重设计快捷片段新手工作台（UTF-16 光标插入、[占位符]一键转换、3 条新手入门包、双栏 SettingsCard 布局与 --reload 热刷新），合入 main（ef440db）。",
+              "ref": 466
+            },
+            {
+              "kind": "commit",
+              "note": "PR #466 合并至 main 的精确提交。",
+              "ref": "ef440db2625e10675d76652e390d37a85a815e8b"
+            },
+            {
               "kind": "file",
               "note": "全部 12 处版本号更新至 2.5.12。",
               "ref": "Owltype.xcodeproj/project.pbxproj"
             },
             {
               "kind": "file",
-              "note": "新增 2.5.12（2026-12-10）中英文更新说明。",
+              "note": "新增 2.5.12（2026-12-10）中英文更新说明（含 #462-#464 与 #466）。",
               "ref": "CHANGELOG.md"
             }
           ],
           "id": "release-2-5-12-prep",
-          "next": "完成 14 阶段全量门禁并合入 main、同步至 Helios main；在 Helios 解锁钥匙串后执行 scripts/release.sh 签名公证、owl_distribution.py --publish 发布并通过 scripts/install-release.sh 在双机安装验收。",
+          "next": "在 Helios 执行 scripts/release.sh 签名公证、owl_distribution.py --publish 发布并通过 scripts/install-release.sh 在 Helios 与 Karios 安装验收。",
           "status": "in_progress",
-          "summary": "在 main（bf44254）基础上将全部 12 处版本号与 CHANGELOG.md 更新至 2.5.12（2026-12-10），涵盖 PR #464 零卡顿打字优化（冷建代 2,525.8 -> 7.89 ms 320x、热开 6.09 -> 1.02 ms 5.95x、4.3M 键盘模型 P95 9.30 -> 1.41 ms 6.59x、24M 停顿模型 P95 69.68 -> 4.59 ms 15.2x、a..z 非标点 IMK IPC 26 -> 0）以及门禁提速 PR #462、#463。",
-          "title": "2.5.12 打字零卡顿性能优化发版准备"
+          "summary": "在 main（ef440db）基础上准备 2.5.12（2026-12-10）正式发版，涵盖 PR #464 零卡顿打字优化（冷建代 320x、热开 5.95x、4.3M 键盘模型 P95 1.41 ms、24M 停顿模型 P95 4.59 ms、常规字母 IMK IPC 26 -> 0）、PR #466 快捷片段新手工作台重设计以及门禁提速 PR #462、#463。",
+          "title": "2.5.12 零卡顿打字与快捷片段工作台发版准备"
         },
         {
           "evidence": [
@@ -2657,7 +2688,9 @@
       461,
       462,
       463,
-      464
+      464,
+      465,
+      466
     ]
   }
 }
