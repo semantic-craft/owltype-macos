@@ -309,7 +309,7 @@
         "updated_at": "2026-11-13T08:53:17Z"
       }
     ],
-    "main": "34af27e06f982596ac345b26000680638a2765e2",
+    "main": "bf44254f754b109f4e3f1a4b8d690590fff2b15a",
     "open_pulls": [],
     "pulls": [
       {
@@ -599,6 +599,38 @@
         "merged": true,
         "number": 460,
         "state": "closed"
+      },
+      {
+        "base": "34af27e06f982596ac345b26000680638a2765e2",
+        "head": "6848ee424d0c7eda51b041f5815cab00f4aea1c4",
+        "merge_commit": "dac606759c170884a61b38a02b878b209aa1a934",
+        "merged": true,
+        "number": 461,
+        "state": "closed"
+      },
+      {
+        "base": "dac606759c170884a61b38a02b878b209aa1a934",
+        "head": "ddb84bc4114bf7d395a292e9205ebf583c3b0673",
+        "merge_commit": "19eec36243105577176d6ef35ac29e1cbc1d2e2a",
+        "merged": true,
+        "number": 462,
+        "state": "closed"
+      },
+      {
+        "base": "19eec36243105577176d6ef35ac29e1cbc1d2e2a",
+        "head": "a2507f3cba21b723389d175947c2f6e1addab630",
+        "merge_commit": "927952a7de8f5d29950d206a46aad89fd35f8433",
+        "merged": true,
+        "number": 463,
+        "state": "closed"
+      },
+      {
+        "base": "927952a7de8f5d29950d206a46aad89fd35f8433",
+        "head": "79751cc8bc065e6c52eb1641d4ed2adc9467ad44",
+        "merge_commit": "bf44254f754b109f4e3f1a4b8d690590fff2b15a",
+        "merged": true,
+        "number": 464,
+        "state": "closed"
       }
     ],
     "releases": []
@@ -606,7 +638,7 @@
   "inputs": [
     "progress/sync.py"
   ],
-  "observed_at": "2026-12-06T16:59:28.376804Z",
+  "observed_at": "2026-12-10T10:21:04.164429Z",
   "outputs": [
     "progress/index.html"
   ],
@@ -623,30 +655,69 @@
           "evidence": [
             {
               "kind": "pull",
-              "note": "PR #460 重构 AI 写作面板统一热键（默认 ⌃⇧K）、删除 Shift+K 与 /ai 裸吞键并加固 Electron/Tabbit 异步无损回写，Helios 15/15 全量门禁通过（20261206T164439Z-full-ofetvgav）并合入 main（34af27e）。",
-              "ref": 460
+              "note": "PR #464 落地打字零卡顿性能优化（APFS clonefile 建代与懒并五笔、Accelerate AMX 神经重排与常驻 Worker、Swift 宿主去税与去非标点 IMK IPC），精确提交 79751cc 通过 14/14 完整本地门禁（20261210T080704Z-full-lgq4sphh，Swift 1,549 项全过含 1 项跳过 0 失败）并合入 main（bf44254）。",
+              "ref": 464
+            },
+            {
+              "kind": "pull",
+              "note": "PR #462 落地分层本地合并门禁与 APFS 克隆测试夹具，合入 main（19eec36）。",
+              "ref": 462
+            },
+            {
+              "kind": "pull",
+              "note": "PR #463 精简低收益仪式性门禁，合入 main（927952a）。",
+              "ref": 463
             },
             {
               "kind": "commit",
-              "note": "PR #460 合并至 main 的精确提交。",
-              "ref": "34af27e06f982596ac345b26000680638a2765e2"
+              "note": "PR #464 合并至 main 的精确提交。",
+              "ref": "bf44254f754b109f4e3f1a4b8d690590fff2b15a"
             },
             {
               "kind": "file",
-              "note": "全部 12 处版本号更新至 2.5.11。",
+              "note": "全部 12 处版本号更新至 2.5.12。",
               "ref": "Owltype.xcodeproj/project.pbxproj"
             },
             {
               "kind": "file",
-              "note": "新增 2.5.11（2026-12-07）中英文更新说明。",
+              "note": "新增 2.5.12（2026-12-10）中英文更新说明。",
               "ref": "CHANGELOG.md"
             }
           ],
-          "id": "release-2-5-11-prep",
-          "next": "完成 15 阶段门禁并合入 main，随后在 Helios 执行 scripts/release.sh 签名公证、owl_distribution.py --publish 发布并通过 scripts/install-release.sh 安装与验收。",
+          "id": "release-2-5-12-prep",
+          "next": "完成 14 阶段全量门禁并合入 main、同步至 Helios main；在 Helios 解锁钥匙串后执行 scripts/release.sh 签名公证、owl_distribution.py --publish 发布并通过 scripts/install-release.sh 在双机安装验收。",
           "status": "in_progress",
-          "summary": "在 main（34af27e）基础上将全部 12 处版本号与 CHANGELOG.md 更新至 2.5.11（2026-12-07），涵盖 PR #460 AI 写作面板统一热键 ⌃⇧K、移除 /ai 裸吞键与 Electron/Tabbit 回写加固。",
-          "title": "2.5.11 AI 写作热键与 Electron 回写发版准备"
+          "summary": "在 main（bf44254）基础上将全部 12 处版本号与 CHANGELOG.md 更新至 2.5.12（2026-12-10），涵盖 PR #464 零卡顿打字优化（冷建代 2,525.8 -> 7.89 ms 320x、热开 6.09 -> 1.02 ms 5.95x、4.3M 键盘模型 P95 9.30 -> 1.41 ms 6.59x、24M 停顿模型 P95 69.68 -> 4.59 ms 15.2x、a..z 非标点 IMK IPC 26 -> 0）以及门禁提速 PR #462、#463。",
+          "title": "2.5.12 打字零卡顿性能优化发版准备"
+        },
+        {
+          "evidence": [
+            {
+              "kind": "pull",
+              "note": "PR #460 重构 AI 写作面板统一热键（默认 ⌃⇧K）、删除 Shift+K 与 /ai 裸吞键并加固 Electron/Tabbit 异步无损回写，合入 main（34af27e）。",
+              "ref": 460
+            },
+            {
+              "kind": "pull",
+              "note": "PR #461 2.5.11 发版准备合入 main（dac6067）。",
+              "ref": 461
+            },
+            {
+              "kind": "commit",
+              "note": "2.5.11 发版精确提交。",
+              "ref": "dac606759c170884a61b38a02b878b209aa1a934"
+            },
+            {
+              "kind": "note",
+              "note": "downloads.responsay.com latest.json 已发布 2.5.11（cohort bbd199370f8c304fa5f8b79a236ccdc8ab59d052c9e02030e52a6ad98f7c0c85，status=complete），Helios 与 Karios 本机 /Library/Input Methods/Owltype.app 均已安装 2.5.11。",
+              "ref": "https://downloads.responsay.com/owltype/latest.json"
+            }
+          ],
+          "id": "release-2-5-11-prep",
+          "next": "已上线并完成双机安装，后续优化随 2.5.12 推进。",
+          "status": "done",
+          "summary": "2.5.11（#460、#461，dac6067）已完成公证发布（cohort bbd199370f8c304fa5f8b79a236ccdc8ab59d052c9e02030e52a6ad98f7c0c85），Helios 与 Karios 本机均已安装运行 2.5.11。",
+          "title": "2.5.11 AI 写作热键与 Electron 回写已发布并安装"
         },
         {
           "evidence": [
@@ -1720,12 +1791,17 @@
               "kind": "pull",
               "note": "落地 #316 H2 过期停顿重排协作取消，合入 main（ae9cac6d）。",
               "ref": 450
+            },
+            {
+              "kind": "pull",
+              "note": "PR #464 落地 APFS clonefile 建代与懒并五笔、Accelerate AMX 批量重排、常驻 SettledWorker 与 Swift 宿主热路径去税，合入 main（bf44254）。",
+              "ref": 464
             }
           ],
           "id": "review-316",
-          "next": "需要进一步优化时再补充签名安装版在真实宿主应用的 H3 帧率与 H4 内存归因测量，不阻塞当前交付。",
+          "next": "随 2.5.12 正式安装后执行 scripts/perf-live-sanity.sh 做 10 秒实机宿主延迟确认，不阻塞当前交付。",
           "status": "in_progress",
-          "summary": "已完成无界面四轮基准矩阵（51,720 步与原生 0.61.0 0 差异，Owltype 整体 P95 3.927 ms 对原生 4.379 ms）：H1 保留现状（FFI 传输占 3.41%），H2 经 PR #450 落地协作取消并实测降低失效后后台 CPU 下界 94.51%（324/324 提前取消），H3 与 H4 待真实宿主与长程内存归因数据后定。真机宿主视觉帧率与能耗测量尚未执行。",
+          "summary": "已完成四轮无界面基准与 PR #450 协作取消（降低失效后后台 CPU 下界 94.51%），并在 PR #464 完成端到端三波热路径优化（冷建代 320x、热开 5.95x、4.3M 键盘模型 P95 1.41 ms、24M 停顿模型 P95 4.59 ms、常规字母 IMK IPC 26 -> 0、100% 排序一致）。真机签名安装后的实机宿主手感确认待 2.5.12 安装后完成。",
           "title": "#316 [性能考查] 端到端输入延迟测量（合并 #274–#277）"
         }
       ],
@@ -2577,7 +2653,11 @@
       457,
       458,
       459,
-      460
+      460,
+      461,
+      462,
+      463,
+      464
     ]
   }
 }

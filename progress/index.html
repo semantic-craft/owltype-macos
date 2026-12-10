@@ -3,15 +3,23 @@
 <title>法墨输入法 · 项目进度与剩余工作</title>
 <style>body{font:16px system-ui;max-width:960px;margin:3rem auto;padding:0 1rem;color:#202936;background:#f7f8fb}article,section{padding:1rem;margin:1rem 0;background:white;border-radius:12px}a{color:#1555ac}.badge{padding:.25rem .6rem;border-radius:20px;background:#e9edf5}small{color:#566}</style>
 <h1>法墨输入法 · 项目进度与剩余工作</h1>
-<p>Observed: 2026-12-06T16:59:28.376804Z</p>
-<p>Main: <code>main: 34af27e06f982596ac345b26000680638a2765e2</code></p>
+<p>Observed: 2026-12-10T10:21:04.164429Z</p>
+<p>Main: <code>main: bf44254f754b109f4e3f1a4b8d690590fff2b15a</code></p>
 <section id="backend-hardening-h2-concurrency-2026-12"><h2>后端加固、#316 实测与 H2 取消、Swift 并发修复（2026-12）</h2>
-<article id="release-2-5-11-prep"><h3>2.5.11 AI 写作热键与 Electron 回写发版准备</h3><span class="badge">in_progress</span><p>在 main（34af27e）基础上将全部 12 处版本号与 CHANGELOG.md 更新至 2.5.11（2026-12-07），涵盖 PR #460 AI 写作面板统一热键 ⌃⇧K、移除 /ai 裸吞键与 Electron/Tabbit 回写加固。</p><ul>
-<li><a href="https://github.com/semantic-craft/owltype-macos/pull/460">pull 460: PR #460 重构 AI 写作面板统一热键（默认 ⌃⇧K）、删除 Shift+K 与 /ai 裸吞键并加固 Electron/Tabbit 异步无损回写，Helios 15/15 全量门禁通过（20261206T164439Z-full-ofetvgav）并合入 main（34af27e）。</a></li>
-<li><a href="https://github.com/semantic-craft/owltype-macos/commit/34af27e06f982596ac345b26000680638a2765e2">commit 34af27e06f982596ac345b26000680638a2765e2: PR #460 合并至 main 的精确提交。</a></li>
-<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/Owltype.xcodeproj/project.pbxproj">file Owltype.xcodeproj/project.pbxproj: 全部 12 处版本号更新至 2.5.11。</a></li>
-<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/CHANGELOG.md">file CHANGELOG.md: 新增 2.5.11（2026-12-07）中英文更新说明。</a></li>
-</ul><p>Next: 完成 15 阶段门禁并合入 main，随后在 Helios 执行 scripts/release.sh 签名公证、owl_distribution.py --publish 发布并通过 scripts/install-release.sh 安装与验收。</p></article>
+<article id="release-2-5-12-prep"><h3>2.5.12 打字零卡顿性能优化发版准备</h3><span class="badge">in_progress</span><p>在 main（bf44254）基础上将全部 12 处版本号与 CHANGELOG.md 更新至 2.5.12（2026-12-10），涵盖 PR #464 零卡顿打字优化（冷建代 2,525.8 -&gt; 7.89 ms 320x、热开 6.09 -&gt; 1.02 ms 5.95x、4.3M 键盘模型 P95 9.30 -&gt; 1.41 ms 6.59x、24M 停顿模型 P95 69.68 -&gt; 4.59 ms 15.2x、a..z 非标点 IMK IPC 26 -&gt; 0）以及门禁提速 PR #462、#463。</p><ul>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/464">pull 464: PR #464 落地打字零卡顿性能优化（APFS clonefile 建代与懒并五笔、Accelerate AMX 神经重排与常驻 Worker、Swift 宿主去税与去非标点 IMK IPC），精确提交 79751cc 通过 14/14 完整本地门禁（20261210T080704Z-full-lgq4sphh，Swift 1,549 项全过含 1 项跳过 0 失败）并合入 main（bf44254）。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/462">pull 462: PR #462 落地分层本地合并门禁与 APFS 克隆测试夹具，合入 main（19eec36）。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/463">pull 463: PR #463 精简低收益仪式性门禁，合入 main（927952a）。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/commit/bf44254f754b109f4e3f1a4b8d690590fff2b15a">commit bf44254f754b109f4e3f1a4b8d690590fff2b15a: PR #464 合并至 main 的精确提交。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/Owltype.xcodeproj/project.pbxproj">file Owltype.xcodeproj/project.pbxproj: 全部 12 处版本号更新至 2.5.12。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/blob/main/CHANGELOG.md">file CHANGELOG.md: 新增 2.5.12（2026-12-10）中英文更新说明。</a></li>
+</ul><p>Next: 完成 14 阶段全量门禁并合入 main、同步至 Helios main；在 Helios 解锁钥匙串后执行 scripts/release.sh 签名公证、owl_distribution.py --publish 发布并通过 scripts/install-release.sh 在双机安装验收。</p></article>
+<article id="release-2-5-11-prep"><h3>2.5.11 AI 写作热键与 Electron 回写已发布并安装</h3><span class="badge">done</span><p>2.5.11（#460、#461，dac6067）已完成公证发布（cohort bbd199370f8c304fa5f8b79a236ccdc8ab59d052c9e02030e52a6ad98f7c0c85），Helios 与 Karios 本机均已安装运行 2.5.11。</p><ul>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/460">pull 460: PR #460 重构 AI 写作面板统一热键（默认 ⌃⇧K）、删除 Shift+K 与 /ai 裸吞键并加固 Electron/Tabbit 异步无损回写，合入 main（34af27e）。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/461">pull 461: PR #461 2.5.11 发版准备合入 main（dac6067）。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/commit/dac606759c170884a61b38a02b878b209aa1a934">commit dac606759c170884a61b38a02b878b209aa1a934: 2.5.11 发版精确提交。</a></li>
+<li>note https://downloads.responsay.com/owltype/latest.json: downloads.responsay.com latest.json 已发布 2.5.11（cohort bbd199370f8c304fa5f8b79a236ccdc8ab59d052c9e02030e52a6ad98f7c0c85，status=complete），Helios 与 Karios 本机 /Library/Input Methods/Owltype.app 均已安装 2.5.11。</li>
+</ul><p>Next: 已上线并完成双机安装，后续优化随 2.5.12 推进。</p></article>
 <article id="release-2-5-10-prep"><h3>2.5.10 快捷片段 System 1 改造已发布并验收</h3><span class="badge">done</span><p>2.5.10（#458、#459，53bb30c）已完成公证发布（cohort a1cb7a3aa249dcb7e01fc8eec863c2bdcf88a1a41430b475b243e6c7e9b7d721）并在 Helios 完成本机安装、片段迁移与真机验收。</p><ul>
 <li><a href="https://github.com/semantic-craft/owltype-macos/pull/458">pull 458: PR #458 System 1 符号快捷片段、Preedit-First 自动展开与 Electron/Tabbit 无损粘贴回退，合入 main（7b5e068）。</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/pull/459">pull 459: PR #459 2.5.10 发版准备合入 main（53bb30c）。</a></li>
@@ -239,10 +247,11 @@
 <article id="review-269"><h3>#269 [UI] 改善原生设置的字段与状态可读性</h3><span class="badge">planned</span><p>未启动的设置可读性改进提案，不是已确认缺陷；现有原生设置、皮肤及资源状态功能已存在。</p><ul>
 <li><a href="https://github.com/semantic-craft/owltype-macos/issues/269">issue 269: 原始验收标准、后续范围决定和交付记录</a></li>
 </ul><p>Next: 低优先级可选：只做固定标签/焦点/错误说明的窄范围对比，有明确收益再接入，不整体改版。</p></article>
-<article id="review-316"><h3>#316 [性能考查] 端到端输入延迟测量（合并 #274–#277）</h3><span class="badge">in_progress</span><p>已完成无界面四轮基准矩阵（51,720 步与原生 0.61.0 0 差异，Owltype 整体 P95 3.927 ms 对原生 4.379 ms）：H1 保留现状（FFI 传输占 3.41%），H2 经 PR #450 落地协作取消并实测降低失效后后台 CPU 下界 94.51%（324/324 提前取消），H3 与 H4 待真实宿主与长程内存归因数据后定。真机宿主视觉帧率与能耗测量尚未执行。</p><ul>
+<article id="review-316"><h3>#316 [性能考查] 端到端输入延迟测量（合并 #274–#277）</h3><span class="badge">in_progress</span><p>已完成四轮无界面基准与 PR #450 协作取消（降低失效后后台 CPU 下界 94.51%），并在 PR #464 完成端到端三波热路径优化（冷建代 320x、热开 5.95x、4.3M 键盘模型 P95 1.41 ms、24M 停顿模型 P95 4.59 ms、常规字母 IMK IPC 26 -&gt; 0、100% 排序一致）。真机签名安装后的实机宿主手感确认待 2.5.12 安装后完成。</p><ul>
 <li><a href="https://github.com/semantic-craft/owltype-macos/issues/316">issue 316: 原始验收标准、后续范围决定和交付记录</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/pull/450">pull 450: 落地 #316 H2 过期停顿重排协作取消，合入 main（ae9cac6d）。</a></li>
-</ul><p>Next: 需要进一步优化时再补充签名安装版在真实宿主应用的 H3 帧率与 H4 内存归因测量，不阻塞当前交付。</p></article>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/464">pull 464: PR #464 落地 APFS clonefile 建代与懒并五笔、Accelerate AMX 批量重排、常驻 SettledWorker 与 Swift 宿主热路径去税，合入 main（bf44254）。</a></li>
+</ul><p>Next: 随 2.5.12 正式安装后执行 scripts/perf-live-sanity.sh 做 10 秒实机宿主延迟确认，不阻塞当前交付。</p></article>
 </section>
 <section id="historical-evidence"><h2>已交付实现的历史证据缺口（按实际问题跟踪）</h2>
 <article id="review-207"><h3>#207 2.0.14 可正常打字时仍出现安装会话自检失败提示</h3><span class="badge">unverified</span><p>失败诊断、弹窗前重探与恢复抑制已实现并发布；正常升级路径有证据。</p><ul>

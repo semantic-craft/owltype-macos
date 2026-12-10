@@ -1,3 +1,13 @@
+<a name="2.5.12"></a>
+## 2.5.12 (2026-12-10)
+
+- 全面优化打字热路径延迟：冷建词库代次改用 macOS APFS `clonefile` 写时复制（带 101 字节 SQLite 头校验与权限收口）、延迟懒并五笔词库、会话持有可取消 `F_RDADVISE` 预热、并行 n-gram 加载与 SQLite 头指纹缓存，冷开时间由 `2.53 s` 降至 `7.9 ms`（`320×`），热开由 `6.09 ms` 降至 `1.02 ms`（`5.95×`）。（#464）
+- 神经重排接入 macOS `Accelerate.framework`（`cblas_sgemm$NEWLAPACK`、`cblas_sgemv$NEWLAPACK`、`vvexpf`、`vDSP`）批量前缀树前向推理，配合常驻 `SettledWorker` 线程与 release thin LTO，4.3M 键盘重排模型热态 P95 由 `9.30 ms` 降至 `1.41 ms`（`6.59×`），24M 停顿重排模型 P95 由 `69.68 ms` 降至 `4.59 ms`（`15.2×`），全部落入 120Hz `8.33 ms` 帧预算内且与标量参考排序 100% 一致。（#464）
+- 精简 Swift 宿主单键路径：跳过常规字母的非标点 IMK `selectedRange`/`attributedSubstring` IPC（`26 → 0`），增加模板 `"🦉["` 前缀快路径、不可变自动展开前缀缓存、重入安全的本地字体目录缓存、`Equatable` 重排配置对比及合并版候选窗异步重排；并新增分层本地门禁缓存与性能验收板脚本。（#462, #463, #464）
+- Eliminate typing hot-path stalls: stage dictionary generations via macOS APFS `clonefile` (with 101-byte SQLite header validation and permission clamping), deferred lazy Wubi merging, session-owned cancellable `F_RDADVISE` prefetch, parallel n-gram loading, and SQLite header-fingerprinted caches, cutting cold generation open from `2.53 s` to `7.9 ms` (`320x`) and warm reopen from `6.09 ms` to `1.02 ms` (`5.95x`) (#464).
+- Accelerate local neural reranking on Apple Silicon via macOS `Accelerate.framework` (`cblas_sgemm$NEWLAPACK`, `cblas_sgemv$NEWLAPACK`, `vvexpf`, `vDSP`) batched prefix-trie scoring, a persistent `SettledWorker` thread, and workspace thin LTO, lowering 4.3M keyboard warm P95 from `9.30 ms` to `1.41 ms` (`6.59x`) and 24M settled P95 from `69.68 ms` to `4.59 ms` (`15.2x`) inside the 120Hz `8.33 ms` frame budget with 100% ranking parity (#464).
+- Trim per-keystroke Swift host overhead by skipping non-punctuation IMK `selectedRange`/`attributedSubstring` IPCs (`26 -> 0` on `a..z`), adding `"🦉["` template prefix fast paths, immutable expansion prefix and reentrancy-safe font catalog caches, `Equatable` rerank config comparison, and coalesced candidate-panel reframing, alongside tiered local merge gate caching and performance acceptance tooling (#462, #463, #464).
+
 <a name="2.5.11"></a>
 ## 2.5.11 (2026-12-07)
 
