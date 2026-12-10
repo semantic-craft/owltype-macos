@@ -359,7 +359,6 @@ struct OwlTemplatePage: View {
       }
     }
   }
-
   private func basicAndTriggerCard(presentation: OwlTemplateEditorPresentation) -> some View {
     SettingsCard(title: "基本与触发", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
       VStack(alignment: .leading, spacing: 10) {
@@ -389,7 +388,6 @@ struct OwlTemplatePage: View {
       }
     }
   }
-
   private func triggerBadge(_ status: OwlTemplateEditorPresentation.TriggerStatus) -> some View {
     let badge: (label: String, fg: Color, bg: Color) = {
       switch status {
@@ -403,7 +401,6 @@ struct OwlTemplatePage: View {
     }()
     return Text(badge.label).font(.system(size: 11, weight: .medium)).foregroundStyle(badge.fg).padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(badge.bg))
   }
-
   private func bodyAndVariablesCard(parsed: OwlTemplateEngine.Parsed, presentation: OwlTemplateEditorPresentation) -> some View {
     let previewContext = OwlTemplateEngine.FrozenContext(
       clipboard: .text("【触发时读取剪贴板】"),
@@ -584,7 +581,11 @@ private struct OwlTemplateStarterCard: View {
         Text("快速上手").font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.ink)
       }
       Text("还没有快捷片段。可直接在右侧新建，或载入 3 条示例体验：").font(.system(size: 12)).foregroundStyle(palette.ink2).fixedSize(horizontal: false, vertical: true)
-      HStack(spacing: 5) { ForEach([";today", ";clip", ";brainstorm"], id: \.self) { Text($0).owlTriggerChip(palette) } }
+      VStack(alignment: .leading, spacing: 4) {
+        ForEach([(";today", "今日日期"), (";clip", "剪贴板整理"), (";brainstorm", "写作思辨")], id: \.0) { trigger, label in
+          HStack(spacing: 6) { Text(trigger).owlTriggerChip(palette); Text(label).font(.system(size: 11.5)).foregroundStyle(palette.ink2) }
+        }
+      }
       Button("载入 3 条入门示例", action: onInstall).buttonStyle(OwlFilledButtonStyle(palette: palette)).disabled(!canEdit).accessibilityIdentifier("template-install-starters")
     }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
       .owlSurface(reduceTransparency ? palette.card : palette.card.opacity(0.92), border: palette.accent.opacity(0.22), radius: theme.cornerRadius)
