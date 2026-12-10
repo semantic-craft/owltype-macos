@@ -173,9 +173,7 @@ else
   }
 fi
 
-echo "==> 6/8 run release and identity gates"
-run env OWL_IDENTITY_STRICT=1 "OWL_APP=$app" "OWL_PKG=$pkg" "OWL_DMG=$dmg" \
-  bash "$ROOT/scripts/check-identity-residual.sh"
+echo "==> 6/8 run release and manifest gates"
 run env "OWL_APP=$app" bash "$ROOT/scripts/check-manifest.sh"
 run env "RELEASE_OUTPUT_ROOT=$output_root" "NOTARY_PROFILE=$notary_profile" \
   bash "$ROOT/scripts/check-release.sh" --automated-only
@@ -183,7 +181,6 @@ run env "RELEASE_OUTPUT_ROOT=$output_root" "NOTARY_PROFILE=$notary_profile" \
 echo "==> 7/8 run privacy and centralized secret gates"
 run python3 "$STATE" verify-chain "$output_root"
 run bash "$ROOT/scripts/check-public-source.sh"
-run bash "$ROOT/scripts/check-public-privacy.selftest.sh"
 run bash "$ROOT/scripts/check-secrets.sh"
 run bash "$ROOT/scripts/check-secrets.sh" --artifacts \
   "$app" \

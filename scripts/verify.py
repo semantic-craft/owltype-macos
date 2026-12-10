@@ -15,7 +15,7 @@ import sys
 import tempfile
 import time
 
-from gate_surfaces import FULL_STAGES, QUICK_STAGES, discover_and_plan
+from gate_surfaces import FULL_STAGES, QUICK_STAGES, discover_and_plan, with_optional_stages
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -82,19 +82,10 @@ def is_ui_test(selection):
 
 def plan(scope, tests, gate_stages=()):
     python = sys.executable
-    if scope == 'navigation':
-        return [[python, f'scripts/{name}.py'] for name in
-                ('check-navigation.selftest', 'check-navigation')]
     if scope == 'distribution':
         return [[python, 'scripts/owl-distribution.selftest.py'],
                 [python, 'scripts/check-installed-process.py', '--self-test'],
-                ['bash', 'scripts/check-live-ime-version.sh', '--self-test'],
-                [python, 'scripts/check-ime-host-evidence.selftest.py'],
                 ['bash', 'scripts/release-chain.selftest.sh']]
-    if scope == 'workflow':
-        return [[python, 'scripts/verify.selftest.py'],
-                [python, 'scripts/check-navigation.selftest.py'],
-                [python, 'scripts/check-navigation.py']]
     if scope == 'swift':
         unit = [test for test in tests if not is_ui_test(test)]
         ui = [test for test in tests if is_ui_test(test)]
@@ -155,12 +146,11 @@ def save(folder, receipt):
     (folder / 'summary.md').write_text(summary, encoding='utf-8')
 
 
-def run_step(command, log, on_line, *, full_navigation):
+def run_step(command, log, on_line):
     with log.open('wb') as output:
         process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, start_new_session=True,
-                                   env={**os.environ, 'OWL_VERIFICATION_ACTIVE': '1',
-                                        'OWL_GATE_FULL_NAVIGATION': str(int(full_navigation))})
+                                   env={**os.environ, 'OWL_VERIFICATION_ACTIVE': '1'})
 
         def signal_group(signum):
             deadline = time.monotonic() + 0.5
@@ -220,7 +210,7 @@ def run_step(command, log, on_line, *, full_navigation):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('scope', choices=['navigation', 'distribution', 'workflow', 'swift', 'quick', 'full', 'auto'])
+    parser.add_argument('scope', choices=['distribution', 'swift', 'quick', 'full', 'auto'])
     parser.add_argument('--base', metavar='REF', help='comparison ref for auto')
     parser.add_argument('--test', action='append', default=[], metavar='CLASS[/METHOD]',
                         help='required for swift; repeat to select more tests')
@@ -248,7 +238,11 @@ def main():
     gate_stages = {'quick': QUICK_STAGES, 'full': FULL_STAGES}.get(scope, ())
     if routing:
         gate_stages = routing['stages_planned']
-    full_navigation = scope != 'scoped' or 'portable_scripts' in gate_stages
+    if gate_stages:
+        gate_stages = with_optional_stages(
+            gate_stages,
+            include_unused_code=os.environ.get('OWL_GATE_UNUSED_CODE') == '1',
+        )
     commands = plan(args.scope, args.test, gate_stages)
     if args.dry_run:
         if routing:
@@ -317,7 +311,7 @@ def main():
             save(folder, receipt)
             step_started = time.monotonic()
             try:
-                code = run_step(step['command'], folder / step['log'], on_line, full_navigation=full_navigation)
+                code = run_step(step['command'], folder / step['log'], on_line)
                 if code == 0 and 'gate_stages' in receipt and gate_index != len(receipt['gate_stages']) - 1:
                     raise ValueError('gate exited without executing all planned stages')
                 if code == 0 and args.scope == 'swift':

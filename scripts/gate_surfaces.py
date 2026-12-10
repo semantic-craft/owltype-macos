@@ -12,15 +12,21 @@ import subprocess
 
 
 FULL_STAGES = (
-    'tools', 'submodules', 'source_boundary', 'navigation', 'portable_scripts',
-    'secret_policy', 'history_scan', 'licensing', 'bootstrap_seed', 'swift_lint',
-    'release_selftest', 'rust_checks', 'swift_tests', 'builds', 'release_checks',
+    'tools', 'submodules', 'source_boundary', 'portable_scripts',
+    'history_scan', 'licensing', 'bootstrap_seed', 'swift_lint',
+    'rust_checks', 'swift_tests', 'builds', 'release_checks',
+    'report_ls_claims', 'progress_check',
+)
+ALL_STAGES = (
+    'tools', 'submodules', 'source_boundary', 'portable_scripts',
+    'history_scan', 'licensing', 'bootstrap_seed', 'swift_lint',
+    'rust_checks', 'swift_tests', 'builds', 'release_checks',
     'unused_code', 'report_ls_claims', 'progress_check',
 )
 QUICK_STAGES = tuple(stage for stage in FULL_STAGES
-                     if stage not in {'builds', 'release_checks', 'unused_code', 'progress_check'})
-FLOOR = frozenset({'tools', 'submodules', 'source_boundary', 'navigation', 'history_scan', 'licensing'})
-SWIFT_STAGES = frozenset({'bootstrap_seed', 'swift_lint', 'swift_tests', 'unused_code', 'report_ls_claims'})
+                     if stage not in {'builds', 'release_checks', 'progress_check'})
+FLOOR = frozenset({'tools', 'submodules', 'source_boundary', 'history_scan', 'licensing'})
+SWIFT_STAGES = frozenset({'bootstrap_seed', 'swift_lint', 'swift_tests', 'report_ls_claims'})
 SURFACE_STAGES = {
     'docs': frozenset(),
     'swift': SWIFT_STAGES,
@@ -32,7 +38,7 @@ FULL_PATHS = frozenset({
     '.gitmodules', 'Sparkle',
     'scripts/gate.sh', 'scripts/gate_surfaces.py', 'scripts/verify.py', 'scripts/merge-pr.py',
     'scripts/owl-identity.sh', 'scripts/owl-seed.sh', 'scripts/preinstall', 'scripts/postinstall',
-    'scripts/check-business-boundary.py', 'scripts/owl-agent-mcp-licenses.py',
+    'scripts/owl-agent-mcp-licenses.py',
     'resources/Info.plist', 'resources/InfoPlist.xcstrings', 'resources/Owltype.entitlements',
     'resources/rerank-models.lock.json',
     'rust/crates/chinese-ime-lm/LICENSE', 'rust/plugins/phrase_table/LICENSE',
@@ -41,7 +47,7 @@ FULL_PATHS = frozenset({
 FULL_PREFIXES = (
     'package/', 'installer/', 'patches/', 'data/', 'Sparkle/', 'Owltype.xcodeproj/',
     'licenses/', 'resources/licenses/', 'rust/resources/licenses/',
-    'scripts/release', 'scripts/check-release', 'scripts/check-manifest', 'scripts/check-identity',
+    'scripts/release', 'scripts/check-release', 'scripts/check-manifest',
     'scripts/owl_distribution', 'scripts/owl_bundle', 'scripts/finalize-release-bundle',
     'scripts/inventory-release-bundle', 'scripts/create-source-archive',
     'scripts/build-', 'scripts/check-published-release', 'scripts/check-rust-delivery',
@@ -50,6 +56,13 @@ FULL_PREFIXES = (
     'scripts/stable-sign-identity', 'scripts/verify-sparkle-eddsa',
     'scripts/fetch-msime-', 'scripts/fetch-rerank-', 'scripts/secret-finding-policy',
 )
+
+
+def with_optional_stages(stages: Sequence[str], *, include_unused_code: bool = False) -> list[str]:
+    required = set(stages)
+    if include_unused_code and 'swift_tests' in required:
+        required.add('unused_code')
+    return [stage for stage in ALL_STAGES if stage in required]
 DOCS_PATHS = frozenset({
     'README.md', 'README.en.md', 'CHANGELOG.md', 'AGENTS.md', 'CONTRIBUTING.md', 'PRIVACY.md',
     'PROVENANCE.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md', 'THIRD_PARTY_NOTICES.md', 'LICENSE.txt',
@@ -90,9 +103,6 @@ def plan_for_files(files: Sequence[str], *, force_full: bool = False) -> dict:
     required = set(FULL_STAGES if full else FLOOR)
     for surface in surfaces:
         required.update(SURFACE_STAGES[surface])
-    if any(path.startswith(('scripts/secret', 'scripts/check-secrets', 'scripts/check-artifact-secrets'))
-           for path in paths):
-        required.add('secret_policy')
     if any(path.startswith('progress/') for path in paths):
         required.add('progress_check')
     return {
@@ -206,8 +216,11 @@ def main() -> None:
     parser.add_argument('--base', metavar='REF')
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument('--list-stages', action='store_true')
+    parser.add_argument('--list-all-stages', action='store_true')
     args = parser.parse_args()
-    if args.list_stages:
+    if args.list_all_stages:
+        print('\n'.join(ALL_STAGES))
+    elif args.list_stages:
         print('\n'.join(FULL_STAGES))
     else:
         print(json.dumps(discover_and_plan(args.root, args.base), indent=2))

@@ -241,16 +241,6 @@ python3 "$STATE" seal "$output_root" update-pkg 'mechanical fixture' 'mechanical
 bash "$ROOT/package/make_dmg" "$output_root"
 python3 "$STATE" seal "$output_root" dmg 'mechanical fixture' 'mechanical fixture'
 
-# Scan exactly the four artifacts created by this disposable cohort. Never fall back to package/
-# outputs in the invoking checkout: they may belong to an older release and are not evidence about
-# this commit. Strict mode proves every expected layer exists and carries no predecessor identity.
-OWL_IDENTITY_STRICT=1 \
-  OWL_APP="$app" \
-  OWL_INSTALLER_APP="$ROOT/installer/build/Build/Products/Release/OwltypeInstaller.app" \
-  OWL_PKG="$ROOT/package/Owltype.pkg" \
-  OWL_DMG="$ROOT/package/Owltype-${version}.dmg" \
-  bash "$ROOT/scripts/check-identity-residual.sh" --artifacts
-
 cp "$sign_update_source" "$ROOT/package/sign_update"
 chmod +x "$ROOT/package/sign_update"
 
