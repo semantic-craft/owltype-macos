@@ -53,18 +53,29 @@ impl OwlMsimeSession {
                 self.runtime.set_wubi_fifth_code_top_commit(value);
             }
             "wubi_code_hint" => {
+                if self.input_mode == "wubi" && value && self.ensure_wubi_ready()? {
+                    self.force_rebuild_engine()?;
+                }
                 self.wubi_code_hint = value;
             }
             "wubi_auto_clear" => {
                 self.wubi_auto_clear = value;
             }
             "wubi_z_wildcard" => {
-                if self.options.wubi_z_wildcard != value {
+                let merged = if self.input_mode == "wubi" && value {
+                    self.ensure_wubi_ready()?
+                } else {
+                    false
+                };
+                if self.options.wubi_z_wildcard != value || merged {
                     self.options.wubi_z_wildcard = value;
                     self.force_rebuild_engine()?;
                 }
             }
             "wubi_z_reverse_lookup" => {
+                if self.input_mode == "wubi" && value && self.ensure_wubi_ready()? {
+                    self.force_rebuild_engine()?;
+                }
                 self.wubi_z_reverse_lookup = value;
                 let _ = self.runtime.set_wubi_z_pinyin_lookup(value);
                 self.sync_pinned_state_from_view(&self.runtime.view());

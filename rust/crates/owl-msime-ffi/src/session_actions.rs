@@ -715,8 +715,16 @@ impl OwlMsimeSession {
                 let Some(mode) = payload.mode else {
                     return error_response("set_input_mode requires mode");
                 };
+                let merged = if mode == "wubi" {
+                    match self.ensure_wubi_ready() {
+                        Ok(merged) => merged,
+                        Err(err) => return error_response(err),
+                    }
+                } else {
+                    false
+                };
                 self.input_mode = mode;
-                if let Err(err) = self.rebuild_engine_if_needed() {
+                if let Err(err) = self.rebuild_engine_if_needed_with_force(merged) {
                     return error_response(err);
                 }
                 self.build_snapshot(self.runtime.view(), true, None, false)
@@ -729,8 +737,12 @@ impl OwlMsimeSession {
                 else {
                     return error_response("set_wubi_profile requires wubi86 or wubi98 profile");
                 };
+                let merged = match self.ensure_wubi_ready() {
+                    Ok(merged) => merged,
+                    Err(err) => return error_response(err),
+                };
                 let previous = self.options.wubi_profile;
-                if previous != profile as u8 {
+                if previous != profile as u8 || merged {
                     self.options.wubi_profile = profile as u8;
                     if let Err(error) = self.force_rebuild_engine() {
                         self.options.wubi_profile = previous;
@@ -747,6 +759,14 @@ impl OwlMsimeSession {
                 if !is_known_pinyin_scheme(&scheme) {
                     return error_response(format!("UNKNOWN_PINYIN_SCHEME: {scheme}"));
                 }
+                let merged = if matches!(scheme.as_str(), "wubi" | "wubi_pinyin") {
+                    match self.ensure_wubi_ready() {
+                        Ok(merged) => merged,
+                        Err(err) => return error_response(err),
+                    }
+                } else {
+                    false
+                };
                 let custom_profile = if scheme == "custom" {
                     let Some(table) = payload.custom_profile else {
                         return error_response("INVALID_CUSTOM_SHUANGPIN_PROFILE: missing table");
@@ -767,7 +787,7 @@ impl OwlMsimeSession {
                 self.pinyin_scheme = scheme;
                 self.options.shuangpin_custom_profile = custom_profile;
                 let rebuild = self.rebuild_engine_if_needed_with_force(
-                    previous_custom != self.options.shuangpin_custom_profile,
+                    previous_custom != self.options.shuangpin_custom_profile || merged,
                 );
                 if let Err(err) = rebuild {
                     self.pinyin_scheme = previous_scheme;

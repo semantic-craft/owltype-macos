@@ -67,6 +67,33 @@ const REVERSE_INDEXES: [(&str, &str, &str); 3] = [
     ),
 ];
 
+/// 检查库里是否还有已存在但缺少反查索引的五笔表，只读连接即可调用。
+pub(crate) fn needs_reverse_indexes(connection: &Connection) -> rusqlite::Result<bool> {
+    let mut statement = connection.prepare(
+        "SELECT type, name FROM sqlite_master \
+         WHERE (type='table' AND name IN ('wubi86','wubi98','wubixsj')) \
+            OR (type='index' AND name IN ('idx_wubi86_value','idx_wubi98_value','idx_wubixsj_value'))",
+    )?;
+    let mut tables = [false; 3];
+    let mut indexes = [false; 3];
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let kind = row.get_ref(0)?.as_str()?;
+        let name = row.get_ref(1)?.as_str()?;
+        for (slot, (table, index, _)) in REVERSE_INDEXES.iter().enumerate() {
+            if kind == "table" && name == *table {
+                tables[slot] = true;
+            } else if kind == "index" && name == *index {
+                indexes[slot] = true;
+            }
+        }
+    }
+    Ok(tables
+        .iter()
+        .zip(indexes.iter())
+        .any(|(&has_table, &has_index)| has_table && !has_index))
+}
+
 /// 给库里已有的五笔表补上反查索引；按表名判断而不是按文件名，所以词库无论拆成几个文件都能调用。表不存在就跳过，索引已在时只读一次 schema、不开写事务，可以每次准备代次都调用。
 pub(crate) fn ensure_reverse_indexes(connection: &Connection) -> rusqlite::Result<()> {
     for (table, index, create) in REVERSE_INDEXES {

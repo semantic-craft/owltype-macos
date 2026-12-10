@@ -930,3 +930,147 @@ fn upstream_generation_reports_replay_failure_without_publishing() {
         "a failed replay must not rewrite the journal or user files"
     );
 }
+
+#[test]
+fn deferred_wubi_generation_merges_lazily_replays_journal_and_persists_learning() {
+    let tmp = TempDir::new().unwrap();
+    let resources = build_minimal_test_resources(&tmp.path().join("resources"));
+    let wubi_seed = resources.join(msime_engine::assets::WUBI_DICTIONARY);
+    Connection::open(&wubi_seed)
+        .unwrap()
+        .execute_batch(
+            r#"CREATE TABLE wubi86("key" TEXT NOT NULL,"value" TEXT NOT NULL,"weight" INTEGER NOT NULL DEFAULT 0,UNIQUE("key","value"));
+               CREATE INDEX idx_wubi86_key_weight ON wubi86("key","weight" DESC);
+               INSERT INTO wubi86(rowid,"key","value","weight") VALUES
+                 (1,'aaaa','工',100),
+                 (2,'aaaa','恭恭敬敬',50),
+                 (3,'gggg','王',200),
+                 (4,'gggg','五一',100);"#,
+        )
+        .unwrap();
+
+    let user = tmp.path().join("user");
+    let cache = tmp.path().join("cache");
+    fs::create_dir_all(&user).unwrap();
+    let journal = user.join(msime_engine::assets::USER_JOURNAL);
+    Connection::open(&journal)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE user_dictionary_operations(
+                 dictionary TEXT NOT NULL,
+                 key TEXT NOT NULL,
+                 value TEXT NOT NULL,
+                 operation TEXT NOT NULL,
+                 weight INTEGER NOT NULL DEFAULT 0,
+                 display TEXT NOT NULL DEFAULT '',
+                 user_inserted INTEGER NOT NULL DEFAULT 0,
+                 updated_at INTEGER NOT NULL DEFAULT 0,
+                 PRIMARY KEY(dictionary,key,value)
+             );
+             INSERT INTO user_dictionary_operations
+                 (dictionary,key,value,operation,weight,user_inserted,updated_at)
+             VALUES
+                 ('wubi','aaaa','预设五笔词','upsert',999,1,1);",
+        )
+        .unwrap();
+
+    // (a) Fresh Pinyin generation succeeds without eagerly merging wubi86.
+    let (session, error) = create_with_generation(&resources, &user, &cache, "lazy-wubi");
+    assert!(error.is_none(), "{error:?}");
+    assert!(!session.is_null());
+    let staged_main = user
+        .join("dictionaries/lazy-wubi")
+        .join(msime_engine::assets::MAIN_DICTIONARY);
+    let wubi_tables_before: i64 = Connection::open(&staged_main)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='wubi86'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        wubi_tables_before, 0,
+        "Pinyin generation creation must defer merging wubi86"
+    );
+
+    // Pinyin typing works immediately without Wubi tables.
+    for ch in ['n', 'i'] {
+        assert!(call_action(session, &format!(r#"{{"op":"insert","ch":"{ch}"}}"#)).ok);
+    }
+    assert_eq!(
+        call_snapshot(session)
+            .candidates
+            .first()
+            .map(|c| c.text.as_str()),
+        Some("你")
+    );
+    assert!(call_action(session, r#"{"op":"clear"}"#).ok);
+
+    // (b) Switching to Wubi lazily merges msime-wubi.db, replays prior journal rows,
+    // serves exact Wubi candidates, and persists learning across reopen.
+    assert!(call_action(session, r#"{"op":"set_input_mode","mode":"wubi"}"#).ok);
+    assert!(call_action(session, r#"{"op":"set_pinyin_scheme","scheme":"wubi"}"#).ok);
+
+    let wubi_tables_after: i64 = Connection::open(&staged_main)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='wubi86'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(wubi_tables_after, 1, "switching to Wubi must merge wubi86");
+
+    for ch in ['a', 'a', 'a', 'a'] {
+        assert!(call_action(session, &format!(r#"{{"op":"insert","ch":"{ch}"}}"#)).ok);
+    }
+    let aaaa_candidates: Vec<String> = call_snapshot(session)
+        .candidates
+        .into_iter()
+        .map(|c| c.text)
+        .collect();
+    assert_eq!(
+        aaaa_candidates.first().map(String::as_str),
+        Some("预设五笔词"),
+        "prior Wubi journal row must replay upon lazy merge: {aaaa_candidates:?}"
+    );
+    assert!(
+        aaaa_candidates.iter().any(|text| text == "工"),
+        "shipped Wubi entry aaaa -> 工 must be present: {aaaa_candidates:?}"
+    );
+    assert!(call_action(session, r#"{"op":"clear"}"#).ok);
+
+    // Learn a selection on gggg (promote 五一 over 王), then reopen and verify persistence.
+    for ch in ['g', 'g', 'g', 'g'] {
+        assert!(call_action(session, &format!(r#"{{"op":"insert","ch":"{ch}"}}"#)).ok);
+    }
+    let before_learn = call_snapshot(session);
+    assert_eq!(before_learn.candidates[0].text, "王");
+    assert_eq!(
+        select_visible_text(session, "五一")
+            .committed_text
+            .as_deref(),
+        Some("五一")
+    );
+    msime_engine::flush_personal_learning();
+    owl_msime_session_destroy(session);
+
+    let (reopened, error) = create_with_generation(&resources, &user, &cache, "lazy-wubi");
+    assert!(error.is_none(), "{error:?}");
+    assert!(!reopened.is_null());
+    assert!(call_action(reopened, r#"{"op":"set_input_mode","mode":"wubi"}"#).ok);
+    assert!(call_action(reopened, r#"{"op":"set_pinyin_scheme","scheme":"wubi"}"#).ok);
+    for ch in ['g', 'g', 'g', 'g'] {
+        assert!(call_action(reopened, &format!(r#"{{"op":"insert","ch":"{ch}"}}"#)).ok);
+    }
+    assert_eq!(
+        call_snapshot(reopened)
+            .candidates
+            .first()
+            .map(|c| c.text.as_str()),
+        Some("五一"),
+        "learned Wubi selection must persist across warm reopen"
+    );
+    owl_msime_session_destroy(reopened);
+}
