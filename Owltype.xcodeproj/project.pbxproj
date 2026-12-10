@@ -1462,6 +1462,8 @@
 				);
 				OTHER_LDFLAGS = (
 					"-lowl_msime_ffi",
+					"-framework",
+					Accelerate,
 				);
 				MARKETING_VERSION = 2.5.11;
 				PRODUCT_BUNDLE_IDENTIFIER = "im.owltype.inputmethod.Owltype$(OWL_SETTINGS_PREVIEW_SUFFIX)";
@@ -1521,6 +1523,8 @@
 				);
 				OTHER_LDFLAGS = (
 					"-lowl_msime_ffi",
+					"-framework",
+					Accelerate,
 				);
 				MARKETING_VERSION = 2.5.11;
 				PRODUCT_BUNDLE_IDENTIFIER = im.owltype.inputmethod.Owltype;

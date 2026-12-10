@@ -12,7 +12,14 @@
 //! shortest candidate first every time regardless of quality. Scores are per character for the same
 //! reason, and the caller restricts the set it passes in.
 
+#[cfg(target_os = "macos")]
+mod accelerate;
 mod weights;
+
+#[cfg(target_os = "macos")]
+const ACCELERATE_MIN_ELEMENTS: usize = 4096;
+#[cfg(target_os = "macos")]
+const MAX_VOCAB_BATCH: usize = 128;
 
 #[cfg(test)]
 thread_local! {
@@ -291,6 +298,7 @@ struct TailRun {
     terminal: OnceLock<TerminalState>,
 }
 
+#[cfg(test)]
 impl TailRun {
     /// 恢复前 taken 个 token 后的前缀；已有 KV 和按需补算的末行都只借用。
     fn resume(&self, taken: usize, model: &SentenceModel) -> (Prefix<'_>, f32) {
@@ -461,7 +469,7 @@ impl SentenceModel {
             });
         }
 
-        let model = Self {
+        let mut model = Self {
             config,
             index,
             token: Matrix {
@@ -475,7 +483,20 @@ impl SentenceModel {
             license,
         };
         model.check_geometry()?;
+        #[cfg(target_os = "macos")]
+        model.dequantize_weights();
         Ok(model)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn dequantize_weights(&mut self) {
+        dequantize_tensor(&mut self.token.inner);
+        for block in &mut self.blocks {
+            dequantize_tensor(&mut block.qkv_weight.inner);
+            dequantize_tensor(&mut block.proj_weight.inner);
+            dequantize_tensor(&mut block.fc_weight.inner);
+            dequantize_tensor(&mut block.out_weight.inner);
+        }
     }
 
     fn check_geometry(&self) -> Result<(), ModelError> {
@@ -757,6 +778,7 @@ impl SentenceModel {
     }
 
     /// 仅计算需要的因果位置；空段只保留上文 KV，单字评分无需前向。
+    #[cfg(test)]
     fn run_tail_states(
         &self,
         length: usize,
@@ -924,9 +946,7 @@ impl SentenceModel {
             4 * n_embd,
             &mut scratch.hidden,
         );
-        for value in &mut scratch.hidden {
-            *value = gelu(*value);
-        }
+        gelu_in_place(&mut scratch.hidden);
         // 第一线性层已消费归一化结果，输出投影可以覆盖同一份存储。
         linear_into(
             &scratch.hidden,
@@ -957,11 +977,21 @@ impl SentenceModel {
         #[cfg(test)]
         VOCABULARY_PROJECTIONS.with(|count| count.set(count.get() + 1));
         let n_embd = self.config.n_embd;
-        let mut logits = Vec::with_capacity(self.config.vocab);
+        let vocab = self.config.vocab;
+        #[cfg(target_os = "macos")]
+        if let Tensor::Float(values) = &self.token.inner {
+            if vocab.saturating_mul(n_embd) >= ACCELERATE_MIN_ELEMENTS {
+                let mut logits = vec![0.0; vocab];
+                accelerate::sgemm_nt(hidden, values, 1, n_embd, vocab, &mut logits);
+                let offset = accelerate::log_sum_exp_readonly(&logits);
+                return (logits, offset);
+            }
+        }
+        let mut logits = Vec::with_capacity(vocab);
         let mut highest = f32::NEG_INFINITY;
         match &self.token.inner {
             Tensor::Float(values) => {
-                for row in values.chunks_exact(n_embd).take(self.config.vocab) {
+                for row in values.chunks_exact(n_embd).take(vocab) {
                     let logit = dot(hidden, row);
                     highest = highest.max(logit);
                     logits.push(logit);
@@ -970,8 +1000,8 @@ impl SentenceModel {
             Tensor::Quantized { values, scales } => {
                 for (row, &scale) in values
                     .chunks_exact(n_embd)
-                    .zip(&scales[..self.config.vocab])
-                    .take(self.config.vocab)
+                    .zip(&scales[..vocab])
+                    .take(vocab)
                 {
                     let logit = dot_i8(hidden, row) * scale;
                     highest = highest.max(logit);
@@ -982,6 +1012,55 @@ impl SentenceModel {
         let sum: f32 = logits.iter().map(|logit| (logit - highest).exp()).sum();
         let offset = highest + sum.ln();
         (logits, offset)
+    }
+
+    fn populate_log_normalizers_cancellable(
+        &self,
+        states: &[&HiddenState],
+        cancelled: &(impl Fn() -> bool + ?Sized),
+    ) -> Option<()> {
+        if states.is_empty() {
+            return Some(());
+        }
+        #[cfg(target_os = "macos")]
+        if states.len() >= 2 {
+            let n_embd = self.config.n_embd;
+            let vocab = self.config.vocab;
+            if let Tensor::Float(values) = &self.token.inner {
+                if vocab.saturating_mul(n_embd) >= ACCELERATE_MIN_ELEMENTS {
+                    let chunk_cap = states.len().min(MAX_VOCAB_BATCH);
+                    let mut x_batch = Vec::with_capacity(chunk_cap * n_embd);
+                    let mut logits_batch = vec![0.0; chunk_cap * vocab];
+                    for chunk in states.chunks(MAX_VOCAB_BATCH) {
+                        if cancelled() {
+                            return None;
+                        }
+                        x_batch.clear();
+                        for state in chunk {
+                            x_batch.extend_from_slice(&state.values);
+                        }
+                        let rows = chunk.len();
+                        let out_slice = &mut logits_batch[..rows * vocab];
+                        accelerate::sgemm_nt(&x_batch, values, rows, n_embd, vocab, out_slice);
+                        for (row_idx, state) in chunk.iter().enumerate() {
+                            let row = &mut out_slice[row_idx * vocab..(row_idx + 1) * vocab];
+                            let offset = accelerate::log_sum_exp_in_place(row);
+                            let _ = state.log_normalizer.set(offset);
+                            #[cfg(test)]
+                            VOCABULARY_PROJECTIONS.with(|count| count.set(count.get() + 1));
+                        }
+                    }
+                    return Some(());
+                }
+            }
+        }
+        for state in states {
+            if cancelled() {
+                return None;
+            }
+            let _ = state.log_normalizer.get_or_init(|| self.project(&state.values).1);
+        }
+        Some(())
     }
 
     /// 返回每个 token 的对数概率，公开的完整分布入口仍计算所有行。
@@ -1034,11 +1113,7 @@ impl SentenceModel {
                     *score = dot(query, key) * scale;
                     highest = highest.max(*score);
                 }
-                let mut sum = 0.0;
-                for score in &mut scores[..visible] {
-                    *score = (*score - highest).exp();
-                    sum += *score;
-                }
+                let sum = softmax_in_place(&mut scores[..visible], highest);
                 let target = &mut out[row * n_embd + base..row * n_embd + base + width];
                 for (step, &score) in scores[..visible].iter().enumerate() {
                     let weight = score / sum;
@@ -1051,8 +1126,532 @@ impl SentenceModel {
         }
         out
     }
+    #[cfg(target_os = "macos")]
+    fn uses_accelerate(&self) -> bool {
+        let n_embd = self.config.n_embd;
+        matches!(self.token.inner, Tensor::Float(_))
+            && n_embd.saturating_mul(n_embd) >= ACCELERATE_MIN_ELEMENTS
+    }
+
+    #[cfg(target_os = "macos")]
+    fn run_prefix_and_trie_cancellable(
+        &self,
+        prefix_tokens: &[u32],
+        nodes: &[TrieNode],
+        cancelled: &(impl Fn() -> bool + ?Sized),
+    ) -> Option<(Prefix<'static>, TrieStates)> {
+        if nodes.is_empty() {
+            let prefix = self.run_prefix_cancellable(prefix_tokens, cancelled)?;
+            return Some((
+                prefix,
+                TrieStates {
+                    keys: Vec::new(),
+                    values: Vec::new(),
+                    hidden: Vec::new(),
+                },
+            ));
+        }
+        let p_len = prefix_tokens.len();
+        let n_nodes = nodes.len();
+        let total_rows = p_len + n_nodes;
+        #[cfg(test)]
+        FORWARD_POSITIONS.with(|positions| positions.set(positions.get() + total_rows));
+
+        let n_embd = self.config.n_embd;
+        let heads = self.config.n_head;
+        let head_width = n_embd / heads;
+        let scale = 1.0 / (head_width as f32).sqrt();
+
+        let mut anc_offsets = Vec::with_capacity(n_nodes + 1);
+        let mut anc_flat = Vec::with_capacity(n_nodes * 4);
+        anc_offsets.push(0);
+        let mut max_visible = p_len;
+        for (idx, node) in nodes.iter().enumerate() {
+            match node.parent {
+                TrieParent::Base(_) => {}
+                TrieParent::Node(parent_idx) => {
+                    let start = anc_offsets[parent_idx];
+                    let end = anc_offsets[parent_idx + 1];
+                    anc_flat.extend_from_within(start..end);
+                }
+            }
+            anc_flat.push(idx);
+            anc_offsets.push(anc_flat.len());
+            let depth_rows = anc_offsets[idx + 1] - anc_offsets[idx];
+            max_visible = max_visible.max(p_len + depth_rows);
+        }
+
+        let mut x = vec![0.0; total_rows * n_embd];
+        for (step, &token) in prefix_tokens.iter().enumerate() {
+            let token = (token as usize).min(self.config.vocab - 1);
+            let position = step.min(self.config.context - 1);
+            let row = &mut x[step * n_embd..(step + 1) * n_embd];
+            let position_row = &self.position[position * n_embd..(position + 1) * n_embd];
+            self.token.embed_row(token, position_row, row);
+        }
+        for (idx, node) in nodes.iter().enumerate() {
+            let token = (node.token as usize).min(self.config.vocab - 1);
+            let position = node.pos.min(self.config.context - 1);
+            let row = &mut x[(p_len + idx) * n_embd..(p_len + idx + 1) * n_embd];
+            let position_row = &self.position[position * n_embd..(position + 1) * n_embd];
+            self.token.embed_row(token, position_row, row);
+        }
+
+        let mut scratch = FeedForwardScratch::default();
+        let mut prefix_keys = Vec::with_capacity(self.blocks.len());
+        let mut prefix_values = Vec::with_capacity(self.blocks.len());
+        let mut trie_keys = Vec::with_capacity(self.blocks.len());
+        let mut trie_values = Vec::with_capacity(self.blocks.len());
+        let mut attended = vec![0.0; total_rows * n_embd];
+        let mut scores = vec![0.0; max_visible];
+
+        for (layer, block) in self.blocks.iter().enumerate() {
+            if cancelled() {
+                return None;
+            }
+            let is_last = layer + 1 == self.blocks.len();
+            self.normalize_attention_into(&x, block, &mut scratch);
+            self.qkv_into(block, &mut scratch);
+
+            let mut k_prefix = Vec::with_capacity(p_len * n_embd);
+            let mut v_prefix = Vec::with_capacity(p_len * n_embd);
+            let mut k_nodes = Vec::with_capacity(n_nodes * n_embd);
+            let mut v_nodes = Vec::with_capacity(n_nodes * n_embd);
+            scratch.normalized.clear();
+            scratch.normalized.reserve(total_rows * n_embd);
+            for row in 0..p_len {
+                let source = &scratch.hidden[row * 3 * n_embd..(row + 1) * 3 * n_embd];
+                scratch.normalized.extend_from_slice(&source[..n_embd]);
+                k_prefix.extend_from_slice(&source[n_embd..2 * n_embd]);
+                v_prefix.extend_from_slice(&source[2 * n_embd..]);
+            }
+            for idx in 0..n_nodes {
+                let row = p_len + idx;
+                let source = &scratch.hidden[row * 3 * n_embd..(row + 1) * 3 * n_embd];
+                scratch.normalized.extend_from_slice(&source[..n_embd]);
+                k_nodes.extend_from_slice(&source[n_embd..2 * n_embd]);
+                v_nodes.extend_from_slice(&source[2 * n_embd..]);
+            }
+
+            let prefix_first = if is_last { p_len - 1 } else { 0 };
+            let active_start = prefix_first * n_embd;
+            #[cfg(test)]
+            ATTENTION_POSITIONS
+                .with(|positions| positions.set(positions.get() + (total_rows - prefix_first)));
+            attended[active_start..].fill(0.0);
+            let q_all = &scratch.normalized;
+
+            for row in prefix_first..p_len {
+                let visible = row + 1;
+                for head in 0..heads {
+                    let col = head * head_width;
+                    let query = &q_all[row * n_embd + col..row * n_embd + col + head_width];
+                    let mut highest = f32::NEG_INFINITY;
+                    for (step, slot) in scores[..visible].iter_mut().enumerate() {
+                        let key = &k_prefix[step * n_embd + col..step * n_embd + col + head_width];
+                        let score = dot(query, key) * scale;
+                        *slot = score;
+                        highest = highest.max(score);
+                    }
+                    let inv_sum = 1.0 / softmax_in_place(&mut scores[..visible], highest);
+                    let target = &mut attended[row * n_embd + col..row * n_embd + col + head_width];
+                    for (step, &score) in scores[..visible].iter().enumerate() {
+                        let weight = score * inv_sum;
+                        let value =
+                            &v_prefix[step * n_embd + col..step * n_embd + col + head_width];
+                        for (slot, &item) in target.iter_mut().zip(value) {
+                            *slot += weight * item;
+                        }
+                    }
+                }
+            }
+
+            for idx in 0..n_nodes {
+                let row = p_len + idx;
+                let ancs = &anc_flat[anc_offsets[idx]..anc_offsets[idx + 1]];
+                let visible = p_len + ancs.len();
+                for head in 0..heads {
+                    let col = head * head_width;
+                    let query = &q_all[row * n_embd + col..row * n_embd + col + head_width];
+                    let mut highest = f32::NEG_INFINITY;
+                    let mut pos = 0;
+                    for step in 0..p_len {
+                        let key = &k_prefix[step * n_embd + col..step * n_embd + col + head_width];
+                        let score = dot(query, key) * scale;
+                        scores[pos] = score;
+                        highest = highest.max(score);
+                        pos += 1;
+                    }
+                    for &anc in ancs {
+                        let key = &k_nodes[anc * n_embd + col..anc * n_embd + col + head_width];
+                        let score = dot(query, key) * scale;
+                        scores[pos] = score;
+                        highest = highest.max(score);
+                        pos += 1;
+                    }
+                    let inv_sum = 1.0 / softmax_in_place(&mut scores[..visible], highest);
+                    let target = &mut attended[row * n_embd + col..row * n_embd + col + head_width];
+                    let mut pos = 0;
+                    for step in 0..p_len {
+                        let weight = scores[pos] * inv_sum;
+                        let value =
+                            &v_prefix[step * n_embd + col..step * n_embd + col + head_width];
+                        for (slot, &item) in target.iter_mut().zip(value) {
+                            *slot += weight * item;
+                        }
+                        pos += 1;
+                    }
+                    for &anc in ancs {
+                        let weight = scores[pos] * inv_sum;
+                        let value = &v_nodes[anc * n_embd + col..anc * n_embd + col + head_width];
+                        for (slot, &item) in target.iter_mut().zip(value) {
+                            *slot += weight * item;
+                        }
+                        pos += 1;
+                    }
+                }
+            }
+
+            self.project_attention_into(&attended[active_start..], block, &mut scratch);
+            for (slot, &value) in x[active_start..].iter_mut().zip(&scratch.normalized) {
+                *slot += value;
+            }
+            self.feed_forward(&mut x[active_start..], block, &mut scratch);
+            prefix_keys.push(k_prefix);
+            prefix_values.push(v_prefix);
+            trie_keys.push(k_nodes);
+            trie_values.push(v_nodes);
+        }
+
+        let final_start = (p_len - 1) * n_embd;
+        let final_len = (1 + n_nodes) * n_embd;
+        scratch.normalized.resize(final_len, 0.0);
+        layer_norm_into(
+            &x[final_start..],
+            &self.final_weight,
+            &self.final_bias,
+            n_embd,
+            &mut scratch.normalized,
+        );
+        let last_hidden = Arc::new(HiddenState::new(scratch.normalized[..n_embd].to_vec()));
+        let hidden = scratch.normalized[n_embd..]
+            .chunks_exact(n_embd)
+            .map(|row| Arc::new(HiddenState::new(row.to_vec())))
+            .collect();
+        Some((
+            Prefix {
+                length: p_len,
+                keys: Cow::Owned(prefix_keys),
+                values: Cow::Owned(prefix_values),
+                terminal: None,
+                last_hidden,
+            },
+            TrieStates {
+                keys: trie_keys,
+                values: trie_values,
+                hidden,
+            },
+        ))
+    }
+
+    fn run_trie_states_cancellable(
+        &self,
+        prefix: &Prefix<'_>,
+        reusable: &[(Vec<u32>, Arc<TailRun>)],
+        nodes: &[TrieNode],
+        cancelled: &(impl Fn() -> bool + ?Sized),
+    ) -> Option<TrieStates> {
+        let count = nodes.len();
+        if count == 0 {
+            return Some(TrieStates {
+                keys: Vec::new(),
+                values: Vec::new(),
+                hidden: Vec::new(),
+            });
+        }
+        #[cfg(test)]
+        FORWARD_POSITIONS.with(|positions| positions.set(positions.get() + count));
+
+        let n_embd = self.config.n_embd;
+        let heads = self.config.n_head;
+        let head_width = n_embd / heads;
+        let scale = 1.0 / (head_width as f32).sqrt();
+
+        let mut anc_offsets = Vec::with_capacity(count + 1);
+        let mut anc_flat = Vec::with_capacity(count * 4);
+        anc_offsets.push(0);
+        let mut max_visible = 0usize;
+        for (idx, node) in nodes.iter().enumerate() {
+            match node.parent {
+                TrieParent::Base(_) => {}
+                TrieParent::Node(parent_idx) => {
+                    let start = anc_offsets[parent_idx];
+                    let end = anc_offsets[parent_idx + 1];
+                    anc_flat.extend_from_within(start..end);
+                }
+            }
+            anc_flat.push(idx);
+            anc_offsets.push(anc_flat.len());
+            let base_rows = trie_base_length(node.base, prefix, reusable);
+            let depth_rows = anc_offsets[idx + 1] - anc_offsets[idx];
+            max_visible = max_visible.max(base_rows + depth_rows);
+        }
+
+        let mut x = vec![0.0; count * n_embd];
+        for (idx, node) in nodes.iter().enumerate() {
+            let token = (node.token as usize).min(self.config.vocab - 1);
+            let position = node.pos.min(self.config.context - 1);
+            let row = &mut x[idx * n_embd..(idx + 1) * n_embd];
+            let position_row = &self.position[position * n_embd..(position + 1) * n_embd];
+            self.token.embed_row(token, position_row, row);
+        }
+
+        let mut scratch = FeedForwardScratch::default();
+        let mut layer_keys = Vec::with_capacity(self.blocks.len());
+        let mut layer_values = Vec::with_capacity(self.blocks.len());
+        let mut attended = vec![0.0; count * n_embd];
+        let mut scores = vec![0.0; max_visible];
+
+        for (layer, block) in self.blocks.iter().enumerate() {
+            if cancelled() {
+                return None;
+            }
+            self.normalize_attention_into(&x, block, &mut scratch);
+            self.qkv_into(block, &mut scratch);
+            let mut k_nodes = Vec::with_capacity(count * n_embd);
+            let mut v_nodes = Vec::with_capacity(count * n_embd);
+            scratch.normalized.clear();
+            scratch.normalized.reserve(count * n_embd);
+            for row in 0..count {
+                let source = &scratch.hidden[row * 3 * n_embd..(row + 1) * 3 * n_embd];
+                scratch.normalized.extend_from_slice(&source[..n_embd]);
+                k_nodes.extend_from_slice(&source[n_embd..2 * n_embd]);
+                v_nodes.extend_from_slice(&source[2 * n_embd..]);
+            }
+
+            #[cfg(test)]
+            ATTENTION_POSITIONS.with(|positions| positions.set(positions.get() + count));
+            attended.fill(0.0);
+            let q_nodes = &scratch.normalized;
+            for (idx, node) in nodes.iter().enumerate() {
+                let (base_k, base_v, term_kv) =
+                    trie_base_kv(node.base, layer, n_embd, prefix, reusable);
+                let base_rows = base_k.len() / n_embd;
+                let term_rows = usize::from(term_kv.is_some());
+                let ancs = &anc_flat[anc_offsets[idx]..anc_offsets[idx + 1]];
+                let visible = base_rows + term_rows + ancs.len();
+
+                for head in 0..heads {
+                    let col = head * head_width;
+                    let query = &q_nodes[idx * n_embd + col..idx * n_embd + col + head_width];
+                    let mut highest = f32::NEG_INFINITY;
+                    let mut pos = 0;
+                    for step in 0..base_rows {
+                        let key = &base_k[step * n_embd + col..step * n_embd + col + head_width];
+                        let score = dot(query, key) * scale;
+                        scores[pos] = score;
+                        highest = highest.max(score);
+                        pos += 1;
+                    }
+                    if let Some((term_k, _)) = term_kv {
+                        let key = &term_k[col..col + head_width];
+                        let score = dot(query, key) * scale;
+                        scores[pos] = score;
+                        highest = highest.max(score);
+                        pos += 1;
+                    }
+                    for &anc in ancs {
+                        let key = &k_nodes[anc * n_embd + col..anc * n_embd + col + head_width];
+                        let score = dot(query, key) * scale;
+                        scores[pos] = score;
+                        highest = highest.max(score);
+                        pos += 1;
+                    }
+                    let sum = softmax_in_place(&mut scores[..visible], highest);
+                    let target = &mut attended[idx * n_embd + col..idx * n_embd + col + head_width];
+                    let mut pos = 0;
+                    for step in 0..base_rows {
+                        let weight = scores[pos] / sum;
+                        let value = &base_v[step * n_embd + col..step * n_embd + col + head_width];
+                        for (slot, &item) in target.iter_mut().zip(value) {
+                            *slot += weight * item;
+                        }
+                        pos += 1;
+                    }
+                    if let Some((_, term_v)) = term_kv {
+                        let weight = scores[pos] / sum;
+                        let value = &term_v[col..col + head_width];
+                        for (slot, &item) in target.iter_mut().zip(value) {
+                            *slot += weight * item;
+                        }
+                        pos += 1;
+                    }
+                    for &anc in ancs {
+                        let weight = scores[pos] / sum;
+                        let value = &v_nodes[anc * n_embd + col..anc * n_embd + col + head_width];
+                        for (slot, &item) in target.iter_mut().zip(value) {
+                            *slot += weight * item;
+                        }
+                        pos += 1;
+                    }
+                }
+            }
+
+            self.project_attention_into(&attended, block, &mut scratch);
+            for (slot, &value) in x.iter_mut().zip(&scratch.normalized) {
+                *slot += value;
+            }
+            self.feed_forward(&mut x, block, &mut scratch);
+            layer_keys.push(k_nodes);
+            layer_values.push(v_nodes);
+        }
+
+        scratch.normalized.resize(x.len(), 0.0);
+        layer_norm_into(
+            &x,
+            &self.final_weight,
+            &self.final_bias,
+            n_embd,
+            &mut scratch.normalized,
+        );
+        let hidden = scratch
+            .normalized
+            .chunks_exact(n_embd)
+            .map(|row| Arc::new(HiddenState::new(row.to_vec())))
+            .collect();
+        Some(TrieStates {
+            keys: layer_keys,
+            values: layer_values,
+            hidden,
+        })
+    }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum TrieBase {
+    Prefix,
+    Reusable { run_idx: usize, taken: usize },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum TrieParent {
+    Base(TrieBase),
+    Node(usize),
+}
+
+struct TrieNode {
+    parent: TrieParent,
+    base: TrieBase,
+    pos: usize,
+    token: u32,
+    fills_terminal: Option<usize>,
+}
+
+struct TrieStates {
+    keys: Vec<Vec<f32>>,
+    values: Vec<Vec<f32>>,
+    hidden: Vec<Arc<HiddenState>>,
+}
+
+enum CandidatePlan {
+    Empty,
+    ExactReusable(usize),
+    DuplicateOf(usize),
+    Trie {
+        base: TrieBase,
+        reusable_match: Option<(usize, usize)>,
+        nodes: Vec<usize>,
+        terminal_node: Option<usize>,
+    },
+}
+
+fn trie_base_length(
+    base: TrieBase,
+    prefix: &Prefix<'_>,
+    reusable: &[(Vec<u32>, Arc<TailRun>)],
+) -> usize {
+    match base {
+        TrieBase::Prefix => prefix.length,
+        TrieBase::Reusable { run_idx, taken } => reusable[run_idx].1.base + taken,
+    }
+}
+
+type KvSlicePair<'a> = (&'a [f32], &'a [f32]);
+type BaseKvSlices<'a> = (&'a [f32], &'a [f32], Option<KvSlicePair<'a>>);
+
+fn trie_base_kv<'a>(
+    base: TrieBase,
+    layer: usize,
+    n_embd: usize,
+    prefix: &'a Prefix<'_>,
+    reusable: &'a [(Vec<u32>, Arc<TailRun>)],
+) -> BaseKvSlices<'a> {
+    match base {
+        TrieBase::Prefix => {
+            let prefix_width = (prefix.length - usize::from(prefix.terminal.is_some())) * n_embd;
+            (
+                &prefix.keys[layer][..prefix_width],
+                &prefix.values[layer][..prefix_width],
+                prefix
+                    .terminal
+                    .map(|last| (last.keys[layer].as_slice(), last.values[layer].as_slice())),
+            )
+        }
+        TrieBase::Reusable { run_idx, taken } => {
+            let run = &reusable[run_idx].1;
+            if taken > run.hidden.len() {
+                let term = run
+                    .terminal
+                    .get()
+                    .expect("terminal state materialized before trie reference");
+                let width = (run.base + run.hidden.len()) * n_embd;
+                (
+                    &run.keys[layer][..width],
+                    &run.values[layer][..width],
+                    Some((term.keys[layer].as_slice(), term.values[layer].as_slice())),
+                )
+            } else {
+                let width = (run.base + taken) * n_embd;
+                (&run.keys[layer][..width], &run.values[layer][..width], None)
+            }
+        }
+    }
+}
+
+fn push_uncached_state<'a>(
+    state: &'a HiddenState,
+    pending: &mut Vec<&'a HiddenState>,
+    seen: &mut Vec<*const HiddenState>,
+) {
+    if state.log_normalizer.get().is_none() {
+        let ptr = state as *const HiddenState;
+        if !seen.contains(&ptr) {
+            seen.push(ptr);
+            pending.push(state);
+        }
+    }
+}
+
+fn trie_base_last_hidden<'a>(
+    base: TrieBase,
+    prefix: &'a Prefix<'_>,
+    reusable: &'a [(Vec<u32>, Arc<TailRun>)],
+) -> &'a HiddenState {
+    match base {
+        TrieBase::Prefix => &prefix.last_hidden,
+        TrieBase::Reusable { run_idx, taken } => {
+            let run = &reusable[run_idx].1;
+            if taken > run.hidden.len() {
+                &run.terminal
+                    .get()
+                    .expect("terminal state materialized before scoring")
+                    .hidden
+            } else {
+                &run.hidden[taken - 1]
+            }
+        }
+    }
+}
 /// A model plus the prefix it last ran, so that typing does not re-run the committed text.
 ///
 /// The prefix is the expensive half of a short decision — nineteen characters of context cost about
@@ -1209,7 +1808,7 @@ impl Reranker {
         &mut self,
         context: &str,
         candidates: &[&str],
-        mut indices: impl Iterator<Item = usize> + Clone,
+        indices: impl Iterator<Item = usize> + Clone,
         scores: &mut Vec<f32>,
         cancelled: &(impl Fn() -> bool + ?Sized),
     ) -> bool {
@@ -1229,83 +1828,72 @@ impl Reranker {
             .cached
             .as_ref()
             .is_some_and(|(cached, _)| *cached == tokens);
-        let old_prefix = if matched {
-            None
-        } else {
-            let Some(prefix) = self.model.run_prefix_cancellable(&tokens, cancelled) else {
-                return false;
-            };
-            self.cached.replace((tokens, prefix))
-        };
-        let (_, prefix) = self.cached.as_ref().expect("prefix was just computed");
         let capacity = indices.size_hint().0;
         let mut previous =
             std::mem::replace(&mut self.resume, std::mem::take(&mut self.resume_scratch));
         self.resume.clear();
-        // Every resume point hangs off the old prefix and means nothing against a new one.
-        let reusable = if matched { previous.as_slice() } else { &[] };
         scores.reserve_exact(capacity);
-        let limit = self
-            .model
-            .config
-            .context
-            .saturating_sub(prefix.length)
-            .max(1);
-        let complete = indices.try_for_each(|index| {
-            if cancelled() {
-                return None;
-            }
-            let tail = self.model.encode_limited(candidates[index], limit);
-            if tail.is_empty() {
-                scores.push(f32::NEG_INFINITY);
-                return Some(());
-            }
-            // 完全命中优先保留旧轮状态，再复用本轮已有结果；两组状态都供后续候选借用。
-            if let Some((_, run)) = reusable
-                .iter()
-                .chain(&self.resume)
-                .find(|(tokens, _)| tokens == &tail)
+
+        #[cfg(target_os = "macos")]
+        let use_fused = !matched && self.model.uses_accelerate();
+        #[cfg(not(target_os = "macos"))]
+        let use_fused = false;
+
+        let (old_prefix, complete) = if use_fused {
+            #[cfg(target_os = "macos")]
             {
-                let total = run.cumulative[tail.len() - 1];
-                scores.push(total / tail.len() as f32);
-                self.resume.push((tail, Arc::clone(run)));
-                return Some(());
-            }
-
-            // 选两轮的最长共享前缀；max_by_key 取最后一个同长项，旧轮顺序和优先级保持。
-            let shared = self
-                .resume
-                .iter()
-                .chain(reusable)
-                .map(|(tokens, run)| {
-                    let agreed = tokens
-                        .iter()
-                        .zip(&tail)
-                        .take_while(|(left, right)| left == right)
-                        .count();
-                    (run, agreed.min(tail.len() - 1))
-                })
-                .max_by_key(|(_, agreed)| *agreed);
-
-            let run = match shared {
-                Some((previous, agreed)) if agreed > 0 => {
-                    let (from, carried) = previous.resume(agreed, &self.model);
-                    let rest =
-                        self.model
-                            .run_tail_cancellable(&from, &tail[agreed..], cancelled)?;
-                    previous.joined(agreed, carried, rest)
+                match score_fused_cold_into(
+                    &self.model,
+                    &tokens,
+                    &mut self.resume,
+                    candidates,
+                    indices,
+                    scores,
+                    cancelled,
+                ) {
+                    Some(prefix) if !cancelled() => (self.cached.replace((tokens, prefix)), true),
+                    _ => (None, false),
                 }
-                _ => self.model.run_tail_cancellable(prefix, &tail, cancelled)?,
+            }
+            #[cfg(not(target_os = "macos"))]
+            unreachable!()
+        } else {
+            let old_prefix = if matched {
+                None
+            } else {
+                let Some(prefix) = self.model.run_prefix_cancellable(&tokens, cancelled) else {
+                    std::mem::swap(&mut self.resume, &mut previous);
+                    previous.clear();
+                    self.resume_scratch = previous;
+                    scores.clear();
+                    return false;
+                };
+                self.cached.replace((tokens, prefix))
             };
-            let total = run.cumulative[run.cumulative.len() - 1];
-            scores.push(total / tail.len() as f32);
-            self.resume.push((tail, Arc::new(run)));
-            Some(())
-        });
-        let complete = complete.is_some() && !cancelled();
+            let (_, prefix) = self.cached.as_ref().expect("prefix was just computed");
+            let reusable = if matched { previous.as_slice() } else { &[] };
+            let limit = self
+                .model
+                .config
+                .context
+                .saturating_sub(prefix.length)
+                .max(1);
+            let ok = score_batch_into(
+                &self.model,
+                prefix,
+                reusable,
+                &mut self.resume,
+                candidates,
+                indices,
+                limit,
+                scores,
+                cancelled,
+            ) && !cancelled();
+            (old_prefix, ok)
+        };
         if !complete {
             // Retain only the previous complete comparison for the next job.
-            if !matched {
+            if !matched && !use_fused {
                 self.cached = old_prefix;
             }
             std::mem::swap(&mut self.resume, &mut previous);
@@ -1315,6 +1903,513 @@ impl Reranker {
         self.resume_scratch = previous;
         complete
     }
+}
+
+#[cfg(target_os = "macos")]
+fn score_fused_cold_into(
+    model: &SentenceModel,
+    prefix_tokens: &[u32],
+    resume_out: &mut Vec<(Vec<u32>, Arc<TailRun>)>,
+    candidates: &[&str],
+    indices: impl Iterator<Item = usize>,
+    scores: &mut Vec<f32>,
+    cancelled: &(impl Fn() -> bool + ?Sized),
+) -> Option<Prefix<'static>> {
+    let prefix_len = prefix_tokens.len();
+    let limit = model.config.context.saturating_sub(prefix_len).max(1);
+    let mut tails = Vec::with_capacity(indices.size_hint().0);
+    for index in indices {
+        if cancelled() {
+            return None;
+        }
+        tails.push(model.encode_limited(candidates[index], limit));
+    }
+
+    let mut plans = Vec::with_capacity(tails.len());
+    let mut trie_nodes: Vec<TrieNode> = Vec::new();
+    let mut node_lookup: HashMap<(TrieParent, u32), usize> = HashMap::new();
+    let mut needs_prefix_hidden = false;
+
+    for (cand_idx, tail) in tails.iter().enumerate() {
+        if tail.is_empty() {
+            plans.push(CandidatePlan::Empty);
+            continue;
+        }
+        if let Some(prev_idx) = (0..cand_idx)
+            .find(|&prev| !matches!(plans[prev], CandidatePlan::Empty) && &tails[prev] == tail)
+        {
+            plans.push(CandidatePlan::DuplicateOf(prev_idx));
+            continue;
+        }
+        needs_prefix_hidden = true;
+        let mut parent = TrieParent::Base(TrieBase::Prefix);
+        let mut cand_nodes = Vec::with_capacity(tail.len().saturating_sub(1));
+        for (pos, &tok) in (prefix_len..).zip(tail[..tail.len() - 1].iter()) {
+            let key = (parent, tok);
+            let node_idx = match node_lookup.get(&key).copied() {
+                Some(existing) => existing,
+                None => {
+                    let id = trie_nodes.len();
+                    trie_nodes.push(TrieNode {
+                        parent,
+                        base: TrieBase::Prefix,
+                        pos,
+                        token: tok,
+                        fills_terminal: None,
+                    });
+                    node_lookup.insert(key, id);
+                    id
+                }
+            };
+            cand_nodes.push(node_idx);
+            parent = TrieParent::Node(node_idx);
+        }
+        plans.push(CandidatePlan::Trie {
+            base: TrieBase::Prefix,
+            reusable_match: None,
+            nodes: cand_nodes,
+            terminal_node: None,
+        });
+    }
+
+    let (prefix, trie_states) =
+        model.run_prefix_and_trie_cancellable(prefix_tokens, &trie_nodes, cancelled)?;
+
+    let mut pending_states: Vec<&HiddenState> =
+        Vec::with_capacity(usize::from(needs_prefix_hidden) + trie_states.hidden.len());
+    if needs_prefix_hidden {
+        pending_states.push(&prefix.last_hidden);
+    }
+    for state in &trie_states.hidden {
+        pending_states.push(state);
+    }
+    model.populate_log_normalizers_cancellable(&pending_states, cancelled)?;
+    if cancelled() {
+        return None;
+    }
+
+    let n_embd = model.config.n_embd;
+    let mut built_runs: Vec<Option<Arc<TailRun>>> = vec![None; plans.len()];
+    for (cand_idx, (tail, plan)) in tails.into_iter().zip(plans).enumerate() {
+        match plan {
+            CandidatePlan::Empty => {
+                scores.push(f32::NEG_INFINITY);
+            }
+            CandidatePlan::DuplicateOf(prev_idx) => {
+                let run = Arc::clone(
+                    built_runs[prev_idx]
+                        .as_ref()
+                        .expect("earlier candidate already built"),
+                );
+                let total = run.cumulative[tail.len() - 1];
+                scores.push(total / tail.len() as f32);
+                built_runs[cand_idx] = Some(Arc::clone(&run));
+                resume_out.push((tail, run));
+            }
+            CandidatePlan::Trie {
+                nodes: cand_nodes, ..
+            } => {
+                let mut cumulative = Vec::with_capacity(tail.len());
+                let mut running = model.log_probability(&prefix.last_hidden, tail[0]);
+                cumulative.push(running);
+                for (&node_idx, &next_tok) in cand_nodes.iter().zip(&tail[1..]) {
+                    running += model.log_probability(&trie_states.hidden[node_idx], next_tok);
+                    cumulative.push(running);
+                }
+                let hidden = cand_nodes
+                    .iter()
+                    .map(|&idx| Arc::clone(&trie_states.hidden[idx]))
+                    .collect();
+
+                let total_rows = prefix.length + tail.len() - 1;
+                let mut keys = Vec::with_capacity(model.blocks.len());
+                let mut values = Vec::with_capacity(model.blocks.len());
+                for layer in 0..model.blocks.len() {
+                    let mut k_row = Vec::with_capacity(total_rows * n_embd);
+                    let mut v_row = Vec::with_capacity(total_rows * n_embd);
+                    k_row.extend_from_slice(&prefix.keys[layer]);
+                    v_row.extend_from_slice(&prefix.values[layer]);
+                    for &node_idx in &cand_nodes {
+                        let span = node_idx * n_embd..(node_idx + 1) * n_embd;
+                        k_row.extend_from_slice(&trie_states.keys[layer][span.clone()]);
+                        v_row.extend_from_slice(&trie_states.values[layer][span]);
+                    }
+                    keys.push(k_row);
+                    values.push(v_row);
+                }
+                let pending = *tail.last().expect("候选至少有一个 token");
+                let total = cumulative[cumulative.len() - 1];
+                let run = Arc::new(TailRun {
+                    base: prefix.length,
+                    keys,
+                    values,
+                    hidden,
+                    cumulative,
+                    pending,
+                    terminal: OnceLock::new(),
+                });
+                scores.push(total / tail.len() as f32);
+                built_runs[cand_idx] = Some(Arc::clone(&run));
+                resume_out.push((tail, run));
+            }
+            CandidatePlan::ExactReusable(_) => unreachable!(),
+        }
+    }
+    Some(prefix)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn score_batch_into(
+    model: &SentenceModel,
+    prefix: &Prefix<'_>,
+    reusable: &[(Vec<u32>, Arc<TailRun>)],
+    resume_out: &mut Vec<(Vec<u32>, Arc<TailRun>)>,
+    candidates: &[&str],
+    indices: impl Iterator<Item = usize>,
+    limit: usize,
+    scores: &mut Vec<f32>,
+    cancelled: &(impl Fn() -> bool + ?Sized),
+) -> bool {
+    let mut tails = Vec::with_capacity(indices.size_hint().0);
+    for index in indices {
+        if cancelled() {
+            return false;
+        }
+        tails.push(model.encode_limited(candidates[index], limit));
+    }
+
+    let mut plans = Vec::with_capacity(tails.len());
+    let mut trie_nodes: Vec<TrieNode> = Vec::new();
+    let mut node_lookup: HashMap<(TrieParent, u32), usize> = HashMap::new();
+    let mut needs_prefix_hidden = false;
+
+    for (cand_idx, tail) in tails.iter().enumerate() {
+        if tail.is_empty() {
+            plans.push(CandidatePlan::Empty);
+            continue;
+        }
+        if let Some(run_idx) = reusable.iter().position(|(tokens, _)| tokens == tail) {
+            plans.push(CandidatePlan::ExactReusable(run_idx));
+            continue;
+        }
+        if let Some(prev_idx) = (0..cand_idx)
+            .find(|&prev| !matches!(plans[prev], CandidatePlan::Empty) && &tails[prev] == tail)
+        {
+            plans.push(CandidatePlan::DuplicateOf(prev_idx));
+            continue;
+        }
+
+        let best_reusable = reusable
+            .iter()
+            .enumerate()
+            .map(|(idx, (tokens, _))| {
+                let agreed = tokens
+                    .iter()
+                    .zip(tail.iter())
+                    .take_while(|(left, right)| left == right)
+                    .count()
+                    .min(tail.len() - 1);
+                (idx, agreed)
+            })
+            .max_by_key(|&(_, agreed)| agreed)
+            .filter(|&(_, agreed)| agreed > 0);
+
+        let (base, mut parent, mut pos, mut cand_nodes, terminal_node, start_idx) =
+            match best_reusable {
+                Some((run_idx, agreed)) => {
+                    let run = &reusable[run_idx].1;
+                    if agreed > run.hidden.len() && run.terminal.get().is_none() {
+                        let base = if run.hidden.is_empty() {
+                            TrieBase::Prefix
+                        } else {
+                            TrieBase::Reusable {
+                                run_idx,
+                                taken: run.hidden.len(),
+                            }
+                        };
+                        let base_len = trie_base_length(base, prefix, reusable);
+                        let key = (TrieParent::Base(base), run.pending);
+                        let term_idx = match node_lookup.get(&key).copied() {
+                            Some(existing) => {
+                                if trie_nodes[existing].fills_terminal.is_none() {
+                                    trie_nodes[existing].fills_terminal = Some(run_idx);
+                                }
+                                existing
+                            }
+                            None => {
+                                let id = trie_nodes.len();
+                                trie_nodes.push(TrieNode {
+                                    parent: TrieParent::Base(base),
+                                    base,
+                                    pos: base_len,
+                                    token: run.pending,
+                                    fills_terminal: Some(run_idx),
+                                });
+                                node_lookup.insert(key, id);
+                                id
+                            }
+                        };
+                        (
+                            base,
+                            TrieParent::Node(term_idx),
+                            base_len + 1,
+                            vec![term_idx],
+                            Some(term_idx),
+                            agreed,
+                        )
+                    } else {
+                        let base = TrieBase::Reusable {
+                            run_idx,
+                            taken: agreed,
+                        };
+                        let base_len = trie_base_length(base, prefix, reusable);
+                        (
+                            base,
+                            TrieParent::Base(base),
+                            base_len,
+                            Vec::new(),
+                            None,
+                            agreed,
+                        )
+                    }
+                }
+                None => {
+                    needs_prefix_hidden = true;
+                    (
+                        TrieBase::Prefix,
+                        TrieParent::Base(TrieBase::Prefix),
+                        prefix.length,
+                        Vec::new(),
+                        None,
+                        0,
+                    )
+                }
+            };
+
+        for &tok in &tail[start_idx..tail.len() - 1] {
+            let key = (parent, tok);
+            let node_idx = match node_lookup.get(&key).copied() {
+                Some(existing) => existing,
+                None => {
+                    let id = trie_nodes.len();
+                    trie_nodes.push(TrieNode {
+                        parent,
+                        base,
+                        pos,
+                        token: tok,
+                        fills_terminal: None,
+                    });
+                    node_lookup.insert(key, id);
+                    id
+                }
+            };
+            cand_nodes.push(node_idx);
+            parent = TrieParent::Node(node_idx);
+            pos += 1;
+        }
+
+        plans.push(CandidatePlan::Trie {
+            base,
+            reusable_match: best_reusable,
+            nodes: cand_nodes,
+            terminal_node,
+        });
+    }
+
+    let Some(trie_states) =
+        model.run_trie_states_cancellable(prefix, reusable, &trie_nodes, cancelled)
+    else {
+        return false;
+    };
+
+    let mut pending_states: Vec<&HiddenState> = Vec::new();
+    let mut seen_ptrs: Vec<*const HiddenState> = Vec::new();
+    if needs_prefix_hidden {
+        push_uncached_state(&prefix.last_hidden, &mut pending_states, &mut seen_ptrs);
+    }
+    for plan in &plans {
+        if let CandidatePlan::Trie {
+            base,
+            terminal_node,
+            nodes: cand_nodes,
+            ..
+        } = plan
+        {
+            if terminal_node.is_none() {
+                push_uncached_state(
+                    trie_base_last_hidden(*base, prefix, reusable),
+                    &mut pending_states,
+                    &mut seen_ptrs,
+                );
+            }
+            for &node_idx in cand_nodes {
+                push_uncached_state(
+                    &trie_states.hidden[node_idx],
+                    &mut pending_states,
+                    &mut seen_ptrs,
+                );
+            }
+        }
+    }
+    if model
+        .populate_log_normalizers_cancellable(&pending_states, cancelled)
+        .is_none()
+    {
+        return false;
+    }
+    if cancelled() {
+        return false;
+    }
+
+    let n_embd = model.config.n_embd;
+    for (node_idx, node) in trie_nodes.iter().enumerate() {
+        if let Some(run_idx) = node.fills_terminal {
+            let _ = reusable[run_idx].1.terminal.get_or_init(|| TerminalState {
+                keys: trie_states
+                    .keys
+                    .iter()
+                    .map(|layer_k| layer_k[node_idx * n_embd..(node_idx + 1) * n_embd].to_vec())
+                    .collect(),
+                values: trie_states
+                    .values
+                    .iter()
+                    .map(|layer_v| layer_v[node_idx * n_embd..(node_idx + 1) * n_embd].to_vec())
+                    .collect(),
+                hidden: Arc::clone(&trie_states.hidden[node_idx]),
+            });
+        }
+    }
+
+    let mut built_runs: Vec<Option<Arc<TailRun>>> = vec![None; plans.len()];
+    for (cand_idx, (tail, plan)) in tails.into_iter().zip(plans).enumerate() {
+        match plan {
+            CandidatePlan::Empty => {
+                scores.push(f32::NEG_INFINITY);
+            }
+            CandidatePlan::ExactReusable(run_idx) => {
+                let run = Arc::clone(&reusable[run_idx].1);
+                let total = run.cumulative[tail.len() - 1];
+                scores.push(total / tail.len() as f32);
+                built_runs[cand_idx] = Some(Arc::clone(&run));
+                resume_out.push((tail, run));
+            }
+            CandidatePlan::DuplicateOf(prev_idx) => {
+                let run = Arc::clone(
+                    built_runs[prev_idx]
+                        .as_ref()
+                        .expect("earlier candidate already built"),
+                );
+                let total = run.cumulative[tail.len() - 1];
+                scores.push(total / tail.len() as f32);
+                built_runs[cand_idx] = Some(Arc::clone(&run));
+                resume_out.push((tail, run));
+            }
+            CandidatePlan::Trie {
+                base,
+                reusable_match,
+                nodes: cand_nodes,
+                terminal_node,
+            } => {
+                let mut cumulative = Vec::with_capacity(tail.len());
+                let mut hidden = Vec::with_capacity(tail.len() - 1);
+                match reusable_match {
+                    Some((run_idx, agreed)) => {
+                        let prev_run = &reusable[run_idx].1;
+                        cumulative.extend_from_slice(&prev_run.cumulative[..agreed]);
+                        let carried = prev_run.cumulative[agreed - 1];
+                        if terminal_node.is_some() {
+                            let mut rest_running = 0.0f32;
+                            for (&node_idx, &next_tok) in cand_nodes.iter().zip(&tail[agreed..]) {
+                                rest_running +=
+                                    model.log_probability(&trie_states.hidden[node_idx], next_tok);
+                                cumulative.push(carried + rest_running);
+                            }
+                        } else {
+                            let start_hidden = trie_base_last_hidden(base, prefix, reusable);
+                            let mut rest_running =
+                                model.log_probability(start_hidden, tail[agreed]);
+                            cumulative.push(carried + rest_running);
+                            for (&node_idx, &next_tok) in
+                                cand_nodes.iter().zip(&tail[agreed + 1..])
+                            {
+                                rest_running +=
+                                    model.log_probability(&trie_states.hidden[node_idx], next_tok);
+                                cumulative.push(carried + rest_running);
+                            }
+                        }
+                        hidden.extend(prev_run.hidden.iter().take(agreed).cloned());
+                        if agreed > prev_run.hidden.len() && terminal_node.is_none() {
+                            hidden.push(Arc::clone(
+                                &prev_run
+                                    .terminal
+                                    .get()
+                                    .expect("terminal materialized")
+                                    .hidden,
+                            ));
+                        }
+                        hidden.extend(
+                            cand_nodes
+                                .iter()
+                                .map(|&idx| Arc::clone(&trie_states.hidden[idx])),
+                        );
+                    }
+                    None => {
+                        let mut running = model.log_probability(&prefix.last_hidden, tail[0]);
+                        cumulative.push(running);
+                        for (&node_idx, &next_tok) in cand_nodes.iter().zip(&tail[1..]) {
+                            running +=
+                                model.log_probability(&trie_states.hidden[node_idx], next_tok);
+                            cumulative.push(running);
+                        }
+                        hidden.extend(
+                            cand_nodes
+                                .iter()
+                                .map(|&idx| Arc::clone(&trie_states.hidden[idx])),
+                        );
+                    }
+                }
+
+                let total_rows = prefix.length + tail.len() - 1;
+                let mut keys = Vec::with_capacity(model.blocks.len());
+                let mut values = Vec::with_capacity(model.blocks.len());
+                for layer in 0..model.blocks.len() {
+                    let (base_k, base_v, term_kv) =
+                        trie_base_kv(base, layer, n_embd, prefix, reusable);
+                    let mut k_row = Vec::with_capacity(total_rows * n_embd);
+                    let mut v_row = Vec::with_capacity(total_rows * n_embd);
+                    k_row.extend_from_slice(base_k);
+                    v_row.extend_from_slice(base_v);
+                    if let Some((term_k, term_v)) = term_kv {
+                        k_row.extend_from_slice(term_k);
+                        v_row.extend_from_slice(term_v);
+                    }
+                    for &node_idx in &cand_nodes {
+                        let span = node_idx * n_embd..(node_idx + 1) * n_embd;
+                        k_row.extend_from_slice(&trie_states.keys[layer][span.clone()]);
+                        v_row.extend_from_slice(&trie_states.values[layer][span]);
+                    }
+                    keys.push(k_row);
+                    values.push(v_row);
+                }
+
+                let pending = *tail.last().expect("候选至少有一个 token");
+                let total = cumulative[cumulative.len() - 1];
+                let run = Arc::new(TailRun {
+                    base: prefix.length,
+                    keys,
+                    values,
+                    hidden,
+                    cumulative,
+                    pending,
+                    terminal: OnceLock::new(),
+                });
+                scores.push(total / tail.len() as f32);
+                built_runs[cand_idx] = Some(Arc::clone(&run));
+                resume_out.push((tail, run));
+            }
+        }
+    }
+    true
 }
 
 /// Which candidates may be compared, or `None` when the decision should be declined.
@@ -1402,6 +2497,16 @@ fn linear_into(
     out: &mut [f32],
 ) {
     let rows = x.len() / inputs;
+    if rows == 0 || outputs == 0 {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    if let Tensor::Float(values) = &w.inner {
+        if inputs.saturating_mul(outputs) >= ACCELERATE_MIN_ELEMENTS {
+            accelerate::sgemm_nt_add_bias(x, values, bias, rows, inputs, outputs, out);
+            return;
+        }
+    }
     for row in 0..rows {
         let source = &x[row * inputs..(row + 1) * inputs];
         let target = &mut out[row * outputs..(row + 1) * outputs];
@@ -1440,16 +2545,22 @@ fn layer_norm(x: &[f32], weight: &[f32], bias: &[f32], width: usize) -> Vec<f32>
 }
 
 fn layer_norm_into(x: &[f32], weight: &[f32], bias: &[f32], width: usize, out: &mut [f32]) {
+    let w = &weight[..width];
+    let b = &bias[..width];
+    let inv_width = 1.0 / width as f32;
     for (source, target) in x.chunks_exact(width).zip(out.chunks_exact_mut(width)) {
-        let mean = source.iter().sum::<f32>() / width as f32;
+        let mean = source.iter().sum::<f32>() * inv_width;
         let variance = source
             .iter()
-            .map(|value| (value - mean) * (value - mean))
+            .map(|&value| {
+                let d = value - mean;
+                d * d
+            })
             .sum::<f32>()
-            / width as f32;
+            * inv_width;
         let inverse = 1.0 / (variance + 1e-5).sqrt();
-        for (index, slot) in target.iter_mut().enumerate() {
-            *slot = (source[index] - mean) * inverse * weight[index] + bias[index];
+        for (((slot, &src), &weight), &bias) in target.iter_mut().zip(source).zip(w).zip(b) {
+            *slot = (src - mean) * inverse * weight + bias;
         }
     }
 }
@@ -1516,6 +2627,95 @@ fn split_qkv_with_suffix_into(
         v.extend_from_slice(&source[2 * n_embd..]);
     }
     (k, v)
+}
+
+#[cfg(target_os = "macos")]
+fn dequantize_tensor(tensor: &mut Tensor) {
+    let Tensor::Quantized { values, scales } = tensor else {
+        return;
+    };
+    let rows = scales.len();
+    if rows == 0 {
+        *tensor = Tensor::Float(Vec::new());
+        return;
+    }
+    let cols = values.len() / rows;
+    let mut dense = vec![0.0f32; values.len()];
+    for (dst_row, (src_row, &scale)) in dense
+        .chunks_exact_mut(cols)
+        .zip(values.chunks_exact(cols).zip(scales.iter()))
+    {
+        for (dst, &src) in dst_row.iter_mut().zip(src_row) {
+            *dst = f32::from(src) * scale;
+        }
+    }
+    *tensor = Tensor::Float(dense);
+}
+
+#[cfg(target_os = "macos")]
+fn softmax_in_place(scores: &mut [f32], highest: f32) -> f32 {
+    for score in scores.iter_mut() {
+        *score -= highest;
+    }
+    if scores.len() >= 16 {
+        accelerate::exp_in_place(scores);
+        scores.iter().sum()
+    } else {
+        let mut sum = 0.0;
+        for score in scores.iter_mut() {
+            *score = score.exp();
+            sum += *score;
+        }
+        sum
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn softmax_in_place(scores: &mut [f32], highest: f32) -> f32 {
+    let mut sum = 0.0;
+    for score in scores.iter_mut() {
+        *score = (*score - highest).exp();
+        sum += *score;
+    }
+    sum
+}
+
+#[cfg(target_os = "macos")]
+fn gelu_in_place(values: &mut [f32]) {
+    if values.len() < 64 {
+        for value in values {
+            *value = gelu(*value);
+        }
+        return;
+    }
+    let mut exp_buf = [0.0f32; 1024];
+    for chunk in values.chunks_mut(exp_buf.len()) {
+        let len = chunk.len();
+        for (dst, &x) in exp_buf[..len].iter_mut().zip(chunk.iter()) {
+            let u = x.abs() * std::f32::consts::FRAC_1_SQRT_2;
+            *dst = -u * u;
+        }
+        accelerate::exp_in_place(&mut exp_buf[..len]);
+        for (slot, &exp_val) in chunk.iter_mut().zip(&exp_buf[..len]) {
+            let x = *slot;
+            let sign = if x < 0.0 { -1.0 } else { 1.0 };
+            let u = x.abs() * std::f32::consts::FRAC_1_SQRT_2;
+            let t = 1.0 / (1.0 + 0.327_591_1 * u);
+            let poly = t
+                * (0.254_829_6
+                    + t * (-0.284_496_74
+                        + t * (1.421_413_7 + t * (-1.453_152 + t * 1.061_405_4))));
+            let erf_val = sign * (1.0 - poly * exp_val);
+            *slot = 0.5 * x * (1.0 + erf_val);
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn gelu_in_place(values: &mut [f32]) {
+    for value in values {
+        *value = gelu(*value);
+    }
 }
 
 /// The exact GELU, matching `torch.nn.functional.gelu` with its default settings. The tanh
@@ -2170,6 +3370,305 @@ mod tests {
         assert!((gelu(1.0) - 0.841_344_8).abs() < 1e-6);
         assert!((gelu(-1.0) + 0.158_655_25).abs() < 1e-6);
         assert!((gelu(2.0) - 1.954_499_7).abs() < 1e-6);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn scalar_reference_scores(
+        model: &super::SentenceModel,
+        context: &str,
+        candidates: &[&str],
+    ) -> Vec<f32> {
+        let longest = candidates
+            .iter()
+            .map(|text| text.chars().count())
+            .max()
+            .unwrap_or(0);
+        let prefix_tokens = model.prefix_tokens(context, longest);
+        let n_embd = model.config.n_embd;
+        let heads = model.config.n_head;
+        let head_width = n_embd / heads;
+        let scale = 1.0 / (head_width as f32).sqrt();
+
+        let scalar_linear = |x: &[f32], w: &super::Matrix, bias: &[f32], inp: usize, outp: usize| {
+            let rows = x.len() / inp;
+            let mut out = vec![0.0; rows * outp];
+            for row in 0..rows {
+                let src = &x[row * inp..(row + 1) * inp];
+                let dst = &mut out[row * outp..(row + 1) * outp];
+                for (o, slot) in dst.iter_mut().enumerate() {
+                    *slot = w.dot_row(src, o, inp) + bias[o];
+                }
+            }
+            out
+        };
+        let scalar_ln = |x: &[f32], weight: &[f32], bias: &[f32]| {
+            let mut out = vec![0.0; x.len()];
+            super::layer_norm_into(x, weight, bias, n_embd, &mut out);
+            out
+        };
+        let scalar_lse = |hidden: &[f32]| {
+            let mut logits = Vec::with_capacity(model.config.vocab);
+            let mut highest = f32::NEG_INFINITY;
+            for row in 0..model.config.vocab {
+                let logit = model.token.dot_row(hidden, row, n_embd);
+                highest = highest.max(logit);
+                logits.push(logit);
+            }
+            let sum: f32 = logits.iter().map(|v| (v - highest).exp()).sum();
+            (logits, highest + sum.ln())
+        };
+        let scalar_forward = |tokens: &[u32]| {
+            let mut x = model.embed(tokens, 0);
+            for block in &model.blocks {
+                let normed = scalar_ln(&x, &block.ln1_weight, &block.ln1_bias);
+                let qkv = scalar_linear(
+                    &normed,
+                    &block.qkv_weight,
+                    &block.qkv_bias,
+                    n_embd,
+                    3 * n_embd,
+                );
+                let (q, k, v) = super::split_qkv(&qkv, tokens.len(), n_embd, &[], &[]);
+                let mut att = vec![0.0; tokens.len() * n_embd];
+                let mut sc = vec![0.0; tokens.len()];
+                for row in 0..tokens.len() {
+                    let visible = row + 1;
+                    for head in 0..heads {
+                        let base = head * head_width;
+                        let query = &q[row * n_embd + base..row * n_embd + base + head_width];
+                        let mut highest = f32::NEG_INFINITY;
+                        for (step, slot) in sc[..visible].iter_mut().enumerate() {
+                            let key = &k[step * n_embd + base..step * n_embd + base + head_width];
+                            *slot = super::dot(query, key) * scale;
+                            highest = highest.max(*slot);
+                        }
+                        let mut sum = 0.0;
+                        for slot in &mut sc[..visible] {
+                            *slot = (*slot - highest).exp();
+                            sum += *slot;
+                        }
+                        let target = &mut att[row * n_embd + base..row * n_embd + base + head_width];
+                        for (step, &s) in sc[..visible].iter().enumerate() {
+                            let w = s / sum;
+                            let val = &v[step * n_embd + base..step * n_embd + base + head_width];
+                            for (dst, &item) in target.iter_mut().zip(val) {
+                                *dst += w * item;
+                            }
+                        }
+                    }
+                }
+                let proj =
+                    scalar_linear(&att, &block.proj_weight, &block.proj_bias, n_embd, n_embd);
+                for (dst, val) in x.iter_mut().zip(proj) {
+                    *dst += val;
+                }
+                let normed2 = scalar_ln(&x, &block.ln2_weight, &block.ln2_bias);
+                let mut ff =
+                    scalar_linear(&normed2, &block.fc_weight, &block.fc_bias, n_embd, 4 * n_embd);
+                for val in &mut ff {
+                    *val = super::gelu(*val);
+                }
+                let out =
+                    scalar_linear(&ff, &block.out_weight, &block.out_bias, 4 * n_embd, n_embd);
+                for (dst, val) in x.iter_mut().zip(out) {
+                    *dst += val;
+                }
+            }
+            scalar_ln(&x, &model.final_weight, &model.final_bias)
+        };
+
+        let limit = model
+            .config
+            .context
+            .saturating_sub(prefix_tokens.len())
+            .max(1);
+        candidates
+            .iter()
+            .map(|text| {
+                let tail = model.encode_limited(text, limit);
+                if tail.is_empty() {
+                    return f32::NEG_INFINITY;
+                }
+                let mut seq = prefix_tokens.clone();
+                seq.extend_from_slice(&tail[..tail.len() - 1]);
+                let hidden = scalar_forward(&seq);
+                let mut total = 0.0f32;
+                for (step, &tok) in tail.iter().enumerate() {
+                    let row_idx = prefix_tokens.len() - 1 + step;
+                    let row = &hidden[row_idx * n_embd..(row_idx + 1) * n_embd];
+                    let (logits, offset) = scalar_lse(row);
+                    let id = (tok as usize).min(model.config.vocab - 1);
+                    total += logits[id] - offset;
+                }
+                total / tail.len() as f32
+            })
+            .collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn accelerate_batched_trie_matches_scalar_reference_on_large_model() {
+        let mut model = super::prefix_final_row_tests::model(192, 4, 2, true);
+        model.config.vocab = 512;
+        model.token = super::Matrix {
+            inner: super::Tensor::Quantized {
+                values: (0..512 * 192)
+                    .map(|i| ((i * 13 + 5) % 127) as i8 - 63)
+                    .collect(),
+                scales: (0..512).map(|i| ((i % 9) + 1) as f32 / 128.0).collect(),
+            },
+        };
+        model.index = ['你', '好', '吗', '我', '很', '他', '的', '房', '间', '方', '剂']
+            .into_iter()
+            .enumerate()
+            .map(|(idx, ch)| (ch, idx as u32 + 3))
+            .collect();
+        model.dequantize_weights();
+        let model = std::sync::Arc::new(model);
+        let mut reranker = super::Reranker::new(model.clone());
+        let rounds: [(&str, &[&str]); 3] = [
+            ("我", &["他的方剂", "他的房基", "他的防己", "她的房间", "他的方剂"]),
+            ("我", &["他的房间", "她的房间", "它的房间", "他的方剂按", "他的防己按"]),
+            ("你好吗我很好", &["他的房间", "她的房间", "他的方剂", "你好吗"]),
+        ];
+        for (context, cands) in rounds {
+            let actual = reranker.log_probabilities(context, cands);
+            let expected = scalar_reference_scores(&model, context, cands);
+            let mut max_delta = 0.0f32;
+            for (idx, (&a, &e)) in actual.iter().zip(&expected).enumerate() {
+                let delta = (a - e).abs();
+                max_delta = max_delta.max(delta);
+                assert!(
+                    delta < 1e-4,
+                    "context={context} cand={} actual={a} expected={e} delta={delta}",
+                    cands[idx]
+                );
+            }
+            let mut actual_order: Vec<usize> = (0..cands.len()).collect();
+            let mut expected_order: Vec<usize> = (0..cands.len()).collect();
+            actual_order.sort_by(|&a, &b| actual[b].total_cmp(&actual[a]));
+            expected_order.sort_by(|&a, &b| expected[b].total_cmp(&expected[a]));
+            assert_eq!(actual_order, expected_order, "ranking order changed");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn load_unaccelerated_quantized(bytes: &[u8]) -> super::SentenceModel {
+        let mut weights = super::Weights::parse(bytes).unwrap();
+        let config: super::Config =
+            serde_json::from_str(weights.metadata("config").unwrap()).unwrap();
+        let vocabulary: Vec<String> =
+            serde_json::from_str(weights.metadata("vocab").unwrap()).unwrap();
+        let index = vocabulary
+            .iter()
+            .enumerate()
+            .filter_map(|(id, token)| {
+                let mut chars = token.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(ch), None) => Some((ch, id as u32)),
+                    _ => None,
+                }
+            })
+            .collect();
+        let mut blocks = Vec::with_capacity(config.n_layer);
+        for layer in 0..config.n_layer {
+            let name = |suffix: &str| format!("blocks.{layer}.{suffix}");
+            blocks.push(super::Block {
+                ln1_weight: weights.take(&name("ln1.weight")).unwrap(),
+                ln1_bias: weights.take(&name("ln1.bias")).unwrap(),
+                qkv_weight: super::Matrix {
+                    inner: weights.take_tensor(&name("qkv.weight")).unwrap(),
+                },
+                qkv_bias: weights.take(&name("qkv.bias")).unwrap(),
+                proj_weight: super::Matrix {
+                    inner: weights.take_tensor(&name("proj.weight")).unwrap(),
+                },
+                proj_bias: weights.take(&name("proj.bias")).unwrap(),
+                ln2_weight: weights.take(&name("ln2.weight")).unwrap(),
+                ln2_bias: weights.take(&name("ln2.bias")).unwrap(),
+                fc_weight: super::Matrix {
+                    inner: weights.take_tensor(&name("fc.weight")).unwrap(),
+                },
+                fc_bias: weights.take(&name("fc.bias")).unwrap(),
+                out_weight: super::Matrix {
+                    inner: weights.take_tensor(&name("out.weight")).unwrap(),
+                },
+                out_bias: weights.take(&name("out.bias")).unwrap(),
+            });
+        }
+        let model = super::SentenceModel {
+            config,
+            index,
+            token: super::Matrix {
+                inner: weights.take_tensor("tok.weight").unwrap(),
+            },
+            position: weights.take("pos.weight").unwrap(),
+            blocks,
+            final_weight: weights.take("ln_f.weight").unwrap(),
+            final_bias: weights.take("ln_f.bias").unwrap(),
+            attribution: String::new(),
+            license: String::new(),
+        };
+        model.check_geometry().unwrap();
+        model
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "loads official keyboard and settled models from OWL_MODEL_PARITY_RESOURCES"]
+    fn accelerate_real_models_match_scalar_reference_and_ranking() {
+        let root = std::env::var("OWL_MODEL_PARITY_RESOURCES")
+            .expect("set OWL_MODEL_PARITY_RESOURCES to data/owl-rime/msime");
+        let models_dir = std::path::Path::new(&root).join("models");
+        type ParityScenario<'a> = (&'a str, &'a [&'a str]);
+        let cases: [(&str, &[ParityScenario<'_>]); 2] = [
+            (
+                "keyboard-model.bin",
+                &[
+                    ("", &["他的方剂", "他的房基", "他的防己", "他的方技"]),
+                    ("你好吗我很好", &["他的房间", "她的房间", "它的房间", "他的方剂按", "他的防己按"]),
+                    ("今天天气真好", &["我们去公园", "我们去公员", "我们趣公园", "我们去工园"]),
+                ],
+            ),
+            (
+                "settled-model.bin",
+                &[
+                    ("", &["我想知道怎么把能提高", "我想知道怎么八能提高", "我想知道怎么罢能提高", "我想知道怎么巴能提高"]),
+                    ("", &["今天天气真好我们去公园", "今天天气真好我们去公员", "今天天气真好我们去工园", "今天天气正好我们去公园"]),
+                    ("", &["人工智能模型", "人工智能摸型", "人工职能模型", "人工智能魔型"]),
+                    ("请问一下", &["他的房间", "她的房间", "它的房间", "他的方剂按"]),
+                ],
+            ),
+        ];
+        for (filename, scenarios) in cases {
+            let bytes = std::fs::read(models_dir.join(filename)).unwrap();
+            let reference_model = load_unaccelerated_quantized(&bytes);
+            let model = std::sync::Arc::new(super::SentenceModel::load(&bytes).unwrap());
+            let mut reranker = super::Reranker::new(model.clone());
+            let mut worst_delta = 0.0f32;
+            for &(context, cands) in scenarios {
+                let actual = reranker.log_probabilities(context, cands);
+                let expected = scalar_reference_scores(&reference_model, context, cands);
+                for (idx, (&a, &e)) in actual.iter().zip(&expected).enumerate() {
+                    let delta = (a - e).abs();
+                    worst_delta = worst_delta.max(delta);
+                    assert!(
+                        delta < 1e-3,
+                        "{filename} context={context} cand={} actual={a} expected={e} delta={delta}",
+                        cands[idx]
+                    );
+                }
+                let mut actual_order: Vec<usize> = (0..cands.len()).collect();
+                let mut expected_order: Vec<usize> = (0..cands.len()).collect();
+                actual_order.sort_by(|&a, &b| actual[b].total_cmp(&actual[a]));
+                expected_order.sort_by(|&a, &b| expected[b].total_cmp(&expected[a]));
+                assert_eq!(
+                    actual_order, expected_order,
+                    "{filename} ranking mismatch for context={context}: actual={actual:?} expected={expected:?}"
+                );
+            }
+            eprintln!("[parity] {filename}: max_delta={worst_delta:.6e}, ranking=100% identical");
+        }
     }
 }
 

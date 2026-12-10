@@ -187,6 +187,11 @@ impl SettledJob {
         self.finish(result);
     }
 
+    fn finish_cancelled(&self, request: SettledRerankRequest) {
+        let score = score_settled_rerank_cancellable(request, &|| true);
+        self.finish(Ok(score));
+    }
+
     fn take(&self) -> SettledPhase {
         std::mem::replace(
             &mut *self.inner.lock().unwrap_or_else(|error| error.into_inner()),
@@ -203,11 +208,34 @@ impl SettledJob {
     }
 }
 
+struct SettledWorker {
+    sender: mpsc::Sender<(Arc<SettledJob>, SettledRerankRequest)>,
+}
+
+impl SettledWorker {
+    fn spawn() -> Result<Self, std::io::Error> {
+        let (sender, receiver) = mpsc::channel::<(Arc<SettledJob>, SettledRerankRequest)>();
+        std::thread::Builder::new()
+            .name("owltype-settled-rerank".into())
+            .spawn(move || {
+                while let Ok((job, request)) = receiver.recv() {
+                    if job.cancelled.load(Ordering::Acquire) {
+                        job.finish_cancelled(request);
+                        continue;
+                    }
+                    job.score(request);
+                }
+            })?;
+        Ok(Self { sender })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct RerankState {
     keyboard: Preference,
     settled: Preference,
     job: Option<Arc<SettledJob>>,
+    settled_worker: Option<SettledWorker>,
     presentation_epoch: u64,
 }
 
@@ -219,6 +247,7 @@ impl Drop for RerankState {
                 drop(score);
             }
         }
+        self.settled_worker = None;
     }
 }
 
@@ -298,23 +327,31 @@ impl RerankState {
         };
         let token = next_job_token();
         let job = Arc::new(SettledJob::new(token, self.presentation_epoch));
-        let worker = Arc::clone(&job);
-        let (sender, receiver) = mpsc::channel();
-        let spawned = std::thread::Builder::new()
-            .name("owltype-settled-rerank".into())
-            .spawn(move || {
-                let Ok(request) = receiver.recv() else {
-                    return;
-                };
-                worker.score(request);
-            });
-        if spawned.is_err() {
-            drop(request);
-            return self.settled_worker_failure(runtime, "cannot start settled rerank worker");
-        }
-        if let Err(error) = sender.send(request) {
-            drop(error.0);
-            return self.settled_worker_failure(runtime, "settled rerank worker exited");
+        let mut pending = (Arc::clone(&job), request);
+        let worker = match self.settled_worker.as_ref() {
+            Some(worker) => worker,
+            None => match SettledWorker::spawn() {
+                Ok(worker) => self.settled_worker.insert(worker),
+                Err(_) => {
+                    drop(pending);
+                    return self
+                        .settled_worker_failure(runtime, "cannot start settled rerank worker");
+                }
+            },
+        };
+        if let Err(error) = worker.sender.send(pending) {
+            pending = error.0;
+            self.settled_worker = None;
+            let Ok(worker) = SettledWorker::spawn() else {
+                drop(pending);
+                return self.settled_worker_failure(runtime, "cannot start settled rerank worker");
+            };
+            let worker = self.settled_worker.insert(worker);
+            if let Err(error) = worker.sender.send(pending) {
+                drop(error.0);
+                self.settled_worker = None;
+                return self.settled_worker_failure(runtime, "settled rerank worker exited");
+            }
         }
         self.job = Some(job);
         json!({"status": "pending", "token": token})
@@ -401,6 +438,9 @@ impl RerankState {
             preference.loading = None;
             preference.ready = None;
             preference.failure = None;
+            if matches!(kind, ModelKind::Settled) {
+                self.settled_worker = None;
+            }
             return Ok(());
         }
         if !reload && (preference.loading.is_some() || preference.ready.is_some()) {
@@ -473,6 +513,9 @@ impl RerankState {
             ModelKind::Settled => {
                 runtime.set_settled_reranker(Some(Reranker::new(Arc::clone(&model.model))));
                 runtime.set_settled_rerank_enabled(true);
+                if self.settled_worker.is_none() {
+                    self.settled_worker = SettledWorker::spawn().ok();
+                }
             }
         }
         self.preference_mut(kind).attached = true;
@@ -865,5 +908,77 @@ mod tests {
         let discarded = wait_for_settled_job(session, token, false);
         assert_eq!(discarded["current"], false);
         owl_msime_session_destroy(session);
+    }
+
+    #[test]
+    fn persistent_settled_worker_reuses_one_thread_across_jobs() {
+        use crate::ffi_tests::support::{
+            build_minimal_test_pinyin_db, call_action, create_with_explicit_roots,
+            start_settled_rerank, wait_for_settled_job,
+        };
+        use crate::{owl_msime_session_destroy, sessions::with_session};
+        use msime_input_runtime::CandidateScorer;
+        use rusqlite::Connection;
+        use std::thread::ThreadId;
+
+        struct RecordingScorer(Arc<Mutex<Vec<ThreadId>>>);
+        impl CandidateScorer for RecordingScorer {
+            fn context_length(&self) -> usize {
+                32
+            }
+            fn log_probabilities(&mut self, _: &str, candidates: &[&str]) -> Vec<f32> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(std::thread::current().id());
+                (0..candidates.len()).map(|i| -(i as f32)).collect()
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let pinyin = root.path().join("pinyin.db");
+        build_minimal_test_pinyin_db(&pinyin);
+        Connection::open(&pinyin)
+            .unwrap()
+            .execute("DELETE FROM tbl_2_n", [])
+            .unwrap();
+        let (handle, error) = create_with_explicit_roots(
+            &pinyin,
+            &root.path().join("resources"),
+            &root.path().join("user"),
+            &root.path().join("cache"),
+            &root.path().join("dictionaries"),
+        );
+        assert!(error.is_none(), "{error:?}");
+        let threads = Arc::new(Mutex::new(Vec::new()));
+        with_session(handle, |session| {
+            session
+                .runtime
+                .set_settled_candidate_scorer(Some(Box::new(RecordingScorer(Arc::clone(
+                    &threads,
+                )))));
+        })
+        .unwrap();
+
+        for _ in 0..3 {
+            for ch in "nihao".chars() {
+                assert!(call_action(handle, &format!(r#"{{"op":"insert","ch":"{ch}"}}"#)).ok);
+            }
+            let started = start_settled_rerank(handle);
+            assert_eq!(started["status"], "pending", "{started}");
+            let token = started["token"].as_u64().unwrap();
+            let done = wait_for_settled_job(handle, token, true);
+            assert_eq!(done["status"], "done");
+            assert_eq!(done["current"], true);
+            assert!(call_action(handle, r#"{"op":"clear"}"#).ok);
+        }
+
+        let seen = threads.lock().unwrap().clone();
+        assert_eq!(seen.len(), 3, "expected 3 settled jobs, saw {seen:?}");
+        assert!(
+            seen.iter().all(|id| *id == seen[0]),
+            "persistent worker must reuse one thread across jobs: {seen:?}"
+        );
+        owl_msime_session_destroy(handle);
     }
 }

@@ -16,7 +16,7 @@ serde_json = "1"
 thiserror = "2"
 
 [lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 # Newer clippy suggests `as_chunks` over `chunks_exact` with a constant size. It does give
 # fixed-size arrays, but it needs a far more recent toolchain than `chunks_exact`, which has been
 # available since 1.31. This crate exists for other input methods to adopt, and raising the minimum

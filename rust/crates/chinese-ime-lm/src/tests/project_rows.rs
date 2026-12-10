@@ -69,14 +69,36 @@ fn same_projection(model: &SentenceModel, hidden: &[f32]) {
     let expected = reference(model, hidden);
     let actual = production(model, hidden);
     assert_eq!(actual.0.len(), expected.0.len());
-    for (actual, expected) in actual.0.iter().zip(&expected.0) {
-        assert_eq!(
-            actual.to_bits(),
-            expected.to_bits(),
-            "词表 logit 位模式变化"
+    #[cfg(not(target_os = "macos"))]
+    {
+        for (actual, expected) in actual.0.iter().zip(&expected.0) {
+            assert_eq!(
+                actual.to_bits(),
+                expected.to_bits(),
+                "词表 logit 位模式变化"
+            );
+        }
+        assert_eq!(actual.1.to_bits(), expected.1.to_bits(), "归一化位模式变化");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for (idx, (&a, &e)) in actual.0.iter().zip(&expected.0).enumerate() {
+            assert!(
+                a.is_finite() && e.is_finite() && (a - e).abs() <= 1e-5,
+                "idx={idx} actual={a} expected={e} diff={}",
+                (a - e).abs()
+            );
+        }
+        assert!(
+            actual.1.is_finite()
+                && expected.1.is_finite()
+                && (actual.1 - expected.1).abs() <= 1e-5,
+            "normalizer actual={} expected={} diff={}",
+            actual.1,
+            expected.1,
+            (actual.1 - expected.1).abs()
         );
     }
-    assert_eq!(actual.1.to_bits(), expected.1.to_bits(), "归一化位模式变化");
 }
 
 #[test]

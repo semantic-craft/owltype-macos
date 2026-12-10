@@ -49,6 +49,10 @@ opt-level = 1
 [profile.dev.package.ewts]
 overflow-checks = false
 
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
 [profile.release.package.ewts]
 debug-assertions = true
 overflow-checks = false
