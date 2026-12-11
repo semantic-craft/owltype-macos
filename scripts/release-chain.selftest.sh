@@ -8,6 +8,8 @@ INVENTORY="$ROOT/scripts/inventory-release-bundle.py"
 RELEASE="$ROOT/scripts/release.sh"
 DISTRIBUTION="$ROOT/scripts/owl_distribution.py"
 work="$(mktemp -d "${TMPDIR:-/tmp}/owl-release-chain.XXXXXX")"
+empty_verification="$work/empty-verification"
+mkdir -p "$empty_verification"
 cleanup() {
   rm -rf "$work"
 }
@@ -34,7 +36,8 @@ expect_fail() {
 }
 
 dry_run="$work/dry-run"
-if DEV_ID='fixture identity' NOTARY_PROFILE=fixture-profile \
+if OWL_VERIFICATION_DIR="$empty_verification" \
+    DEV_ID='fixture identity' NOTARY_PROFILE=fixture-profile \
     bash "$RELEASE" --dry-run --output-root "$work/dry output" >"$dry_run" 2>&1 &&
    [[ "$(grep -c 'make release-artifacts' "$dry_run")" -eq 1 ]] &&
    [[ "$(grep -c 'xcodebuild.*configuration Release' "$dry_run")" -le 1 ]] &&
@@ -205,7 +208,9 @@ cat >"$runner_bin/bash" <<'STUB'
 printf 'bash %s\n' "$*" >>"$OWL_RELEASE_TEST_LOG"
 if [[ "${OWL_RELEASE_TEST_REAL_PUBLISHED:-}" == 1 &&
       "$*" == *"check-published-release.sh --print0"* ]]; then
-  PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash "$@"
+  check_script="${OWL_RELEASE_TEST_REAL_CHECK_PUBLISHED:-$1}"
+  shift
+  PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash "$check_script" "$@"
   exit $?
 fi
 if [[ "${OWL_RELEASE_TEST_REAL_PUBLISHED:-}" == 1 &&
@@ -228,11 +233,20 @@ STUB
 cat >"$runner_bin/python3" <<'STUB'
 #!/bin/bash
 printf 'python3 %s\n' "$*" >>"$OWL_RELEASE_TEST_LOG"
+if [[ "$*" == *"verify.py check-receipt"* ]]; then
+  if [[ "${OWL_RELEASE_TEST_REAL_RECEIPT:-}" == 1 ]]; then
+    PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/python3 "$@"
+    exit $?
+  fi
+  exit 1
+fi
 if [[ "${OWL_RELEASE_TEST_REAL_PUBLISHED:-}" == 1 &&
       "$*" == *"release-cohort-state.py revoke-publish"* ]] ||
    [[ "${OWL_RELEASE_TEST_REAL_PUBLISHED:-}" == 1 &&
       "$*" == *"release-cohort-state.py authorize-publish"* ]]; then
-  PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/python3 "$@"
+  state_script="${OWL_RELEASE_TEST_REAL_STATE:-$1}"
+  shift
+  PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/python3 "$state_script" "$@"
   exit $?
 fi
 if [[ "$*" == *" output-path "* ]]; then
@@ -247,6 +261,7 @@ chmod +x "$runner_bin"/*
 touch "$work/fake-source.tar.gz"
 
 if env PATH="$runner_bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    OWL_VERIFICATION_DIR="$empty_verification" \
     OWL_RELEASE_TEST_LOG="$runner_log" \
     OWL_RELEASE_TEST_SOURCE="$work/fake-source.tar.gz" \
     DEV_ID='fixture identity' NOTARY_PROFILE=fixture-profile \
@@ -271,6 +286,7 @@ chmod +x "$notary_stub_bin/macos-notary-profile"
 
 if env -u NOTARY_PROFILE HOME="$work/empty-home" \
     PATH="$notary_stub_bin:$runner_bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    OWL_VERIFICATION_DIR="$empty_verification" \
     OWL_RELEASE_TEST_LOG="$runner_log" \
     OWL_RELEASE_TEST_SOURCE="$work/fake-source.tar.gz" \
     DEV_ID='fixture identity' \
@@ -290,6 +306,7 @@ expect_fail "release entrypoint fails loudly when NOTARY_PROFILE is unset and ma
   "NOTARY_PROFILE is unset and macos-notary-profile is not installed" \
   env -u NOTARY_PROFILE HOME="$work/empty-home" \
     PATH="$runner_bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    OWL_VERIFICATION_DIR="$empty_verification" \
     OWL_RELEASE_TEST_LOG="$runner_log" \
     OWL_RELEASE_TEST_SOURCE="$work/fake-source.tar.gz" \
     DEV_ID='fixture identity' \
@@ -305,6 +322,7 @@ fi
 : >"$runner_log"
 expect_fail "release chain stops at the first failed composition step" "" \
   env PATH="$runner_bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    OWL_VERIFICATION_DIR="$empty_verification" \
     OWL_RELEASE_TEST_LOG="$runner_log" \
     OWL_RELEASE_TEST_SOURCE="$work/fake-source.tar.gz" \
     OWL_RELEASE_TEST_FAIL=create-source-archive.sh \
@@ -784,6 +802,7 @@ fi
 artifact_args="$work/release-artifact-args.nul"
 : >"$runner_log"
 if env PATH="$runner_bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    OWL_VERIFICATION_DIR="$empty_verification" \
     OWL_RELEASE_TEST_LOG="$runner_log" \
     OWL_RELEASE_TEST_SOURCE="$source_archive" \
     OWL_RELEASE_TEST_REAL_PUBLISHED=1 \
@@ -826,6 +845,7 @@ exit 77
 STUB
 chmod +x "$publisher_bin/gh"
 if env PATH="$runner_bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    OWL_VERIFICATION_DIR="$empty_verification" \
     OWL_RELEASE_TEST_LOG="$runner_log" \
     OWL_RELEASE_TEST_SOURCE="$source_archive" \
     OWL_RELEASE_TEST_REAL_PUBLISHED=1 \
@@ -862,6 +882,7 @@ fi
 
 : >"$runner_log"
 if env PATH="$runner_bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    OWL_VERIFICATION_DIR="$empty_verification" \
     OWL_RELEASE_TEST_LOG="$runner_log" \
     OWL_RELEASE_TEST_SOURCE="$source_archive" \
     DEV_ID='fixture identity' NOTARY_PROFILE=fixture-profile \
@@ -874,6 +895,287 @@ if env PATH="$runner_bin:/usr/bin:/bin:/usr/sbin:/sbin" \
 else
   sed 's/^/     /' "$runner_log" >&2
   bad "repeated release invocation must validate rather than rebuild the cohort"
+fi
+
+receipt_repo="$work/receipt-repo"
+mkdir -p "$receipt_repo/scripts"
+cp "$ROOT/scripts/release.sh" "$ROOT/scripts/verify.py" "$ROOT/scripts/gate_surfaces.py" \
+  "$receipt_repo/scripts/"
+chmod +x "$receipt_repo/scripts/release.sh"
+git -C "$receipt_repo" init -q
+git -C "$receipt_repo" config user.name 'Receipt Selftest'
+git -C "$receipt_repo" config user.email 'receipt-selftest@example.invalid'
+git -C "$receipt_repo" add scripts/release.sh scripts/verify.py scripts/gate_surfaces.py
+git -C "$receipt_repo" commit -qm 'receipt fixture'
+
+valid_receipt_dir="$work/valid-receipt-verification"
+stale_receipt_dir="$work/stale-receipt-verification"
+mkdir -p "$valid_receipt_dir" "$stale_receipt_dir"
+
+if /usr/bin/python3 - "$receipt_repo" "$valid_receipt_dir" "$stale_receipt_dir" "$work" >"$output" 2>&1 <<'PY'
+import hashlib
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+repo = Path(sys.argv[1]).resolve()
+valid_dir = Path(sys.argv[2]).resolve()
+stale_dir = Path(sys.argv[3]).resolve()
+work_dir = Path(sys.argv[4]).resolve()
+verify_path = repo / 'scripts' / 'verify.py'
+
+sys.path.insert(0, str(repo / 'scripts'))
+spec = importlib.util.spec_from_file_location('verify_under_test', verify_path)
+assert spec is not None and spec.loader is not None
+verify = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(verify)
+
+live = verify.snapshot(repo)
+assert verify.is_clean_snapshot(live), live
+
+empty_sha = hashlib.sha256(b'').hexdigest()
+for bad_state in (
+    None,
+    [],
+    {**live, 'status': ' M scripts/verify.py\n'},
+    {**live, 'untracked_sha256': {'x': {'mode': 0o100644, 'sha256': empty_sha}}},
+    {**live, 'tracked_diff_sha256': '0' * 64},
+    {**live, 'head': 'not-a-sha'},
+    {**live, 'submodules': {'Sparkle': {'head': live['head'], 'status': ''}}},
+    {**live, 'submodules': {'Sparkle': 'dirty'}},
+    {**live, 'submodules': ['pinned']},
+):
+    assert not verify.is_clean_snapshot(bad_state), bad_state
+
+clean_with_pinned = {**live, 'submodules': {'Sparkle': 'pinned'}}
+assert verify.is_clean_snapshot(clean_with_pinned)
+
+
+def write_receipt(parent: Path, name: str, data: dict) -> Path:
+    folder = parent / name
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'result.json').write_text(json.dumps(data), encoding='utf-8')
+    return folder
+
+
+def run_cli(evidence: Path, *args: str) -> subprocess.CompletedProcess:
+    env = {**os.environ, 'OWL_VERIFICATION_DIR': str(evidence), 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'}
+    return subprocess.run(['/usr/bin/python3', str(verify_path), *args],
+                          cwd=repo, env=env, capture_output=True, text=True)
+
+
+base_stages = [
+    {'name': 'tools', 'status': 'passed'},
+    {'name': 'history_scan', 'status': 'passed'},
+    {'name': 'swift_tests', 'status': 'passed'},
+]
+base_receipt = {
+    'schema_version': 1,
+    'scope': 'full',
+    'status': 'passed',
+    'source_unchanged': True,
+    'before': live,
+    'after': live,
+    'finished_at': '2026-12-11T04:00:00+00:00',
+    'gate_stages': base_stages,
+}
+
+older = write_receipt(valid_dir, '20261211T040000Z-full-old', base_receipt)
+newer = write_receipt(valid_dir, '20261211T050000Z-full-new', {
+    **base_receipt, 'finished_at': '2026-12-11T05:00:00+00:00',
+})
+(valid_dir / 'malformed').mkdir()
+(valid_dir / 'malformed' / 'result.json').write_text('{', encoding='utf-8')
+
+for stages in (('swift_tests',), ('history_scan',), ('swift_tests', 'history_scan')):
+    cli_args = ['check-receipt']
+    for stage in stages:
+        cli_args.extend(['--stage', stage])
+    proc = run_cli(valid_dir, *cli_args)
+    assert proc.returncode == 0, (stages, proc.stdout, proc.stderr)
+    assert proc.stdout.strip() == str(newer.resolve()), (proc.stdout, newer)
+    assert proc.stderr == '', proc.stderr
+
+assert verify.find_clean_stage_receipt(valid_dir, {**live, 'status': '?? x\n'}, ['swift_tests']) is None
+assert verify.find_clean_stage_receipt(valid_dir, {**live, 'submodules': {'Sparkle': 'dirty'}}, ['swift_tests']) is None
+assert verify.find_clean_stage_receipt(valid_dir, live, []) is None
+assert verify.find_clean_stage_receipt(valid_dir, live, ['unknown_stage']) is None
+
+reject_cases = {
+    'wrong-head': {
+        **base_receipt,
+        'before': {**live, 'head': '0' * 40},
+        'after': {**live, 'head': '0' * 40},
+    },
+    'source-changed': {**base_receipt, 'source_unchanged': False},
+    'after-dirty': {**base_receipt, 'after': {**live, 'status': ' M scripts/verify.py\n'}},
+    'overall-failed': {**base_receipt, 'status': 'failed'},
+    'failed-stage': {
+        **base_receipt,
+        'gate_stages': [
+            {'name': 'history_scan', 'status': 'passed'},
+            {'name': 'swift_tests', 'status': 'failed'},
+        ],
+    },
+    'missing-stage': {
+        **base_receipt,
+        'gate_stages': [{'name': 'history_scan', 'status': 'passed'}],
+    },
+    'duplicate-stage': {
+        **base_receipt,
+        'gate_stages': [*base_stages, {'name': 'swift_tests', 'status': 'passed'}],
+    },
+    'non-pinned-submodule': {
+        **base_receipt,
+        'before': {**live, 'submodules': {'Sparkle': {'head': live['head']}}},
+        'after': {**live, 'submodules': {'Sparkle': {'head': live['head']}}},
+    },
+}
+for label, payload in reject_cases.items():
+    case_dir = work_dir / f'reject-{label}'
+    write_receipt(case_dir, '20261211T050000Z-full-case', payload)
+    proc = run_cli(case_dir, 'check-receipt', '--stage', 'swift_tests')
+    assert proc.returncode == 1, (label, proc.returncode, proc.stdout, proc.stderr)
+    assert proc.stdout == '', (label, proc.stdout)
+    assert proc.stderr.strip(), label
+
+dirty_file = repo / 'untracked-dirty.tmp'
+dirty_file.write_text('dirty\n', encoding='utf-8')
+try:
+    dirty_proc = run_cli(valid_dir, 'check-receipt', '--stage', 'swift_tests')
+    assert dirty_proc.returncode == 1, (dirty_proc.returncode, dirty_proc.stdout, dirty_proc.stderr)
+    assert dirty_proc.stdout == '', dirty_proc.stdout
+    assert 'not clean' in dirty_proc.stderr, dirty_proc.stderr
+finally:
+    dirty_file.unlink()
+
+never_created = work_dir / 'never-created-verification'
+missing_proc = run_cli(never_created, 'check-receipt', '--stage', 'swift_tests')
+assert missing_proc.returncode == 1, missing_proc.returncode
+assert not never_created.exists(), never_created
+
+for bad_cli in (
+    ('check-receipt',),
+    ('check-receipt', '--stage', 'unknown_stage'),
+    ('check-receipt', '--stage', 'swift_tests', '--dry-run'),
+    ('check-receipt', '--stage', 'swift_tests', '--base', 'main'),
+    ('check-receipt', '--stage', 'swift_tests', '--test', 'Foo'),
+    ('full', '--stage', 'swift_tests'),
+):
+    bad_proc = run_cli(valid_dir, *bad_cli)
+    assert bad_proc.returncode == 2, (bad_cli, bad_proc.returncode, bad_proc.stderr)
+
+inside_proc = run_cli(repo / 'inside-verification', 'check-receipt', '--stage', 'swift_tests')
+assert inside_proc.returncode == 2, (inside_proc.returncode, inside_proc.stderr)
+assert not (repo / 'inside-verification').exists()
+
+write_receipt(stale_dir, '20261211T050000Z-full-stale', reject_cases['wrong-head'])
+assert older != newer
+PY
+then
+  ok "verify.py check-receipt accepts clean matching receipts and fails closed on every mismatch"
+else
+  sed 's/^/     /' "$output" >&2
+  bad "verify.py check-receipt must enforce exact clean-snapshot and stage-coverage invariants"
+fi
+
+expected_receipt_folder="$(cd "$valid_receipt_dir/20261211T050000Z-full-new" && pwd -P)"
+: >"$runner_log"
+: >"$artifact_args"
+if env PATH="$runner_bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    OWL_VERIFICATION_DIR="$valid_receipt_dir" \
+    OWL_RELEASE_TEST_LOG="$runner_log" \
+    OWL_RELEASE_TEST_SOURCE="$source_archive" \
+    OWL_RELEASE_TEST_REAL_RECEIPT=1 \
+    OWL_RELEASE_TEST_REAL_PUBLISHED=1 \
+    OWL_RELEASE_TEST_REAL_STATE="$STATE" \
+    OWL_RELEASE_TEST_REAL_CHECK_PUBLISHED="$ROOT/scripts/check-published-release.sh" \
+    OWL_RELEASE_TEST_ARTIFACT_ARGS="$artifact_args" \
+    DEV_ID='fixture identity' NOTARY_PROFILE=fixture-profile \
+    /bin/bash "$receipt_repo/scripts/release.sh" --output-root "$cohort_root" >"$output" 2>&1 &&
+   grep -qF "REUSE: swift_tests verified by clean receipt $expected_receipt_folder" "$output" &&
+   grep -qF "REUSE: history_scan verified by clean receipt $expected_receipt_folder" "$output" &&
+   ! grep -q '^make test ' "$runner_log" &&
+   ! grep -Eq '^bash .*/scripts/check-secrets\.sh$' "$runner_log" &&
+   grep -Eq '^bash .*/scripts/check-secrets\.sh --artifacts ' "$runner_log" &&
+   [[ -s "$release_dir/OWLTYPE-PUBLISH-AUTHORIZATION.json" ]] &&
+   python3 "$DISTRIBUTION" --dry-run --output-root "$cohort_root" >>"$output" 2>&1 &&
+   python3 - "$artifact_args" "$app" <<'PY'
+import sys
+from pathlib import Path
+
+records = Path(sys.argv[1]).read_bytes().split(b"\0")
+assert records[-1] == b"", records
+arguments = [record.decode() for record in records[:-1]]
+assert Path(arguments[0]).name == "check-secrets.sh", arguments
+assert arguments[1] == "--artifacts", arguments
+targets = [Path(value) for value in arguments[2:]]
+assert len(targets) == 11, targets
+assert targets[0] == Path(sys.argv[2]), targets
+assert all(target.exists() for target in targets), targets
+PY
+then
+  ok "release.sh reuses clean receipts for swift_tests and history_scan while still scanning artifacts and authorizing publish"
+else
+  sed 's/^/     /' "$runner_log" >&2
+  sed 's/^/     /' "$output" >&2
+  bad "release.sh must reuse verified clean receipts without skipping artifact secret scan or publish authorization"
+fi
+
+if OWL_VERIFICATION_DIR="$valid_receipt_dir" \
+    DEV_ID='fixture identity' NOTARY_PROFILE=fixture-profile \
+    /bin/bash "$receipt_repo/scripts/release.sh" --dry-run --output-root "$work/dry-with-receipt" >"$output" 2>&1 &&
+   grep -qF 'DRY-RUN: make test ' "$output" &&
+   grep -Eq '^DRY-RUN: bash .*/scripts/check-secrets\.sh$' "$output" &&
+   ! grep -qF 'REUSE:' "$output"; then
+  ok "release.sh --dry-run keeps the canonical full release sequence even when clean receipts exist"
+else
+  sed 's/^/     /' "$output" >&2
+  bad "release.sh --dry-run must print the full canonical command order regardless of receipts"
+fi
+
+: >"$runner_log"
+if env PATH="$runner_bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    OWL_VERIFICATION_DIR="$valid_receipt_dir" \
+    OWL_RELEASE_TEST_LOG="$runner_log" \
+    OWL_RELEASE_TEST_SOURCE="$source_archive" \
+    OWL_RELEASE_TEST_REAL_RECEIPT=1 \
+    DEV_ID='fixture identity' NOTARY_PROFILE=fixture-profile \
+    /bin/bash "$receipt_repo/scripts/release.sh" --no-receipt-reuse --output-root "$cohort_root" >"$output" 2>&1 &&
+   [[ "$(grep -c '^make test ' "$runner_log")" -eq 1 ]] &&
+   [[ "$(grep -Ec '^bash .*/scripts/check-secrets\.sh$' "$runner_log")" -eq 1 ]] &&
+   grep -Eq '^bash .*/scripts/check-secrets\.sh --artifacts ' "$runner_log" &&
+   ! grep -qF 'verify.py check-receipt' "$runner_log" &&
+   ! grep -qF 'REUSE: swift_tests' "$output" &&
+   ! grep -qF 'REUSE: history_scan' "$output"; then
+  ok "release.sh --no-receipt-reuse ignores valid receipts and runs both make test and repo check-secrets.sh"
+else
+  sed 's/^/     /' "$runner_log" >&2
+  sed 's/^/     /' "$output" >&2
+  bad "release.sh --no-receipt-reuse must execute make test and repo check-secrets.sh even with a valid receipt"
+fi
+
+: >"$runner_log"
+if env PATH="$runner_bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    OWL_VERIFICATION_DIR="$stale_receipt_dir" \
+    OWL_RELEASE_TEST_LOG="$runner_log" \
+    OWL_RELEASE_TEST_SOURCE="$source_archive" \
+    OWL_RELEASE_TEST_REAL_RECEIPT=1 \
+    DEV_ID='fixture identity' NOTARY_PROFILE=fixture-profile \
+    /bin/bash "$receipt_repo/scripts/release.sh" --output-root "$cohort_root" >"$output" 2>&1 &&
+   [[ "$(grep -c '^make test ' "$runner_log")" -eq 1 ]] &&
+   [[ "$(grep -Ec '^bash .*/scripts/check-secrets\.sh$' "$runner_log")" -eq 1 ]] &&
+   grep -Eq '^bash .*/scripts/check-secrets\.sh --artifacts ' "$runner_log" &&
+   ! grep -qF 'REUSE: swift_tests' "$output" &&
+   ! grep -qF 'REUSE: history_scan' "$output"; then
+  ok "release.sh refuses stale wrong-HEAD receipts and runs both make test and repo check-secrets.sh"
+else
+  sed 's/^/     /' "$runner_log" >&2
+  sed 's/^/     /' "$output" >&2
+  bad "release.sh must refuse stale receipts and fall back to executing make test and repo check-secrets.sh"
 fi
 
 printf 'mutated\n' >>"$source_archive"

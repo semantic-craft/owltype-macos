@@ -7,10 +7,11 @@ umask 022
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STATE="$ROOT/scripts/release-cohort-state.py"
 dry_run=0
+no_receipt_reuse=0
 output_root="$ROOT/build"
 
 usage() {
-  printf 'usage: %s [--dry-run] [--output-root PATH]\n' "${0##*/}" >&2
+  printf 'usage: %s [--dry-run] [--no-receipt-reuse] [--output-root PATH]\n' "${0##*/}" >&2
   exit 64
 }
 
@@ -18,6 +19,10 @@ while (($#)); do
   case "$1" in
     --dry-run)
       dry_run=1
+      shift
+      ;;
+    --no-receipt-reuse)
+      no_receipt_reuse=1
       shift
       ;;
     --output-root)
@@ -43,6 +48,20 @@ run() {
   else
     "$@"
   fi
+}
+
+receipt_covers_stage() {
+  local stage="$1"
+  if ((dry_run || no_receipt_reuse)); then
+    return 1
+  fi
+  local matched
+  if matched="$(python3 "$ROOT/scripts/verify.py" check-receipt --stage "$stage" 2>/dev/null)" &&
+     [[ -n "$matched" && "$matched" != *$'\n'* ]]; then
+    printf '%s\n' "$matched"
+    return 0
+  fi
+  return 1
 }
 
 if [[ "$output_root" != /* ]]; then
@@ -115,7 +134,11 @@ if ((!dry_run)) && [[ -e "$cohort_file" ]]; then
 fi
 
 echo "==> 2/8 run the full test suite"
-run make test "DERIVED_DATA_PATH=$output_root/tests" TEST_ONLY=
+if swift_receipt="$(receipt_covers_stage swift_tests)"; then
+  printf 'REUSE: swift_tests verified by clean receipt %s\n' "$swift_receipt"
+else
+  run make test "DERIVED_DATA_PATH=$output_root/tests" TEST_ONLY=
+fi
 
 echo "==> 3/8 assemble exactly one signed, notarized, stapled artifact cohort"
 if ((reuse)); then
@@ -181,7 +204,11 @@ run env "RELEASE_OUTPUT_ROOT=$output_root" "NOTARY_PROFILE=$notary_profile" \
 echo "==> 7/8 run privacy and centralized secret gates"
 run python3 "$STATE" verify-chain "$output_root"
 run bash "$ROOT/scripts/check-public-source.sh"
-run bash "$ROOT/scripts/check-secrets.sh"
+if history_receipt="$(receipt_covers_stage history_scan)"; then
+  printf 'REUSE: history_scan verified by clean receipt %s\n' "$history_receipt"
+else
+  run bash "$ROOT/scripts/check-secrets.sh"
+fi
 run bash "$ROOT/scripts/check-secrets.sh" --artifacts \
   "$app" \
   "${published_assets[@]}"
