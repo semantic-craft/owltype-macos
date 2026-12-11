@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Run a focused check or the existing gate and retain a local verification receipt."""
+from __future__ import annotations
+
 import argparse
+from collections.abc import Sequence
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -15,10 +18,12 @@ import sys
 import tempfile
 import time
 
-from gate_surfaces import FULL_STAGES, QUICK_STAGES, discover_and_plan, with_optional_stages
+from gate_surfaces import ALL_STAGES, FULL_STAGES, QUICK_STAGES, discover_and_plan, with_optional_stages
 
 
 ROOT = Path(__file__).resolve().parent.parent
+EMPTY_DIFF_SHA256 = hashlib.sha256(b'').hexdigest()
+HEAD_RE = re.compile(r'[0-9a-f]{40}')
 LIMITS = ['installed input-method acceptance', 'credential-gated Live suites',
           'signing, notarization and remote publication']
 
@@ -67,10 +72,81 @@ def snapshot(root=ROOT, pinned=None):
         'submodules': submodules,
     }
     if pinned is not None and state == {
-            'head': pinned, 'status': '', 'tracked_diff_sha256': hashlib.sha256(b'').hexdigest(),
+            'head': pinned, 'status': '', 'tracked_diff_sha256': EMPTY_DIFF_SHA256,
             'untracked_sha256': {}, 'submodules': dict.fromkeys(submodules, 'pinned')}:
         return 'pinned'
     return state
+
+
+def is_clean_snapshot(state: dict) -> bool:
+    if not isinstance(state, dict):
+        return False
+    head = state.get('head')
+    untracked = state.get('untracked_sha256')
+    submodules = state.get('submodules')
+    return (
+        isinstance(head, str)
+        and HEAD_RE.fullmatch(head) is not None
+        and state.get('status') == ''
+        and isinstance(untracked, dict)
+        and not untracked
+        and state.get('tracked_diff_sha256') == EMPTY_DIFF_SHA256
+        and isinstance(submodules, dict)
+        and all(value == 'pinned' for value in submodules.values())
+    )
+
+
+def _covers_stages(stages, required_stages: Sequence[str]) -> bool:
+    if not isinstance(stages, list):
+        return False
+    actual = {}
+    for stage in stages:
+        if not isinstance(stage, dict):
+            return False
+        name = stage.get('name')
+        if not isinstance(name, str) or name in actual:
+            return False
+        actual[name] = stage.get('status')
+    return all(actual.get(name) == 'passed' for name in required_stages)
+
+
+def find_clean_stage_receipt(
+    evidence_dir: Path,
+    live_snapshot: dict,
+    required_stages: Sequence[str],
+) -> Path | None:
+    if (not required_stages
+            or any(stage not in ALL_STAGES for stage in required_stages)
+            or not is_clean_snapshot(live_snapshot)):
+        return None
+    found = []
+    for result in evidence_dir.glob('*/result.json'):
+        try:
+            data = json.loads(result.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        if (data.get('status') != 'passed'
+                or data.get('source_unchanged') is not True
+                or data.get('before') != live_snapshot
+                or data.get('after') != live_snapshot
+                or not _covers_stages(data.get('gate_stages'), required_stages)):
+            continue
+        finished_at = data.get('finished_at')
+        stamp = finished_at if isinstance(finished_at, str) else ''
+        found.append((stamp, result.parent.name, result.parent))
+    if not found:
+        return None
+    return max(found, key=lambda item: (item[0], item[1]))[2]
+
+
+def resolve_evidence_dir(parser: argparse.ArgumentParser) -> Path:
+    evidence = Path(os.environ.get('OWL_VERIFICATION_DIR',
+                    str(Path.home() / 'Library/Caches/Owltype/verification'))).expanduser().resolve()
+    if evidence == ROOT or ROOT in evidence.parents:
+        parser.error('OWL_VERIFICATION_DIR must be outside the checkout to survive build cleanup')
+    return evidence
 
 
 UI_TEST_SUITES = frozenset({'OwlSettingsUITests'})
@@ -210,16 +286,42 @@ def run_step(command, log, on_line):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('scope', choices=['distribution', 'swift', 'quick', 'full', 'auto'])
+    parser.add_argument('scope', choices=['distribution', 'swift', 'quick', 'full', 'auto', 'check-receipt'])
     parser.add_argument('--base', metavar='REF', help='comparison ref for auto')
     parser.add_argument('--test', action='append', default=[], metavar='CLASS[/METHOD]',
                         help='required for swift; repeat to select more tests')
+    parser.add_argument('--stage', action='append', default=[], metavar='STAGE',
+                        help='required for check-receipt; repeat to require multiple stages')
     parser.add_argument('--dry-run', action='store_true', help='print commands; create no receipt')
     args = parser.parse_args()
     if args.base is not None and args.scope != 'auto':
         parser.error('--base is only supported with auto')
     if (args.scope == 'swift') != bool(args.test):
         parser.error('swift requires --test; other scopes do not accept --test')
+    if (args.scope == 'check-receipt') != bool(args.stage):
+        parser.error('check-receipt requires --stage; other scopes do not accept --stage')
+    unknown_stages = [stage for stage in args.stage if stage not in ALL_STAGES]
+    if unknown_stages:
+        parser.error('unknown stage: ' + ', '.join(unknown_stages))
+    if args.scope == 'check-receipt' and args.dry_run:
+        parser.error('--dry-run is not supported with check-receipt')
+    if args.scope == 'check-receipt':
+        evidence = resolve_evidence_dir(parser)
+        try:
+            live = snapshot()
+        except (OSError, subprocess.CalledProcessError) as error:
+            print(f'no reusable receipt: snapshot failed: {error}', file=sys.stderr)
+            return 1
+        if not is_clean_snapshot(live):
+            print('no reusable receipt: worktree is not clean', file=sys.stderr)
+            return 1
+        matched = find_clean_stage_receipt(evidence, live, args.stage)
+        if matched is not None:
+            print(matched.resolve())
+            return 0
+        stages_label = ', '.join(dict.fromkeys(args.stage))
+        print(f'no clean passed receipt covers {stages_label} at {live["head"]}', file=sys.stderr)
+        return 1
     if any(not re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]*(/[A-Za-z_][A-Za-z_0-9]*)?', name)
            for name in args.test):
         parser.error('--test must be CLASS or CLASS/METHOD')
@@ -252,11 +354,8 @@ def main():
             print(shlex.join(command))
         return 0
 
+    evidence = resolve_evidence_dir(parser)
     caller_umask = os.umask(0o077)
-    evidence = Path(os.environ.get('OWL_VERIFICATION_DIR',
-                    str(Path.home() / 'Library/Caches/Owltype/verification'))).expanduser().resolve()
-    if evidence == ROOT or ROOT in evidence.parents:
-        parser.error('OWL_VERIFICATION_DIR must be outside the checkout to survive build cleanup')
     evidence.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ-')
                                   + scope + '-', dir=evidence))

@@ -118,9 +118,16 @@ fn lists_and_calls_owltype_status_through_the_bridge() {
     let mut helper = Helper::start(&socket);
 
     let tools = helper.request("tools/list", json!({}));
-    let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    let listed = tools["result"]["tools"].as_array().unwrap();
+    let names: Vec<&str> = listed.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names, owl_agent_mcp::server::tool_names());
     assert!(names.contains(&"owltype_status"));
+
+    let tool_schema = |name: &str| &listed.iter().find(|t| t["name"] == name).unwrap()["inputSchema"];
+    assert_eq!(tool_schema("template_get")["properties"]["id"]["format"], "uuid");
+    assert_eq!(tool_schema("deliver_text")["properties"]["timeoutMs"]["default"], 120_000);
+    assert_eq!(tool_schema("deliver_text")["properties"]["text"]["maxLength"], 20_000);
+    assert_eq!(tool_schema("template_render")["properties"]["arguments"]["type"], json!(["object", "string"]));
 
     let called = helper.request("tools/call", json!({ "name": "owltype_status", "arguments": {} }));
     assert_eq!(called["result"]["isError"], false);
