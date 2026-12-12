@@ -3,9 +3,16 @@
 <title>法墨输入法 · 项目进度与剩余工作</title>
 <style>body{font:16px system-ui;max-width:960px;margin:3rem auto;padding:0 1rem;color:#202936;background:#f7f8fb}article,section{padding:1rem;margin:1rem 0;background:white;border-radius:12px}a{color:#1555ac}.badge{padding:.25rem .6rem;border-radius:20px;background:#e9edf5}small{color:#566}</style>
 <h1>法墨输入法 · 项目进度与剩余工作</h1>
-<p>Observed: 2026-12-10T12:35:48.730731Z</p>
-<p>Main: <code>main: 6f54aedd648cc3570cd869badaa49b9d6a642ce8</code></p>
+<p>Observed: 2026-12-12T06:06:51.649148Z</p>
+<p>Main: <code>main: 450c5fcc4b6b5c9db12ac281ad93dc1e83a17340</code></p>
 <section id="backend-hardening-h2-concurrency-2026-12"><h2>后端加固、#316 实测与 H2 取消、Swift 并发修复（2026-12）</h2>
+<article id="release-2-5-13"><h3>2.5.13 已发布，写中文时可以直接输入 $ 和变量</h3><span class="badge">unverified</span><p>输入 $demo-task 或 $HOME/bin 后，按逗号或空格就能继续写中文。写完 ${HOME} 或 $(pwd) 可以直接接中文。官网与自动更新已切换至 2.5.13。官网包已通过下载校验，实机升级和输入结果待确认。</p><ul>
+<li><a href="https://github.com/semantic-craft/owltype-macos/issues/470">issue 470: 中文半角保留 $，中文全角和人民币候选仍可用。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/pull/471">pull 471: 新旧版本用相同按键对照。五笔 86 连按 go$2,go 再按空格，预期是「来$2，来」。</a></li>
+<li><a href="https://github.com/semantic-craft/owltype-macos/commit/450c5fcc4b6b5c9db12ac281ad93dc1e83a17340">commit 450c5fcc4b6b5c9db12ac281ad93dc1e83a17340: 发布提交与已验收的 PR 文件树一致。合并前 14 项门禁全部通过，Rust 通过 164 项。正式构建重跑 Swift 测试，通过 1,567 项，跳过 2 项按需导出测试。</a></li>
+<li>note https://downloads.responsay.com/owltype/releases/2.5.13/OWLTYPE-RELEASE-COHORT.json: 应用、安装包、更新包和磁盘映像均已签名、公证并装订。已核对公开下载、更新源和源码标签。安装包 SHA-256 前 12 位为 6f61c440aed1。</li>
+<li>note https://downloads.responsay.com/owltype/releases/2.5.13/Owltype.pkg: 官网安装包已通过 SHA-256、Gatekeeper 和开发者签名检查。</li>
+</ul><p>Next: 升级后核对活动进程，在真实文本框逐键验证五笔输入和中文标点。</p></article>
 <article id="release-2-5-12-prep"><h3>2.5.12 零卡顿打字与快捷片段工作台已发布并完成 Karios 升级</h3><span class="badge">unverified</span><p>2.5.12（#462–#467，6f54aed，cohort eaf50de85ed20dc2db1c64ec52bae30370f8119bce7c1e6b2452e878be1f00dd）已在 Helios 完成 8/8 签名、公证、装订与零密钥扫描，并通过 owl_distribution.py --publish 公开发布至 downloads.responsay.com（含 v3/appcast.xml 与公网 SHA-256 回读）。Karios 已通过 scripts/install-release.sh 安装并核验活跃进程（2.5.12，PID 91417，PASS_VERSION_ONLY）；Helios 升级及用户物理打字与快捷片段真机验收待完成。</p><ul>
 <li><a href="https://github.com/semantic-craft/owltype-macos/pull/464">pull 464: PR #464 落地打字零卡顿性能优化（APFS clonefile 建代与懒并五笔、Accelerate AMX 神经重排与常驻 Worker、Swift 宿主去税与去非标点 IMK IPC），精确提交 79751cc 通过 14/14 完整本地门禁（20261210T080704Z-full-lgq4sphh，Swift 1,549 项全过含 1 项跳过 0 失败）并合入 main（bf44254）。</a></li>
 <li><a href="https://github.com/semantic-craft/owltype-macos/pull/462">pull 462: PR #462 落地分层本地合并门禁与 APFS 克隆测试夹具，合入 main（19eec36）。</a></li>
