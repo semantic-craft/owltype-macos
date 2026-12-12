@@ -13,8 +13,8 @@ import InputMethodKit
 
 extension OwlInputController {
 
-  func consumeCommittedText() {
-    guard let text = engineSession?.takeCommit() else { return }
+  func consumeCommittedText(skipping closing: String? = nil) {
+    guard let text = engineSession?.takeCommit(), text != closing else { return }
     // ID-marked unified candidates bypass normal input formatting. Ordinary commits do no IO.
     if text.hasPrefix(OwlTemplateStore.candidatePrefix) {
       let code = MainActor.assumeIsolated { NSApp.owlAppDelegate.snapshots.current?.rawInput }

@@ -75,7 +75,8 @@ extension OwlInputController {
     }
     pendingPairedClosing = opened
     if let pending { rememberPairedClosing(pending) }
-    let inserted = committed + (pending ?? "")
+    let typedClosing = punctuationKeyInFlight != nil && committed == pending
+    let inserted = typedClosing ? committed : committed + (pending ?? "")
     apply(.insertText(inserted), client: client)
     lastCommittedCharacter = inserted.last
     // engineUpdate publishes the new marked closing after consuming this commit.

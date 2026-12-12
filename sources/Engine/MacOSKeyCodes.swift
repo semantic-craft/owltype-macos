@@ -54,6 +54,7 @@ let XK_bracketright: Int32 = 0x5d
 let XK_grave: Int32 = 0x60
 let XK_a: Int32 = 0x61
 let XK_z: Int32 = 0x7a
+let XK_KP_Decimal: Int32 = 0x00ff_ae
 let XK_KP_0: Int32 = 0x00ff_b0
 let XK_KP_1: Int32 = 0x00ff_b1
 let XK_KP_2: Int32 = 0x00ff_b2

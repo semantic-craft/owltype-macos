@@ -117,6 +117,37 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
   }
 
   @MainActor
+  func testDollarInsideAnAutomaticPair() throws {
+    let previous = OwlKeyboardPreferences.autoPairBrackets
+    OwlKeyboardPreferences.autoPairBrackets = true
+    defer { OwlKeyboardPreferences.autoPairBrackets = previous }
+    for app in ["com.apple.TextEdit", "com.openai.codex"] {
+      try withDollarSession { controller, client in
+        client.appID = app
+        client.exposesText = app == "com.apple.TextEdit"
+        try typeWithHost("($demo", into: controller, client: client)
+        XCTAssertEqual(client.text.string, "（$demo）", app)
+        XCTAssertEqual(client.text.selectedRange().location, 6, app)
+        try typeWithHost("\u{7f}o),nihao ", into: controller, client: client)
+        XCTAssertEqual(client.text.string, "（$demo），你好", app)
+        XCTAssertFalse(client.text.hasMarkedText())
+        clear(client)
+        try typeWithHost("($2,nihao ", into: controller, client: client)
+        XCTAssertEqual(client.text.string, "（$2），你好", app)
+        clear(client)
+        try typeWithHost("($(echo 2)", into: controller, client: client)
+        controller.commitComposition(client)
+        XCTAssertEqual(client.text.string, "（$(echo 2)）", app)
+        XCTAssertFalse(client.text.hasMarkedText())
+        clear(client)
+        try typeWithHost("($(echo 2)),nihao ", into: controller, client: client)
+        XCTAssertEqual(client.text.string, "（$(echo 2)），你好", app)
+        XCTAssertFalse(client.text.hasMarkedText())
+      }
+    }
+  }
+
+  @MainActor
   func testDollarStaysInURLModeWhenPeriodsAreNotPagingKeys() throws {
     let previous = OwlKeyboardPreferences.pageCommaPeriod
     OwlKeyboardPreferences.pageCommaPeriod = false

@@ -289,7 +289,14 @@ final class OwlInputController: IMKInputController {
       activeJevLocalCandidates = []
       invalidateSettledRerankForAction()
       invalidateAICandidateForAction()
+      let deleteInsidePair = engineKeycode == UInt32(XK_BackSpace) && pendingPairedClosing != nil
+        && engineSession?.dollarFragment.isActive == true
       let handled = processKey(engineKeycode, modifiers: engineModifiers)
+      if deleteInsidePair && !handled {
+        // Let the host delete the preceding literal, not the marked closing.
+        show(preedit: "", selRange: NSRange(location: 0, length: 0), caretPos: 0)
+        return false
+      }
       engineUpdate()
       if !handled, (engineModifiers & (kControlMask.rawValue | kAltMask.rawValue)) != 0 {
         flushPendingPairedClosing()
@@ -438,13 +445,22 @@ final class OwlInputController: IMKInputController {
     }
   }
 
-  private func prepareForLiteralHostKey() {
-    if pendingPairedClosing != nil {
-      consumeCommittedText()
-      flushPendingPairedClosing()
-    }
+  private func deliverLiteralKey(_ key: UInt32, session: OwlRustSession) -> Bool {
+    if pendingPairedClosing != nil { consumeCommittedText() }
     pairedClosings.removeAll()
     lastCommittedCharacter = nil
+    guard pendingPairedClosing != nil, let client, key != UInt32(XK_BackSpace) else { return false }
+    let character: Character? = switch key {
+    case UInt32(XK_space): " "
+    case UInt32(XK_KP_Decimal): "."
+    default: session.asciiKeyCharacter(for: key)
+    }
+    guard let character else { return false }
+    // The closing is IMK marked text. Replace it and let engineUpdate mark it again
+    // after the literal, even in clients that prohibit reading the selection.
+    apply(.insertText(String(character)), client: client)
+    preedit = ""
+    return true
   }
 
   func processKey(_ engineKeycode: UInt32, modifiers engineModifiers: UInt32) -> Bool {
@@ -453,10 +469,7 @@ final class OwlInputController: IMKInputController {
     if let fragment {
       smartPunctuation.reset()
       punctuationKeyInFlight = nil
-      if let handled = fragment.handled {
-        if !handled { prepareForLiteralHostKey() }
-        return handled
-      }
+      if let handled = fragment.handled { return handled || deliverLiteralKey(engineKeycode, session: engineSession) }
     }
     trackNativePunctuationKey(engineKeycode, modifiers: engineModifiers)
     if handleSmartPunctuation(engineKeycode, modifiers: engineModifiers, afterDollar: fragment == .resume) { return true }
@@ -499,6 +512,10 @@ final class OwlInputController: IMKInputController {
     let processTrace = OwlLatencyTrace.begin("session.process")
     let handled = engineSession.processEngineKey(keycode: engineKeycode, modifiers: engineModifiers)
     OwlLatencyTrace.end("session.process", processTrace)
+    if fragment == .resume, let closing = pendingPairedClosing {
+      flushPendingPairedClosing()
+      consumeCommittedText(skipping: closing)
+    }
     debugLiveInputTrace("process after handled=\(handled) schema=\(engineSession.status()?.schemaId ?? "<nil>")")
 
     if !handled, engineKeycode >= 32, engineKeycode < 127,
