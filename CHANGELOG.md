@@ -1,3 +1,9 @@
+<a name="2.5.13"></a>
+## 2.5.13 (2026-12-12)
+
+- 中文半角输入时，`$` 直接上屏，可连续写 `$2`、`$demo-task` 或 `$HOME/bin`。按逗号或空格接着写中文，`${HOME}` 和 `$(pwd)` 闭合后也能直接接中文。拼音输入 `rmb` 仍可选人民币符号。（#470）
+- In Chinese half-width mode, type `$2`, `$demo-task` or `$HOME/bin` directly. Resume Chinese after a comma, a space or the closing delimiter in `${HOME}` and `$(pwd)`. Pinyin users can still type `rmb` to select a yuan symbol. (#470)
+
 <a name="2.5.12"></a>
 ## 2.5.12 (2026-12-10)
 

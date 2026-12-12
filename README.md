@@ -8,12 +8,12 @@
 
 水杉 Rust 输入引擎 · 全拼 / 双拼 / 五笔 86·98 / 中英混输 · 云端语音输入 · AI 联想与 Jev 选词 · 提示词快捷片段 · 四合一安装维护向导
 
-[![Latest Release: 2.5.2](https://img.shields.io/badge/release-2.5.2-brightgreen)](https://downloads.responsay.com/owltype/releases/2.5.2/Owltype-2.5.2.dmg)
+[![Latest Release: 2.5.13](https://img.shields.io/badge/release-2.5.13-brightgreen)](https://downloads.responsay.com/owltype/releases/2.5.13/Owltype-2.5.13.dmg)
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black)](https://responsay.com/owltype/)
 [![Apple Silicon](https://img.shields.io/badge/Apple_Silicon-arm64-grey)](#立即下载与安装)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE.txt)
 
-### [📥 下载最新版 2.5.2 安装镜像（Owltype-2.5.2.dmg）](https://downloads.responsay.com/owltype/releases/2.5.2/Owltype-2.5.2.dmg)
+### [📥 下载最新版 2.5.13 安装镜像（Owltype-2.5.13.dmg）](https://downloads.responsay.com/owltype/releases/2.5.13/Owltype-2.5.13.dmg)
 
 [立即下载与安装](#立即下载与安装) · [为 AI 工作流设计](#为-ai-工作流设计) · [核心功能](#核心功能) · [安装与故障修复](#安装与故障修复) · [测试反馈](#项目与反馈) · [English](README.en.md)
 
@@ -25,18 +25,18 @@
 
 > **系统要求**：macOS 14.0（Sonoma）及以上 · 仅支持 Apple Silicon（M 系列），不再支持 Intel Mac · 已通过 Apple Developer ID 签名与公证（Notarized）。
 
-| 下载项 | 适用场景 | 2.5.2 不可变直链 | 稳定最新别名 |
+| 下载项 | 适用场景 | 2.5.13 不可变直链 | 稳定最新别名 |
 | --- | --- | --- | --- |
-| **📥 法墨安装器 DMG（推荐）** | 首次安装、版本升级、故障修复、彻底卸载（内置四合一图形化安装维护向导 `OwltypeInstaller.app`） | [**Owltype-2.5.2.dmg**](https://downloads.responsay.com/owltype/releases/2.5.2/Owltype-2.5.2.dmg) | [responsay.com/owltype/Owltype.dmg](https://responsay.com/owltype/Owltype.dmg) |
-| **📦 标准安装包 PKG** | 系统标准安装器或批量部署 | [Owltype.pkg](https://downloads.responsay.com/owltype/releases/2.5.2/Owltype.pkg) | [responsay.com/owltype/Owltype.pkg](https://responsay.com/owltype/Owltype.pkg) |
-| **🔄 覆盖更新包 PKG** | 已安装旧版时直接覆盖升级（保留词库与配置） | [Owltype-update.pkg](https://downloads.responsay.com/owltype/releases/2.5.2/Owltype-update.pkg) | [responsay.com/owltype/Owltype-update.pkg](https://responsay.com/owltype/Owltype-update.pkg) |
+| **📥 法墨安装器 DMG（推荐）** | 首次安装、版本升级、故障修复、彻底卸载（内置四合一图形化安装维护向导 `OwltypeInstaller.app`） | [**Owltype-2.5.13.dmg**](https://downloads.responsay.com/owltype/releases/2.5.13/Owltype-2.5.13.dmg) | [responsay.com/owltype/Owltype.dmg](https://responsay.com/owltype/Owltype.dmg) |
+| **📦 标准安装包 PKG** | 系统标准安装器或批量部署 | [Owltype.pkg](https://downloads.responsay.com/owltype/releases/2.5.13/Owltype.pkg) | [responsay.com/owltype/Owltype.pkg](https://responsay.com/owltype/Owltype.pkg) |
+| **🔄 覆盖更新包 PKG** | 已安装旧版时直接覆盖升级（保留词库与配置） | [Owltype-update.pkg](https://downloads.responsay.com/owltype/releases/2.5.13/Owltype-update.pkg) | [responsay.com/owltype/Owltype-update.pkg](https://responsay.com/owltype/Owltype-update.pkg) |
 
-- **校验与构建溯源**：[SHA-256 校验清单](https://downloads.responsay.com/owltype/releases/2.5.2/OWLTYPE-FILE-MANIFEST.sha256) · [SPDX SBOM](https://downloads.responsay.com/owltype/releases/2.5.2/OWLTYPE-SBOM.spdx.json) · [构建溯源 Provenance](https://downloads.responsay.com/owltype/releases/2.5.2/OWLTYPE-APP-PROVENANCE.txt) · [最新发布元数据 `latest.json`](https://downloads.responsay.com/owltype/latest.json)
+- **校验与构建溯源**：[SHA-256 校验清单](https://downloads.responsay.com/owltype/releases/2.5.13/OWLTYPE-FILE-MANIFEST.sha256) · [SPDX SBOM](https://downloads.responsay.com/owltype/releases/2.5.13/OWLTYPE-SBOM.spdx.json) · [构建溯源 Provenance](https://downloads.responsay.com/owltype/releases/2.5.13/OWLTYPE-APP-PROVENANCE.txt) · [最新发布元数据 `latest.json`](https://downloads.responsay.com/owltype/latest.json)
 - **应用内自动更新**：已安装 `2.0.10` 及以上版本的用户，可直接在输入法菜单「关于 → 检查更新」升级（Sparkle 更新源：`https://downloads.responsay.com/owltype/v3/appcast.xml`）。
 
 ### 三步上手测试
 
-1. 下载并打开 [**Owltype-2.5.2.dmg**](https://downloads.responsay.com/owltype/releases/2.5.2/Owltype-2.5.2.dmg)，双击运行「**法墨安装器**」，点击「**安装输入法**」并完成 macOS 管理员授权。
+1. 下载并打开 [**Owltype-2.5.13.dmg**](https://downloads.responsay.com/owltype/releases/2.5.13/Owltype-2.5.13.dmg)，双击运行「**法墨安装器**」，点击「**安装输入法**」并完成 macOS 管理员授权。
 2. 安装器会自动将输入法落盘至 `/Library/Input Methods/Owltype.app` 并在当前登录会话直接完成注册与激活。若系统提示启用，按安装器向导第 2 步点击「打开系统设置 → 键盘 → 输入法」勾选「**法墨**」，向导检测到启用后会自动跳转完成页。
 3. 打开法墨设置页：在「**键盘输入**」选择拼音、双拼或五笔方案并确认准备随包内置的完整词库；日常打字完全在本机运行，需要语音转写或 AI 辅助时再到「**AI**」页面配置任一供应商密钥即可。
 
@@ -61,7 +61,7 @@
 | 你正在做的事 | 法墨的设计 |
 | --- | --- |
 | 中文聊完需求，接着输入 `/` 命令 | 默认按 `/` 提交当前中文候选、切到英文并输出半角 `/`，直接继续输入命令；也可在设置中改回符号选单。 |
-| 在终端或 Agent 中输入 `$` 名称 | `Shift + 4` 的货币候选把半角 `$` 放在首位，人民币符号 `¥` 仍可选。 |
+| 用中文写变量名或技能名 | 半角模式下直接写 `$HOME/bin` 或 `$demo-task`，按逗号或空格接着写中文。需要 `¥` 或 `￥` 时，拼音输入 `rmb` 即可选取。 |
 | 在空组字下快速呼出 AI 写作面板 | 连续键入 `/ai` 或按 `⇧K` 直接呼出 AI 写作与对话面板，而连续输入 `//` 会原样保留斜杠，不误吞路径或注释。 |
 | 在编辑器、终端和聊天窗口之间切换 | 按应用记忆中英文状态，支持配置指定应用默认英文、中文模式下使用英文标点，以及可选的中英自动间距。 |
 | 反复给 Agent 发送同一套提示词结构 | 把长提示词保存为快捷片段，支持参数填空 `{argument}`、默认值、剪贴板 `{clipboard}`、日期时间与光标定位 `{cursor}`，先预览再插入。 |
@@ -148,7 +148,7 @@
 
 ## 安装与故障修复
 
-`Owltype-2.5.2.dmg` 内置独立的图形化安装维护器 **「法墨安装器」（`OwltypeInstaller.app`）**。除了首次安装与版本升级外，打开安装器底部的「**故障修复与彻底卸载**」抽屉即可随时执行维护操作：
+`Owltype-2.5.13.dmg` 内置独立的图形化安装维护器 **「法墨安装器」（`OwltypeInstaller.app`）**。除了首次安装与版本升级外，打开安装器底部的「**故障修复与彻底卸载**」抽屉即可随时执行维护操作：
 
 | 模式 | 作用与适用场景 | 用户数据（词库与配置） |
 | --- | --- | --- |
@@ -159,13 +159,17 @@
 
 **安装或升级后暂时打不出字？**
 1. 先确认系统菜单栏输入法图标已切换为「法墨」，并重新打开一次当前打字的目标应用窗口。
-2. 若仍未响应，打开 `Owltype-2.5.2.dmg` 中的「法墨安装器」，展开底部抽屉点击「**修复安装**」；仅在 macOS `imklaunchagent` 仍持有旧进程句柄未释放时，按提示注销并重新登录一次即可恢复。
+2. 若仍未响应，打开 `Owltype-2.5.13.dmg` 中的「法墨安装器」，展开底部抽屉点击「**修复安装**」；仅在 macOS `imklaunchagent` 仍持有旧进程句柄未释放时，按提示注销并重新登录一次即可恢复。
 
 ---
 
-## 最近更新（2.5.2）
+## 最近更新（2.5.13）
 
 完整变更历史见 [CHANGELOG.md](CHANGELOG.md)。
+
+### 2.5.13（2026-12-12）
+
+中文半角模式下，按 `$` 会先提交当前高亮候选，再直接输入美元符号。写完 `${HOME}` 或 `$(pwd)` 就能紧接中文。连续字母按变量名保留。开启 Shift 切换时，轻点 Shift 可以结束变量名，无需插入空格。
 
 ### 2.5.2（2026-11-13）
 
@@ -209,8 +213,8 @@
 
 ## 项目与反馈
 
-- **安装包下载**：[项目主页与下载中心](https://responsay.com/owltype/) · [直接下载 Owltype-2.5.2.dmg](https://downloads.responsay.com/owltype/releases/2.5.2/Owltype-2.5.2.dmg) · [直接下载 Owltype.pkg](https://downloads.responsay.com/owltype/releases/2.5.2/Owltype.pkg)
-- **问题反馈与功能建议**：[GitHub Issues](https://github.com/semantic-craft/owltype-macos/issues)。提交测试反馈时，请注明 **法墨版本号（如 2.5.2）**、**macOS 版本与芯片型号**、**出现问题的宿主应用** 以及 **复现步骤**。
+- **安装包下载**：[项目主页与下载中心](https://responsay.com/owltype/) · [直接下载 Owltype-2.5.13.dmg](https://downloads.responsay.com/owltype/releases/2.5.13/Owltype-2.5.13.dmg) · [直接下载 Owltype.pkg](https://downloads.responsay.com/owltype/releases/2.5.13/Owltype.pkg)
+- **问题反馈与功能建议**：[GitHub Issues](https://github.com/semantic-craft/owltype-macos/issues)。提交测试反馈时，请注明 **法墨版本号（如 2.5.13）**、**macOS 版本与芯片型号**、**出现问题的宿主应用** 以及 **复现步骤**。
 - **项目进度看板**：[输入对齐与交付进度页](progress/index.html)
 - **Windows 版**：[semantic-craft/owltype-win](https://github.com/semantic-craft/owltype-win)（独立仓库维护，版本号与发布资产不与 macOS 版自动同步）。
 
