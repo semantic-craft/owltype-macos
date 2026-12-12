@@ -1,5 +1,6 @@
 pub mod app_input_memory;
 pub mod commit_transform;
+mod dollar_fragment;
 pub mod emoji;
 pub mod forced_finalize;
 pub mod hotkey;
@@ -25,6 +26,15 @@ pub fn dispatch(rule: &str, args: Value) -> Result<Value, String> {
                 previous,
             );
             Ok(json!(transformed))
+        }
+
+        "dollar_fragment" => {
+            let token = args["token"].as_str().ok_or("invalid_token")?;
+            let key = args["key"]
+                .as_u64()
+                .and_then(|k| u32::try_from(k).ok())
+                .ok_or("invalid_key")?;
+            Ok(json!(dollar_fragment::advance(token, key)))
         }
 
         "forced_finalize_commit_text" => {

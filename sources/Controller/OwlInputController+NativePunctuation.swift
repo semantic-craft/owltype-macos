@@ -75,7 +75,8 @@ extension OwlInputController {
     }
     pendingPairedClosing = opened
     if let pending { rememberPairedClosing(pending) }
-    let inserted = committed + (pending ?? "")
+    let typedClosing = punctuationKeyInFlight != nil && committed == pending
+    let inserted = typedClosing ? committed : committed + (pending ?? "")
     apply(.insertText(inserted), client: client)
     lastCommittedCharacter = inserted.last
     // engineUpdate publishes the new marked closing after consuming this commit.
@@ -172,7 +173,7 @@ extension OwlInputController {
   }
 
   /// Runs before engine punctuation so document context never changes candidate identities.
-  func handleSmartPunctuation(_ key: UInt32, modifiers: UInt32) -> Bool {
+  func handleSmartPunctuation(_ key: UInt32, modifiers: UInt32, afterDollar: Bool = false) -> Bool {
     guard (modifiers & kReleaseMask.rawValue) == 0 else { return false }
     let state = smartPunctuation
     state.source = nil
@@ -187,6 +188,10 @@ extension OwlInputController {
     let policy = clientCapabilityDecisions(for: client)
     guard policy.selectedRange.allowed, policy.surroundingText.allowed else {
       state.reset(); return false
+    }
+    if afterDollar {
+      state.source = character
+      return false
     }
     let selected = client.selectedRange()
     if state.owner !== client || (state.expectedCaret != nil && state.expectedCaret != selected.location) {

@@ -904,7 +904,7 @@ final class FakeEngineSession: OwlRustSession {
     set { _acceptsHostSmartPunctuation = newValue }
   }
 
-  override func process(keycode: UInt32, modifiers: UInt32) -> Bool {
+  override func processEngineKey(keycode: UInt32, modifiers: UInt32) -> Bool {
     processedKeys.append((keycode, modifiers))
     return processResult
   }

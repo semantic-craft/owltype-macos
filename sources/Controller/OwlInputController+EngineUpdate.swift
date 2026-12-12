@@ -11,17 +11,10 @@
 import ApplicationServices
 import InputMethodKit
 
-/// Commit policy at the universal Rime chokepoint. Only the standalone ASCII dollar from the
-/// Shift+4 currency menu changes the following input mode; RMB and text containing `$` keep it.
-func applyCommitModeTransition(after committedText: String, to engineSession: OwlRustSession) {
-  guard committedText == "$" else { return }
-  engineSession.setOption(.asciiMode, true)
-}
-
 extension OwlInputController {
 
-  func consumeCommittedText() {
-    guard let text = engineSession?.takeCommit() else { return }
+  func consumeCommittedText(skipping closing: String? = nil) {
+    guard let text = engineSession?.takeCommit(), text != closing else { return }
     // ID-marked unified candidates bypass normal input formatting. Ordinary commits do no IO.
     if text.hasPrefix(OwlTemplateStore.candidatePrefix) {
       let code = MainActor.assumeIsolated { NSApp.owlAppDelegate.snapshots.current?.rawInput }
@@ -40,8 +33,9 @@ extension OwlInputController {
       return
     }
     commit(string: text)
-    if let engineSession {
-      applyCommitModeTransition(after: text, to: engineSession)
+    if engineSession?.dollarFragment.isActive == true {
+      smartPunctuation.reset()
+      lastCommittedCharacter = nil
     }
   }
 

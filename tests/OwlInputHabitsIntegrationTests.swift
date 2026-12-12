@@ -72,6 +72,311 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
   }
 
   @MainActor
+  func testDollarFragmentsReturnToChinese() throws {
+    try withDollarSession { controller, client in
+      for (keys, expected) in [
+        ("$2,jixu ", "$2，继续"),
+        ("$29.90,jixu ", "$29.90，继续"),
+        ("$foo_bar  jixu ", "$foo_bar  继续"),
+        ("$HOME/bin nihao ", "$HOME/bin 你好"),
+        ("yong$demo-task,jianchayixia ", "用$demo-task，检查一下"),
+        ("${HOME}jixu ", "${HOME}继续"),
+        ("$(echo $(pwd))nihao ", "$(echo $(pwd))你好"),
+        ("$x\u{7f}demo,jixu ", "$demo，继续"),
+        ("$x\u{7f}\u{7f}nihao ", "你好"),
+        ("$$", "$$")
+      ] {
+        clear(client)
+        try typeWithHost(keys, into: controller, client: client)
+        XCTAssertEqual(client.text.string, expected, keys)
+        XCTAssertFalse(client.text.hasMarkedText(), keys)
+        XCTAssertEqual(controller.engineSession?.option(.asciiMode), false, keys)
+        XCTAssertNil(OwlAppInputMemory.shared.modes[client.appID], keys)
+      }
+    }
+  }
+
+  @MainActor
+  func testDollarFinishesTheDisplayedRerankedCandidate() throws {
+    try withDollarSession { controller, client in
+      let session = try XCTUnwrap(controller.engineSession)
+      try type("nihao", into: controller, client: client)
+      let candidates = try XCTUnwrap(session.composition()).candidates.map(\.text)
+      let second = try XCTUnwrap(candidates.dropFirst().first)
+      XCTAssertNotEqual(candidates.first, second)
+      controller.activeJevRerankIndex = 1
+      controller.activeJevRerankTicket = OwlAICandidateTicket(sessionID: session.sessionID,
+        generation: session.generation, rawInput: "nihao", actionEpoch: controller.aiCandidateActionEpoch)
+      controller.activeJevLocalCandidates = candidates
+      controller.engineUpdate()
+      XCTAssertEqual(controller.lastComposedCandidates.first?.text, second)
+      try typeWithHost("$2,jixu ", into: controller, client: client)
+      XCTAssertEqual(client.text.string, second + "$2，继续")
+      XCTAssertFalse(client.text.hasMarkedText())
+    }
+  }
+
+  @MainActor
+  func testDollarInsideAnAutomaticPair() throws {
+    let previous = OwlKeyboardPreferences.autoPairBrackets
+    OwlKeyboardPreferences.autoPairBrackets = true
+    defer { OwlKeyboardPreferences.autoPairBrackets = previous }
+    for app in ["com.apple.TextEdit", "com.openai.codex"] {
+      try withDollarSession { controller, client in
+        client.appID = app
+        client.exposesText = app == "com.apple.TextEdit"
+        try typeWithHost("($demo", into: controller, client: client)
+        XCTAssertEqual(client.text.string, "（$demo）", app)
+        XCTAssertEqual(client.text.selectedRange().location, 6, app)
+        try typeWithHost("\u{7f}o),nihao ", into: controller, client: client)
+        XCTAssertEqual(client.text.string, "（$demo），你好", app)
+        XCTAssertFalse(client.text.hasMarkedText())
+        clear(client)
+        try typeWithHost("($2,nihao ", into: controller, client: client)
+        XCTAssertEqual(client.text.string, "（$2），你好", app)
+        clear(client)
+        try typeWithHost("($(echo 2)", into: controller, client: client)
+        controller.commitComposition(client)
+        XCTAssertEqual(client.text.string, "（$(echo 2)）", app)
+        XCTAssertFalse(client.text.hasMarkedText())
+        clear(client)
+        try typeWithHost("($(echo 2)),nihao ", into: controller, client: client)
+        XCTAssertEqual(client.text.string, "（$(echo 2)），你好", app)
+        XCTAssertFalse(client.text.hasMarkedText())
+      }
+    }
+  }
+
+  @MainActor
+  func testDollarStaysInURLModeWhenPeriodsAreNotPagingKeys() throws {
+    let previous = OwlKeyboardPreferences.pageCommaPeriod
+    OwlKeyboardPreferences.pageCommaPeriod = false
+    defer { OwlKeyboardPreferences.pageCommaPeriod = previous }
+    try withDollarSession { controller, client in
+      var prefix = ""
+      for character in "www.example.com$2" {
+        try typeWithHost(String(character), into: controller, client: client)
+        prefix.append(character)
+        XCTAssertEqual(controller.engineSession?.input(), prefix, "Host has \(client.text.string)")
+      }
+      XCTAssertTrue(client.text.hasMarkedText())
+      try type(" ", into: controller, client: client)
+      XCTAssertEqual(client.text.string, prefix)
+    }
+  }
+
+  @MainActor
+  func testDollarRespectsLocalSpellingAndPunctuationCorrection() throws {
+    try withDollarSession { controller, client in
+      try typeWithHost("U0041$2,nihao ", into: controller, client: client)
+      XCTAssertEqual(client.text.string, "A$2，你好")
+      clear(client)
+      let previous = OwlKeyboardPreferences.smartPunctuationSpace
+      OwlKeyboardPreferences.smartPunctuationSpace = true
+      defer { OwlKeyboardPreferences.smartPunctuationSpace = previous }
+      client.appID = "com.apple.TextEdit"
+      try typeWithHost("$demo, ", into: controller, client: client)
+      XCTAssertEqual(client.text.string, "$demo,")
+    }
+  }
+
+  @MainActor
+  func testDollarFollowsKeyboardLayoutAndNotCandidateText() throws {
+    try withDollarSession { controller, client in
+      XCTAssertFalse(controller.handle(try key("4", code: 21, flags: .shift), client: client))
+      try type("nihao ", into: controller, client: client)
+      XCTAssertEqual(client.text.string, "你好")
+      clear(client)
+      XCTAssertFalse(controller.handle(try key("$", code: 18), client: client))
+      client.text.insertText("$", replacementRange: client.text.selectedRange())
+      try typeWithHost("name,nihao ", into: controller, client: client)
+      XCTAssertEqual(client.text.string, "$name，你好")
+      clear(client)
+      try type("meiyuan", into: controller, client: client)
+      let index = try XCTUnwrap(controller.engineSession?.composition()?.candidates.firstIndex { $0.text == "$" })
+      XCTAssertTrue(controller.selectCandidate(index))
+      try type("nihao ", into: controller, client: client)
+      XCTAssertEqual(client.text.string, "$你好")
+      XCTAssertEqual(controller.engineSession?.option(.asciiMode), false)
+      XCTAssertNil(OwlAppInputMemory.shared.modes[client.appID])
+    }
+  }
+
+  @MainActor
+  func testDollarFragmentsAcrossInputSchemes() throws {
+    let restore = useWubiPreferences()
+    let saved = OwlDefaults.standard.object(forKey: "OwlKeyboardDoublePinyin")
+    defer {
+      restore()
+      OwlDefaults.standard.set(saved, forKey: "OwlKeyboardDoublePinyin")
+    }
+    OwlKeyboardPreferences.doublePinyin = .flypy
+    let cases: [(OwlInputMethod, OwlWubiScheme, String, String)] = [
+      (.wubi, .jidian86, "go$2,go ", "来$2，来"),
+      (.wubi, .jidian98, "gu$2,gu ", "来$2，来"),
+      (.doublePinyin, .jidian86, "nihc$2,nihc ", "你好$2，你好")
+    ]
+    try withDollarSession { controller, client in
+      for (method, wubi, keys, expected) in cases {
+        OwlKeyboardPreferences.inputMethod = method
+        OwlKeyboardPreferences.wubiScheme = wubi
+        clear(client)
+        try typeWithHost(keys, into: controller, client: client)
+        XCTAssertEqual(controller.engineSession?.status()?.schemaId, OwlKeyboardPreferences.preferredSchemaID)
+        XCTAssertEqual(client.text.string, expected, keys)
+        XCTAssertFalse(client.text.hasMarkedText())
+      }
+    }
+  }
+
+  @MainActor
+  func testDollarHonorsExplicitModesAndSecureInput() throws {
+    try withDollarSession { controller, client in
+      let session = try XCTUnwrap(controller.engineSession)
+      session.setOption(.fullShape, true)
+      try typeWithHost("$nihao ", into: controller, client: client)
+      XCTAssertEqual(client.text.string, "￥你好")
+      clear(client)
+      session.setOption(.fullShape, false)
+      session.setOption(.asciiPunct, true)
+      try typeWithHost("$2,nihao ", into: controller, client: client)
+      XCTAssertEqual(client.text.string, "$2,你好")
+      clear(client)
+      controller.privacyStateProvider = { OwlClientPrivacyState(isPasswordLike: true) }
+      XCTAssertFalse(controller.handle(try key("$", code: 21, flags: .shift), client: client))
+      controller.privacyStateProvider = { OwlClientPrivacyState() }
+      try type("nihao ", into: controller, client: client)
+      XCTAssertEqual(client.text.string, "你好")
+      session.setOption(.asciiMode, true)
+      XCTAssertFalse(controller.handle(try key("$", code: 21, flags: .shift), client: client))
+      XCTAssertTrue(session.option(.asciiMode))
+    }
+  }
+
+  @MainActor
+  func testDollarShiftChordsAndTaps() throws {
+    let previous = OwlKeyboardPreferences.shiftSwitchCJK
+    OwlKeyboardPreferences.shiftSwitchCJK = true
+    defer { OwlKeyboardPreferences.shiftSwitchCJK = previous }
+    try withDollarSession { controller, client in
+      for code: UInt16 in [56, 60] {
+        clear(client)
+        try typeWithHost("$Home", into: controller, client: client, shiftCode: code)
+        XCTAssertEqual(client.text.string, "$Home")
+        XCTAssertFalse(client.text.hasMarkedText())
+        XCTAssertEqual(controller.engineSession?.option(.asciiMode), false)
+        _ = controller.handle(try shift(code, down: true), client: client)
+        _ = controller.handle(try shift(code, down: false), client: client)
+        XCTAssertEqual(controller.engineSession?.option(.asciiMode), false)
+        try type("nihao ", into: controller, client: client)
+        XCTAssertEqual(client.text.string, "$Home你好")
+        XCTAssertFalse(client.text.hasMarkedText())
+      }
+      _ = controller.handle(try shift(56, down: true), client: client)
+      _ = controller.handle(try shift(56, down: false), client: client)
+      XCTAssertEqual(controller.engineSession?.option(.asciiMode), true, "A normal Shift tap still toggles English")
+    }
+  }
+
+  @MainActor
+  func testDollarCommandShiftChordLeavesChineseSelected() throws {
+    let previous = OwlKeyboardPreferences.shiftSwitchCJK
+    OwlKeyboardPreferences.shiftSwitchCJK = true
+    defer { OwlKeyboardPreferences.shiftSwitchCJK = previous }
+    try withDollarSession { controller, client in
+      try typeWithHost("$demo", into: controller, client: client)
+      _ = controller.handle(try flagsChanged(55, down: true, flags: .maskCommand), client: client)
+      _ = controller.handle(try flagsChanged(56, down: true, flags: [.maskCommand, .maskShift]), client: client)
+      XCTAssertFalse(controller.handle(try key("Z", code: 6, flags: [.command, .shift]), client: client))
+      _ = controller.handle(try flagsChanged(56, down: false, flags: .maskCommand), client: client)
+      _ = controller.handle(try flagsChanged(55, down: false, flags: []), client: client)
+      XCTAssertEqual(controller.engineSession?.option(.asciiMode), false)
+      XCTAssertNil(OwlAppInputMemory.shared.modes[client.appID])
+      try typeWithHost("nihao ", into: controller, client: client)
+      XCTAssertEqual(client.text.string, "$demo你好")
+    }
+  }
+
+  @MainActor
+  func testDollarFragmentEndsAtHostCommandsAndClientChanges() throws {
+    try withDollarSession { controller, client in
+      for event in try [key("\t", code: 48), key("\r", code: 36), key("\u{f702}", code: 123),
+                        key("c", code: 8, flags: .command)] {
+        clear(client)
+        try typeWithHost("$demo", into: controller, client: client)
+        XCTAssertFalse(controller.handle(event, client: client), "Host must receive key \(event.keyCode)")
+        try type("nihao ", into: controller, client: client)
+        XCTAssertEqual(client.text.string, "$demo你好", "After key \(event.keyCode)")
+        XCTAssertFalse(client.text.hasMarkedText())
+      }
+      clear(client)
+      try typeWithHost("$demo", into: controller, client: client)
+      let other = HabitsTextClient()
+      other.appID = client.appID
+      try type("nihao ", into: controller, client: other)
+      XCTAssertEqual(client.text.string, "$demo")
+      XCTAssertEqual(other.text.string, "你好")
+      XCTAssertFalse(other.text.hasMarkedText())
+      XCTAssertEqual(controller.engineSession?.option(.asciiMode), false)
+    }
+  }
+
+  @MainActor
+  private func withDollarSession(_ body: (OwlInputController, HabitsTextClient) throws -> Void) throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("owl-dollar-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let engine = try Self.preparedSeed.makeEngine(sharedSupportURL: XCTUnwrap(Bundle.main.sharedSupportURL),
+                                                  userDataURL: root)
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    controller.destroySession()
+    controller.engineSession = engine.createSession()
+    defer { controller.destroySession(); NSApp.owlAppDelegate.owlPanel?.hidePanel() }
+    let client = HabitsTextClient()
+    client.appID = "com.owltype.test.dollar.\(UUID())"
+    let appID = client.appID
+    defer { OwlAppInputMemory.shared.forget(appID) }
+    controller.client = client
+    controller.privacyStateProvider = { OwlClientPrivacyState() }
+    controller.engineSession?.setOption(.asciiMode, false)
+    controller.engineSession?.setOption(.asciiPunct, false)
+    try body(controller, client)
+  }
+
+  private func shift(_ code: UInt16, down: Bool) throws -> NSEvent {
+    try flagsChanged(code, down: down, flags: down ? .maskShift : [])
+  }
+
+  private func flagsChanged(_ code: UInt16, down: Bool, flags: CGEventFlags) throws -> NSEvent {
+    let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down))
+    event.type = .flagsChanged
+    event.flags = flags
+    return try XCTUnwrap(NSEvent(cgEvent: event))
+  }
+
+  @MainActor
+  private func typeWithHost(_ keys: String, into controller: OwlInputController, client: HabitsTextClient,
+                            shiftCode: UInt16 = 56) throws {
+    let codes: [Character: UInt16] = ["$": 21, "2": 19, "9": 25, "0": 29, ".": 47, "_": 27,
+                                      " ": 49, ",": 43, "/": 44, "-": 27, "\u{7f}": 51,
+                                      "{": 33, "}": 30, "(": 25, ")": 29, "H": 4, "O": 31, "M": 46, "E": 14,
+                                      "U": 32, "4": 21, "1": 18]
+    for character in keys {
+      let shifted = character.isUppercase || "${}()_".contains(character)
+      if shifted { _ = controller.handle(try shift(shiftCode, down: true), client: client) }
+      let event = try key(String(character), code: codes[character] ?? 0, flags: shifted ? .shift : [])
+      if !controller.handle(event, client: client) {
+        if character == "\u{7f}" {
+          client.text.deleteBackward(nil)
+        } else {
+          client.text.insertText(String(character), replacementRange: client.text.selectedRange())
+        }
+      }
+      if shifted { _ = controller.handle(try shift(shiftCode, down: false), client: client) }
+      XCTAssertEqual(controller.engineSession?.option(.asciiMode), false, "After \(character) in \(keys)")
+    }
+  }
+
+  @MainActor
   func testWubiApplicationChordFinishesCandidateBeforePassthrough() throws {
     let restore = useWubiPreferences()
     defer { restore() }

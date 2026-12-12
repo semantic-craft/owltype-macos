@@ -844,6 +844,26 @@ final class OwlAutomaticExpansionTests: XCTestCase {
   }
 
   @MainActor
+  func testSecureDollarCannotBridgeAnAutomaticExpansion() throws {
+    try withSharedAutomaticEntries([entry(";sig", body: "Signature")]) {
+      try withShiftTapSession { controller, client, _ in
+        for character in ";si" {
+          XCTAssertTrue(controller.handle(keyEvent(String(character)), client: client))
+        }
+        XCTAssertTrue(controller.automaticRecognizer.isRecognizing)
+        let before = client.text.string
+        controller.privacyStateProvider = { OwlClientPrivacyState(isSecureInputEnabled: true) }
+        XCTAssertFalse(controller.handle(keyEvent("$", code: 21, flags: .shift), client: client))
+        XCTAssertEqual(client.text.string, before)
+        XCTAssertFalse(controller.automaticRecognizer.isRecognizing)
+        controller.privacyStateProvider = { OwlClientPrivacyState() }
+        _ = controller.handle(keyEvent("g", code: 5), client: client)
+        XCTAssertFalse(client.text.string.contains("Signature"))
+      }
+    }
+  }
+
+  @MainActor
   func testSecureInputAndPasswordFieldsStrictlyBlockAutomaticExpansion() throws {
     let system1 = entry(";system1", body: "敏感展开")
     try withSharedAutomaticEntries([system1]) {

@@ -151,6 +151,7 @@ class OwlRustSession {
     .linear: true
   ]
   private var properties: [String: String] = [:]
+  var dollarFragment = OwlDollarFragment()
   private var shiftKeyArmed = false
   private var capsLockKeyState = OwlCapsLockKeyState()
 
@@ -216,27 +217,24 @@ class OwlRustSession {
     return replay()
   }
 
-  private static func isShiftKey(_ keycode: UInt32) -> Bool {
+  static func isShiftKey(_ keycode: UInt32) -> Bool {
     keycode == UInt32(XK_Shift_L) || keycode == UInt32(XK_Shift_R)
   }
 
   func process(keycode: UInt32, modifiers: UInt32) -> Bool {
+    let resolved = keycode == UInt32(XK_4) && modifiers == kShiftMask.rawValue ? UInt32(XK_dollar) : keycode
+    return routeDollarKey(resolved, modifiers: modifiers)?.handled
+      ?? processEngineKey(keycode: resolved, modifiers: modifiers)
+  }
+
+  func processEngineKey(keycode: UInt32, modifiers: UInt32) -> Bool {
     guard handle != nil else { return false }
     let isRelease = (modifiers & kReleaseMask.rawValue) != 0
-    let isCapsLockKey = keycode == UInt32(XK_Caps_Lock)
-
     if Self.isShiftKey(keycode) {
-      if !isRelease {
-        shiftKeyArmed = OwlKeyboardPreferences.shiftSwitchCJK
-      } else if shiftKeyArmed {
-        shiftKeyArmed = false
-        setASCIIModeCommittingRawInput(!(optionFlags[.asciiMode] ?? false))
-        capsLockKeyState.resetForOtherASCIIModeSwitch()
-      }
+      processShiftKey(isRelease: isRelease)
       return false
     }
-
-    if isCapsLockKey {
+    if keycode == UInt32(XK_Caps_Lock) {
       return processCapsLockKey(modifiers: modifiers, isRelease: isRelease)
     }
 
@@ -286,6 +284,10 @@ class OwlRustSession {
       return false
     }
 
+    return processChineseKey(keycode, hasShift: hasShift)
+  }
+
+  private func processChineseKey(_ keycode: UInt32, hasShift: Bool) -> Bool {
     let hasActiveInput = !(latestSnapshot?.rawInput.isEmpty ?? true)
     syncRuntimePreferences(includeHostPhrases: false)
 
@@ -297,7 +299,7 @@ class OwlRustSession {
       return applyActionResponse(sendAction(action))
     }
 
-    if let trigger = punctuationMenuTrigger(for: keycode, modifiers: modifiers) {
+    if let trigger = punctuationMenuTrigger(for: keycode) {
       return applyActionResponse(sendAction([
         "op": "punctuation_menu",
         "ch": trigger
@@ -326,6 +328,20 @@ class OwlRustSession {
     }
 
     return processActiveCompositionKey(keycode: keycode)
+  }
+
+  private func processShiftKey(isRelease: Bool) {
+    if !isRelease {
+      shiftKeyArmed = OwlKeyboardPreferences.shiftSwitchCJK
+    } else if shiftKeyArmed {
+      shiftKeyArmed = false
+      if dollarFragment.isActive {
+        dollarFragment.reset()
+        return
+      }
+      setASCIIModeCommittingRawInput(!(optionFlags[.asciiMode] ?? false))
+      capsLockKeyState.resetForOtherASCIIModeSwitch()
+    }
   }
 
   private func processCapsLockKey(modifiers: UInt32, isRelease: Bool) -> Bool {
@@ -373,6 +389,7 @@ class OwlRustSession {
   /// Dedicated IME shortcuts and segment editing are resolved before this boundary.
   @discardableResult
   func finishNativeComposition(onFocusLoss: Bool = false) -> Bool {
+    dollarFragment.reset()
     let action = onFocusLoss ? "finish_on_focus_loss" : "finish"
     guard let response = sendAction(["op": action]), response.isOK else { return false }
     _ = applyActionResponse(response)
@@ -384,6 +401,14 @@ class OwlRustSession {
   }
 
   var acceptsHostSmartPunctuation: Bool { latestSnapshot?.localMode == "none" }
+
+  func acceptsDollarFragment(modifiers: UInt32) -> Bool {
+    let blocked = kControlMask.rawValue | kAltMask.rawValue | kSuperMask.rawValue | kLockMask.rawValue
+    guard modifiers & blocked == 0, !option(.asciiMode), !option(.fullShape),
+          let snapshot = latestSnapshot else { return false }
+    return snapshot.localMode == "none" || !snapshot.spellingSymbols.contains("$")
+  }
+
   func processHostASCIIPunctuation(_ character: String) -> Bool {
     applyActionResponse(sendAction(["op": "punctuation", "ch": character, "ascii": true]))
   }
@@ -397,7 +422,7 @@ class OwlRustSession {
       guard character.isHexDigit || (snapshot.rawInput == "U" && character == "+") else {
         return nil
       }
-    case "expression":
+    case "expression", "url":
       guard snapshot.spellingSymbols.contains(character) else { return nil }
     default:
       return nil
@@ -405,11 +430,8 @@ class OwlRustSession {
     return ["op": "insert", "ch": String(character)]
   }
 
-  private func punctuationMenuTrigger(for keycode: UInt32, modifiers: UInt32) -> String? {
+  private func punctuationMenuTrigger(for keycode: UInt32) -> String? {
     guard !(optionFlags[.asciiPunct] ?? false) else { return nil }
-    if keycode == UInt32(XK_4), (modifiers & kShiftMask.rawValue) != 0 {
-      return "$"
-    }
     if keycode == UInt32(XK_slash), OwlKeyboardPreferences.slashSymbolMenu {
       return "/"
     }
@@ -580,6 +602,7 @@ class OwlRustSession {
   }
 
   func clearComposition() {
+    dollarFragment.reset()
     guard handle != nil else { return }
     _ = applyActionResponse(sendAction(["op": "clear"]))
   }
@@ -649,6 +672,7 @@ class OwlRustSession {
   }
 
   func selectSchema(_ id: String) -> Bool {
+    dollarFragment.reset()
     guard handle != nil,
           OwlRustSchemaMap.supportedSchemas.contains(where: { $0.id == id }) else {
       return false
@@ -823,6 +847,7 @@ class OwlRustSession {
   }
 
   func setOption(_ option: EngineOption, _ value: Bool, notify: Bool = true) {
+    if option == .asciiMode || option == .fullShape { dollarFragment.reset() }
     let previous = optionFlags[option] ?? false
     optionFlags[option] = value
     _ = sendAction(["op": "set_option", "name": option.rawValue, "value": value])
@@ -863,6 +888,7 @@ class OwlRustSession {
   }
 
   func destroy() {
+    dollarFragment.reset()
     if let ptr = handle {
       owl_msime_session_destroy(ptr)
       handle = nil
