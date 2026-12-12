@@ -35,7 +35,11 @@ final class OwlInputController: IMKInputController {
   static var unknownAppCnt: UInt = 0
 
   // seam: was private; internal so the Menu/EngineUpdate/Lifecycle/Session extensions can reach it across files.
-  weak var client: IMKTextInput?
+  weak var client: IMKTextInput? {
+    didSet {
+      if oldValue !== client { engineSession?.dollarFragment.reset() }
+    }
+  }
   var templateHostGeneration: UInt64 = 0
   var isHandlingKeyEvent = false
   var hostEventGeneration: UInt64 = 0
@@ -191,25 +195,49 @@ final class OwlInputController: IMKInputController {
     }
     self.client ?= sender as? IMKTextInput
     if let app = client?.bundleIdentifier(), currentApp != app {
+      engineSession?.dollarFragment.reset()
       currentApp = app
       updateAppOptions()
     }
     ensurePreferredSchemaForIdleSession()
     syncPinnedWords()
-    if event.type == .keyDown, handleCandidateDeletionHotKey(event) { return true }
-    if event.type == .keyDown, handlePinHotKey(event) { return true }
-
-    if let handled = handleNativePairedClosing(event) { return handled }
-    if handleAutomaticExpansion(event) {
-      engineSession?.disarmShiftTap()
-      return true
-    }
-    if handleInterceptedKeyDown(event) { return true }
+    if let handled = handleBeforeClassification(event) { return handled }
 
     // PURE pipeline (task 06-22): de-platform the NSEvent → classify (pure) → feed the engine.
     let action = OwlUserActionClassifier.classify(OwlKeyEvent(event: event, lastModifiers: lastModifiers))
     debugLiveInputTrace("handle classified type=\(event.type.rawValue)")
     return apply(userAction: action)
+  }
+
+  private func handleBeforeClassification(_ event: NSEvent) -> Bool? {
+    if event.type == .keyDown {
+      if !event.modifierFlags.isDisjoint(with: [.control, .option, .command]) {
+        engineSession?.dollarFragment.reset()
+        engineSession?.disarmShiftTap()
+      } else if engineSession?.dollarFragment.isActive == true || event.characters == "$" {
+        let privacy = privacyStateProvider()
+        if privacy.isSecureInputEnabled || privacy.isPasswordLike || privacy.isPrivacyModeRequested {
+          if automaticRecognizer.isRecognizing { discardAutomaticExpansion() }
+          engineSession?.dollarFragment.reset()
+          engineSession?.disarmShiftTap()
+          return false
+        }
+      }
+      if handleCandidateDeletionHotKey(event) || handlePinHotKey(event) { return true }
+    }
+
+    if engineSession?.dollarFragment.isActive != true {
+      if let handled = handleNativePairedClosing(event) { return handled }
+      if handleAutomaticExpansion(event) {
+        engineSession?.disarmShiftTap()
+        return true
+      }
+    }
+    if handleInterceptedKeyDown(event) {
+      engineSession?.dollarFragment.reset()
+      return true
+    }
+    return nil
   }
 
   private func handleInterceptedKeyDown(_ event: NSEvent) -> Bool {
@@ -255,19 +283,7 @@ final class OwlInputController: IMKInputController {
       return handled || capsLockHandled
 
     case let .keyDown(engineKeycode, engineModifiers):
-      if shouldInterceptForAICandidate(keycode: engineKeycode, modifiers: engineModifiers) {
-        commitActiveAICandidate()
-        return true
-      }
-      if let jevSlot = shouldInterceptForJevRerank(keycode: engineKeycode, modifiers: engineModifiers) {
-        let model = lastComposedCandidates[jevSlot]
-        if model.token.candidateID == 999_999, let aiText = activeAICandidates.first {
-          commitAICandidate(text: aiText)
-        } else {
-          _ = selectCandidate(model.token)
-        }
-        return true
-      }
+      if handlePanelSelection(engineKeycode, modifiers: engineModifiers) { return true }
       activeJevRerankIndex = nil
       activeJevRerankTicket = nil
       activeJevLocalCandidates = []
@@ -293,8 +309,28 @@ final class OwlInputController: IMKInputController {
       return false
 
     case .ignored:
+      engineSession?.dollarFragment.reset()
       return false
     }
+  }
+
+  private func handlePanelSelection(_ keycode: UInt32, modifiers: UInt32) -> Bool {
+    guard activeAICandidateSlot != nil || activeJevRerankIndex != nil else { return false }
+    let startsFragment = keycode == UInt32(XK_dollar) && engineSession?.acceptsDollarFragment(modifiers: modifiers) == true
+    let selectionKey = startsFragment ? UInt32(XK_space) : keycode
+    if shouldInterceptForAICandidate(keycode: selectionKey, modifiers: modifiers) {
+      commitActiveAICandidate()
+    } else if let slot = shouldInterceptForJevRerank(keycode: selectionKey, modifiers: modifiers) {
+      let model = lastComposedCandidates[slot]
+      if model.token.candidateID == 999_999, let aiText = activeAICandidates.first {
+        commitAICandidate(text: aiText)
+      } else if !selectCandidate(model.token) {
+        return true
+      }
+    } else {
+      return false
+    }
+    return !startsFragment
   }
 
   func selectCandidate(_ index: Int) -> Bool {
@@ -402,12 +438,28 @@ final class OwlInputController: IMKInputController {
     }
   }
 
-  func processKey(_ engineKeycode: UInt32, modifiers engineModifiers: UInt32) -> Bool {
-    // TODO add special key event preprocessing here
-    guard let engineSession else { return false }
+  private func prepareForLiteralHostKey() {
+    if pendingPairedClosing != nil {
+      consumeCommittedText()
+      flushPendingPairedClosing()
+    }
+    pairedClosings.removeAll()
+    lastCommittedCharacter = nil
+  }
 
+  func processKey(_ engineKeycode: UInt32, modifiers engineModifiers: UInt32) -> Bool {
+    guard let engineSession else { return false }
+    let fragment = engineSession.routeDollarKey(engineKeycode, modifiers: engineModifiers)
+    if let fragment {
+      smartPunctuation.reset()
+      punctuationKeyInFlight = nil
+      if let handled = fragment.handled {
+        if !handled { prepareForLiteralHostKey() }
+        return handled
+      }
+    }
     trackNativePunctuationKey(engineKeycode, modifiers: engineModifiers)
-    if handleSmartPunctuation(engineKeycode, modifiers: engineModifiers) { return true }
+    if handleSmartPunctuation(engineKeycode, modifiers: engineModifiers, afterDollar: fragment == .resume) { return true }
 
     // '/' → English, globally & schema-agnostically (programming convenience), unless the user
     // explicitly enabled the slash symbol menu. That opt-in lets the event fall through to Rime's
@@ -445,7 +497,7 @@ final class OwlInputController: IMKInputController {
 
     debugLiveInputTrace("process before schema=\(engineSession.status()?.schemaId ?? "<nil>")")
     let processTrace = OwlLatencyTrace.begin("session.process")
-    let handled = engineSession.process(keycode: engineKeycode, modifiers: engineModifiers)
+    let handled = engineSession.processEngineKey(keycode: engineKeycode, modifiers: engineModifiers)
     OwlLatencyTrace.end("session.process", processTrace)
     debugLiveInputTrace("process after handled=\(handled) schema=\(engineSession.status()?.schemaId ?? "<nil>")")
 

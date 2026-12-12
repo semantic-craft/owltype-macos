@@ -841,20 +841,68 @@ final class OwlRustEngineTests: XCTestCase {
     XCTAssertNil(session.composition()?.candidates.first)
   }
 
-  func testRustCurrencyMenuOffersDollarThenYuan() throws {
+  func testDollarPassesThroughWithoutSelectingDigitsOrChangingMode() throws {
     let engine = try makeSharedSupportSeedEngine()
     let session = try XCTUnwrap(engine.createSession() as? OwlRustSession)
     defer { session.destroy() }
 
-    let four = UInt32(XK_4)
-    XCTAssertTrue(session.process(keycode: four, modifiers: kShiftMask.rawValue))
-    XCTAssertEqual(session.composition()?.preedit, "$")
-    XCTAssertEqual(session.composition()?.candidates.map(\.text), ["$", "¥"])
+    for key in [UInt32(XK_dollar), UInt32(XK_4)] {
+      XCTAssertFalse(session.process(keycode: key, modifiers: kShiftMask.rawValue))
+      for byte in "2.90 ".utf8 {
+        XCTAssertFalse(session.process(keycode: UInt32(byte), modifiers: 0))
+      }
+      XCTAssertNil(session.takeCommit())
+      XCTAssertEqual(session.input(), "")
+      XCTAssertFalse(session.option(.asciiMode))
+      typeText("rmb", into: session)
+      let index = try pageToVisibleCandidate("¥", in: session)
+      XCTAssertTrue(session.selectCandidate(index))
+      XCTAssertEqual(session.takeCommit(), "¥")
+    }
+  }
 
-    XCTAssertTrue(session.process(keycode: four, modifiers: kShiftMask.rawValue))
-    XCTAssertEqual(session.composition()?.highlightedIndex, 1)
-    XCTAssertTrue(session.process(keycode: UInt32(XK_2), modifiers: 0))
-    XCTAssertEqual(session.takeCommit(), "¥")
+  func testDollarFinishesHighlightedCandidateOnlyOnceThenReturnsToChinese() throws {
+    let engine = try makeSharedSupportSeedEngine()
+    let session = try XCTUnwrap(engine.createSession() as? OwlRustSession)
+    defer { session.destroy() }
+
+    typeText("ni", into: session)
+    XCTAssertTrue(session.process(keycode: UInt32(XK_Down), modifiers: 0))
+    let composition = try XCTUnwrap(session.composition())
+    XCTAssertEqual(composition.highlightedIndex, 1)
+    let selected = try XCTUnwrap(composition.commitTextPreview)
+    XCTAssertFalse(session.process(keycode: UInt32(XK_dollar), modifiers: 0))
+    XCTAssertEqual(session.takeCommit(), selected)
+    XCTAssertEqual(session.lastCommittedInput(), "ni")
+    for byte in "$home/bin".utf8 {
+      XCTAssertFalse(session.process(keycode: UInt32(byte), modifiers: 0))
+    }
+    XCTAssertNil(session.takeCommit())
+    XCTAssertEqual(session.input(), "")
+    XCTAssertTrue(session.process(keycode: UInt32(XK_comma), modifiers: 0))
+    XCTAssertEqual(session.takeCommit(), "，")
+    typeText("nihao ", into: session)
+    XCTAssertEqual(session.takeCommit(), "你好")
+    XCTAssertFalse(session.option(.asciiMode))
+  }
+
+  func testDollarHonorsASCIIPunctuationAndDisabledShiftSwitch() throws {
+    let savedShift = OwlKeyboardPreferences.shiftSwitchCJK
+    defer { OwlKeyboardPreferences.shiftSwitchCJK = savedShift }
+    OwlKeyboardPreferences.shiftSwitchCJK = false
+    let engine = try makeSharedSupportSeedEngine()
+    let session = try XCTUnwrap(engine.createSession() as? OwlRustSession)
+    defer { session.destroy() }
+    session.setOption(.asciiPunct, true)
+    XCTAssertFalse(session.process(keycode: UInt32(XK_dollar), modifiers: 0))
+    XCTAssertFalse(session.process(keycode: UInt32(XK_Shift_R), modifiers: kShiftMask.rawValue))
+    XCTAssertFalse(session.process(keycode: UInt32(XK_Shift_R), modifiers: kReleaseMask.rawValue))
+    XCTAssertFalse(session.process(keycode: UInt32(XK_a), modifiers: 0))
+    XCTAssertFalse(session.process(keycode: UInt32(XK_comma), modifiers: 0))
+    XCTAssertNil(session.takeCommit())
+    typeText("ni", into: session)
+    XCTAssertEqual(session.input(), "ni")
+    XCTAssertFalse(session.option(.asciiMode))
   }
 
   func testUpstreamGenerationKeepsJournalUnderMsimeUserAndResourcesUntouched() throws {

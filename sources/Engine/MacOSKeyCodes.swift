@@ -30,6 +30,7 @@ let XK_Return: Int32 = 0x00ff_0d
 let XK_Escape: Int32 = 0x00ff_1b
 let XK_space: Int32 = 0x20
 let XK_numbersign: Int32 = 0x23
+let XK_dollar: Int32 = 0x24
 let XK_apostrophe: Int32 = 0x27
 let XK_comma: Int32 = 0x2c
 let XK_minus: Int32 = 0x2d
