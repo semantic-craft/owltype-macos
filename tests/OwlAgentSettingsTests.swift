@@ -187,4 +187,57 @@ final class OwlAgentSettingsTests: XCTestCase {
     XCTAssertEqual(log.records.map(\.outcome), ["ok", "agent_access_disabled"])
     XCTAssertEqual(log.records.first?.method, "templates_list")
   }
+
+  func testAllowConfigWriteDefaultsOffAndStaysIsolated() throws {
+    XCTAssertTrue(OwlTestStorage.isEnabled)
+    let isolated = OwlDefaults.standard
+    let key = OwlAgentAccessPreferences.allowConfigWriteKey
+    let previous = isolated.object(forKey: key)
+    let domain = try XCTUnwrap(Bundle.main.bundleIdentifier)
+    let dailyBefore = UserDefaults.standard.persistentDomain(forName: domain) ?? [:]
+    defer {
+      if let previous { isolated.set(previous, forKey: key) } else { isolated.removeObject(forKey: key) }
+    }
+    isolated.removeObject(forKey: key)
+    XCTAssertFalse(OwlAgentAccessPreferences.isConfigWriteAllowed())
+    OwlAgentAccessPreferences.setConfigWriteAllowed(true)
+    XCTAssertTrue(OwlAgentAccessPreferences.isConfigWriteAllowed())
+    OwlAgentAccessPreferences.setConfigWriteAllowed(false)
+    XCTAssertFalse(OwlAgentAccessPreferences.isConfigWriteAllowed())
+    let dailyAfter = UserDefaults.standard.persistentDomain(forName: domain) ?? [:]
+    XCTAssertTrue(NSDictionary(dictionary: dailyBefore).isEqual(to: dailyAfter), "Daily preferences changed")
+  }
+
+  func testCallLogDecodesLegacyFilesAndRecordsPeerProcessProvenance() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("owl-agent-log-legacy-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let file = directory.appendingPathComponent("calls.json")
+    let legacyJSON = #"[{"at":"2026-10-30T10:00:00Z","client":"grok 1.0.70","method":"owltype_status","outcome":"ok"}]"#
+    try Data(legacyJSON.utf8).write(to: file)
+
+    let log = OwlAgentCallLog(fileURL: file)
+    XCTAssertEqual(log.records.count, 1)
+    XCTAssertNil(log.records[0].peerProcess)
+    XCTAssertEqual(log.records[0].client, "grok 1.0.70")
+
+    let spoofed = OwlAgentBridgeClient(
+      helper: .init(name: "owltype-mcp", version: "0.1.0"),
+      agentClient: .init(name: "spoofed\r\nclient", version: "2.0\t\u{7F}"),
+      processID: 42,
+      peerProcess: "Terminal"
+    )
+    waitForPersist(on: log, expectedCount: 1) {
+      log.record(.owltypeAct(.init(action: .redeployEngine, params: nil)), from: spoofed,
+                 reply: .failure(.init(code: .capabilityDisabled, message: "disabled")),
+                 at: Date(timeIntervalSince1970: 1_765_706_400))
+    }
+    XCTAssertEqual(log.records.count, 2)
+    XCTAssertEqual(log.records[0].client, "spoofed client 2.0 (Terminal)")
+    XCTAssertEqual(log.records[0].client, spoofed.displayName)
+    XCTAssertEqual(log.records[0].peerProcess, "Terminal")
+    XCTAssertEqual(log.records[0].outcome, "capability_disabled")
+    XCTAssertNil(log.records[1].peerProcess)
+    XCTAssertEqual(OwlAgentCallLog(fileURL: file).records, log.records)
+  }
 }

@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":43,"method":"owltype_act","params":{"action":"pin_word","params":{"code":"famo","text":"法墨","traditional":false}}}

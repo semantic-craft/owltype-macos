@@ -60,6 +60,53 @@ struct OwlAgentBridgeClient: Equatable, Sendable {
   var helper: OwlAgentBridgeProtocol.Component
   var agentClient: OwlAgentBridgeProtocol.Component?
   var processID: pid_t
+  var peerProcess: String?
+
+  init(helper: OwlAgentBridgeProtocol.Component, agentClient: OwlAgentBridgeProtocol.Component?,
+       processID: pid_t, peerProcess: String? = nil) {
+    self.helper = helper
+    self.agentClient = agentClient
+    self.processID = processID
+    self.peerProcess = peerProcess
+  }
+
+  var displayName: String {
+    let component = agentClient ?? helper
+    let name = Self.sanitizedLabel(component.name, maxLength: 128)
+    let version = Self.sanitizedLabel(component.version, maxLength: 64)
+    let reported: String
+    if name.isEmpty {
+      reported = ""
+    } else if version.isEmpty {
+      reported = name
+    } else {
+      reported = "\(name) \(version)"
+    }
+    guard let peer = peerProcess.map({ Self.sanitizedLabel($0, maxLength: 128) }), !peer.isEmpty else {
+      return reported
+    }
+    if reported.isEmpty { return peer }
+    if name.caseInsensitiveCompare(peer) == .orderedSame { return reported }
+    return "\(reported) (\(peer))"
+  }
+
+  static func sanitizedLabel(_ raw: String, maxLength: Int) -> String {
+    var result = ""
+    var previousSpace = false
+    for scalar in raw.unicodeScalars {
+      let isControl = scalar.value < 0x20 || scalar.value == 0x7F || CharacterSet.controlCharacters.contains(scalar)
+      if isControl || scalar == " " {
+        if !result.isEmpty && !previousSpace {
+          result.append(" ")
+          previousSpace = true
+        }
+      } else {
+        result.unicodeScalars.append(scalar)
+        previousSpace = false
+      }
+    }
+    return String(result.trimmingCharacters(in: .whitespaces).prefix(maxLength))
+  }
 }
 
 /// The App behind the bridge. A live request answers once through `reply`, on any thread.
@@ -180,6 +227,27 @@ final class OwlAgentBridge {
 
   static func errnoText(_ call: String) -> String { "\(call): \(String(cString: strerror(errno)))" }
 
+  static func resolveParentProcessName(of processID: pid_t) -> String? {
+    guard processID > 1 else { return nil }
+    var info = kinfo_proc()
+    let expectedSize = MemoryLayout<kinfo_proc>.size
+    var size = expectedSize
+    var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, processID]
+    guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size == expectedSize else { return nil }
+    let parentPID = info.kp_eproc.e_ppid
+    guard parentPID > 1 else { return nil }
+    return processBasename(of: parentPID)
+  }
+
+  static func processBasename(of processID: pid_t) -> String? {
+    guard processID > 1 else { return nil }
+    var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+    guard proc_pidpath(processID, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+    let path = String(cString: buffer)
+    let basename = URL(fileURLWithPath: path).lastPathComponent
+    return basename.isEmpty ? nil : basename
+  }
+
   private func acceptPending() {
     while true {
       let descriptor = accept(listener, nil, nil)
@@ -191,7 +259,8 @@ final class OwlAgentBridge {
         close(descriptor)
         continue
       }
-      let connection = Connection(descriptor: descriptor, processID: peer, bridge: self)
+      let peerProcess = Self.resolveParentProcessName(of: peer)
+      let connection = Connection(descriptor: descriptor, processID: peer, peerProcess: peerProcess, bridge: self)
       connections[ObjectIdentifier(connection)] = connection
       connection.open()
     }
@@ -206,6 +275,7 @@ final class OwlAgentBridge {
   fileprivate final class Connection {
     private let descriptor: Int32
     private let processID: pid_t
+    private let peerProcess: String?
     private unowned let bridge: OwlAgentBridge
     private var readSource: DispatchSourceRead?
     private var buffer = Data()
@@ -214,9 +284,10 @@ final class OwlAgentBridge {
     private var timer: DispatchSourceTimer?
     private var isClosed = false
 
-    init(descriptor: Int32, processID: pid_t, bridge: OwlAgentBridge) {
+    init(descriptor: Int32, processID: pid_t, peerProcess: String?, bridge: OwlAgentBridge) {
       self.descriptor = descriptor
       self.processID = processID
+      self.peerProcess = peerProcess
       self.bridge = bridge
     }
 
@@ -268,11 +339,11 @@ final class OwlAgentBridge {
 
     /// The request on `line`, or nil after answering why it is not one.
     private func parse(_ line: Data) -> (Wire.RequestID, Wire.Call)? {
-      guard let value = try? JSONDecoder().decode(OwlJSONValue.self, from: line) else {
+      guard let value = try? OwlJSONValue.decodeJSON(from: line) else {
         send(.failure(.init(id: nil, error: .init(code: .parseError, message: "Parse error"))))
         return nil
       }
-      guard let request = try? Wire.decodeStrict(Wire.Request.self, from: value), request.jsonrpc == "2.0" else {
+      guard let request = try? Wire.decodeRequest(from: value), request.jsonrpc == "2.0" else {
         send(.failure(.init(id: nil, error: .init(code: .invalidRequest, message: "Invalid request"))))
         return nil
       }
@@ -321,7 +392,7 @@ final class OwlAgentBridge {
                     Wire.ErrorData(supportedProtocolVersions: [Wire.protocolVersion]))
       }
       guard let service = bridge.service else { return fail(id, .internalError, "Owltype is shutting down") }
-      client = OwlAgentBridgeClient(helper: hello.helper, agentClient: hello.agentClient, processID: processID)
+      client = OwlAgentBridgeClient(helper: hello.helper, agentClient: hello.agentClient, processID: processID, peerProcess: peerProcess)
       send(.success(.init(id: id, result: OwlJSONValue(encoding: Wire.HelloResult(
         protocolVersion: Wire.protocolVersion, app: service.appBuild)))))
     }

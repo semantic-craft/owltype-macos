@@ -3,9 +3,19 @@
   "$id": "https://owltype.app/contracts/agent-bridge/bridge.schema.json",
   "title": "Owl Agent Bridge",
   "description": "Messages between owltype-mcp and OwlAgentBridge in Owltype.app: JSON-RPC 2.0, one UTF-8 JSON object per line over a Unix domain socket, at most 1 MiB per line. The Rust (owl-agent-mcp) and Swift (OwlAgentBridgeProtocol) types are the enforcement; this file documents them and the shared samples exercise both.",
-  "contractVersion": 1,
+  "contractVersion": 2,
   "protocolVersion": 1,
-  "methods": ["hello", "owltype_status", "templates_list", "template_get", "template_render", "deliver_text"],
+  "methods": [
+    "hello",
+    "owltype_status",
+    "templates_list",
+    "template_get",
+    "template_render",
+    "deliver_text",
+    "owltype_snapshot",
+    "owltype_query",
+    "owltype_act"
+  ],
   "errorCodes": {
     "parse_error": -32700,
     "invalid_request": -32600,
@@ -16,10 +26,14 @@
     "hello_required": -32002,
     "agent_access_disabled": -32003,
     "template_not_found": -32004,
-    "delivery_busy": -32005
+    "delivery_busy": -32005,
+    "capability_disabled": -32006
   },
   "deliverStatuses": ["delivered", "cancelled", "target_changed", "expired"],
   "targetChangedReasons": ["focus_changed", "target_quit", "secure_input", "no_target", "unverifiable_target"],
+  "snapshotSections": ["status", "keyboard", "templates_summary", "pins", "providers", "diagnostics", "agent"],
+  "queryDomains": ["templates", "pins", "keyboard_catalog", "call_log", "tis_diagnostics", "host_capability"],
+  "actActions": ["set_input_mode", "set_keyboard_option", "set_app_english", "pin_word", "unpin_word", "redeploy_engine"],
   "oneOf": [{ "$ref": "#/$defs/request" }, { "$ref": "#/$defs/success" }, { "$ref": "#/$defs/failure" }],
   "$defs": {
     "id": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "string", "minLength": 1, "maxLength": 128 }] },
@@ -30,14 +44,29 @@
       "properties": {
         "jsonrpc": { "const": "2.0" },
         "id": { "$ref": "#/$defs/id" },
-        "method": { "enum": ["hello", "owltype_status", "templates_list", "template_get", "template_render", "deliver_text"] },
+        "method": {
+          "enum": [
+            "hello",
+            "owltype_status",
+            "templates_list",
+            "template_get",
+            "template_render",
+            "deliver_text",
+            "owltype_snapshot",
+            "owltype_query",
+            "owltype_act"
+          ]
+        },
         "params": { "type": "object" }
       },
       "allOf": [
         { "if": { "properties": { "method": { "const": "hello" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/helloParams" } } } },
         { "if": { "properties": { "method": { "const": "template_get" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/templateRef" } } } },
         { "if": { "properties": { "method": { "const": "template_render" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/renderParams" } } } },
-        { "if": { "properties": { "method": { "const": "deliver_text" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/deliverParams" } } } }
+        { "if": { "properties": { "method": { "const": "deliver_text" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/deliverParams" } } } },
+        { "if": { "properties": { "method": { "const": "owltype_snapshot" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/snapshotParams" } } } },
+        { "if": { "properties": { "method": { "const": "owltype_query" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/queryParams" } } } },
+        { "if": { "properties": { "method": { "const": "owltype_act" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/actParams" } } } }
       ]
     },
     "success": {
@@ -47,10 +76,19 @@
       "properties": {
         "jsonrpc": { "const": "2.0" },
         "id": { "$ref": "#/$defs/id" },
-        "result": { "oneOf": [
-          { "$ref": "#/$defs/helloResult" }, { "$ref": "#/$defs/status" }, { "$ref": "#/$defs/templateList" },
-          { "$ref": "#/$defs/templateDetail" }, { "$ref": "#/$defs/render" }, { "$ref": "#/$defs/deliverResult" }
-        ] }
+        "result": {
+          "oneOf": [
+            { "$ref": "#/$defs/helloResult" },
+            { "$ref": "#/$defs/status" },
+            { "$ref": "#/$defs/templateList" },
+            { "$ref": "#/$defs/templateDetail" },
+            { "$ref": "#/$defs/render" },
+            { "$ref": "#/$defs/deliverResult" },
+            { "$ref": "#/$defs/snapshotResult" },
+            { "$ref": "#/$defs/queryResult" },
+            { "$ref": "#/$defs/actResult" }
+          ]
+        }
       }
     },
     "failure": {
@@ -65,7 +103,7 @@
           "required": ["code", "message"],
           "additionalProperties": false,
           "properties": {
-            "code": { "enum": [-32700, -32600, -32601, -32602, -32603, -32001, -32002, -32003, -32004, -32005] },
+            "code": { "enum": [-32700, -32600, -32601, -32602, -32603, -32001, -32002, -32003, -32004, -32005, -32006] },
             "message": { "type": "string" },
             "data": {
               "type": "object",
@@ -96,9 +134,15 @@
       "type": "object", "required": ["protocolVersion", "app"], "additionalProperties": false,
       "properties": {
         "protocolVersion": { "type": "integer", "minimum": 1 },
-        "app": { "type": "object", "required": ["version", "build"], "additionalProperties": false,
-                 "properties": { "version": { "type": "string" }, "build": { "type": "string" } } }
+        "app": {
+          "type": "object", "required": ["version", "build"], "additionalProperties": false,
+          "properties": { "version": { "type": "string" }, "build": { "type": "string" } }
+        }
       }
+    },
+    "inputSchema": {
+      "type": "object", "required": ["id", "name"], "additionalProperties": false,
+      "properties": { "id": { "type": "string" }, "name": { "type": "string" } }
     },
     "status": {
       "description": "Redacted App state. It never carries composing, committed, clipboard or host text.",
@@ -108,8 +152,7 @@
         "appVersion": { "type": "string" },
         "appBuild": { "type": "string" },
         "resourceGeneration": { "type": "string" },
-        "inputSchema": { "type": "object", "required": ["id", "name"], "additionalProperties": false,
-                         "properties": { "id": { "type": "string" }, "name": { "type": "string" } } },
+        "inputSchema": { "$ref": "#/$defs/inputSchema" },
         "inputMode": { "enum": ["chinese", "english"] },
         "exposedTemplateCount": { "type": "integer", "minimum": 0 }
       }
@@ -142,13 +185,16 @@
     },
     "templateDetail": {
       "type": "object", "required": ["template"], "additionalProperties": false,
-      "properties": { "template": {
-        "type": "object", "required": ["id", "title", "body", "parameters", "requirements"], "additionalProperties": false,
-        "properties": {
-          "id": { "type": "string", "format": "uuid" }, "title": { "type": "string" }, "body": { "type": "string" },
-          "parameters": { "type": "array", "items": { "$ref": "#/$defs/parameter" } },
-          "requirements": { "$ref": "#/$defs/requirements" }
-        } } }
+      "properties": {
+        "template": {
+          "type": "object", "required": ["id", "title", "body", "parameters", "requirements"], "additionalProperties": false,
+          "properties": {
+            "id": { "type": "string", "format": "uuid" }, "title": { "type": "string" }, "body": { "type": "string" },
+            "parameters": { "type": "array", "items": { "$ref": "#/$defs/parameter" } },
+            "requirements": { "$ref": "#/$defs/requirements" }
+          }
+        }
+      }
     },
     "renderParams": {
       "type": "object", "required": ["id"], "additionalProperties": false,
@@ -164,9 +210,13 @@
         "previewText": { "type": "string" },
         "cursorOffset": { "type": "integer", "minimum": 0 },
         "missingKeys": { "type": "array", "items": { "type": "string" } },
-        "diagnostics": { "type": "array", "items": {
-          "type": "object", "required": ["severity", "message"], "additionalProperties": false,
-          "properties": { "severity": { "enum": ["warning", "error"] }, "message": { "type": "string" } } } }
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["severity", "message"], "additionalProperties": false,
+            "properties": { "severity": { "enum": ["warning", "error"] }, "message": { "type": "string" } }
+          }
+        }
       }
     },
     "deliverParams": {
@@ -192,6 +242,293 @@
         { "if": { "properties": { "status": { "const": "target_changed" } } }, "then": { "required": ["reason"], "not": { "required": ["verified"] } } },
         { "if": { "properties": { "status": { "enum": ["cancelled", "expired"] } } }, "then": { "not": { "anyOf": [{ "required": ["verified"] }, { "required": ["reason"] }] } } }
       ]
+    },
+    "snapshotParams": {
+      "description": "Redacted domain snapshot request. When sections is omitted or empty, defaults to status, keyboard and agent.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sections": {
+          "type": "array",
+          "items": { "enum": ["status", "keyboard", "templates_summary", "pins", "providers", "diagnostics", "agent"] },
+          "uniqueItems": true
+        }
+      }
+    },
+    "snapshotStatus": {
+      "type": "object", "additionalProperties": false,
+      "required": ["appVersion", "appBuild", "resourceGeneration", "inputSchema", "inputMode", "exposedTemplateCount", "isSecureInputEnabled"],
+      "properties": {
+        "appVersion": { "type": "string" },
+        "appBuild": { "type": "string" },
+        "resourceGeneration": { "type": "string" },
+        "inputSchema": { "$ref": "#/$defs/inputSchema" },
+        "inputMode": { "enum": ["chinese", "english"] },
+        "exposedTemplateCount": { "type": "integer", "minimum": 0 },
+        "isSecureInputEnabled": { "type": "boolean" }
+      }
+    },
+    "snapshotKeyboard": {
+      "type": "object", "additionalProperties": false,
+      "required": [
+        "inputMethod",
+        "doublePinyinScheme",
+        "wubiScheme",
+        "pageSize",
+        "fuzzyPinyinEnabled",
+        "fuzzyMask",
+        "keyboardRerankEnabled",
+        "settledRerankEnabled",
+        "appEnglishBundleIDs",
+        "rememberAppMode"
+      ],
+      "properties": {
+        "inputMethod": { "enum": ["pinyin", "doublePinyin", "wubi"] },
+        "doublePinyinScheme": { "enum": ["flypy", "mspy", "shoudao", "ziranma", "sogou", "abc", "ziguang", "jiajia"] },
+        "wubiScheme": { "enum": ["jidian86", "pinyinMix", "jidian98", "pinyinMix98"] },
+        "pageSize": { "type": "integer", "minimum": 3, "maximum": 9 },
+        "fuzzyPinyinEnabled": { "type": "boolean" },
+        "fuzzyMask": { "type": "integer", "minimum": 0 },
+        "keyboardRerankEnabled": { "type": "boolean" },
+        "settledRerankEnabled": { "type": "boolean" },
+        "appEnglishBundleIDs": { "type": "array", "items": { "type": "string" } },
+        "rememberAppMode": { "type": "boolean" }
+      }
+    },
+    "snapshotTemplatesSummary": {
+      "type": "object", "additionalProperties": false,
+      "required": ["exposedCount", "totalCount", "pendingReviewCount"],
+      "properties": {
+        "exposedCount": { "type": "integer", "minimum": 0 },
+        "totalCount": { "type": "integer", "minimum": 0 },
+        "pendingReviewCount": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "pinnedWord": {
+      "type": "object", "additionalProperties": false,
+      "required": ["code", "text", "traditional"],
+      "properties": {
+        "code": { "type": "string" },
+        "text": { "type": "string" },
+        "traditional": { "type": "boolean" }
+      }
+    },
+    "snapshotPins": {
+      "type": "object", "additionalProperties": false,
+      "required": ["count", "revision", "truncated", "items"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 0 },
+        "revision": { "type": "integer", "minimum": 0 },
+        "truncated": { "type": "boolean" },
+        "items": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/pinnedWord" } }
+      }
+    },
+    "providerProfileSummary": {
+      "description": "Redacted provider metadata; never includes API keys, Keychain account names or path/query components.",
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "name", "endpointHost", "model", "isDefault"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "endpointHost": { "type": "string" },
+        "model": { "type": "string" },
+        "isDefault": { "type": "boolean" },
+        "verifiedAt": { "type": "string" }
+      }
+    },
+    "snapshotProviders": {
+      "type": "object", "additionalProperties": false,
+      "required": ["cloudEnabled", "voiceInputEnabled", "selectionMenuEnabled", "profiles"],
+      "properties": {
+        "cloudEnabled": { "type": "boolean" },
+        "voiceInputEnabled": { "type": "boolean" },
+        "selectionMenuEnabled": { "type": "boolean" },
+        "profiles": { "type": "array", "items": { "$ref": "#/$defs/providerProfileSummary" } }
+      }
+    },
+    "snapshotDiagnostics": {
+      "type": "object", "additionalProperties": false,
+      "required": ["tisStatus", "isOwltypeSelected"],
+      "properties": {
+        "tisStatus": { "type": "string" },
+        "currentInputSourceId": { "type": "string" },
+        "isOwltypeSelected": { "type": "boolean" }
+      }
+    },
+    "snapshotAgent": {
+      "type": "object", "additionalProperties": false,
+      "required": ["accessEnabled", "allowConfigWrite", "protocolVersion", "contractVersion", "callLogCount"],
+      "properties": {
+        "accessEnabled": { "type": "boolean" },
+        "allowConfigWrite": { "type": "boolean" },
+        "protocolVersion": { "type": "integer", "minimum": 1 },
+        "contractVersion": { "type": "integer", "minimum": 1 },
+        "callLogCount": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "snapshotResult": {
+      "description": "Redacted domain snapshot containing only the requested sections.",
+      "type": "object", "additionalProperties": false,
+      "required": ["sections"],
+      "properties": {
+        "sections": {
+          "type": "array",
+          "items": { "enum": ["status", "keyboard", "templates_summary", "pins", "providers", "diagnostics", "agent"] },
+          "uniqueItems": true
+        },
+        "status": { "$ref": "#/$defs/snapshotStatus" },
+        "keyboard": { "$ref": "#/$defs/snapshotKeyboard" },
+        "templates_summary": { "$ref": "#/$defs/snapshotTemplatesSummary" },
+        "pins": { "$ref": "#/$defs/snapshotPins" },
+        "providers": { "$ref": "#/$defs/snapshotProviders" },
+        "diagnostics": { "$ref": "#/$defs/snapshotDiagnostics" },
+        "agent": { "$ref": "#/$defs/snapshotAgent" }
+      }
+    },
+    "queryParams": {
+      "description": "Bounded read-only query over one redacted Owltype domain.",
+      "type": "object", "required": ["domain"], "additionalProperties": false,
+      "properties": {
+        "domain": { "enum": ["templates", "pins", "keyboard_catalog", "call_log", "tis_diagnostics", "host_capability"] },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 },
+        "query": { "type": "string", "maxLength": 128 }
+      }
+    },
+    "keyboardOptionSpec": {
+      "type": "object", "additionalProperties": false,
+      "required": ["key", "valueType", "category"],
+      "properties": {
+        "key": { "type": "string" },
+        "valueType": { "enum": ["boolean", "integer", "enum"] },
+        "category": { "enum": ["selection", "switch", "fuzzy", "experimental", "habit"] },
+        "allowedValues": { "type": "array", "items": { "type": "string" } },
+        "min": { "type": "integer" },
+        "max": { "type": "integer" }
+      }
+    },
+    "callLogEntry": {
+      "type": "object", "additionalProperties": false,
+      "required": ["at", "client", "method", "outcome"],
+      "properties": {
+        "at": { "type": "string" },
+        "client": { "type": "string" },
+        "peerProcess": { "type": "string" },
+        "method": { "type": "string" },
+        "outcome": { "type": "string" }
+      }
+    },
+    "tisLayerResult": {
+      "type": "object", "additionalProperties": false,
+      "required": ["layer", "detail"],
+      "properties": {
+        "layer": { "enum": ["register", "enumerate", "enable", "select", "menuVisible", "clientAttach"] },
+        "ok": { "type": "boolean" },
+        "code": { "type": "string" },
+        "detail": { "type": "string" }
+      }
+    },
+    "queryResult": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["domain", "totalCount", "truncated", "templates"],
+          "properties": {
+            "domain": { "const": "templates" },
+            "totalCount": { "type": "integer", "minimum": 0 },
+            "truncated": { "type": "boolean" },
+            "templates": { "type": "array", "items": { "$ref": "#/$defs/templateSummary" } }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["domain", "totalCount", "truncated", "revision", "pins"],
+          "properties": {
+            "domain": { "const": "pins" },
+            "totalCount": { "type": "integer", "minimum": 0 },
+            "truncated": { "type": "boolean" },
+            "revision": { "type": "integer", "minimum": 0 },
+            "pins": { "type": "array", "items": { "$ref": "#/$defs/pinnedWord" } }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["domain", "totalCount", "truncated", "options", "schemas"],
+          "properties": {
+            "domain": { "const": "keyboard_catalog" },
+            "totalCount": { "type": "integer", "minimum": 0 },
+            "truncated": { "type": "boolean" },
+            "options": { "type": "array", "items": { "$ref": "#/$defs/keyboardOptionSpec" } },
+            "schemas": { "type": "array", "items": { "$ref": "#/$defs/inputSchema" } }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["domain", "totalCount", "truncated", "entries"],
+          "properties": {
+            "domain": { "const": "call_log" },
+            "totalCount": { "type": "integer", "minimum": 0 },
+            "truncated": { "type": "boolean" },
+            "entries": { "type": "array", "items": { "$ref": "#/$defs/callLogEntry" } }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["domain", "tisStatus", "isOwltypeSelected", "installed", "bundleIdMatches", "dataRootExists", "actionable", "layers"],
+          "properties": {
+            "domain": { "const": "tis_diagnostics" },
+            "tisStatus": { "type": "string" },
+            "currentInputSourceId": { "type": "string" },
+            "isOwltypeSelected": { "type": "boolean" },
+            "installed": { "type": "boolean" },
+            "bundleIdMatches": { "type": "boolean" },
+            "dataRootExists": { "type": "boolean" },
+            "firstFailingLayer": { "enum": ["register", "enumerate", "enable", "select", "menuVisible", "clientAttach"] },
+            "userMessage": { "type": "string" },
+            "actionable": { "type": "string" },
+            "layers": { "type": "array", "items": { "$ref": "#/$defs/tisLayerResult" } }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": [
+            "domain",
+            "isSecureInput",
+            "allowsSelectedRange",
+            "allowsSurroundingText",
+            "allowsReplacementRange",
+            "selectedRangeReason",
+            "surroundingTextReason",
+            "replacementRangeReason"
+          ],
+          "properties": {
+            "domain": { "const": "host_capability" },
+            "bundleId": { "type": "string" },
+            "isSecureInput": { "type": "boolean" },
+            "allowsSelectedRange": { "type": "boolean" },
+            "allowsSurroundingText": { "type": "boolean" },
+            "allowsReplacementRange": { "type": "boolean" },
+            "selectedRangeReason": { "type": "string" },
+            "surroundingTextReason": { "type": "string" },
+            "replacementRangeReason": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "actParams": {
+      "description": "Reversible configuration or mode action gated by OwlAgentAllowConfigWrite (default off; refused with -32006 when disabled).",
+      "type": "object", "required": ["action"], "additionalProperties": false,
+      "properties": {
+        "action": { "enum": ["set_input_mode", "set_keyboard_option", "set_app_english", "pin_word", "unpin_word", "redeploy_engine"] },
+        "params": { "type": "object" }
+      }
+    },
+    "actResult": {
+      "type": "object", "required": ["action", "applied"], "additionalProperties": false,
+      "properties": {
+        "action": { "enum": ["set_input_mode", "set_keyboard_option", "set_app_english", "pin_word", "unpin_word", "redeploy_engine"] },
+        "applied": { "type": "boolean" },
+        "detail": { "type": "string" }
+      }
     }
   }
 }

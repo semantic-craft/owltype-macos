@@ -1,7 +1,9 @@
 //! The MCP side: tools named after the bridge methods. Each call opens its own bridge connection,
 //! so a restarted Owltype or a toggled Agent access switch takes effect on the next call.
 
-use crate::bridge::{Call, Component, DeliverParams, Method, Outcome, RenderParams, TemplateRef};
+use crate::bridge::{
+    ActParams, Call, Component, DeliverParams, Method, Outcome, QueryParams, RenderParams, SnapshotParams, TemplateRef,
+};
 use crate::client::{call_once, BridgeError, CALL_TIMEOUT, DELIVER_GRACE};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListToolsResult,
@@ -19,8 +21,10 @@ static BRIDGE_SCHEMA: LazyLock<Value> = LazyLock::new(|| {
 });
 
 const INSTRUCTIONS: &str = "Owltype is a macOS Chinese input method. These tools read its redacted \
-status and the templates the user chose to expose, preview them, and offer text for the user to \
-confirm into the field they are typing in. They never return what the user is typing.";
+status, domain snapshots, diagnostics, and templates the user chose to expose, preview templates, \
+perform reversible configuration actions when OwlAgentAllowConfigWrite is enabled, and offer text \
+for the user to confirm into the field they are typing in. They never return what the user is typing \
+or expose secrets.";
 
 type BuildCall = fn(Map<String, Value>) -> Result<(Call, Duration), String>;
 
@@ -28,6 +32,7 @@ enum ParamSchema {
     Empty,
     BridgeDef {
         def_name: &'static str,
+        requires_params: bool,
         descriptions: &'static [(&'static str, &'static str)],
         string_fallback_props: &'static [&'static str],
     },
@@ -82,13 +87,14 @@ fn derive_input_schema(method: Method, schema: &ParamSchema) -> Value {
             );
             json!({ "type": "object", "properties": {}, "additionalProperties": false })
         }
-        ParamSchema::BridgeDef { def_name, descriptions, string_fallback_props } => {
+        ParamSchema::BridgeDef { def_name, requires_params, descriptions, string_fallback_props } => {
             let branch = branch.unwrap_or_else(|| {
                 panic!("bridge.schema.json `$defs.request.allOf` missing branch for `{method_name}`")
             });
-            assert!(
+            assert_eq!(
                 branch_requires_params(branch),
-                "bridge.schema.json `$defs.request.allOf` for `{method_name}` must require `params`"
+                *requires_params,
+                "bridge.schema.json `$defs.request.allOf` `required: [\"params\"]` mismatch for `{method_name}`"
             );
             let expected_ref = format!("#/$defs/{def_name}");
             let actual_ref = branch["then"]["properties"]["params"]["$ref"].as_str();
@@ -150,6 +156,18 @@ fn deliver_call(arguments: Map<String, Value>) -> Result<(Call, Duration), Strin
     Ok((Call::DeliverText(params), timeout))
 }
 
+fn snapshot_call(arguments: Map<String, Value>) -> Result<(Call, Duration), String> {
+    let params: SnapshotParams = decode(arguments)?;
+    params.validate().map_err(|field| format!("invalid {field}"))?;
+    Ok((Call::OwltypeSnapshot(params), CALL_TIMEOUT))
+}
+
+fn query_call(arguments: Map<String, Value>) -> Result<(Call, Duration), String> {
+    let params: QueryParams = decode(arguments)?;
+    params.validate().map_err(|field| format!("invalid {field}"))?;
+    Ok((Call::OwltypeQuery(params), CALL_TIMEOUT))
+}
+
 /// Antigravity CLI sends tool arguments as flat primitives only, so `arguments` may arrive as the
 /// JSON text of the map.
 fn render_params(mut arguments: Map<String, Value>) -> Result<RenderParams, String> {
@@ -158,6 +176,20 @@ fn render_params(mut arguments: Map<String, Value>) -> Result<RenderParams, Stri
         arguments.insert("arguments".into(), map);
     }
     decode(arguments)
+}
+
+fn act_call(mut arguments: Map<String, Value>) -> Result<(Call, Duration), String> {
+    if let Some(Value::String(text)) = arguments.get("params") {
+        let map: Value = serde_json::from_str(text)
+            .map_err(|error| format!("invalid arguments: `params` is not a JSON object: {error}"))?;
+        if !map.is_object() {
+            return Err("invalid arguments: `params` must be a JSON object".into());
+        }
+        arguments.insert("params".into(), map);
+    }
+    let params: ActParams = decode(arguments)?;
+    params.validate().map_err(|field| format!("invalid {field}"))?;
+    Ok((Call::OwltypeAct(params), CALL_TIMEOUT))
 }
 
 fn decode<T: serde::de::DeserializeOwned>(arguments: Map<String, Value>) -> Result<T, String> {
@@ -190,6 +222,7 @@ Templates the user did not expose are never listed.",
         read_only: true,
         params: ParamSchema::BridgeDef {
             def_name: "templateRef",
+            requires_params: true,
             descriptions: &[("id", "Template id from templates_list")],
             string_fallback_props: &[],
         },
@@ -203,6 +236,7 @@ parameters and diagnostics. Writes nothing anywhere; clipboard fields preview em
         read_only: true,
         params: ParamSchema::BridgeDef {
             def_name: "renderParams",
+            requires_params: true,
             descriptions: &[
                 ("id", "Template id from templates_list"),
                 (
@@ -225,6 +259,7 @@ in this agent's own terminal, the preview asks them to switch to the target fiel
         read_only: false,
         params: ParamSchema::BridgeDef {
             def_name: "deliverParams",
+            requires_params: true,
             descriptions: &[
                 (
                     "requestId",
@@ -236,6 +271,61 @@ in this agent's own terminal, the preview asks them to switch to the target fiel
             string_fallback_props: &[],
         },
         call: deliver_call,
+    },
+    ToolSpec {
+        method: Method::OwltypeSnapshot,
+        title: "Owltype domain snapshot",
+        description: "Redacted snapshot of Owltype state across selected sections (status, keyboard, \
+templates_summary, pins, providers, diagnostics, agent). Defaults to status, keyboard and agent when \
+sections is omitted or empty. Never reads Keychain secrets or returns typed text.",
+        read_only: true,
+        params: ParamSchema::BridgeDef {
+            def_name: "snapshotParams",
+            requires_params: false,
+            descriptions: &[("sections", "Sections to include; defaults to [\"status\", \"keyboard\", \"agent\"] when omitted or empty")],
+            string_fallback_props: &[],
+        },
+        call: snapshot_call,
+    },
+    ToolSpec {
+        method: Method::OwltypeQuery,
+        title: "Query an Owltype domain",
+        description: "Bounded read-only query over exposed templates, pinned words, writable keyboard catalog, \
+redacted call log, TIS diagnostics (no home paths) or frontmost host capability decisions (zero text).",
+        read_only: true,
+        params: ParamSchema::BridgeDef {
+            def_name: "queryParams",
+            requires_params: true,
+            descriptions: &[
+                ("domain", "Domain to query: templates, pins, keyboard_catalog, call_log, tis_diagnostics, or host_capability"),
+                ("limit", "Maximum items to return (1..=50; defaults to 20)"),
+                ("query", "Optional case-insensitive filter string (at most 128 characters)"),
+            ],
+            string_fallback_props: &[],
+        },
+        call: query_call,
+    },
+    ToolSpec {
+        method: Method::OwltypeAct,
+        title: "Apply a reversible Owltype action",
+        description: "Apply a reversible configuration or input-mode action (set_input_mode, \
+set_keyboard_option, set_app_english, pin_word, unpin_word, redeploy_engine). Requires \
+OwlAgentAllowConfigWrite to be enabled in Owltype settings; otherwise refused with capability_disabled (-32006).",
+        read_only: false,
+        params: ParamSchema::BridgeDef {
+            def_name: "actParams",
+            requires_params: true,
+            descriptions: &[
+                ("action", "Reversible action to execute"),
+                (
+                    "params",
+                    "Action parameters object validated against Owltype's keyboard catalog whitelist. \
+A client that cannot send nested objects may pass the same JSON object as a string.",
+                ),
+            ],
+            string_fallback_props: &["params"],
+        },
+        call: act_call,
     },
 ];
 

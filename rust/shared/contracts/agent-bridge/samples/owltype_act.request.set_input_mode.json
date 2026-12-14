@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":40,"method":"owltype_act","params":{"action":"set_input_mode","params":{"mode":"english"}}}

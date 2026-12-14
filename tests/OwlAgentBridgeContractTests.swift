@@ -26,7 +26,7 @@ final class OwlAgentBridgeContractTests: XCTestCase {
       .sorted()
       .map { name in
         let data = try Data(contentsOf: folder.appendingPathComponent(name))
-        return (name, try JSONDecoder().decode(OwlJSONValue.self, from: data))
+        return (name, try OwlJSONValue.decodeJSON(from: data))
       }
   }
 
@@ -53,6 +53,9 @@ final class OwlAgentBridgeContractTests: XCTestCase {
     case .templateGet(let value): OwlJSONValue(encoding: value)
     case .templateRender(let value): OwlJSONValue(encoding: value)
     case .deliverText(let value): OwlJSONValue(encoding: value)
+    case .owltypeSnapshot(let value): value.sections != nil ? OwlJSONValue(encoding: value) : nil
+    case .owltypeQuery(let value): OwlJSONValue(encoding: value)
+    case .owltypeAct(let value): OwlJSONValue(encoding: value)
     }
     return Bridge.Request(id: id, method: call.method.rawValue, params: params)
   }
@@ -65,6 +68,9 @@ final class OwlAgentBridgeContractTests: XCTestCase {
     case .templateGet: return try Bridge.decodeStrict(Bridge.TemplateDetail.self, from: value)
     case .templateRender: return try Bridge.decodeStrict(Bridge.Render.self, from: value)
     case .deliverText: return try Bridge.decodeStrict(Bridge.DeliverResult.self, from: value)
+    case .owltypeSnapshot: return try Bridge.decodeStrict(Bridge.SnapshotResult.self, from: value)
+    case .owltypeQuery: return try Bridge.decodeStrict(Bridge.QueryResult.self, from: value)
+    case .owltypeAct: return try Bridge.decodeStrict(Bridge.ActResult.self, from: value)
     }
   }
 
@@ -79,7 +85,7 @@ final class OwlAgentBridgeContractTests: XCTestCase {
     guard let method = Bridge.Method(rawValue: parts[0]) else { throw Bridge.ContractError.unknownMethod(parts[0]) }
     switch parts[1] {
     case "request":
-      let request = try Bridge.decodeStrict(Bridge.Request.self, from: value)
+      let request = try Bridge.decodeRequest(from: value)
       let call = try request.call()
       XCTAssertEqual(call.method, method, name)
       return OwlJSONValue(encoding: encodeRequest(id: request.id, call: call))
@@ -109,8 +115,8 @@ final class OwlAgentBridgeContractTests: XCTestCase {
   }
 
   func testSchemaListsMatchTheTypes() throws {
-    let schema = try JSONDecoder().decode(OwlJSONValue.self, from: Data(contentsOf: contract.appendingPathComponent("bridge.schema.json")))
-    XCTAssertEqual(schema["contractVersion"], .number(1))
+    let schema = try OwlJSONValue.decodeJSON(from: Data(contentsOf: contract.appendingPathComponent("bridge.schema.json")))
+    XCTAssertEqual(schema["contractVersion"], .number(Double(Bridge.contractVersion)))
     XCTAssertEqual(schema["protocolVersion"], .number(Double(Bridge.protocolVersion)))
     XCTAssertEqual(schema["methods"], .array(Bridge.Method.allCases.map { .string($0.rawValue) }))
     guard case .object(let codes) = schema["errorCodes"] else { return XCTFail("errorCodes") }
@@ -125,6 +131,9 @@ final class OwlAgentBridgeContractTests: XCTestCase {
       ].map { .string($0.name) })
     )
     XCTAssertEqual(schema["targetChangedReasons"], .array(Bridge.TargetChangedReason.allCases.map { .string($0.rawValue) }))
+    XCTAssertEqual(schema["snapshotSections"], .array(Bridge.SnapshotSection.allCases.map { .string($0.rawValue) }))
+    XCTAssertEqual(schema["queryDomains"], .array(Bridge.QueryDomain.allCases.map { .string($0.rawValue) }))
+    XCTAssertEqual(schema["actActions"], .array(Bridge.ActAction.allCases.map { .string($0.rawValue) }))
     let deliver = schema["$defs"]?["deliverParams"]?["properties"]
     guard case .number(let maxLengthNum) = deliver?["text"]?["maxLength"],
       case .number(let minTimeoutNum) = deliver?["timeoutMs"]?["minimum"],
@@ -142,12 +151,52 @@ final class OwlAgentBridgeContractTests: XCTestCase {
     XCTAssertEqual(Bridge.DeliverParams(requestId: "r1", text: "ok", timeoutMs: minTimeout - 1).invalidField, "timeoutMs")
     XCTAssertNil(Bridge.DeliverParams(requestId: "r1", text: "ok", timeoutMs: maxTimeout).invalidField)
     XCTAssertEqual(Bridge.DeliverParams(requestId: "r1", text: "ok", timeoutMs: maxTimeout + 1).invalidField, "timeoutMs")
+
+    let queryProps = schema["$defs"]?["queryParams"]?["properties"]
+    guard case .number(let minLimitNum) = queryProps?["limit"]?["minimum"],
+      case .number(let maxLimitNum) = queryProps?["limit"]?["maximum"],
+      case .number(let maxQueryNum) = queryProps?["query"]?["maxLength"] else {
+      return XCTFail("queryParams bounds missing from bridge.schema.json")
+    }
+    XCTAssertNil(Bridge.QueryParams(domain: .pins, limit: Int(minLimitNum), query: String(repeating: "x", count: Int(maxQueryNum))).invalidField)
+    XCTAssertEqual(Bridge.QueryParams(domain: .pins, limit: Int(minLimitNum) - 1, query: nil).invalidField, "limit")
+    XCTAssertEqual(Bridge.QueryParams(domain: .pins, limit: Int(maxLimitNum) + 1, query: nil).invalidField, "limit")
+    XCTAssertEqual(Bridge.QueryParams(domain: .pins, limit: nil, query: String(repeating: "x", count: Int(maxQueryNum) + 1)).invalidField, "query")
+
+    let componentProps = schema["$defs"]?["component"]?["properties"]
+    guard case .number(let maxNameNum) = componentProps?["name"]?["maxLength"],
+      case .number(let maxVerNum) = componentProps?["version"]?["maxLength"] else {
+      return XCTFail("component bounds missing from bridge.schema.json")
+    }
+    let validHelper = Bridge.Component(name: String(repeating: "a", count: Int(maxNameNum)), version: String(repeating: "1", count: Int(maxVerNum)))
+    XCTAssertNil(Bridge.HelloParams(protocolVersion: 1, helper: validHelper, agentClient: validHelper).invalidField)
+    let longName = Bridge.Component(name: String(repeating: "a", count: Int(maxNameNum) + 1), version: "1")
+    XCTAssertEqual(Bridge.HelloParams(protocolVersion: 1, helper: validHelper, agentClient: longName).invalidField, "agentClient")
+    let longVer = Bridge.Component(name: "owltype-mcp", version: String(repeating: "1", count: Int(maxVerNum) + 1))
+    XCTAssertEqual(Bridge.HelloParams(protocolVersion: 1, helper: longVer, agentClient: nil).invalidField, "helper")
   }
 
   func testUnknownFieldInParamsIsInvalidParams() throws {
     let line = Data(#"{"jsonrpc":"2.0","id":1,"method":"deliver_text","params":{"requestId":"a","text":"x","target":"Notes"}}"#.utf8)
-    let value = try JSONDecoder().decode(OwlJSONValue.self, from: line)
-    let request = try Bridge.decodeStrict(Bridge.Request.self, from: value)
+    let value = try OwlJSONValue.decodeJSON(from: line)
+    let request = try Bridge.decodeRequest(from: value)
     XCTAssertThrowsError(try request.call()) { XCTAssertEqual($0 as? Bridge.ContractError, .invalidParams("params")) }
+  }
+
+  func testFloatAndNullOptionalParamsThrowInvalidParamsNotInvalidRequest() throws {
+    let cases = [
+      #"{"jsonrpc":"2.0","id":20,"method":"owltype_snapshot","params":{"sections":null}}"#,
+      #"{"jsonrpc":"2.0","id":30,"method":"owltype_query","params":{"domain":"pins","limit":5.0}}"#,
+      #"{"jsonrpc":"2.0","id":41,"method":"owltype_act","params":{"action":"set_keyboard_option","params":{"key":"pageSize","value":6.0}}}"#
+    ]
+    for raw in cases {
+      let value = try OwlJSONValue.decodeJSON(from: Data(raw.utf8))
+      let request = try Bridge.decodeRequest(from: value)
+      XCTAssertThrowsError(try request.call(), raw) { error in
+        guard case Bridge.ContractError.invalidParams = error else {
+          return XCTFail("expected invalidParams, got \(error)")
+        }
+      }
+    }
   }
 }

@@ -14,6 +14,7 @@ pub(super) enum ErrorCode {
     AgentAccessDisabled = -32003,
     TemplateNotFound = -32004,
     DeliveryBusy = -32005,
+    CapabilityDisabled = -32006,
 }
 
 impl ErrorCode {
@@ -36,6 +37,7 @@ impl TryFrom<i32> for ErrorCode {
             -32003 => Ok(ErrorCode::AgentAccessDisabled),
             -32004 => Ok(ErrorCode::TemplateNotFound),
             -32005 => Ok(ErrorCode::DeliveryBusy),
+            -32006 => Ok(ErrorCode::CapabilityDisabled),
             other => Err(format!("unknown error code {other}")),
         }
     }
