@@ -224,6 +224,10 @@ enum OwlAccessibilityID {
 
   enum Agent {
     static let enabledToggle = "agent.enabled"
+    static let allowConfigWriteToggle = "agent.allowConfigWrite"
+    static let bridgeStatus = "agent.bridgeStatus"
+    static let installCLIButton = "agent.cli.install"
+    static let cliInstallStatus = "agent.cli.status"
     static let clearLog = "agent.log.clear"
     static let status = "agent.status"
 
@@ -564,6 +568,10 @@ extension OwlAccessibilityID {
     AI.aiWritingPanel,
     AI.askWebSearch,
     Agent.enabledToggle,
+    Agent.allowConfigWriteToggle,
+    Agent.bridgeStatus,
+    Agent.installCLIButton,
+    Agent.cliInstallStatus,
     Agent.clearLog,
     Agent.status,
     Skin.appearance,

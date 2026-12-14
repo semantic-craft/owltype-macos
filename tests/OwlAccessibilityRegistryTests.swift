@@ -461,6 +461,61 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     }
   }
 
+  @MainActor
+  func testRenderedAgentPageExposesCapabilityBridgeStatusAndCLIControls() throws {
+    let palette = OwlCandidateTheme.shenda.palette(for: .light)
+    let isolated = OwlDefaults.standard
+    let previousEnabled = isolated.object(forKey: OwlAgentAccessPreferences.enabledKey)
+    let previousWrite = isolated.object(forKey: OwlAgentAccessPreferences.allowConfigWriteKey)
+    defer {
+      if let previousEnabled {
+        isolated.set(previousEnabled, forKey: OwlAgentAccessPreferences.enabledKey)
+      } else {
+        isolated.removeObject(forKey: OwlAgentAccessPreferences.enabledKey)
+      }
+      if let previousWrite {
+        isolated.set(previousWrite, forKey: OwlAgentAccessPreferences.allowConfigWriteKey)
+      } else {
+        isolated.removeObject(forKey: OwlAgentAccessPreferences.allowConfigWriteKey)
+      }
+    }
+    OwlAgentAccessPreferences.setEnabled(false)
+    OwlAgentAccessPreferences.setConfigWriteAllowed(false)
+
+    let page = OwlAgentPage(palette: palette, theme: .shenda, reduceTransparency: false)
+      .frame(width: 720, height: 860)
+    try withHostedAXWindow(page, size: NSSize(width: 720, height: 860)) { host in
+      var nodes = collectAXByID(from: host)
+      let enabledToggle = try XCTUnwrap(nodes[OwlAccessibilityID.Agent.enabledToggle])
+      let writeToggle = try XCTUnwrap(nodes[OwlAccessibilityID.Agent.allowConfigWriteToggle])
+      let bridgeStatus = try XCTUnwrap(nodes[OwlAccessibilityID.Agent.bridgeStatus])
+      XCTAssertEqual(enabledToggle.value, "off")
+      XCTAssertEqual(writeToggle.value, "off")
+      XCTAssertEqual(bridgeStatus.value, "disabled")
+      XCTAssertNotNil(nodes[OwlAccessibilityID.Agent.installCLIButton])
+      let cliStatus = try XCTUnwrap(nodes[OwlAccessibilityID.Agent.cliInstallStatus])
+      XCTAssertTrue(["installed", "not_installed"].contains(cliStatus.value ?? ""))
+      XCTAssertNotNil(nodes[OwlAccessibilityID.Agent.copySnippet("cli-user")])
+      XCTAssertNotNil(nodes[OwlAccessibilityID.Agent.copySnippet("cli-system")])
+
+      pressAXNode(enabledToggle, in: host)
+      pressAXNode(writeToggle, in: host)
+      nodes = collectAXByID(from: host)
+      XCTAssertEqual(nodes[OwlAccessibilityID.Agent.enabledToggle]?.value, "on")
+      XCTAssertEqual(nodes[OwlAccessibilityID.Agent.bridgeStatus]?.value, "listening")
+      XCTAssertEqual(nodes[OwlAccessibilityID.Agent.allowConfigWriteToggle]?.value, "on")
+      XCTAssertTrue(OwlAgentAccessPreferences.isEnabled())
+      XCTAssertTrue(OwlAgentAccessPreferences.isConfigWriteAllowed())
+
+      pressAXNode(try XCTUnwrap(nodes[OwlAccessibilityID.Agent.enabledToggle]), in: host)
+      pressAXNode(try XCTUnwrap(nodes[OwlAccessibilityID.Agent.allowConfigWriteToggle]), in: host)
+      nodes = collectAXByID(from: host)
+      XCTAssertEqual(nodes[OwlAccessibilityID.Agent.enabledToggle]?.value, "off")
+      XCTAssertEqual(nodes[OwlAccessibilityID.Agent.bridgeStatus]?.value, "disabled")
+      XCTAssertEqual(nodes[OwlAccessibilityID.Agent.allowConfigWriteToggle]?.value, "off")
+    }
+  }
+
   private struct AXSnapshot {
     let identifier: String?
     let role: String?

@@ -19,11 +19,140 @@ enum OwlAgentSettings {
     let agyCommand: String
     let grokCommand: String
     let grokConfig: String
+    let cliInstallUserCommand: String
+    let cliInstallSystemCommand: String
 
     enum CodingKeys: String, CodingKey {
       case agyCommand = "agy_command"
       case grokCommand = "grok_command"
       case grokConfig = "grok_config"
+      case cliInstallUserCommand = "cli_install_user_command"
+      case cliInstallSystemCommand = "cli_install_system_command"
+    }
+  }
+
+  enum CLIInstallError: LocalizedError, Equatable {
+    case helperMissing(String)
+    case targetIsDirectory(String)
+    case conflictExistingFile(String)
+
+    var errorDescription: String? {
+      switch self {
+      case .helperMissing(let path):
+        return "未找到法墨命令行工具：\(path)"
+      case .targetIsDirectory(let path):
+        return "目标路径是目录，无法安装：\(path)"
+      case .conflictExistingFile(let path):
+        return "目标位置已有同名文件，已保留原文件：\(path)"
+      }
+    }
+  }
+
+  struct CLIInstallOutcome: Equatable {
+    let installedPath: String
+    let targetPath: String
+    let alreadyLinked: Bool
+    let onPath: Bool
+  }
+
+  static func defaultUserCLIBinDirectory() -> URL {
+    if OwlTestStorage.isEnabled {
+      return OwlApp.userDir.appendingPathComponent("local-bin", isDirectory: true)
+    }
+    return FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent(".local/bin", isDirectory: true)
+  }
+
+  static func bridgeStatusValue(
+    enabled: Bool,
+    isIsolatedTestMode: Bool = OwlTestStorage.isEnabled,
+    isLiveBridgeRunning: Bool = !OwlTestStorage.isEnabled && OwlAgentAccess.shared.bridge != nil
+  ) -> String {
+    guard enabled else { return "disabled" }
+    if isIsolatedTestMode { return "listening" }
+    return isLiveBridgeRunning ? "listening" : "disabled"
+  }
+
+  static func isUserCLIInstalled(
+    helperPath: String = helperPath(),
+    binDirectory: URL = defaultUserCLIBinDirectory()
+  ) -> Bool {
+    let targetPath = URL(fileURLWithPath: helperPath).resolvingSymlinksInPath().standardizedFileURL.path
+    let installedURL = binDirectory.appendingPathComponent("owltype")
+    guard let attrs = try? FileManager.default.attributesOfItem(atPath: installedURL.path),
+          (attrs[.type] as? FileAttributeType) == .typeSymbolicLink,
+          let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: installedURL.path) else {
+      return false
+    }
+    if destination == targetPath { return true }
+    guard FileManager.default.fileExists(atPath: installedURL.path) else { return false }
+    return installedURL.resolvingSymlinksInPath().standardizedFileURL.path == targetPath
+  }
+
+  static func installUserCLI(
+    helperPath: String = helperPath(),
+    binDirectory: URL = defaultUserCLIBinDirectory(),
+    pathEnvironment: String? = ProcessInfo.processInfo.environment["PATH"]
+  ) throws -> CLIInstallOutcome {
+    let manager = FileManager.default
+    guard manager.fileExists(atPath: helperPath) else {
+      throw CLIInstallError.helperMissing(helperPath)
+    }
+    let targetPath = URL(fileURLWithPath: helperPath).resolvingSymlinksInPath().standardizedFileURL.path
+    try manager.createDirectory(at: binDirectory, withIntermediateDirectories: true)
+    let installedURL = binDirectory.appendingPathComponent("owltype")
+    var alreadyLinked = false
+
+    do {
+      let attrs = try manager.attributesOfItem(atPath: installedURL.path)
+      let fileType = attrs[.type] as? FileAttributeType
+      if fileType == .typeDirectory {
+        throw CLIInstallError.targetIsDirectory(installedURL.path)
+      }
+      if fileType == .typeSymbolicLink {
+        let destination = try manager.destinationOfSymbolicLink(atPath: installedURL.path)
+        let pointsToSame = destination == targetPath
+          || (manager.fileExists(atPath: installedURL.path)
+              && installedURL.resolvingSymlinksInPath().standardizedFileURL.path == targetPath)
+        if pointsToSame {
+          alreadyLinked = true
+        } else if destination.hasSuffix("/owltype-mcp") || !manager.fileExists(atPath: installedURL.path) {
+          try replaceSymlinkAtomically(targetPath: targetPath, destinationURL: installedURL)
+        } else {
+          throw CLIInstallError.conflictExistingFile(installedURL.path)
+        }
+      } else {
+        throw CLIInstallError.conflictExistingFile(installedURL.path)
+      }
+    } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
+      try manager.createSymbolicLink(atPath: installedURL.path, withDestinationPath: targetPath)
+    }
+
+    let canonicalBin = binDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+    let onPath = (pathEnvironment ?? "")
+      .split(separator: ":")
+      .contains { entry in
+        let path = String(entry)
+        return path == binDirectory.path || path == canonicalBin
+          || URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path == canonicalBin
+      }
+    return CLIInstallOutcome(
+      installedPath: installedURL.path,
+      targetPath: targetPath,
+      alreadyLinked: alreadyLinked,
+      onPath: onPath
+    )
+  }
+
+  private static func replaceSymlinkAtomically(targetPath: String, destinationURL: URL) throws {
+    let manager = FileManager.default
+    let stagingURL = destinationURL.deletingLastPathComponent()
+      .appendingPathComponent(".owltype.tmp.\(UUID().uuidString)")
+    try manager.createSymbolicLink(atPath: stagingURL.path, withDestinationPath: targetPath)
+    if Darwin.rename(stagingURL.path, destinationURL.path) != 0 {
+      let code = errno
+      try? manager.removeItem(at: stagingURL)
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
     }
   }
 
@@ -68,7 +197,21 @@ struct OwlAgentPage: View {
   let theme: OwlCandidateTheme
   let reduceTransparency: Bool
 
+  private struct CLIStatus {
+    let kind: String
+    let message: String
+
+    static func initial() -> CLIStatus {
+      OwlAgentSettings.isUserCLIInstalled()
+        ? CLIStatus(kind: "installed", message: "已安装到 ~/.local/bin/owltype")
+        : CLIStatus(kind: "not_installed", message: "尚未安装到 ~/.local/bin")
+    }
+  }
+
   @State private var enabled = OwlAgentAccessPreferences.isEnabled()
+  @State private var allowConfigWrite = OwlAgentAccessPreferences.isConfigWriteAllowed()
+  @State private var isLiveBridgeRunning = !OwlTestStorage.isEnabled && OwlAgentAccess.shared.bridge != nil
+  @State private var cliStatus = CLIStatus.initial()
   @State private var library: OwlTemplateLibrary?
   @State private var entries: [OwlTemplateEntry] = []
   @State private var libraryNote = ""
@@ -90,6 +233,7 @@ struct OwlAgentPage: View {
       }
       .padding(20)
     }
+    .onAppear { refreshBridgeStatus() }
     .task(id: libraryRevision) { await reloadLibrary() }
     .task(id: logRevision) {
       let revision = logRevision
@@ -106,6 +250,14 @@ struct OwlAgentPage: View {
     }
   }
 
+  private var bridgeStatusValue: String {
+    OwlAgentSettings.bridgeStatusValue(
+      enabled: enabled,
+      isIsolatedTestMode: OwlTestStorage.isEnabled,
+      isLiveBridgeRunning: isLiveBridgeRunning
+    )
+  }
+
   private var switchCard: some View {
     SettingsCard(title: "Agent 接入", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
       VStack(alignment: .leading, spacing: 12) {
@@ -117,6 +269,30 @@ struct OwlAgentPage: View {
         ) {
           enabled.toggle()
           OwlAgentAccessPreferences.setEnabled(enabled)
+          refreshBridgeStatus()
+        }
+        HStack(spacing: 8) {
+          Circle()
+            .fill(bridgeStatusValue == "listening" ? Color.green : palette.ink3.opacity(0.4))
+            .frame(width: 8, height: 8)
+            .accessibilityHidden(true)
+          Text(bridgeStatusValue == "listening" ? "本地桥接状态：监听中" : "本地桥接状态：未启动")
+            .font(.system(size: 12))
+            .foregroundStyle(palette.ink2)
+            .accessibilityIdentifier(OwlAccessibilityID.Agent.bridgeStatus)
+            .accessibilityValue(bridgeStatusValue)
+          Spacer()
+        }
+        SettingsCardDivider(palette: palette)
+        SettingsToggleRow(
+          title: "允许 Agent 修改本机配置",
+          subtitle: "仅允许可逆的键盘、输入模式与置顶词配置改动，不涉及破坏性操作或密钥读取。",
+          isOn: allowConfigWrite,
+          palette: palette,
+          accessibilityID: OwlAccessibilityID.Agent.allowConfigWriteToggle
+        ) {
+          allowConfigWrite.toggle()
+          OwlAgentAccessPreferences.setConfigWriteAllowed(allowConfigWrite)
         }
         SettingsCardDivider(palette: palette)
         note("只接受本机同一用户、由法墨自带的 owltype-mcp 发起的连接。Agent 看不到你正在输入的内容，"
@@ -160,6 +336,21 @@ struct OwlAgentPage: View {
         note("Grok Build：运行这条命令，或把下面的配置加入 ~/.grok/config.toml（可等待写入确认）。")
         snippet(Self.cliConfig.grokCommand, id: "command")
         snippet(Self.cliConfig.grokConfig, id: "config")
+        SettingsCardDivider(palette: palette)
+        note("命令行工具（owltype CLI）：一键安装软链接到 ~/.local/bin，或在终端手动安装。")
+        HStack(spacing: 10) {
+          Button("安装 owltype CLI 到 ~/.local/bin") { installUserCLI() }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier(OwlAccessibilityID.Agent.installCLIButton)
+          Text(cliStatus.message)
+            .font(.system(size: 12))
+            .foregroundStyle(cliStatus.kind == "error" ? Color.red : palette.ink3)
+            .accessibilityIdentifier(OwlAccessibilityID.Agent.cliInstallStatus)
+            .accessibilityValue(cliStatus.kind)
+          Spacer(minLength: 0)
+        }
+        snippet(Self.cliConfig.cliInstallUserCommand, id: "cli-user")
+        snippet(Self.cliConfig.cliInstallSystemCommand, id: "cli-system")
       }
     }
   }
@@ -213,6 +404,29 @@ struct OwlAgentPage: View {
       .font(.system(size: 12))
       .foregroundStyle(palette.ink3)
       .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func refreshBridgeStatus() {
+    guard !OwlTestStorage.isEnabled else { return }
+    isLiveBridgeRunning = OwlAgentAccess.shared.bridge != nil
+    DispatchQueue.main.async {
+      isLiveBridgeRunning = OwlAgentAccess.shared.bridge != nil
+    }
+  }
+
+  private func installUserCLI() {
+    do {
+      let outcome = try OwlAgentSettings.installUserCLI()
+      let message = if outcome.alreadyLinked {
+        outcome.onPath ? "已安装且已是最新链接" : "已安装（请确认 ~/.local/bin 在 PATH 中）"
+      } else {
+        outcome.onPath ? "安装完成：~/.local/bin/owltype" : "安装完成（请将 ~/.local/bin 加入 PATH）"
+      }
+      cliStatus = CLIStatus(kind: "installed", message: message)
+    } catch {
+      let message = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+      cliStatus = CLIStatus(kind: "error", message: message)
+    }
   }
 
   private func reloadLibrary() async {

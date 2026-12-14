@@ -71,8 +71,14 @@ final class OwlAgentSettingsTests: XCTestCase {
       command = "/Library/Input Methods/Owltype.app/Contents/Helpers/owltype-mcp"
       tool_timeout_sec = 610
       """)
+    XCTAssertEqual(config.cliInstallUserCommand,
+                   "'/Library/Input Methods/Owltype.app/Contents/Helpers/owltype-mcp' install-cli")
+    XCTAssertEqual(config.cliInstallSystemCommand,
+                   "sudo ln -sf '/Library/Input Methods/Owltype.app/Contents/Helpers/owltype-mcp' /usr/local/bin/owltype")
     let quoted = OwlAgentSettings.cliConfig(helperPath: "/tmp/it's/owltype-mcp")
     XCTAssertEqual(quoted.agyCommand, #"agy mcp add owltype '/tmp/it'\''s/owltype-mcp'"#)
+    XCTAssertEqual(quoted.cliInstallUserCommand, #"'/tmp/it'\''s/owltype-mcp' install-cli"#)
+    XCTAssertEqual(quoted.cliInstallSystemCommand, #"sudo ln -sf '/tmp/it'\''s/owltype-mcp' /usr/local/bin/owltype"#)
     XCTAssertGreaterThan(610 * 1000, 600_000,
                          "Grok must outwait the longest confirmation window")
     let bundle = Bundle(url: URL(fileURLWithPath: "/Library/Input Methods/Owltype.app")) ?? .main
@@ -239,5 +245,67 @@ final class OwlAgentSettingsTests: XCTestCase {
     XCTAssertEqual(log.records[0].outcome, "capability_disabled")
     XCTAssertNil(log.records[1].peerProcess)
     XCTAssertEqual(OwlAgentCallLog(fileURL: file).records, log.records)
+  }
+
+  func testInstallUserCLIIsIdempotentAndProtectsConflicts() throws {
+    XCTAssertTrue(OwlTestStorage.isEnabled)
+    XCTAssertTrue(OwlAgentSettings.defaultUserCLIBinDirectory().path.hasPrefix(OwlApp.userDir.path + "/"))
+
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("owl-cli-install-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+    let helperURL = root.appendingPathComponent("owltype-mcp")
+    try Data("#!/bin/sh\n".utf8).write(to: helperURL)
+    let binDir = root.appendingPathComponent("nested/bin", isDirectory: true)
+
+    let missingHelper = root.appendingPathComponent("missing-helper").path
+    XCTAssertThrowsError(try OwlAgentSettings.installUserCLI(helperPath: missingHelper, binDirectory: binDir)) { error in
+      XCTAssertEqual(error as? OwlAgentSettings.CLIInstallError, .helperMissing(missingHelper))
+    }
+
+    let first = try OwlAgentSettings.installUserCLI(
+      helperPath: helperURL.path,
+      binDirectory: binDir,
+      pathEnvironment: "/usr/bin:/bin"
+    )
+    XCTAssertFalse(first.alreadyLinked)
+    XCTAssertFalse(first.onPath)
+    XCTAssertTrue(OwlAgentSettings.isUserCLIInstalled(helperPath: helperURL.path, binDirectory: binDir))
+
+    let second = try OwlAgentSettings.installUserCLI(
+      helperPath: helperURL.path,
+      binDirectory: binDir,
+      pathEnvironment: "\(binDir.path):/usr/bin"
+    )
+    XCTAssertTrue(second.alreadyLinked)
+    XCTAssertTrue(second.onPath)
+
+    let conflictDir = root.appendingPathComponent("conflict", isDirectory: true)
+    try FileManager.default.createDirectory(at: conflictDir, withIntermediateDirectories: true)
+    let regularFile = conflictDir.appendingPathComponent("owltype")
+    try Data("keep".utf8).write(to: regularFile)
+    XCTAssertThrowsError(try OwlAgentSettings.installUserCLI(helperPath: helperURL.path, binDirectory: conflictDir)) { error in
+      XCTAssertEqual(error as? OwlAgentSettings.CLIInstallError, .conflictExistingFile(regularFile.path))
+    }
+    XCTAssertEqual(try Data(contentsOf: regularFile), Data("keep".utf8))
+
+    let staleDir = root.appendingPathComponent("stale", isDirectory: true)
+    try FileManager.default.createDirectory(at: staleDir, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(
+      atPath: staleDir.appendingPathComponent("owltype").path,
+      withDestinationPath: "/nonexistent/Contents/Helpers/owltype-mcp"
+    )
+    let replaced = try OwlAgentSettings.installUserCLI(helperPath: helperURL.path, binDirectory: staleDir)
+    XCTAssertFalse(replaced.alreadyLinked)
+    XCTAssertTrue(OwlAgentSettings.isUserCLIInstalled(helperPath: helperURL.path, binDirectory: staleDir))
+  }
+
+  func testBridgeStatusValueReflectsEnabledAndLiveState() {
+    XCTAssertEqual(OwlAgentSettings.bridgeStatusValue(enabled: false, isIsolatedTestMode: true, isLiveBridgeRunning: true), "disabled")
+    XCTAssertEqual(OwlAgentSettings.bridgeStatusValue(enabled: true, isIsolatedTestMode: true, isLiveBridgeRunning: false), "listening")
+    XCTAssertEqual(OwlAgentSettings.bridgeStatusValue(enabled: true, isIsolatedTestMode: false, isLiveBridgeRunning: false), "disabled")
+    XCTAssertEqual(OwlAgentSettings.bridgeStatusValue(enabled: true, isIsolatedTestMode: false, isLiveBridgeRunning: true), "listening")
   }
 }
