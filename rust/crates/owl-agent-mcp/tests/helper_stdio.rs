@@ -200,6 +200,12 @@ fn prints_its_version() {
 }
 
 #[test]
+fn rejects_unknown_flags_with_usage_exit_code() {
+    let output = Command::new(env!("CARGO_BIN_EXE_owltype-mcp")).arg("--bogus").output().unwrap();
+    assert_eq!(output.status.code(), Some(64));
+}
+
+#[test]
 fn template_tools_forward_their_arguments() {
     let directory = private_directory();
     let (socket, seen) = fake_bridge(directory.path());

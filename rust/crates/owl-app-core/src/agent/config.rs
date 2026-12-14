@@ -79,6 +79,14 @@ fn grok_config(helper_path: &str) -> String {
     )
 }
 
+fn cli_install_user_command(helper_path: &str) -> String {
+    format!("{} install-cli", shell_quoted(helper_path))
+}
+
+fn cli_install_system_command(helper_path: &str) -> String {
+    format!("sudo ln -sf {} /usr/local/bin/owltype", shell_quoted(helper_path))
+}
+
 pub(super) fn status(args: Value) -> Result<Value, String> {
     let app_version = args["app_version"].as_str().unwrap_or("");
     let app_build = args["app_build"].as_str().unwrap_or("");
@@ -105,7 +113,9 @@ pub(super) fn cli_config(args: Value) -> Result<Value, String> {
     Ok(json!({
         "agy_command": agy_command(helper_path),
         "grok_command": grok_command(helper_path),
-        "grok_config": grok_config(helper_path)
+        "grok_config": grok_config(helper_path),
+        "cli_install_user_command": cli_install_user_command(helper_path),
+        "cli_install_system_command": cli_install_system_command(helper_path)
     }))
 }
 
@@ -170,6 +180,23 @@ mod tests {
         assert_eq!(
             grok_config(path),
             "[mcp_servers.owltype]\ncommand = \"/Applications/Owltype.app/Contents/Helpers/owltype-mcp\"\ntool_timeout_sec = 610"
+        );
+        assert_eq!(
+            cli_install_user_command(path),
+            "'/Applications/Owltype.app/Contents/Helpers/owltype-mcp' install-cli"
+        );
+        assert_eq!(
+            cli_install_system_command(path),
+            "sudo ln -sf '/Applications/Owltype.app/Contents/Helpers/owltype-mcp' /usr/local/bin/owltype"
+        );
+        let config_json = cli_config(json!({ "helper_path": "/Library/Input Methods/Owltype.app/Contents/Helpers/owltype-mcp" })).unwrap();
+        assert_eq!(
+            config_json["cli_install_user_command"],
+            "'/Library/Input Methods/Owltype.app/Contents/Helpers/owltype-mcp' install-cli"
+        );
+        assert_eq!(
+            config_json["cli_install_system_command"],
+            "sudo ln -sf '/Library/Input Methods/Owltype.app/Contents/Helpers/owltype-mcp' /usr/local/bin/owltype"
         );
         assert_eq!(shell_quoted("it's a test"), "'it'\\''s a test'");
     }

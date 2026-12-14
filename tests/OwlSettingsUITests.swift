@@ -218,7 +218,18 @@ final class OwlSettingsUITests: XCTestCase {
     let agentBefore = agentMaster.value as? String
     XCTAssertTrue(agentBefore == "on" || agentBefore == "off")
     tap(OwlAccessibilityID.Agent.enabledToggle, in: app)
-    XCTAssertEqual(agentMaster.value as? String, agentBefore == "on" ? "off" : "on")
+    let agentAfter = agentBefore == "on" ? "off" : "on"
+    XCTAssertEqual(agentMaster.value as? String, agentAfter)
+    let bridgeStatus = app.staticTexts[OwlAccessibilityID.Agent.bridgeStatus]
+    XCTAssertTrue(bridgeStatus.waitForExistence(timeout: 3))
+    XCTAssertEqual(bridgeStatus.value as? String, agentAfter == "on" ? "listening" : "disabled")
+    let writeToggle = app.buttons[OwlAccessibilityID.Agent.allowConfigWriteToggle]
+    XCTAssertTrue(writeToggle.waitForExistence(timeout: 3))
+    let writeBefore = writeToggle.value as? String
+    XCTAssertTrue(writeBefore == "on" || writeBefore == "off")
+    tap(OwlAccessibilityID.Agent.allowConfigWriteToggle, in: app)
+    XCTAssertEqual(writeToggle.value as? String, writeBefore == "on" ? "off" : "on")
+    XCTAssertTrue(app.buttons[OwlAccessibilityID.Agent.installCLIButton].waitForExistence(timeout: 3))
 
     openPage("skin", in: app)
     let darkAppearance = app.buttons[OwlAccessibilityID.Skin.appearanceOption("dark")]
