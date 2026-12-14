@@ -233,13 +233,17 @@ struct OwlAgentPage: View {
       }
       .padding(20)
     }
-    .onAppear { refreshBridgeStatus() }
+    .onAppear { syncPreferences() }
     .task(id: libraryRevision) { await reloadLibrary() }
     .task(id: logRevision) {
       let revision = logRevision
       let snapshot = await Task.detached(priority: .utility) { OwlAgentCallLog.shared.records }.value
       guard !Task.isCancelled, revision == logRevision else { return }
       records = snapshot
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+      .receive(on: DispatchQueue.main)) { _ in
+      syncPreferences()
     }
     .onReceive(NotificationCenter.default.publisher(for: OwlAgentCallLog.didChange)) { _ in
       logRevision = UUID()
@@ -404,6 +408,14 @@ struct OwlAgentPage: View {
       .font(.system(size: 12))
       .foregroundStyle(palette.ink3)
       .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func syncPreferences() {
+    let nextEnabled = OwlAgentAccessPreferences.isEnabled()
+    let nextAllowWrite = OwlAgentAccessPreferences.isConfigWriteAllowed()
+    if enabled != nextEnabled { enabled = nextEnabled }
+    if allowConfigWrite != nextAllowWrite { allowConfigWrite = nextAllowWrite }
+    refreshBridgeStatus()
   }
 
   private func refreshBridgeStatus() {

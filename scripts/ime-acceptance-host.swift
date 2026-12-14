@@ -128,35 +128,58 @@ func axFrame(_ element: AXUIElement) -> AXFrame? {
     var point = CGPoint.zero
     var size = CGSize.zero
     guard AXValueGetValue(posRef as! AXValue, .cgPoint, &point),
-          AXValueGetValue(sizeRef as! AXValue, .cgSize, &size) else { return nil }
+          AXValueGetValue(sizeRef as! AXValue, .cgSize, &size),
+          point.x.isFinite && point.y.isFinite && size.width.isFinite && size.height.isFinite else { return nil }
     return AXFrame(x: Double(point.x), y: Double(point.y), width: Double(size.width), height: Double(size.height))
 }
-func axSnapshot(_ pid: Int32, maxDepth: Int, maxNodes: Int = 2000) throws -> AXTreeSnapshot {
+func isSecureElement(role: String?, subrole: String?) -> Bool {
+    let secureSubrole = kAXSecureTextFieldSubrole as String
+    return subrole == secureSubrole
+        || role == secureSubrole
+        || role?.localizedCaseInsensitiveContains("password") == true
+        || subrole?.localizedCaseInsensitiveContains("password") == true
+}
+func axSnapshot(_ pid: Int32, maxDepth: Int, maxNodes: Int = 2000, timeoutSeconds: Double = 10.0) throws -> AXTreeSnapshot {
     try require(AXIsProcessTrusted(), "Accessibility permission unavailable; no installation permitted")
     guard let app = NSRunningApplication(processIdentifier: pid),
           let executable = app.executableURL?.path else {
         throw Failure.stop("Target PID is not running")
     }
     let appElement = AXUIElementCreateApplication(pid)
-    let windowElements = attribute(appElement, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    AXUIElementSetMessagingTimeout(appElement, 0.5)
+    var rawWindows: CFTypeRef?
+    let windowsError = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &rawWindows)
+    let windowElements: [AXUIElement]
+    switch windowsError {
+    case .success:
+        windowElements = rawWindows as? [AXUIElement] ?? []
+    case .noValue, .attributeUnsupported:
+        windowElements = []
+    case .cannotComplete, .apiDisabled:
+        throw Failure.stop("Cannot inspect AX windows for PID \(pid) (AXError \(windowsError.rawValue))")
+    default:
+        throw Failure.stop("Unexpected AXError \(windowsError.rawValue) reading windows for PID \(pid)")
+    }
+
+    let deadline = CFAbsoluteTimeGetCurrent() + timeoutSeconds
     var totalNodes = 0
     var truncated = false
     var visited: Set<AXElementBox> = []
 
     func walk(_ element: AXUIElement, depth: Int, into nodes: inout [AXSnapshotNode]) {
         guard visited.insert(AXElementBox(element: element)).inserted else { return }
-        if totalNodes >= maxNodes {
+        if totalNodes >= maxNodes || CFAbsoluteTimeGetCurrent() >= deadline {
             truncated = true
             return
         }
+        AXUIElementSetMessagingTimeout(element, 0.5)
         let role = attribute(element, kAXRoleAttribute) as? String
         let subrole = attribute(element, kAXSubroleAttribute) as? String
         let identifier = attribute(element, kAXIdentifierAttribute) as? String
         let title = attribute(element, kAXTitleAttribute) as? String
         let description = attribute(element, kAXDescriptionAttribute) as? String
-        let value: String? = (subrole == (kAXSecureTextFieldSubrole as String))
-            ? "<secure>"
-            : axValueString(attribute(element, kAXValueAttribute))
+        let secure = isSecureElement(role: role, subrole: subrole)
+        let value: String? = secure ? "<secure>" : axValueString(attribute(element, kAXValueAttribute))
         let enabled = axBool(attribute(element, kAXEnabledAttribute))
         nodes.append(AXSnapshotNode(
             depth: depth,
@@ -170,6 +193,7 @@ func axSnapshot(_ pid: Int32, maxDepth: Int, maxNodes: Int = 2000) throws -> AXT
             frame: axFrame(element)
         ))
         totalNodes += 1
+        if secure { return }
         let children = attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
         if children.isEmpty { return }
         if depth >= maxDepth {
@@ -177,7 +201,7 @@ func axSnapshot(_ pid: Int32, maxDepth: Int, maxNodes: Int = 2000) throws -> AXT
             return
         }
         for child in children {
-            if totalNodes >= maxNodes {
+            if totalNodes >= maxNodes || CFAbsoluteTimeGetCurrent() >= deadline {
                 truncated = true
                 return
             }
@@ -187,6 +211,11 @@ func axSnapshot(_ pid: Int32, maxDepth: Int, maxNodes: Int = 2000) throws -> AXT
 
     var windows: [AXWindowSnapshot] = []
     for window in windowElements {
+        if CFAbsoluteTimeGetCurrent() >= deadline {
+            truncated = true
+            break
+        }
+        AXUIElementSetMessagingTimeout(window, 0.5)
         var nodes: [AXSnapshotNode] = []
         let title = attribute(window, kAXTitleAttribute) as? String
         walk(window, depth: 0, into: &nodes)

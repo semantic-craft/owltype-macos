@@ -602,7 +602,7 @@ fn parse_install_cli(args: &[String], mut json: bool) -> Result<Command, CliErro
                 }
                 let value = take_value(flag, inline, args, &mut cursor, json)?;
                 if value.is_empty() {
-                    return Err(CliError::invalid_params("--dir must not be empty", json));
+                    return Err(CliError::invalid_params("--dir must not be empty", json || has_json(&args[cursor..])));
                 }
                 dir = Some(PathBuf::from(value));
             }

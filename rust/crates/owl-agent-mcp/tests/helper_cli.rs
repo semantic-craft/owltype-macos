@@ -1,5 +1,3 @@
-//! End-to-end integration tests for the unified `--json` CLI inside `owltype-mcp` (and symlinked as `owltype`).
-
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -358,4 +356,13 @@ fn install_cli_is_idempotent_and_guards_existing_files() {
     assert_eq!(forced.status.code(), Some(0));
     assert_eq!(parse_stdout_json(&forced)["alreadyLinked"], false);
     assert_eq!(std::fs::read_link(&existing_file).unwrap(), canonical_bin);
+
+    for empty_dir_args in [&["install-cli", "--dir", "", "--json"][..], &["install-cli", "--dir=", "--json"][..]] {
+        let out = Command::new(bin).args(empty_dir_args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{empty_dir_args:?}");
+        assert!(out.stderr.is_empty(), "expected empty stderr for {empty_dir_args:?}, got: {:?}", String::from_utf8_lossy(&out.stderr));
+        let err = parse_stdout_json(&out);
+        assert_eq!(err["error"]["code"], "invalid_params");
+        assert_eq!(err["error"]["exitCode"], 2);
+    }
 }

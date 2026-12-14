@@ -513,6 +513,23 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
       XCTAssertEqual(nodes[OwlAccessibilityID.Agent.enabledToggle]?.value, "off")
       XCTAssertEqual(nodes[OwlAccessibilityID.Agent.bridgeStatus]?.value, "disabled")
       XCTAssertEqual(nodes[OwlAccessibilityID.Agent.allowConfigWriteToggle]?.value, "off")
+
+      OwlAgentAccessPreferences.setEnabled(true)
+      OwlAgentAccessPreferences.setConfigWriteAllowed(true)
+      let syncDeadline = Date().addingTimeInterval(2)
+      while Date() < syncDeadline {
+        let synced = collectAXByID(from: host)
+        if synced[OwlAccessibilityID.Agent.enabledToggle]?.value == "on"
+          && synced[OwlAccessibilityID.Agent.bridgeStatus]?.value == "listening"
+          && synced[OwlAccessibilityID.Agent.allowConfigWriteToggle]?.value == "on" {
+          break
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+      }
+      nodes = collectAXByID(from: host)
+      XCTAssertEqual(nodes[OwlAccessibilityID.Agent.enabledToggle]?.value, "on")
+      XCTAssertEqual(nodes[OwlAccessibilityID.Agent.bridgeStatus]?.value, "listening")
+      XCTAssertEqual(nodes[OwlAccessibilityID.Agent.allowConfigWriteToggle]?.value, "on")
     }
   }
 
