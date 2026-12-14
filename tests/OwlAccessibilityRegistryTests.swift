@@ -25,7 +25,7 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
 
   func testEveryDeclaredStaticConstantIsRegisteredAndReferencedInSources() throws {
     let registryURL = Self.repoRoot.appendingPathComponent("sources/UI/OwlAccessibilityID.swift")
-    let registrySource = try String(contentsOf: registryURL, encoding: .utf8)
+    let registrySource = Self.stripComments(from: try String(contentsOf: registryURL, encoding: .utf8))
     let declared = try Self.declaredStaticConstants(in: registrySource)
     XCTAssertFalse(declared.isEmpty)
 
@@ -37,25 +37,51 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     let extraInRegistry = OwlAccessibilityID.allStaticIdentifiers.filter { !declaredValues.contains($0) }
     XCTAssertEqual(extraInRegistry, [], "Unexpected entries in allStaticIdentifiers not declared as static let")
 
-    let combinedSources = try Self.combinedSource(under: ["sources"], excluding: registryURL)
+    let combinedSources = Self.stripComments(from: try Self.combinedSource(under: ["sources"], excluding: registryURL))
     let referenced = try Self.referencedIdentifiers(in: combinedSources)
     let unreferenced = declared.filter { !referenced.contains($0.qualifiedName) }.map(\.qualifiedName)
     XCTAssertEqual(unreferenced, [], "OwlAccessibilityID constants must be referenced at least once in sources/")
   }
 
+  func testDynamicHelperPrefixesDoNotCollideWithStaticIdentifiers() throws {
+    let registryURL = Self.repoRoot.appendingPathComponent("sources/UI/OwlAccessibilityID.swift")
+    let registrySource = Self.stripComments(from: try String(contentsOf: registryURL, encoding: .utf8))
+    let dynamicPrefixes = try Self.dynamicHelperPrefixes(in: registrySource)
+    XCTAssertFalse(dynamicPrefixes.isEmpty)
+
+    var collisions: [String] = []
+    for helper in dynamicPrefixes {
+      for staticID in OwlAccessibilityID.allStaticIdentifiers where staticID.hasPrefix(helper.prefix) {
+        collisions.append("\(helper.qualifiedName) (prefix '\(helper.prefix)') collides with static '\(staticID)'")
+      }
+    }
+    XCTAssertEqual(collisions, [], "Dynamic helper prefixes must not collide with static identifiers")
+    XCTAssertTrue(OwlAccessibilityID.Keyboard.fuzzyPair("zh_z").hasPrefix("keyboard.fuzzy.pair."))
+    XCTAssertTrue(OwlAccessibilityID.Appearance.fontOption("system").hasPrefix("appearance.font.option."))
+    XCTAssertTrue(OwlAccessibilityID.AI.providerRow("p1").hasPrefix("ai.provider.row."))
+  }
+
   func testNoRawAccessibilityIdentifierLiteralsRemainInUISources() throws {
     let registryURL = Self.repoRoot.appendingPathComponent("sources/UI/OwlAccessibilityID.swift")
-    let pattern = try NSRegularExpression(pattern: #"(?:\.accessibilityIdentifier|setAccessibilityIdentifier)\s*\(\s*""#)
+    let patterns = [
+      try NSRegularExpression(pattern: #"(?:\.accessibilityIdentifier|setAccessibilityIdentifier|\.owlAccessibilityIdentifier)\s*\(\s*""#),
+      try NSRegularExpression(pattern: #"accessibilityID\s*:\s*""#),
+      try NSRegularExpression(pattern: #"segmentID\s*:\s*\{[^}]*""#)
+    ]
     let directories = ["sources/Settings", "sources/UI", "sources/Voice", "sources/Agent"]
     var violations: [String] = []
 
     for fileURL in try Self.swiftFiles(under: directories, excluding: registryURL) {
-      let content = try String(contentsOf: fileURL, encoding: .utf8)
-      for (index, line) in content.components(separatedBy: .newlines).enumerated() {
-        let range = NSRange(line.startIndex..<line.endIndex, in: line)
-        if pattern.firstMatch(in: line, range: range) != nil {
+      let stripped = Self.stripComments(from: try String(contentsOf: fileURL, encoding: .utf8))
+      let nsContent = stripped as NSString
+      let fullRange = NSRange(location: 0, length: nsContent.length)
+      for pattern in patterns {
+        for match in pattern.matches(in: stripped, range: fullRange) {
+          let prefix = nsContent.substring(to: match.range.location)
+          let lineNumber = prefix.components(separatedBy: .newlines).count
+          let snippet = nsContent.substring(with: match.range).replacingOccurrences(of: "\n", with: " ")
           let relative = fileURL.path.replacingOccurrences(of: Self.repoRoot.path + "/", with: "")
-          violations.append("\(relative):\(index + 1): \(line.trimmingCharacters(in: .whitespaces))")
+          violations.append("\(relative):\(lineNumber): \(snippet)")
         }
       }
     }
@@ -65,7 +91,7 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
 
   func testSharedSettingsComponentsExposeAccessibilityValues() throws {
     let componentsURL = Self.repoRoot.appendingPathComponent("sources/Settings/OwlSettingsComponents.swift")
-    let source = try String(contentsOf: componentsURL, encoding: .utf8)
+    let source = Self.stripComments(from: try String(contentsOf: componentsURL, encoding: .utf8))
 
     for typeName in ["OwlSegmentedControl", "SettingsCheckRow", "SettingsRadioRow", "SettingsToggleRow"] {
       let body = try XCTUnwrap(Self.structBody(named: typeName, in: source), "Missing struct \(typeName)")
@@ -77,6 +103,13 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     XCTAssertFalse(
       radioBody.contains(".accessibilityElement(children: .combine)"),
       "SettingsRadioRow must not combine the HStack or the trailing Picker disappears from the AX tree"
+    )
+
+    let segmentedBody = try XCTUnwrap(Self.structBody(named: "OwlSegmentedControl", in: source))
+    let containerSegment = segmentedBody.components(separatedBy: ".accessibilityElement(children: .contain)").last ?? ""
+    XCTAssertFalse(
+      containerSegment.contains(".accessibilityValue("),
+      "OwlSegmentedControl container AXGroup should not attach ineffective .accessibilityValue"
     )
   }
 
@@ -129,7 +162,7 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     let palette = OwlCandidateTheme.shenda.palette(for: .light)
 
     try withHostedAXWindow(InteractiveControlsHarness(palette: palette)) { host in
-      var nodes = collectAXNodes(from: host)
+      var nodes = collectAXByID(from: host)
       XCTAssertEqual(nodes[OwlAccessibilityID.Agent.enabledToggle]?.value, "on")
       XCTAssertEqual(nodes[OwlAccessibilityID.Shortcuts.shiftSwitchCJK]?.value, "off")
       XCTAssertEqual(nodes[OwlAccessibilityID.Keyboard.inputMethod("doublePinyin")]?.value, "unselected")
@@ -137,6 +170,7 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
         nodes[OwlAccessibilityID.Keyboard.doublePinyinPicker],
         "Trailing Picker inside SettingsRadioRow must stay reachable in the live AX tree"
       )
+      XCTAssertNotNil(nodes[OwlAccessibilityID.Skin.appearance])
       XCTAssertEqual(nodes[OwlAccessibilityID.Skin.appearanceOption("dark")]?.value, "selected")
       XCTAssertEqual(nodes[OwlAccessibilityID.Skin.appearanceOption("light")]?.value, "unselected")
 
@@ -145,7 +179,7 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
       pressAXNode(try XCTUnwrap(nodes[OwlAccessibilityID.Keyboard.inputMethod("doublePinyin")]), in: host)
       pressAXNode(try XCTUnwrap(nodes[OwlAccessibilityID.Skin.appearanceOption("light")]), in: host)
 
-      nodes = collectAXNodes(from: host)
+      nodes = collectAXByID(from: host)
       XCTAssertEqual(nodes[OwlAccessibilityID.Agent.enabledToggle]?.value, "off")
       XCTAssertEqual(nodes[OwlAccessibilityID.Shortcuts.shiftSwitchCJK]?.value, "on")
       XCTAssertEqual(nodes[OwlAccessibilityID.Keyboard.inputMethod("doublePinyin")]?.value, "selected")
@@ -153,20 +187,7 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
       XCTAssertEqual(nodes[OwlAccessibilityID.Skin.appearanceOption("dark")]?.value, "unselected")
     }
 
-    let candidateState = CandidatePanelState()
-    candidateState.preedit = "zhong"
-    candidateState.isVertical = true
-    candidateState.highlightedIndex = 1
-    candidateState.candidates = [
-      CandidateViewModel(id: 0, label: "1", text: "中", comment: nil),
-      CandidateViewModel(id: 1, label: "2", text: "种", comment: nil)
-    ]
-    let candidateNodes = renderAXTree(OwlCandidatePanelView(state: candidateState, onSelect: { _ in }, onPage: { _ in }))
-    XCTAssertEqual(candidateNodes[OwlAccessibilityID.CandidatePanel.preeditHeader]?.value, "zhong")
-    XCTAssertEqual(candidateNodes[OwlAccessibilityID.CandidatePanel.verticalCandidate(0)]?.value, "normal")
-    XCTAssertEqual(candidateNodes[OwlAccessibilityID.CandidatePanel.verticalCandidate(1)]?.value, "highlighted")
-
-    let statusNodes = renderAXTree(
+    let statusNodes = renderAXByID(
       OwlInputStatusView(
         presentation: .init(
           schema: "rime_ice", ascii: true, punctuation: false, fullShape: true, traditional: true,
@@ -184,28 +205,28 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
 
     let hudState = OwlStatusHUDState()
     hudState.message = "中"
-    let hudNodes = renderAXTree(OwlStatusHUDView(state: hudState))
+    let hudNodes = renderAXByID(OwlStatusHUDView(state: hudState))
     XCTAssertEqual(hudNodes[OwlAccessibilityID.StatusHUD.toast]?.value, "中")
 
     let voicePanel = OwlVoiceCapsulePanel()
     voicePanel.present(state: .recording(level: 0.4, duration: 2.0, isHandsFreeLocked: true), anchor: .zero)
     defer { voicePanel.dismiss() }
     pumpAXTree(for: voicePanel.contentView)
-    let voiceNodes = collectAXNodes(from: voicePanel.contentView)
+    let voiceNodes = collectAXByID(from: voicePanel.contentView)
     XCTAssertEqual(voiceNodes[OwlAccessibilityID.VoiceCapsule.panel]?.value, "recording_locked")
 
     let deliveryPanel = OwlAgentDeliveryPanel()
     deliveryPanel.show(text: "preview text", agentName: "Codex") { _ in }
     deliveryPanel.showTarget("TextEdit")
     defer { deliveryPanel.dismiss() }
-    let deliveryNodes = collectAXNodes(from: deliveryPanel.contentView)
+    let deliveryNodes = collectAXByID(from: deliveryPanel.contentView)
     XCTAssertNotNil(deliveryNodes[OwlAccessibilityID.DeliveryPanel.heading])
     XCTAssertEqual(deliveryNodes[OwlAccessibilityID.DeliveryPanel.target]?.value, "将写入：TextEdit 当前的输入框")
     XCTAssertNotNil(deliveryNodes[OwlAccessibilityID.DeliveryPanel.textView])
     XCTAssertEqual(deliveryNodes[OwlAccessibilityID.DeliveryPanel.confirm]?.value, "waiting")
     XCTAssertNotNil(deliveryNodes[OwlAccessibilityID.DeliveryPanel.cancel])
 
-    let diagNodes = renderAXTree(
+    let diagNodes = renderAXByID(
       OwlDiagnosticsPage(palette: palette, theme: .shenda, reduceTransparency: false),
       waitUntil: { nodes in nodes[OwlAccessibilityID.Diagnostics.summaryCode] != nil }
     )
@@ -216,7 +237,7 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
 
     let aboutState = OwlSettingsState()
     aboutState.engineVersion = "0.9.0"
-    let aboutNodes = renderAXTree(
+    let aboutNodes = renderAXByID(
       OwlAboutPage(
         state: aboutState,
         palette: palette,
@@ -231,32 +252,248 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     XCTAssertEqual(aboutNodes[OwlAccessibilityID.About.schemaCount]?.value, "0")
   }
 
+  @MainActor
+  func testTemplateDisclosuresPreserveChildIDsAndUniqueBodyEditor() throws {
+    let palette = OwlCandidateTheme.shenda.palette(for: .light)
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("OwlAccessibilityTemplateTests-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let model = OwlTemplateEditorModel(dataDir: tempDir, category: .general)
+    model.draft.title = "Agent snippet"
+    model.draft.body = "hello"
+    model.draft.invocationMode = .automatic
+    model.draft.isExposedToAgents = true
+
+    let page = OwlTemplatePage(palette: palette, theme: .shenda, reduceTransparency: false, model: model, hasLoadedLibrary: true)
+      .frame(width: 900, height: 760)
+    try withHostedAXWindow(page, size: NSSize(width: 900, height: 760)) { host in
+      let allNodes = collectAXNodes(from: host)
+      let byID = Dictionary(allNodes.compactMap { node in node.identifier.map { ($0, node) } }, uniquingKeysWith: { _, last in last })
+
+      let bodyNodes = allNodes.filter { $0.identifier == OwlAccessibilityID.Templates.body }
+      XCTAssertEqual(bodyNodes.count, 1, "template-body must uniquely identify the editable NSTextView")
+      XCTAssertTrue(bodyNodes.first?.object is NSTextView)
+
+      XCTAssertEqual(byID[OwlAccessibilityID.Templates.advancedDisclosure]?.value, "1")
+      XCTAssertNotNil(byID[OwlAccessibilityID.Templates.invocationMode], "Expanded advancedDisclosure must preserve invocationMode ID")
+      XCTAssertNotNil(byID[OwlAccessibilityID.Templates.expansionMode], "Expanded advancedDisclosure must preserve expansionMode ID")
+      XCTAssertNotNil(byID[OwlAccessibilityID.Templates.bodyType], "Expanded advancedDisclosure must preserve bodyType ID")
+      let exposed = try XCTUnwrap(byID[OwlAccessibilityID.Templates.exposedToAgents], "Expanded advancedDisclosure must preserve exposedToAgents ID")
+      XCTAssertEqual(exposed.value, "on")
+      pressAXNode(exposed, in: host)
+      XCTAssertEqual(collectAXByID(from: host)[OwlAccessibilityID.Templates.exposedToAgents]?.value, "off")
+
+      let libraryLabel = try XCTUnwrap(byID[OwlAccessibilityID.Templates.libraryManagement])
+      let disclosureButton = findDisclosureToggle(near: libraryLabel, in: allNodes)
+      pressAXNode(try XCTUnwrap(disclosureButton, "Missing disclosure toggle for libraryManagement"), in: host)
+      let expandedNodes = collectAXByID(from: host)
+      XCTAssertNotNil(expandedNodes[OwlAccessibilityID.Templates.importRaycast], "Expanded libraryManagement must preserve importRaycast ID")
+      XCTAssertNotNil(expandedNodes[OwlAccessibilityID.Templates.exportBackup], "Expanded libraryManagement must preserve exportBackup ID")
+      XCTAssertNotNil(expandedNodes[OwlAccessibilityID.Templates.disabledAppsDisclosure])
+    }
+  }
+
+  @MainActor
+  func testPromptFillMissingClipboardPreservesPressableContinueButton() throws {
+    var entry = OwlTemplateEntry(title: "clip", body: "Clip: {clipboard}")
+    entry.bodyType = .template
+    entry.syntax = .standard
+    let invocation = OwlTemplateInvocation(
+      content: .template(entry),
+      broker: OwlPanelInsertionBroker(),
+      deliver: { _ in .confirmed },
+      captureContext: { _ in OwlTemplateEngine.FrozenContext(clipboard: .empty) }
+    )
+    let sheet = OwlPromptFillSheet(showsWindows: true)
+    sheet.begin(invocation: invocation)
+    defer { sheet.dismissForNewInvocation() }
+
+    NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+    let contentView = try XCTUnwrap(sheet.window?.contentView)
+    pumpAXTree(for: contentView)
+    let before = collectAXByID(from: contentView)
+    XCTAssertNotNil(before[OwlAccessibilityID.PromptFill.missingClipboard])
+    let continueButton = try XCTUnwrap(
+      before[OwlAccessibilityID.PromptFill.continueEmptyClipboard],
+      "missingClipboard container must not overwrite continueEmptyClipboard button ID"
+    )
+    pressAXNode(continueButton, in: contentView)
+    let after = collectAXByID(from: contentView)
+    XCTAssertNil(after[OwlAccessibilityID.PromptFill.continueEmptyClipboard])
+  }
+
+  @MainActor
+  func testDiagnosticsLayerRowPreservesErrorCodeAndDetailText() throws {
+    let palette = OwlCandidateTheme.shenda.palette(for: .light)
+    let page = OwlDiagnosticsPage(palette: palette, theme: .shenda, reduceTransparency: false)
+    let layer = LayerResult(
+      layer: .enumerate,
+      ok: false,
+      code: "OWL-TIS-001",
+      detail: "TIS enumerate detail message"
+    )
+    try withHostedAXWindow(page.layerRow(layer)) { host in
+      let allNodes = collectAXNodes(from: host)
+      let byID = Dictionary(allNodes.compactMap { node in node.identifier.map { ($0, node) } }, uniquingKeysWith: { _, last in last })
+      XCTAssertEqual(byID[OwlAccessibilityID.Diagnostics.layerRow("enumerate")]?.value, "failed")
+      let visibleTexts = allNodes.flatMap { [$0.title, $0.value, $0.label].compactMap { $0 } }
+      XCTAssertTrue(visibleTexts.contains { $0.contains("OWL-TIS-001") }, "OWL-* code must stay readable in AX children: \(visibleTexts)")
+      XCTAssertTrue(visibleTexts.contains { $0.contains("TIS enumerate detail message") }, "Layer detail must stay readable in AX children: \(visibleTexts)")
+    }
+  }
+
+  @MainActor
+  func testStaticTextValuesAndAXPressOnConvertedTapGestureControls() throws {
+    let palette = OwlCandidateTheme.shenda.palette(for: .light)
+
+    var selectedCandidateID: Int?
+    var expandToggled = false
+    let compactState = CandidatePanelState()
+    compactState.preedit = "zhong"
+    compactState.isVertical = false
+    compactState.showPaging = true
+    compactState.hasNextPage = true
+    compactState.page = 1
+    compactState.highlightedIndex = 0
+    compactState.candidates = [
+      CandidateViewModel(id: 0, label: "1", text: "中", comment: nil),
+      CandidateViewModel(id: 1, label: "2", text: "种", comment: nil)
+    ]
+    try withHostedAXWindow(
+      OwlCandidatePanelView(
+        state: compactState,
+        onSelect: { selectedCandidateID = $0 },
+        onPage: { _ in },
+        onToggleExpand: { expandToggled = true }
+      )
+    ) { host in
+      let nodes = collectAXByID(from: host)
+      XCTAssertEqual(nodes[OwlAccessibilityID.CandidatePanel.preeditHeader]?.value, "zhong")
+      let pageCurrent = try XCTUnwrap(nodes[OwlAccessibilityID.CandidatePanel.pageCurrent])
+      XCTAssertEqual(pageCurrent.role, "AXStaticText")
+      XCTAssertEqual(pageCurrent.value, "2")
+
+      let secondCandidate = try XCTUnwrap(nodes[OwlAccessibilityID.CandidatePanel.currentCandidate(1)])
+      XCTAssertEqual(secondCandidate.value, "normal")
+      pressAXNode(secondCandidate, in: host)
+      XCTAssertEqual(selectedCandidateID, 1)
+
+      let expand = try XCTUnwrap(nodes[OwlAccessibilityID.CandidatePanel.expandToggle])
+      XCTAssertEqual(expand.value, "collapsed")
+      pressAXNode(expand, in: host)
+      XCTAssertTrue(expandToggled)
+    }
+
+    var verticalSelectedID: Int?
+    let verticalState = CandidatePanelState()
+    verticalState.preedit = "zhong"
+    verticalState.isVertical = true
+    verticalState.highlightedIndex = 1
+    verticalState.candidates = [
+      CandidateViewModel(id: 0, label: "1", text: "中", comment: nil),
+      CandidateViewModel(id: 1, label: "2", text: "种", comment: nil)
+    ]
+    try withHostedAXWindow(OwlCandidatePanelView(state: verticalState, onSelect: { verticalSelectedID = $0 }, onPage: { _ in })) { host in
+      let nodes = collectAXByID(from: host)
+      XCTAssertEqual(nodes[OwlAccessibilityID.CandidatePanel.verticalCandidate(0)]?.value, "normal")
+      XCTAssertEqual(nodes[OwlAccessibilityID.CandidatePanel.verticalCandidate(1)]?.value, "highlighted")
+      pressAXNode(try XCTUnwrap(nodes[OwlAccessibilityID.CandidatePanel.verticalCandidate(0)]), in: host)
+      XCTAssertEqual(verticalSelectedID, 0)
+    }
+
+    let originalSkin = OwlCandidatePanelSettings.live.currentSkin()
+    let skinState = OwlSettingsState()
+    let firstSkin = OwlSkin.allCases[0]
+    let secondSkin = OwlSkin.allCases[1]
+    skinState.skin = firstSkin
+    defer { OwlCandidatePanelSettings.live.edit(.skin(originalSkin), state: skinState, onChange: {}) }
+    var skinChangedCount = 0
+    try withHostedAXWindow(
+      OwlSkinPage(
+        state: skinState,
+        palette: palette,
+        theme: .shenda,
+        reduceTransparency: false,
+        onPanelPreferencesChanged: { skinChangedCount += 1 }
+      )
+    ) { host in
+      let nodes = collectAXByID(from: host)
+      let targetCard = try XCTUnwrap(nodes[OwlAccessibilityID.Skin.skinCard(secondSkin.rawValue)])
+      XCTAssertEqual(targetCard.value, "unselected")
+      pressAXNode(targetCard, in: host)
+      XCTAssertEqual(skinState.skin, secondSkin)
+      XCTAssertGreaterThan(skinChangedCount, 0)
+      XCTAssertEqual(collectAXByID(from: host)[OwlAccessibilityID.Skin.skinCard(secondSkin.rawValue)]?.value, "selected")
+    }
+
+    var pickedGlyph: String?
+    try withHostedAXWindow(OwlEmojiPanelView(onPick: { pickedGlyph = $0 }, onClose: {}), size: NSSize(width: 400, height: 340)) { host in
+      let nodes = collectAXByID(from: host)
+      let tab = try XCTUnwrap(nodes[OwlAccessibilityID.EmojiPanel.categoryTab(OwlEmojiCategory.emoji.rawValue)])
+      pressAXNode(tab, in: host)
+      let afterTab = collectAXNodes(from: host)
+      let firstGlyph = try XCTUnwrap(afterTab.first { ($0.identifier ?? "").hasPrefix("emojiPanel.glyph.") })
+      pressAXNode(firstGlyph, in: host)
+      XCTAssertNotNil(pickedGlyph)
+    }
+
+    try withHostedAXWindow(
+      OwlOnboardingView(
+        onOpenSystemSettings: {},
+        onSelectSchema: { _ in },
+        onOpenInputSettings: {},
+        onFinish: {},
+        initialStep: 3
+      ),
+      size: NSSize(width: 720, height: 480)
+    ) { host in
+      let nodes = collectAXByID(from: host)
+      let stepper = try XCTUnwrap(nodes[OwlAccessibilityID.Onboarding.stepper])
+      XCTAssertEqual(stepper.role, "AXStaticText")
+      XCTAssertEqual(stepper.value, "4/5:选方案")
+
+      let wubiCard = try XCTUnwrap(nodes[OwlAccessibilityID.Onboarding.schemeCard("wubi86_jidian")])
+      XCTAssertEqual(wubiCard.value, "unselected")
+      pressAXNode(wubiCard, in: host)
+      XCTAssertEqual(collectAXByID(from: host)[OwlAccessibilityID.Onboarding.schemeCard("wubi86_jidian")]?.value, "selected")
+    }
+  }
+
   private struct AXSnapshot {
-    let identifier: String
+    let identifier: String?
+    let role: String?
+    let title: String?
+    let label: String?
     let value: String?
+    let parent: NSObject?
     let object: NSObject
   }
 
   @MainActor
   private func withHostedAXWindow<Content: View>(
     _ view: Content,
+    size: NSSize? = nil,
     waitUntil predicate: (([String: AXSnapshot]) -> Bool)? = nil,
     body: (NSHostingView<Content>) throws -> Void
   ) rethrows {
     NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
     let host = NSHostingView(rootView: view)
+    let initialRect = NSRect(origin: .zero, size: size ?? NSSize(width: 640, height: 480))
     let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+      contentRect: initialRect,
       styleMask: [.borderless], backing: .buffered, defer: false
     )
     window.contentView = host
-    window.setContentSize(NSSize(width: max(host.fittingSize.width, 460), height: max(host.fittingSize.height, 260)))
+    let targetSize = size ?? NSSize(width: max(host.fittingSize.width, 460), height: max(host.fittingSize.height, 260))
+    window.setContentSize(targetSize)
     window.orderFront(nil)
     defer { window.orderOut(nil) }
     pumpAXTree(for: host)
     if let predicate {
       let deadline = Date().addingTimeInterval(2)
-      while !predicate(collectAXNodes(from: host)) && Date() < deadline {
+      while !predicate(collectAXByID(from: host)) && Date() < deadline {
         RunLoop.main.run(until: Date().addingTimeInterval(0.02))
       }
     }
@@ -264,24 +501,48 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
   }
 
   @MainActor
-  private func renderAXTree<Content: View>(
+  private func renderAXByID<Content: View>(
     _ view: Content,
     waitUntil predicate: (([String: AXSnapshot]) -> Bool)? = nil
   ) -> [String: AXSnapshot] {
     var result: [String: AXSnapshot] = [:]
     withHostedAXWindow(view, waitUntil: predicate) { host in
-      result = collectAXNodes(from: host)
+      result = collectAXByID(from: host)
     }
     return result
   }
 
   @MainActor
-  private func pressAXNode(_ snapshot: AXSnapshot, in host: NSView) {
-    let pressSelector = #selector(NSAccessibilityProtocol.accessibilityPerformPress)
-    XCTAssertTrue(snapshot.object.responds(to: pressSelector), "\(snapshot.identifier) must support AXPress")
-    _ = snapshot.object.perform(pressSelector)
+  private func pressAXNode(_ snapshot: AXSnapshot, in host: NSView, file: StaticString = #filePath, line: UInt = #line) {
+    let selector = #selector(NSAccessibilityProtocol.accessibilityPerformPress)
+    XCTAssertTrue(snapshot.object.responds(to: selector), "\(snapshot.identifier ?? "<unnamed>") must respond to AXPress", file: file, line: line)
+    let method = snapshot.object.method(for: selector)
+    typealias PressIMP = @convention(c) (AnyObject, Selector) -> ObjCBool
+    let press = unsafeBitCast(method, to: PressIMP.self)
+    XCTAssertTrue(
+      press(snapshot.object, selector).boolValue,
+      "accessibilityPerformPress() returned false for \(snapshot.identifier ?? snapshot.role ?? "<unnamed>")",
+      file: file,
+      line: line
+    )
     RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     host.layoutSubtreeIfNeeded()
+  }
+
+  private func findDisclosureToggle(near labelNode: AXSnapshot, in nodes: [AXSnapshot]) -> AXSnapshot? {
+    let pressSelector = #selector(NSAccessibilityProtocol.accessibilityPerformPress)
+    if labelNode.role == "AXDisclosureTriangle" || labelNode.role == "AXButton" {
+      return labelNode
+    }
+    if let parent = labelNode.parent {
+      if let sibling = nodes.first(where: { $0.parent === parent && $0.role == "AXDisclosureTriangle" }) {
+        return sibling
+      }
+      if let parentNode = nodes.first(where: { $0.object === parent && $0.object.responds(to: pressSelector) }) {
+        return parentNode
+      }
+    }
+    return nodes.first { $0.role == "AXDisclosureTriangle" }
   }
 
   @MainActor
@@ -292,18 +553,32 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     while (view.accessibilityChildren() ?? []).isEmpty && Date() < deadline {
       RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.02))
   }
 
-  private func collectAXNodes(from root: Any?) -> [String: AXSnapshot] {
+  private func collectAXByID(from root: Any?) -> [String: AXSnapshot] {
     var result: [String: AXSnapshot] = [:]
-    var queue: [Any] = root.map { [$0] } ?? []
+    for node in collectAXNodes(from: root) {
+      if let identifier = node.identifier {
+        result[identifier] = node
+      }
+    }
+    return result
+  }
+
+  private func collectAXNodes(from root: Any?) -> [AXSnapshot] {
+    var result: [AXSnapshot] = []
+    var queue: [(Any, NSObject?)] = root.map { [($0, nil)] } ?? []
     var visited: Set<ObjectIdentifier> = []
     let identifierSelector = #selector(NSAccessibilityProtocol.accessibilityIdentifier)
+    let roleSelector = #selector(NSAccessibilityProtocol.accessibilityRole)
+    let titleSelector = #selector(NSAccessibilityProtocol.accessibilityTitle)
+    let labelSelector = #selector(NSAccessibilityProtocol.accessibilityLabel)
     let valueSelector = #selector(NSAccessibilityProtocol.accessibilityValue)
     let childrenSelector = #selector(NSAccessibilityProtocol.accessibilityChildren)
 
     while !queue.isEmpty {
-      let current = queue.removeFirst()
+      let (current, parent) = queue.removeFirst()
       let obj = current as AnyObject
       guard visited.insert(ObjectIdentifier(obj)).inserted else { continue }
 
@@ -317,35 +592,30 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
                   !rawID.isEmpty {
           identifier = rawID
         }
-        if let identifier {
-          let rawValue: Any? = nsObject.responds(to: valueSelector)
-            ? nsObject.perform(valueSelector)?.takeUnretainedValue()
-            : nil
-          let valueText = rawValue.map { ($0 as? String) ?? String(describing: $0) }
-          result[identifier] = AXSnapshot(identifier: identifier, value: valueText, object: nsObject)
-        }
+        let role = Self.axString(on: nsObject, selector: roleSelector)
+        let title = Self.axString(on: nsObject, selector: titleSelector)
+        let label = Self.axString(on: nsObject, selector: labelSelector)
+        let value = Self.axString(on: nsObject, selector: valueSelector)
+        result.append(AXSnapshot(identifier: identifier, role: role, title: title, label: label, value: value, parent: parent, object: nsObject))
+
         if nsObject.responds(to: childrenSelector),
            let children = nsObject.perform(childrenSelector)?.takeUnretainedValue() as? [Any] {
-          queue.append(contentsOf: children)
+          queue.append(contentsOf: children.map { ($0, nsObject) })
         }
-      }
-      if let view = current as? NSView {
-        queue.append(contentsOf: view.subviews)
+        if let view = current as? NSView {
+          queue.append(contentsOf: view.subviews.map { ($0, nsObject) })
+        }
       }
     }
     return result
   }
 
-  private static func referencedIdentifiers(in source: String) throws -> Set<String> {
-    let regex = try NSRegularExpression(pattern: #"OwlAccessibilityID\.([A-Za-z0-9_]+\.[A-Za-z0-9_]+)"#)
-    let nsSource = source as NSString
-    let matches = regex.matches(in: source, range: NSRange(location: 0, length: nsSource.length))
-    var referenced: Set<String> = []
-    referenced.reserveCapacity(matches.count)
-    for match in matches {
-      referenced.insert(nsSource.substring(with: match.range(at: 1)))
-    }
-    return referenced
+  private static func axString(on object: NSObject, selector: Selector) -> String? {
+    guard object.responds(to: selector),
+          let raw = object.perform(selector)?.takeUnretainedValue() else { return nil }
+    if let text = raw as? String { return text }
+    if let role = raw as? NSAccessibility.Role { return role.rawValue }
+    return String(describing: raw)
   }
 
   private struct DeclaredConstant {
@@ -353,10 +623,72 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     let value: String
   }
 
+  private struct DynamicPrefix {
+    let qualifiedName: String
+    let prefix: String
+  }
+
+  private static func stripComments(from source: String) -> String {
+    var output = ""
+    output.reserveCapacity(source.count)
+    let chars = Array(source)
+    var index = 0
+    var inString = false
+    var inLineComment = false
+    var blockDepth = 0
+
+    while index < chars.count {
+      let current = chars[index]
+      let next: Character? = index + 1 < chars.count ? chars[index + 1] : nil
+      if inLineComment {
+        if current == "\n" {
+          inLineComment = false
+          output.append(current)
+        }
+        index += 1
+      } else if blockDepth > 0 {
+        if current == "/" && next == "*" {
+          blockDepth += 1
+          index += 2
+        } else if current == "*" && next == "/" {
+          blockDepth -= 1
+          index += 2
+        } else {
+          if current == "\n" { output.append("\n") }
+          index += 1
+        }
+      } else if inString {
+        output.append(current)
+        if current == "\\" && next != nil {
+          output.append(next!)
+          index += 2
+        } else {
+          if current == "\"" { inString = false }
+          index += 1
+        }
+      } else {
+        if current == "/" && next == "/" {
+          inLineComment = true
+          index += 2
+        } else if current == "/" && next == "*" {
+          blockDepth = 1
+          index += 2
+        } else {
+          if current == "\"" { inString = true }
+          output.append(current)
+          index += 1
+        }
+      }
+    }
+    return output
+  }
+
   private static func declaredStaticConstants(in source: String) throws -> [DeclaredConstant] {
     let enumRegex = try NSRegularExpression(pattern: #"^\s*enum\s+([A-Za-z0-9_]+)\s*\{"#)
     let constRegex = try NSRegularExpression(pattern: #"^\s*static\s+let\s+([A-Za-z0-9_]+)\s*=\s*"([^"]*)""#)
     var currentNamespace: String?
+    var namespaceDepth = 0
+    var depth = 0
     var results: [DeclaredConstant] = []
 
     for line in source.components(separatedBy: .newlines) {
@@ -364,12 +696,16 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
       if let match = enumRegex.firstMatch(in: line, range: range),
          let nameRange = Range(match.range(at: 1), in: line) {
         let name = String(line[nameRange])
+        let delta = braceDelta(in: line)
+        depth += delta
         if name != "OwlAccessibilityID" {
           currentNamespace = name
+          namespaceDepth = depth
         }
         continue
       }
       if let namespace = currentNamespace,
+         depth == namespaceDepth,
          let match = constRegex.firstMatch(in: line, range: range),
          let nameRange = Range(match.range(at: 1), in: line),
          let valueRange = Range(match.range(at: 2), in: line) {
@@ -377,8 +713,89 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
         let value = String(line[valueRange])
         results.append(DeclaredConstant(qualifiedName: "\(namespace).\(constantName)", value: value))
       }
+      depth += braceDelta(in: line)
+      if currentNamespace != nil && depth < namespaceDepth {
+        currentNamespace = nil
+        namespaceDepth = 0
+      }
     }
     return results
+  }
+
+  private static func dynamicHelperPrefixes(in source: String) throws -> [DynamicPrefix] {
+    let enumRegex = try NSRegularExpression(pattern: #"^\s*enum\s+([A-Za-z0-9_]+)\s*\{"#)
+    let prefixVarRegex = try NSRegularExpression(pattern: #"^\s*static\s+var\s+([A-Za-z0-9_]+)\s*:\s*String\s*\{\s*"([^"]+)"\s*\}"#)
+    let funcRegex = try NSRegularExpression(pattern: #"^\s*static\s+func\s+([A-Za-z0-9_]+)\([^)]*\)\s*->\s*String\s*\{\s*"([^"]+)"#)
+    var currentNamespace: String?
+    var namespaceDepth = 0
+    var depth = 0
+    var prefixVars: [String: String] = [:]
+    var results: [DynamicPrefix] = []
+
+    for line in source.components(separatedBy: .newlines) {
+      let range = NSRange(line.startIndex..<line.endIndex, in: line)
+      if let match = enumRegex.firstMatch(in: line, range: range),
+         let nameRange = Range(match.range(at: 1), in: line) {
+        let name = String(line[nameRange])
+        depth += braceDelta(in: line)
+        if name != "OwlAccessibilityID" {
+          currentNamespace = name
+          namespaceDepth = depth
+          prefixVars = [:]
+        }
+        continue
+      }
+      if let namespace = currentNamespace, depth == namespaceDepth {
+        if let match = prefixVarRegex.firstMatch(in: line, range: range),
+           let keyRange = Range(match.range(at: 1), in: line),
+           let valRange = Range(match.range(at: 2), in: line) {
+          prefixVars[String(line[keyRange])] = String(line[valRange])
+        } else if let match = funcRegex.firstMatch(in: line, range: range),
+                  let funcRange = Range(match.range(at: 1), in: line),
+                  let templateRange = Range(match.range(at: 2), in: line) {
+          var template = String(line[templateRange])
+          for (key, value) in prefixVars {
+            template = template.replacingOccurrences(of: "\\(\(key))", with: value)
+          }
+          if let interp = template.range(of: "\\(") {
+            let prefix = String(template[..<interp.lowerBound])
+            if !prefix.isEmpty {
+              results.append(DynamicPrefix(qualifiedName: "\(namespace).\(line[funcRange])", prefix: prefix))
+            }
+          }
+        }
+      }
+      depth += braceDelta(in: line)
+      if currentNamespace != nil && depth < namespaceDepth {
+        currentNamespace = nil
+        namespaceDepth = 0
+      }
+    }
+    return results
+  }
+
+  private static func braceDelta(in line: String) -> Int {
+    var delta = 0
+    var inString = false
+    var escaped = false
+    for character in line {
+      if inString {
+        if escaped {
+          escaped = false
+        } else if character == "\\" {
+          escaped = true
+        } else if character == "\"" {
+          inString = false
+        }
+      } else if character == "\"" {
+        inString = true
+      } else if character == "{" {
+        delta += 1
+      } else if character == "}" {
+        delta -= 1
+      }
+    }
+    return delta
   }
 
   private static func swiftFiles(under relativeDirectories: [String], excluding excludedURL: URL) throws -> [URL] {
@@ -401,14 +818,38 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
       .joined(separator: "\n")
   }
 
+  private static func referencedIdentifiers(in source: String) throws -> Set<String> {
+    let regex = try NSRegularExpression(pattern: #"OwlAccessibilityID\.([A-Za-z0-9_]+\.[A-Za-z0-9_]+)"#)
+    let nsSource = source as NSString
+    let matches = regex.matches(in: source, range: NSRange(location: 0, length: nsSource.length))
+    var referenced: Set<String> = []
+    referenced.reserveCapacity(matches.count)
+    for match in matches {
+      referenced.insert(nsSource.substring(with: match.range(at: 1)))
+    }
+    return referenced
+  }
+
   private static func structBody(named name: String, in source: String) -> String? {
     guard let start = source.range(of: "struct \(name)") else { return nil }
     var index = start.lowerBound
     var depth = 0
     var opened = false
+    var inString = false
+    var escaped = false
     while index < source.endIndex {
       let character = source[index]
-      if character == "{" {
+      if inString {
+        if escaped {
+          escaped = false
+        } else if character == "\\" {
+          escaped = true
+        } else if character == "\"" {
+          inString = false
+        }
+      } else if character == "\"" {
+        inString = true
+      } else if character == "{" {
         depth += 1
         opened = true
       } else if character == "}" {

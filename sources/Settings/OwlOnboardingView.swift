@@ -126,10 +126,11 @@ struct OwlOnboardingView: View {
         .foregroundStyle(palette.ink3)
     }
     .padding(.bottom, 22)
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel("第 \(step + 1) 步，共 \(stepCount) 步，\(stepNames[step])")
-    .accessibilityValue("\(step + 1)/\(stepCount):\(stepNames[step])")
-    .accessibilityIdentifier(OwlAccessibilityID.Onboarding.stepper)
+    .accessibilityRepresentation {
+      Text("第 \(step + 1) 步，共 \(stepCount) 步，\(stepNames[step])")
+        .accessibilityValue("\(step + 1)/\(stepCount):\(stepNames[step])")
+        .accessibilityIdentifier(OwlAccessibilityID.Onboarding.stepper)
+    }
   }
 
   private func stepperDot(_ index: Int) -> some View {
@@ -279,32 +280,36 @@ struct OwlOnboardingView: View {
   private func schemeCard(_ item: OnboardingScheme) -> some View {
     let selected = item == scheme
     let locked = deploying || deployed
-    return VStack(alignment: .leading, spacing: 7) {
-      HStack {
-        Text(item.glyph)
-          .font(.system(size: 15, weight: .semibold))
-          .foregroundStyle(selected ? palette.onAccent : palette.ink2)
-          .frame(width: 30, height: 30)
-          .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? palette.accent : palette.card) }
-        Spacer(minLength: 0)
-        if item.recommended {
-          Text("推荐")
-            .font(.system(size: 10))
-            .foregroundStyle(palette.accent)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(accentSoft) }
+    return Button {
+      if !locked { scheme = item }
+    } label: {
+      VStack(alignment: .leading, spacing: 7) {
+        HStack {
+          Text(item.glyph)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(selected ? palette.onAccent : palette.ink2)
+            .frame(width: 30, height: 30)
+            .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? palette.accent : palette.card) }
+          Spacer(minLength: 0)
+          if item.recommended {
+            Text("推荐")
+              .font(.system(size: 10))
+              .foregroundStyle(palette.accent)
+              .padding(.horizontal, 6).padding(.vertical, 2)
+              .background { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(accentSoft) }
+          }
         }
+        Text(item.name).font(.system(size: 13, weight: .medium)).foregroundStyle(palette.ink)
+        Text(item.code).font(.system(size: 11, design: .monospaced)).foregroundStyle(palette.ink3)
       }
-      Text(item.name).font(.system(size: 13, weight: .medium)).foregroundStyle(palette.ink)
-      Text(item.code).font(.system(size: 11, design: .monospaced)).foregroundStyle(palette.ink3)
+      .padding(14)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(palette.card2) }
+      .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? palette.accent : Color.clear, lineWidth: 2) }
+      .opacity(locked && !selected ? 0.5 : 1)
+      .contentShape(Rectangle())
     }
-    .padding(14)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(palette.card2) }
-    .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? palette.accent : Color.clear, lineWidth: 2) }
-    .opacity(locked && !selected ? 0.5 : 1)
-    .contentShape(Rectangle())
-    .onTapGesture { if !locked { scheme = item } }
+    .buttonStyle(.owlPlain)
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     .accessibilityLabel("\(item.name) \(item.code)\(item.recommended ? " 推荐" : "")")

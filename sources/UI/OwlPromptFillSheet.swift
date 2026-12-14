@@ -202,7 +202,9 @@ private struct OwlPromptFillView: View {
             .font(.caption).foregroundStyle(.secondary)
           Button("本次按空文本继续") { model.continueWithEmptyClipboard() }
             .accessibilityIdentifier(OwlAccessibilityID.PromptFill.continueEmptyClipboard)
-        }.accessibilityIdentifier(OwlAccessibilityID.PromptFill.missingClipboard)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(OwlAccessibilityID.PromptFill.missingClipboard)
       }
       if let failure = model.invocation.preparationFailure, model.isEditing {
         Text(failure.message).font(.callout)

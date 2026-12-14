@@ -47,40 +47,42 @@ struct OwlSkinPage: View {
 
   private func skinCardCell(_ skin: OwlSkin) -> some View {
     let selected = skin == state.skin
-    return HStack(spacing: 12) {
-      RoundedRectangle(cornerRadius: 9, style: .continuous)
-        .fill(skin.swatch)
-        .frame(width: 38, height: 38)
-        .overlay {
-          RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .strokeBorder(.black.opacity(0.12), lineWidth: 0.5)
-        }
-      VStack(alignment: .leading, spacing: 2) {
-        Text(skin.displayName)
-          .font(.system(size: 13.5, weight: .medium))
-          .foregroundStyle(palette.ink)
-      }
-      Spacer(minLength: 4)
-      if selected {
-        Image(systemName: "checkmark")
-          .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(palette.accent)
-      }
-    }
-    .padding(14)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background {
-      RoundedRectangle(cornerRadius: 11, style: .continuous).fill(palette.card2)
-    }
-    .overlay {
-      RoundedRectangle(cornerRadius: 11, style: .continuous)
-        .strokeBorder(selected ? palette.accent : Color.clear, lineWidth: 2)
-    }
-    .contentShape(Rectangle())
-    .onTapGesture {
+    return Button {
       OwlCandidatePanelSettings.live.edit(
         .skin(skin), state: state, onChange: onPanelPreferencesChanged)
+    } label: {
+      HStack(spacing: 12) {
+        RoundedRectangle(cornerRadius: 9, style: .continuous)
+          .fill(skin.swatch)
+          .frame(width: 38, height: 38)
+          .overlay {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+              .strokeBorder(.black.opacity(0.12), lineWidth: 0.5)
+          }
+        VStack(alignment: .leading, spacing: 2) {
+          Text(skin.displayName)
+            .font(.system(size: 13.5, weight: .medium))
+            .foregroundStyle(palette.ink)
+        }
+        Spacer(minLength: 4)
+        if selected {
+          Image(systemName: "checkmark")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(palette.accent)
+        }
+      }
+      .padding(14)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background {
+        RoundedRectangle(cornerRadius: 11, style: .continuous).fill(palette.card2)
+      }
+      .overlay {
+        RoundedRectangle(cornerRadius: 11, style: .continuous)
+          .strokeBorder(selected ? palette.accent : Color.clear, lineWidth: 2)
+      }
+      .contentShape(Rectangle())
     }
+    .buttonStyle(.owlPlain)
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     .accessibilityLabel(skin.displayName)

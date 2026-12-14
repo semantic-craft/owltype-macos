@@ -112,7 +112,7 @@ struct OwlAboutPage: View {
     .padding(.vertical, 8)
     if let accessibilityID {
       row.accessibilityRepresentation {
-        Text(label)
+        Text("\(label)：\(value)")
           .accessibilityValue(accessibilityValue ?? value)
           .accessibilityIdentifier(accessibilityID)
       }
@@ -256,15 +256,20 @@ struct OwlDiagnosticsPage: View {
   }
 
   @ViewBuilder
-  private func layerRow(_ layer: LayerResult) -> some View {
+  func layerRow(_ layer: LayerResult) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 8) {
-        Text(Self.glyph(layer.ok))
-          .font(.system(size: 14, weight: .bold))
-          .foregroundStyle(Self.color(layer.ok, palette: palette))
-        Text(Self.layerName(layer.layer))
-          .font(.system(size: 14))
-          .foregroundStyle(palette.ink)
+        HStack(spacing: 8) {
+          Text(Self.glyph(layer.ok))
+            .font(.system(size: 14, weight: .bold))
+            .foregroundStyle(Self.color(layer.ok, palette: palette))
+          Text(Self.layerName(layer.layer))
+            .font(.system(size: 14))
+            .foregroundStyle(palette.ink)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(layer.ok == true ? "ok" : (layer.ok == false ? "failed" : "unknown"))
+        .accessibilityIdentifier(OwlAccessibilityID.Diagnostics.layerRow(layer.layer.rawValue))
         if let code = layer.code {
           Spacer(minLength: 8)
           Text(code)
@@ -280,11 +285,7 @@ struct OwlDiagnosticsPage: View {
     }
     .padding(.vertical, 8)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .accessibilityRepresentation {
-      Text(Self.layerName(layer.layer))
-        .accessibilityValue(layer.ok == true ? "ok" : (layer.ok == false ? "failed" : "unknown"))
-        .accessibilityIdentifier(OwlAccessibilityID.Diagnostics.layerRow(layer.layer.rawValue))
-    }
+    .accessibilityElement(children: .contain)
   }
 
   // MARK: Identity / data root
@@ -380,7 +381,7 @@ struct OwlDiagnosticsPage: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     if let accessibilityID {
       row.accessibilityRepresentation {
-        Text(label)
+        Text("\(label)：\(value)")
           .accessibilityValue(accessibilityValue ?? value)
           .accessibilityIdentifier(accessibilityID)
       }

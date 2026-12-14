@@ -209,10 +209,6 @@ struct OwlSegmentedControl<Value: Hashable>: View {
     self.segmentID = segmentID
   }
 
-  private var selectedTitle: String {
-    options.first(where: { $0.1 == selection })?.0 ?? ""
-  }
-
   var body: some View {
     HStack(spacing: 3) {
       ForEach(options.indices, id: \.self) { index in
@@ -250,7 +246,6 @@ struct OwlSegmentedControl<Value: Hashable>: View {
     .opacity(isEnabled ? 1 : 0.5)
     .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: selection)
     .accessibilityElement(children: .contain)
-    .accessibilityValue(selectedTitle)
     .owlAccessibilityIdentifier(accessibilityID)
   }
 }

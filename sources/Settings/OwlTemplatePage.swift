@@ -298,11 +298,11 @@ struct OwlTemplatePage: View {
     }
   }
   private var libraryManagementDisclosure: some View {
-    DisclosureGroup("库管理与导入导出") {
+    DisclosureGroup {
       VStack(alignment: .leading, spacing: 8) {
         Button("导入 Raycast JSON…") { withSavedDraft { chooseRaycastImport() } }.disabled(!hasLoadedLibrary || !model.canEdit).accessibilityIdentifier(OwlAccessibilityID.Templates.importRaycast)
         Button("导出模板库 JSON…", action: exportBackup).disabled(!hasLoadedLibrary || !model.canEdit).accessibilityIdentifier(OwlAccessibilityID.Templates.exportBackup)
-        DisclosureGroup("禁用自动展开的应用") {
+        DisclosureGroup {
           VStack(alignment: .leading, spacing: 8) {
             Text("仅在法墨激活时工作。多个工具使用同一触发词时，请自行选择由哪个工具处理。").font(.caption).foregroundStyle(palette.ink3)
             ForEach(model.disabledBundleIDs, id: \.self) { bundleID in
@@ -316,9 +316,10 @@ struct OwlTemplatePage: View {
             }
             TextField("或手动输入 bundle ID（如 com.apple.TextEdit）", text: $disabledBundleIDInput).textFieldStyle(.roundedBorder).accessibilityIdentifier(OwlAccessibilityID.Templates.automaticDisabledApp)
           }.padding(.top, 6)
-        }.accessibilityIdentifier(OwlAccessibilityID.Templates.disabledAppsDisclosure)
+        } label: { Text("禁用自动展开的应用").accessibilityIdentifier(OwlAccessibilityID.Templates.disabledAppsDisclosure) }
       }.padding(.top, 8)
-    }.font(.system(size: 12.5, weight: .medium)).foregroundStyle(palette.ink2).accessibilityIdentifier(OwlAccessibilityID.Templates.libraryManagement)
+    } label: { Text("库管理与导入导出").accessibilityIdentifier(OwlAccessibilityID.Templates.libraryManagement) }
+      .font(.system(size: 12.5, weight: .medium)).foregroundStyle(palette.ink2)
   }
   private var stickySaveBar: some View {
     VStack(spacing: 0) { SettingsCardDivider(palette: palette); saveBar.padding(.horizontal, 16).padding(.vertical, 12) }.background(palette.card2)
@@ -427,7 +428,7 @@ struct OwlTemplatePage: View {
         OwlTemplateBodyEditor(
           documentID: model.draft.id, text: Binding(get: { model.draft.body }, set: { model.setBody($0) }),
           selectedRange: $model.bodySelection, pendingCaretLocation: $model.pendingCaretLocation, diagnosticSelection: $diagnosticSelection, palette: palette
-        ).frame(height: 172).owlSurface(palette.card2, border: palette.ink.opacity(0.14)).accessibilityIdentifier(OwlAccessibilityID.Templates.body)
+        ).frame(height: 172).owlSurface(palette.card2, border: palette.ink.opacity(0.14))
         if !preview.diagnostics.isEmpty { diagnosticsView(preview.diagnostics) }
         if presentation.showPreviewSection { SettingsCardDivider(palette: palette); previewSection(parsed: parsed, preview: preview) }
       }
@@ -617,7 +618,7 @@ private struct OwlTemplateAdvancedCard: View {
   @State private var newTag = ""; @State private var temporalFormat = ""; @State private var temporalOffset = ""
   var body: some View {
     SettingsCard(title: "", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      DisclosureGroup("高级设置", isExpanded: $showAdvanced) {
+      DisclosureGroup(isExpanded: $showAdvanced) {
         VStack(alignment: .leading, spacing: 12) {
           Picker("调用方式", selection: Binding(get: { model.draft.invocationMode }, set: { model.setInvocationMode($0) })) {
             Text("仅搜索").tag(OwlTemplateEntry.InvocationMode.searchOnly); Text("候选确认（大写 K）").tag(OwlTemplateEntry.InvocationMode.candidate); Text("自动展开").tag(OwlTemplateEntry.InvocationMode.automatic)
@@ -674,8 +675,8 @@ private struct OwlTemplateAdvancedCard: View {
             isOn: model.draft.isExposedToAgents, palette: palette, accessibilityID: OwlAccessibilityID.Templates.exposedToAgents
           ) { model.draft.isExposedToAgents.toggle() }
         }.padding(.top, 10)
-      }.font(.system(size: 13, weight: .medium)).foregroundStyle(palette.ink)
-        .accessibilityValue(showAdvanced ? "expanded" : "collapsed").accessibilityIdentifier(OwlAccessibilityID.Templates.advancedDisclosure)
+      } label: { Text("高级设置").accessibilityIdentifier(OwlAccessibilityID.Templates.advancedDisclosure) }
+        .font(.system(size: 13, weight: .medium)).foregroundStyle(palette.ink)
     }
   }
 }

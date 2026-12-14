@@ -23,7 +23,6 @@ struct OwlRaycastImportView: View {
           preview.setAutomatic(enabled)
         }
       )).accessibilityIdentifier(OwlAccessibilityID.Templates.raycastImportAutomatic)
-        .accessibilityValue(enableAutomatic ? "on" : "off")
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 14) {
           ForEach(preview.rows.indices, id: \.self) { index in

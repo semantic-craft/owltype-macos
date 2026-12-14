@@ -57,7 +57,7 @@ enum OwlAccessibilityID {
     static func inputMethod(_ rawValue: String) -> String { "keyboard.inputMethod.\(rawValue)" }
     static func appMemoryForget(_ bundleID: String) -> String { "keyboard.appMemory.forget.\(bundleID)" }
     static func appEnglishRemove(_ bundleID: String) -> String { "keyboard.appEnglish.remove.\(bundleID)" }
-    static func fuzzyPair(_ key: String) -> String { "keyboard.fuzzy.\(key)" }
+    static func fuzzyPair(_ key: String) -> String { "keyboard.fuzzy.pair.\(key)" }
     static func wubiCandidateModeOption(_ rawValue: String) -> String { "keyboard.wubi.candidateMode.\(rawValue)" }
   }
 
@@ -95,7 +95,7 @@ enum OwlAccessibilityID {
 
     static func orientationOption(_ rawValue: String) -> String { "appearance.orientation.\(rawValue)" }
     static func scrollRowsOption(_ count: Int) -> String { "appearance.scrollRows.\(count)" }
-    static func fontOption(_ rawValue: String) -> String { "appearance.font.\(rawValue)" }
+    static func fontOption(_ rawValue: String) -> String { "appearance.font.option.\(rawValue)" }
     static func fontSizeOption(_ rawValue: String) -> String { "appearance.fontSize.\(rawValue)" }
     static func pageSizeOption(_ count: Int) -> String { "appearance.pageSize.\(count)" }
     static func candidateFormatOption(_ rawValue: String) -> String { "appearance.candidateFormat.\(rawValue)" }
@@ -217,9 +217,9 @@ enum OwlAccessibilityID {
     static let aiWritingPanel = "ai.capability.writingPanel"
     static let askWebSearch = "ai.capability.askWebSearch"
 
-    static func providerRow(_ profileID: String) -> String { "ai.provider.\(profileID)" }
-    static func providerEdit(_ profileID: String) -> String { "ai.provider.\(profileID).edit" }
-    static func providerDelete(_ profileID: String) -> String { "ai.provider.\(profileID).delete" }
+    static func providerRow(_ profileID: String) -> String { "ai.provider.row.\(profileID)" }
+    static func providerEdit(_ profileID: String) -> String { "ai.provider.row.\(profileID).edit" }
+    static func providerDelete(_ profileID: String) -> String { "ai.provider.row.\(profileID).delete" }
   }
 
   enum Agent {

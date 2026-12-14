@@ -157,41 +157,47 @@ struct OwlEmojiPanelView: View {
   private func glyphCell(_ glyph: OwlGlyph) -> some View {
     let selected = glyph.char == picked
     let size: CGFloat = glyph.char.count > 1 ? 17 : 21
-    return Text(glyph.char)
-      .font(.system(size: size))
-      .frame(maxWidth: .infinity)
-      .frame(height: 40)
-      .background { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(selected ? palette.accent.opacity(0.14) : Color.clear) }
-      .overlay {
-        RoundedRectangle(cornerRadius: 9, style: .continuous)
-          .strokeBorder(selected ? palette.accent : Color.clear, lineWidth: 1.5)
-      }
-      .contentShape(Rectangle())
-      .onTapGesture { pick(glyph.char) }
-      .help(glyph.keywords.isEmpty ? glyph.char : glyph.keywords)
-      .accessibilityLabel(glyph.keywords.isEmpty ? glyph.char : glyph.keywords)
-      .accessibilityValue(selected ? "selected" : "unselected")
-      .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.glyph(glyph.char))
+    return Button { pick(glyph.char) } label: {
+      Text(glyph.char)
+        .font(.system(size: size))
+        .frame(maxWidth: .infinity)
+        .frame(height: 40)
+        .background { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(selected ? palette.accent.opacity(0.14) : Color.clear) }
+        .overlay {
+          RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .strokeBorder(selected ? palette.accent : Color.clear, lineWidth: 1.5)
+        }
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.owlPlain)
+    .help(glyph.keywords.isEmpty ? glyph.char : glyph.keywords)
+    .accessibilityLabel(glyph.keywords.isEmpty ? glyph.char : glyph.keywords)
+    .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    .accessibilityValue(selected ? "selected" : "unselected")
+    .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.glyph(glyph.char))
   }
 
   private func wideRow(_ glyph: OwlGlyph) -> some View {
     let selected = glyph.char == picked
-    return Text(glyph.char)
-      .font(.system(size: 13, design: .monospaced))
-      .foregroundStyle(palette.ink)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.horizontal, 12)
-      .frame(height: 32)
-      .background { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(selected ? palette.accent.opacity(0.14) : Color.clear) }
-      .overlay {
-        RoundedRectangle(cornerRadius: 9, style: .continuous)
-          .strokeBorder(selected ? palette.accent : Color.clear, lineWidth: 1.5)
-      }
-      .contentShape(Rectangle())
-      .onTapGesture { pick(glyph.char) }
-      .accessibilityLabel(glyph.keywords.isEmpty ? glyph.char : glyph.keywords)
-      .accessibilityValue(selected ? "selected" : "unselected")
-      .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.glyph(glyph.char))
+    return Button { pick(glyph.char) } label: {
+      Text(glyph.char)
+        .font(.system(size: 13, design: .monospaced))
+        .foregroundStyle(palette.ink)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .frame(height: 32)
+        .background { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(selected ? palette.accent.opacity(0.14) : Color.clear) }
+        .overlay {
+          RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .strokeBorder(selected ? palette.accent : Color.clear, lineWidth: 1.5)
+        }
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.owlPlain)
+    .accessibilityLabel(glyph.keywords.isEmpty ? glyph.char : glyph.keywords)
+    .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    .accessibilityValue(selected ? "selected" : "unselected")
+    .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.glyph(glyph.char))
   }
 
   private var emptyState: some View {
@@ -212,12 +218,15 @@ struct OwlEmojiPanelView: View {
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 2) {
           ForEach(recents.filter { $0.count <= 3 }.prefix(12), id: \.self) { char in
-            Text(char)
-              .font(.system(size: 16))
-              .frame(width: 26, height: 26)
-              .contentShape(Rectangle())
-              .onTapGesture { pick(char) }
-              .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.recentGlyph(char))
+            Button { pick(char) } label: {
+              Text(char)
+                .font(.system(size: 16))
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.owlPlain)
+            .accessibilityLabel(char)
+            .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.recentGlyph(char))
           }
         }
       }

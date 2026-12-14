@@ -332,36 +332,38 @@ struct OwlSettingsView: View {
   @ViewBuilder
   private func schemaRow(_ schema: SchemaItem) -> some View {
     let selected = schema.id == state.currentSchemaId
-    HStack(spacing: 10) {
-      Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-        .foregroundStyle(selected ? palette.accent : palette.ink3)
-      VStack(alignment: .leading, spacing: 1) {
-        Text(schema.name)
-          .font(.system(size: 14, weight: selected ? .semibold : .regular))
-          .foregroundStyle(selected ? palette.onAccent : palette.ink)
-        Text(schema.id)
-          .font(.system(size: 11))
-          .foregroundStyle(selected ? palette.onAccent.opacity(0.8) : palette.ink3)
-      }
-      Spacer(minLength: 0)
-    }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 8)
-    .background {
-      if selected {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-          .fill(palette.accent)
-      }
-    }
-    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-    .contentShape(Rectangle())
-    .onTapGesture {
+    Button {
       OwlSettingsActions.selectSchemaRow(
         schema,
         currentSchemaID: state.currentSchemaId,
         onSelectSchema: onSelectSchema
       )
+    } label: {
+      HStack(spacing: 10) {
+        Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+          .foregroundStyle(selected ? palette.accent : palette.ink3)
+        VStack(alignment: .leading, spacing: 1) {
+          Text(schema.name)
+            .font(.system(size: 14, weight: selected ? .semibold : .regular))
+            .foregroundStyle(selected ? palette.onAccent : palette.ink)
+          Text(schema.id)
+            .font(.system(size: 11))
+            .foregroundStyle(selected ? palette.onAccent.opacity(0.8) : palette.ink3)
+        }
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, 12)
+      .padding(.vertical, 8)
+      .background {
+        if selected {
+          RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(palette.accent)
+        }
+      }
+      .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+      .contentShape(Rectangle())
     }
+    .buttonStyle(.owlPlain)
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
     .accessibilityValue(selected ? "selected" : "unselected")
@@ -613,7 +615,6 @@ struct OwlSettingsView: View {
         }
         .tint(palette.accent)
         .accessibilityIdentifier(OwlAccessibilityID.Appearance.animations)
-        .accessibilityValue(state.panelAnimationsEnabled ? "on" : "off")
 
         VStack(alignment: .leading, spacing: 6) {
           Toggle(isOn: showPreeditBinding) {
@@ -623,7 +624,6 @@ struct OwlSettingsView: View {
           }
           .tint(palette.accent)
           .accessibilityIdentifier(OwlAccessibilityID.Appearance.showPreedit)
-          .accessibilityValue(state.panelShowPreedit ? "on" : "off")
           Text("关掉后候选窗顶部不再重复拼音串，仅保留 App 内联预编辑。竖排下始终不显示。")
             .font(.system(size: 11))
             .foregroundStyle(palette.ink3)
@@ -655,7 +655,6 @@ struct OwlSettingsView: View {
           }
           .tint(palette.accent)
           .accessibilityIdentifier(OwlAccessibilityID.Appearance.showPaging)
-          .accessibilityValue(state.panelShowPaging ? "on" : "off")
           Text("关掉后候选条不再显示上/下页圆点（鼠标翻页入口）；键盘翻页键不受影响。")
             .font(.system(size: 11))
             .foregroundStyle(palette.ink3)
@@ -670,7 +669,6 @@ struct OwlSettingsView: View {
           }
           .tint(palette.accent)
           .accessibilityIdentifier(OwlAccessibilityID.Appearance.inlineCandidate)
-          .accessibilityValue(state.panelInlineCandidate ? "on" : "off")
           Text("把高亮候选直接预览到 App 内联文本中（切换方案或重新输入后生效）。")
             .font(.system(size: 11))
             .foregroundStyle(palette.ink3)
