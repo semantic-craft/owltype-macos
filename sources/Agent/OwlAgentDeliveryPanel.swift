@@ -43,12 +43,15 @@ final class OwlAgentDeliveryPanel: OwlFloatingPanel, OwlAgentDeliveryPreview {
 
     heading.font = .boldSystemFont(ofSize: 13)
     heading.lineBreakMode = .byTruncatingTail
+    heading.setAccessibilityIdentifier(OwlAccessibilityID.DeliveryPanel.heading)
     target.font = .systemFont(ofSize: 12)
     target.textColor = .secondaryLabelColor
+    target.setAccessibilityIdentifier(OwlAccessibilityID.DeliveryPanel.target)
     textView.isEditable = false
     textView.isSelectable = false
     textView.drawsBackground = false
     textView.font = .systemFont(ofSize: 13)
+    textView.setAccessibilityIdentifier(OwlAccessibilityID.DeliveryPanel.textView)
     let scroll = NSScrollView()
     scroll.documentView = textView
     scroll.hasVerticalScroller = true
@@ -68,8 +71,8 @@ final class OwlAgentDeliveryPanel: OwlFloatingPanel, OwlAgentDeliveryPreview {
     confirm.action = #selector(confirmed)
     cancel.target = self
     cancel.action = #selector(cancelled)
-    confirm.setAccessibilityIdentifier("agent-delivery-confirm")
-    cancel.setAccessibilityIdentifier("agent-delivery-cancel")
+    confirm.setAccessibilityIdentifier(OwlAccessibilityID.DeliveryPanel.confirm)
+    cancel.setAccessibilityIdentifier(OwlAccessibilityID.DeliveryPanel.cancel)
     let buttons = NSStackView(views: [NSView(), cancel, confirm])
     buttons.orientation = .horizontal
 
@@ -118,7 +121,10 @@ final class OwlAgentDeliveryPanel: OwlFloatingPanel, OwlAgentDeliveryPreview {
     orderOut(nil)
   }
 
-  private func updateConfirm() { confirm.isEnabled = hasTarget && delayPassed }
+  private func updateConfirm() {
+    confirm.isEnabled = hasTarget && delayPassed
+    confirm.setAccessibilityValue(confirm.isEnabled ? "ready" : "waiting")
+  }
 
   @objc private func confirmed() {
     guard confirm.isEnabled, let decide else { return }

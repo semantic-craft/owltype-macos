@@ -120,15 +120,48 @@ struct OwlInputStatusView: View {
   var body: some View {
     HStack(spacing: 3) {
       StatusDragHandle().frame(width: 16, height: 32).help("拖动状态栏")
-      button(schemaLabel, label: "输入方案：\(OwlRustSchemaMap.displayName(for: presentation.schema))；打开键盘设置", action: .schema)
+      button(
+        schemaLabel,
+        label: "输入方案：\(OwlRustSchemaMap.displayName(for: presentation.schema))；打开键盘设置",
+        action: .schema,
+        accessibilityID: OwlAccessibilityID.StatusBar.schema,
+        accessibilityValue: presentation.schema
+      )
       Rectangle().fill(palette.ink.opacity(0.12)).frame(width: 1, height: 18).padding(.horizontal, 4)
-      button(presentation.ascii ? "英" : "中", label: presentation.ascii ? "英文输入；切换中文" : "中文输入；切换英文", action: .language, accent: true)
-      button(presentation.punctuation ? "." : "。", label: presentation.punctuation ? "英文标点；切换中文标点" : "中文标点；切换英文标点", action: .punctuation)
-      button(presentation.fullShape ? "全" : "半", label: presentation.fullShape ? "全角；切换半角" : "半角；切换全角", action: .width)
-      button(presentation.traditional ? "繁" : "简", label: presentation.traditional ? "繁体输出；切换简体" : "简体输出；切换繁体", action: .traditional)
+      button(
+        presentation.ascii ? "英" : "中",
+        label: presentation.ascii ? "英文输入；切换中文" : "中文输入；切换英文",
+        action: .language,
+        accent: true,
+        accessibilityID: OwlAccessibilityID.StatusBar.language,
+        accessibilityValue: presentation.ascii ? "en" : "zh"
+      )
+      button(
+        presentation.punctuation ? "." : "。",
+        label: presentation.punctuation ? "英文标点；切换中文标点" : "中文标点；切换英文标点",
+        action: .punctuation,
+        accessibilityID: OwlAccessibilityID.StatusBar.punctuation,
+        accessibilityValue: presentation.punctuation ? "en" : "zh"
+      )
+      button(
+        presentation.fullShape ? "全" : "半",
+        label: presentation.fullShape ? "全角；切换半角" : "半角；切换全角",
+        action: .width,
+        accessibilityID: OwlAccessibilityID.StatusBar.fullShape,
+        accessibilityValue: presentation.fullShape ? "full" : "half"
+      )
+      button(
+        presentation.traditional ? "繁" : "简",
+        label: presentation.traditional ? "繁体输出；切换简体" : "简体输出；切换繁体",
+        action: .traditional,
+        accessibilityID: OwlAccessibilityID.StatusBar.traditional,
+        accessibilityValue: presentation.traditional ? "traditional" : "simplified"
+      )
       Button { action(.settings) } label: {
         Image(systemName: "gearshape").font(.system(size: 17)).frame(width: 32, height: 32)
-      }.buttonStyle(StatusButtonStyle(palette: palette)).help("法墨设置").accessibilityLabel("法墨设置")
+      }.buttonStyle(StatusButtonStyle(palette: palette)).help("法墨设置")
+        .accessibilityLabel("法墨设置")
+        .accessibilityIdentifier(OwlAccessibilityID.StatusBar.settings)
     }
     .padding(7)
     .background(RoundedRectangle(cornerRadius: presentation.settings.skin.theme.cornerRadius).fill(palette.card))
@@ -146,13 +179,25 @@ struct OwlInputStatusView: View {
     return String(OwlRustSchemaMap.displayName(for: presentation.schema).prefix(4))
   }
 
-  private func button(_ text: String, label: String, action selected: Action, accent: Bool = false) -> some View {
+  private func button(
+    _ text: String,
+    label: String,
+    action selected: Action,
+    accent: Bool = false,
+    accessibilityID: String,
+    accessibilityValue: String
+  ) -> some View {
     Button { action(selected) } label: {
       Text(text).font(.system(size: 15, weight: .medium))
         .foregroundStyle(accent ? palette.accent : palette.ink)
         .frame(minWidth: 32, minHeight: 32)
         .padding(.horizontal, text.count > 1 ? 4 : 0)
-    }.buttonStyle(StatusButtonStyle(palette: palette)).help(label).accessibilityLabel(label)
+    }
+    .buttonStyle(StatusButtonStyle(palette: palette))
+    .help(label)
+    .accessibilityLabel(label)
+    .accessibilityValue(accessibilityValue)
+    .accessibilityIdentifier(accessibilityID)
   }
 }
 

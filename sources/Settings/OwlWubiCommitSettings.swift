@@ -16,6 +16,7 @@ struct OwlWubiCommitSettings: View {
         isOn: autoCommitUnique,
         palette: palette,
         isEnabled: isEnabled,
+        accessibilityID: OwlAccessibilityID.Keyboard.wubiAutoCommitUnique,
         onToggle: onToggleAutoCommitUnique
       )
       SettingsCardDivider(palette: palette)
@@ -24,6 +25,7 @@ struct OwlWubiCommitSettings: View {
         isOn: fifthCodeTopCommit,
         palette: palette,
         isEnabled: isEnabled,
+        accessibilityID: OwlAccessibilityID.Keyboard.wubiFifthCodeTopCommit,
         onToggle: onToggleFifthCodeTopCommit
       )
       Text("关闭仅影响五笔拼音混输，续输遵循拼音组字规则；纯五笔仍将首选上屏，并把第五码留作下一组开头。")

@@ -18,6 +18,7 @@ struct OwlWubiLookupSettings: View {
         isOn: codeHint,
         palette: palette,
         isEnabled: isEnabled,
+        accessibilityID: OwlAccessibilityID.Keyboard.wubiCodeHint,
         onToggle: onToggleCodeHint
       )
       explanation("开启后在五笔候选旁显示剩余编码或全码提示；关闭后原生五笔打字不显示编码，仅在 z 临时拼音反查、五笔拼音混输及 z 通配查字时显示五笔编码。")
@@ -27,6 +28,7 @@ struct OwlWubiLookupSettings: View {
         isOn: zWildcard,
         palette: palette,
         isEnabled: isEnabled,
+        accessibilityID: OwlAccessibilityID.Keyboard.wubiZWildcard,
         onToggle: onToggleZWildcard
       )
       explanation("用 z 代替不确定的码位；开启时暂停临时拼音反查。")
@@ -36,6 +38,7 @@ struct OwlWubiLookupSettings: View {
         isOn: zReverseLookup,
         palette: palette,
         isEnabled: isEnabled && !zWildcard,
+        accessibilityID: OwlAccessibilityID.Keyboard.wubiZReverseLookup,
         onToggle: onToggleZReverseLookup
       )
       explanation("关闭通配且未开启拼音混输时，按 z 加拼音查字；反查词条保留五笔编码注释。")

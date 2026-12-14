@@ -237,6 +237,7 @@ struct OwlVerificationReceiptView: View {
       }
       .buttonStyle(.owlPlain)
       .accessibilityLabel("关闭核验回执")
+      .accessibilityIdentifier(OwlAccessibilityID.VerificationReceipt.close)
     }
   }
 
@@ -262,6 +263,8 @@ struct OwlVerificationReceiptView: View {
     }
     .buttonStyle(.owlPlain)
     .accessibilityLabel(active ? "复制核验回执" : "核验未完成")
+    .accessibilityValue(active ? "ready" : "pending")
+    .accessibilityIdentifier(OwlAccessibilityID.VerificationReceipt.seal)
   }
 
   private func sealGlyph(_ char: String) -> some View {
@@ -323,6 +326,7 @@ struct OwlVerificationReceiptView: View {
         .buttonStyle(.owlPlain)
         .font(.system(size: 12, weight: .semibold))
         .foregroundStyle(palette.accent)
+        .accessibilityIdentifier(OwlAccessibilityID.VerificationReceipt.cancelAll)
     }
     .padding(.bottom, 6)
   }
@@ -338,20 +342,25 @@ struct OwlVerificationReceiptView: View {
           Text("已核 \(model.verifiedCount) · 待核 \(model.pendingCount) · 疑似杜撰 \(model.suspectedCount)")
             .font(.system(size: 12))
             .foregroundStyle(palette.ink2)
+            .accessibilityValue("verified:\(model.verifiedCount),pending:\(model.pendingCount),suspected:\(model.suspectedCount)")
+            .accessibilityIdentifier(OwlAccessibilityID.VerificationReceipt.summaryCounts)
         } else if model.onlineVerifyAvailable {
           batchButton("一键联网核验全部", symbol: "globe", primary: true) { model.verifyAll() }
             .disabled(model.isBusy)
             .opacity(model.isBusy ? 0.45 : 1)
+            .accessibilityIdentifier(OwlAccessibilityID.VerificationReceipt.verifyAll)
         }
         batchButton("一键打开核验（百度学术 + 北大法宝）", symbol: "safari", primary: false) {
           model.openAllForManualVerify()
         }
+        .accessibilityIdentifier(OwlAccessibilityID.VerificationReceipt.openAllManual)
         Spacer(minLength: 0)
         if model.hasOutcome && !model.isBusy {
           Button("复制核验摘要") { model.copyReceipt() }
             .buttonStyle(.owlPlain)
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(palette.accent)
+            .accessibilityIdentifier(OwlAccessibilityID.VerificationReceipt.copySummary)
         }
       }
       .padding(.top, 9)
@@ -494,14 +503,17 @@ private struct OwlAnchorRowView: View {
       } else if state.isPending {
         if model.onlineVerifyAvailable {
           iconButton("globe", help: "联网核验…") { model.verify(anchor) }
+            .accessibilityIdentifier(OwlAccessibilityID.VerificationReceipt.anchorVerify(anchor.id))
         }
         iconButton("doc.on.doc", help: "复制检索词") { model.copyQuery(anchor) }
+          .accessibilityIdentifier(OwlAccessibilityID.VerificationReceipt.anchorCopyQuery(anchor.id))
       }
       iconButton("arrow.up.forward.square", help: "跳库核对（法宝 / 知网 / 裁判文书网…）") {
         jumpMenu.present(groups: model.jumpGroups(for: anchor), at: NSEvent.mouseLocation) { item in
           model.open(item.route)
         }
       }
+      .accessibilityIdentifier(OwlAccessibilityID.VerificationReceipt.anchorJump(anchor.id))
     }
   }
 
@@ -521,6 +533,8 @@ private struct OwlAnchorRowView: View {
     }
     .buttonStyle(.owlPlain)
     .accessibilityLabel(verified ? "已核" : "待核，点击联网核验")
+    .accessibilityValue(verified ? "verified" : "pending")
+    .accessibilityIdentifier(OwlAccessibilityID.VerificationReceipt.anchorStatus(anchor.id))
   }
 
   private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
@@ -545,6 +559,7 @@ private struct OwlAnchorRowView: View {
         .buttonStyle(.owlPlain)
         .font(.system(size: 12, weight: .semibold))
         .foregroundStyle(palette.accent)
+        .accessibilityIdentifier(OwlAccessibilityID.VerificationReceipt.anchorCancel(anchor.id))
     }
     .padding(.leading, 12)
   }
@@ -590,7 +605,9 @@ private struct OwlAnchorRowView: View {
         if !confirmed {
           HStack(spacing: 7) {
             smallButton("确认[已核]", fill: semantics.ok) { model.confirm(anchor) }
+              .accessibilityIdentifier(OwlAccessibilityID.VerificationReceipt.anchorConfirm(anchor.id))
             smallButton("不对，手动查", fill: nil) { model.manualFallback(anchor) }
+              .accessibilityIdentifier(OwlAccessibilityID.VerificationReceipt.anchorManualFallback(anchor.id))
           }
           .padding(.top, 4)
         }
@@ -673,6 +690,8 @@ private struct OwlAnchorRowView: View {
           .contentShape(Rectangle())
       }
       .buttonStyle(.owlPlain)
+      .accessibilityValue(isOpen ? "expanded" : "collapsed")
+      .accessibilityIdentifier(OwlAccessibilityID.VerificationReceipt.anchorDisclosure(anchorID))
       if isOpen { content() }
     }
   }

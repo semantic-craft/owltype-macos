@@ -128,6 +128,8 @@ struct OwlOnboardingView: View {
     .padding(.bottom, 22)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("第 \(step + 1) 步，共 \(stepCount) 步，\(stepNames[step])")
+    .accessibilityValue("\(step + 1)/\(stepCount):\(stepNames[step])")
+    .accessibilityIdentifier(OwlAccessibilityID.Onboarding.stepper)
   }
 
   private func stepperDot(_ index: Int) -> some View {
@@ -219,11 +221,14 @@ struct OwlOnboardingView: View {
         Text(owlEnabled ? "已启用 —— 法墨已出现在输入法列表" : "未启用 —— 尚未在输入法列表中勾选")
           .font(.system(size: 13))
           .foregroundStyle(owlEnabled ? palette.ink : palette.ink3)
+          .accessibilityIdentifier(OwlAccessibilityID.Onboarding.enableStatus)
+          .accessibilityValue(owlEnabled ? "enabled" : "disabled")
         Spacer(minLength: 8)
         Button("重新检查") { owlEnabled = isOwltypeEnabled() }
           .buttonStyle(.owlPlain)
           .font(.system(size: 12, weight: .medium))
           .foregroundStyle(palette.accent)
+          .accessibilityIdentifier(OwlAccessibilityID.Onboarding.recheckEnabled)
       }
       Text("若 macOS 弹出允许「Owltype」启用「法墨输入法」的确认框，请在该弹窗点 Allow。若右上角已显示法墨但不能打字，请到输入法编辑列表先移除法墨，再重新添加。")
         .font(.system(size: 12))
@@ -267,6 +272,7 @@ struct OwlOnboardingView: View {
           .foregroundStyle(palette.ink3)
       }
       .buttonStyle(.owlPlain)
+      .accessibilityIdentifier(OwlAccessibilityID.Onboarding.openInputSettings)
     }
   }
 
@@ -302,6 +308,8 @@ struct OwlOnboardingView: View {
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     .accessibilityLabel("\(item.name) \(item.code)\(item.recommended ? " 推荐" : "")")
+    .accessibilityValue(selected ? "selected" : "unselected")
+    .accessibilityIdentifier(OwlAccessibilityID.Onboarding.schemeCard(item.code))
   }
 
   // MARK: Step 1 — 随包 SQLite 词库资源
@@ -343,15 +351,19 @@ struct OwlOnboardingView: View {
       Label(practiceSourceIsOwl ? "当前已选中法墨" : "请从菜单栏切换到法墨",
             systemImage: practiceSourceIsOwl ? "checkmark.circle.fill" : "keyboard")
         .font(.system(size: 12)).foregroundStyle(palette.ink2)
+        .accessibilityIdentifier(OwlAccessibilityID.Onboarding.practiceSourceStatus)
+        .accessibilityValue(practiceSourceIsOwl ? "owltype" : "other")
       Label(practiceComplete ? "试打成功，可以开始使用了" : (practiceHint ?? "等待手动输入完整句子；粘贴不计入"),
             systemImage: practiceComplete ? "checkmark.circle.fill" : "pencil")
         .font(.system(size: 12)).foregroundStyle(palette.ink2)
-        .accessibilityIdentifier("onboarding.practice.result")
+        .accessibilityIdentifier(OwlAccessibilityID.Onboarding.practiceResult)
+        .accessibilityValue(practiceComplete ? "complete" : "incomplete")
       Button("清空重试") {
         practiceGeneration += 1
         practiceComplete = false
         practiceHint = nil
       }.buttonStyle(.owlPlain).foregroundStyle(palette.accent)
+        .accessibilityIdentifier(OwlAccessibilityID.Onboarding.practiceReset)
     }
     .onAppear { refreshPracticeSource() }
     .onReceive(Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()) { _ in refreshPracticeSource() }
@@ -371,6 +383,7 @@ struct OwlOnboardingView: View {
           .buttonStyle(.owlPlain)
           .font(.system(size: 13))
           .foregroundStyle(palette.ink3)
+          .accessibilityIdentifier(OwlAccessibilityID.Onboarding.backButton)
       }
       Spacer(minLength: 0)
       if step < stepCount - 1 {
@@ -378,6 +391,7 @@ struct OwlOnboardingView: View {
           .buttonStyle(.owlPlain)
           .font(.system(size: 13))
           .foregroundStyle(palette.ink3)
+          .accessibilityIdentifier(OwlAccessibilityID.Onboarding.skipButton)
       } else if primaryInfo.disabled {
         // 软阻塞的出口：词库还在准备或启用时不扣留用户 —— 下载在 App 级继续，
         // 引导关掉也不中断。
@@ -385,6 +399,7 @@ struct OwlOnboardingView: View {
           .buttonStyle(.owlPlain)
           .font(.system(size: 13))
           .foregroundStyle(palette.ink3)
+          .accessibilityIdentifier(OwlAccessibilityID.Onboarding.tryLaterButton)
       }
     }
     .padding(.top, 18)
@@ -409,6 +424,8 @@ struct OwlOnboardingView: View {
     .disabled(info.disabled)
     .opacity(info.disabled ? 0.55 : 1)
     .accessibilityLabel(info.label)
+    .accessibilityValue(info.label)
+    .accessibilityIdentifier(OwlAccessibilityID.Onboarding.primaryButton)
   }
 
   /// The per-step / per-state primary button (label + action + disabled).

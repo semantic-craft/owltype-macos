@@ -190,8 +190,28 @@ struct OwlSegmentedControl<Value: Hashable>: View {
   @Binding var selection: Value
   let options: [(String, Value)]
   let palette: OwlCandidatePalette
+  let accessibilityID: String?
+  let segmentID: ((Value) -> String)?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.isEnabled) private var isEnabled
+
+  init(
+    selection: Binding<Value>,
+    options: [(String, Value)],
+    palette: OwlCandidatePalette,
+    accessibilityID: String? = nil,
+    segmentID: ((Value) -> String)? = nil
+  ) {
+    _selection = selection
+    self.options = options
+    self.palette = palette
+    self.accessibilityID = accessibilityID
+    self.segmentID = segmentID
+  }
+
+  private var selectedTitle: String {
+    options.first(where: { $0.1 == selection })?.0 ?? ""
+  }
 
   var body: some View {
     HStack(spacing: 3) {
@@ -218,6 +238,8 @@ struct OwlSegmentedControl<Value: Hashable>: View {
         }
         .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
         .accessibilityLabel(title)
+        .accessibilityValue(isOn ? "selected" : "unselected")
+        .owlAccessibilityIdentifier(segmentID?(value))
       }
     }
     .padding(3)
@@ -227,6 +249,9 @@ struct OwlSegmentedControl<Value: Hashable>: View {
     }
     .opacity(isEnabled ? 1 : 0.5)
     .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: selection)
+    .accessibilityElement(children: .contain)
+    .accessibilityValue(selectedTitle)
+    .owlAccessibilityIdentifier(accessibilityID)
   }
 }
 
@@ -294,6 +319,7 @@ struct SettingsCheckRow: View {
   let keys: [String]
   let palette: OwlCandidatePalette
   let isEnabled: Bool
+  let accessibilityID: String?
   let onToggle: () -> Void
 
   init(
@@ -302,6 +328,7 @@ struct SettingsCheckRow: View {
     keys: [String] = [],
     palette: OwlCandidatePalette,
     isEnabled: Bool = true,
+    accessibilityID: String? = nil,
     onToggle: @escaping () -> Void
   ) {
     self.title = title
@@ -309,6 +336,7 @@ struct SettingsCheckRow: View {
     self.keys = keys
     self.palette = palette
     self.isEnabled = isEnabled
+    self.accessibilityID = accessibilityID
     self.onToggle = onToggle
   }
 
@@ -332,6 +360,8 @@ struct SettingsCheckRow: View {
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
     .accessibilityLabel(title)
+    .accessibilityValue(isOn ? "on" : "off")
+    .owlAccessibilityIdentifier(accessibilityID)
   }
 }
 
@@ -344,6 +374,7 @@ struct SettingsRadioRow<Trailing: View>: View {
   let isSelected: Bool
   let keys: [String]
   let palette: OwlCandidatePalette
+  let accessibilityID: String?
   let onSelect: () -> Void
   @ViewBuilder let trailing: () -> Trailing
 
@@ -352,6 +383,7 @@ struct SettingsRadioRow<Trailing: View>: View {
     isSelected: Bool,
     keys: [String] = [],
     palette: OwlCandidatePalette,
+    accessibilityID: String? = nil,
     onSelect: @escaping () -> Void,
     @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
   ) {
@@ -359,6 +391,7 @@ struct SettingsRadioRow<Trailing: View>: View {
     self.isSelected = isSelected
     self.keys = keys
     self.palette = palette
+    self.accessibilityID = accessibilityID
     self.onSelect = onSelect
     self.trailing = trailing
   }
@@ -379,7 +412,9 @@ struct SettingsRadioRow<Trailing: View>: View {
       .buttonStyle(.owlPlain)
       // Combining the row makes the trailing Picker replace the radio in the AX tree.
       .accessibilityLabel(title)
+      .accessibilityValue(isSelected ? "selected" : "unselected")
       .accessibilityAddTraits(isSelected ? .isSelected : [])
+      .owlAccessibilityIdentifier(accessibilityID)
       trailing()
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -396,6 +431,7 @@ struct SettingsToggleRow: View {
   let isOn: Bool
   let palette: OwlCandidatePalette
   let isEnabled: Bool
+  let accessibilityID: String?
   let onToggle: () -> Void
 
   init(
@@ -405,6 +441,7 @@ struct SettingsToggleRow: View {
     isOn: Bool,
     palette: OwlCandidatePalette,
     isEnabled: Bool = true,
+    accessibilityID: String? = nil,
     onToggle: @escaping () -> Void
   ) {
     self.title = title
@@ -413,6 +450,7 @@ struct SettingsToggleRow: View {
     self.isOn = isOn
     self.palette = palette
     self.isEnabled = isEnabled
+    self.accessibilityID = accessibilityID
     self.onToggle = onToggle
   }
 
@@ -454,6 +492,8 @@ struct SettingsToggleRow: View {
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
     .accessibilityLabel(title)
+    .accessibilityValue(isOn ? "on" : "off")
+    .owlAccessibilityIdentifier(accessibilityID)
   }
 }
 
@@ -470,4 +510,15 @@ struct OwlPlainButtonStyle: ButtonStyle {
 
 extension ButtonStyle where Self == OwlPlainButtonStyle {
   static var owlPlain: Self { Self() }
+}
+
+extension View {
+  @ViewBuilder
+  func owlAccessibilityIdentifier(_ id: String?) -> some View {
+    if let id {
+      accessibilityIdentifier(id)
+    } else {
+      self
+    }
+  }
 }

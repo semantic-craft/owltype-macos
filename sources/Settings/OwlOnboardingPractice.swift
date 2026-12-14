@@ -48,7 +48,7 @@ struct OwlPracticeField: NSViewRepresentable {
     text.isHorizontallyResizable = false
     text.autoresizingMask = [.width]
     text.textContainer?.widthTracksTextView = true
-    text.setAccessibilityIdentifier("onboarding.practice.input")
+    text.setAccessibilityIdentifier(OwlAccessibilityID.Onboarding.practiceInput)
     scroll.documentView = text
     text.unregisterDraggedTypes()
     return scroll

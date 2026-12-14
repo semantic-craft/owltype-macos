@@ -254,28 +254,32 @@ struct OwlTemplatePage: View {
         Button { withSavedDraft { model.newDraft(category: promptOnly ? .prompt : .general) } } label: {
           HStack(spacing: 4) { Image(systemName: "plus").font(.system(size: 11, weight: .semibold)); Text("新建").font(.system(size: 12, weight: .medium)) }
             .foregroundStyle(palette.onAccent).padding(.horizontal, 10).padding(.vertical, 5).background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(palette.accent))
-        }.buttonStyle(.owlPlain).accessibilityLabel("新建")
+        }.buttonStyle(.owlPlain).accessibilityLabel("新建").accessibilityIdentifier(OwlAccessibilityID.Templates.newDraft)
       }
       let hotkeyLabel = OwlHotKeySlot.quickSendPanel.current?.label ?? "未设置"
       HStack(spacing: 6) { Text("呼出面板").font(.system(size: 11)).foregroundStyle(palette.ink3); KeyChip(hotkeyLabel, palette: palette) }
-        .accessibilityElement(children: .combine).accessibilityLabel("面板快捷键：\(hotkeyLabel)").accessibilityIdentifier("template-panel-hotkey")
+        .accessibilityElement(children: .combine).accessibilityLabel("面板快捷键：\(hotkeyLabel)")
+        .accessibilityValue(hotkeyLabel).accessibilityIdentifier(OwlAccessibilityID.Templates.panelHotkey)
       Button { model.setAutomaticEnabled(!model.automaticEnabled) } label: {
         HStack(spacing: 8) { Text("启用自动展开").font(.system(size: 13)).foregroundStyle(palette.ink); Spacer(minLength: 4); OwlPillToggle(isOn: model.automaticEnabled, palette: palette) }
           .padding(.horizontal, 10).padding(.vertical, 7).owlSurface(reduceTransparency ? palette.card : palette.card.opacity(0.92), border: palette.ink.opacity(0.07))
       }.buttonStyle(.owlPlain).accessibilityElement(children: .combine).accessibilityAddTraits(model.automaticEnabled ? [.isButton, .isSelected] : .isButton)
-        .accessibilityLabel("启用自动展开").accessibilityIdentifier("template-automatic-enabled")
+        .accessibilityLabel("启用自动展开").accessibilityValue(model.automaticEnabled ? "on" : "off").accessibilityIdentifier(OwlAccessibilityID.Templates.automaticEnabled)
       if hasLoadedLibrary && model.migratableAutomaticCount > 0 {
         Button { if model.enableAutomaticAll() { onTemplatesChanged?() } } label: {
           Text("一键启用自动展开（\(model.migratableAutomaticCount) 条）").font(.system(size: 12, weight: .medium)).foregroundStyle(palette.accent)
             .frame(maxWidth: .infinity, alignment: .leading).padding(8).background(palette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }.buttonStyle(.owlPlain).disabled(!model.canEdit).accessibilityIdentifier("template-enable-automatic-all")
+        }.buttonStyle(.owlPlain).disabled(!model.canEdit).accessibilityValue("\(model.migratableAutomaticCount)").accessibilityIdentifier(OwlAccessibilityID.Templates.enableAutomaticAll)
       }
-      OwlSegmentedControl(selection: $promptOnly, options: [("全部", false), ("提示词", true)], palette: palette)
-        .accessibilityElement(children: .contain).accessibilityLabel("内容筛选").accessibilityIdentifier("snippet-category-filter")
-      TextField("搜索标题、正文、标签或触发词", text: $search).textFieldStyle(.roundedBorder)
+      OwlSegmentedControl(
+        selection: $promptOnly, options: [("全部", false), ("提示词", true)], palette: palette,
+        accessibilityID: OwlAccessibilityID.Templates.categoryFilter, segmentID: OwlAccessibilityID.Templates.categoryFilterOption
+      ).accessibilityLabel("内容筛选")
+      TextField("搜索标题、正文、标签或触发词", text: $search).textFieldStyle(.roundedBorder).accessibilityIdentifier(OwlAccessibilityID.Templates.searchField)
       let tags = OwlTemplateStore.tags(in: model.library.entries)
       if tags.count > 1 || (tags.count == 1 && !model.library.entries.allSatisfy { $0.tags.contains(tags[0]) }) {
         Picker("标签筛选", selection: $selectedTag) { Text("全部标签").tag(nil as String?); ForEach(tags, id: \.self) { Text($0).tag(Optional($0)) } }
+          .accessibilityValue(selectedTag ?? "all").accessibilityIdentifier(OwlAccessibilityID.Templates.tagFilter)
       }
     }
   }
@@ -296,8 +300,8 @@ struct OwlTemplatePage: View {
   private var libraryManagementDisclosure: some View {
     DisclosureGroup("库管理与导入导出") {
       VStack(alignment: .leading, spacing: 8) {
-        Button("导入 Raycast JSON…") { withSavedDraft { chooseRaycastImport() } }.disabled(!hasLoadedLibrary || !model.canEdit).accessibilityIdentifier("template-import-raycast")
-        Button("导出模板库 JSON…", action: exportBackup).disabled(!hasLoadedLibrary || !model.canEdit)
+        Button("导入 Raycast JSON…") { withSavedDraft { chooseRaycastImport() } }.disabled(!hasLoadedLibrary || !model.canEdit).accessibilityIdentifier(OwlAccessibilityID.Templates.importRaycast)
+        Button("导出模板库 JSON…", action: exportBackup).disabled(!hasLoadedLibrary || !model.canEdit).accessibilityIdentifier(OwlAccessibilityID.Templates.exportBackup)
         DisclosureGroup("禁用自动展开的应用") {
           VStack(alignment: .leading, spacing: 8) {
             Text("仅在法墨激活时工作。多个工具使用同一触发词时，请自行选择由哪个工具处理。").font(.caption).foregroundStyle(palette.ink3)
@@ -306,15 +310,15 @@ struct OwlTemplatePage: View {
               HStack { Text(label).font(.caption).lineLimit(1).textSelection(.enabled); Spacer(); Button("移除") { model.removeDisabledBundleID(bundleID) }.font(.caption) }
             }
             HStack(spacing: 6) {
-              Button("选择应用…", action: chooseDisabledApp).accessibilityIdentifier("template-pick-disabled-app")
+              Button("选择应用…", action: chooseDisabledApp).accessibilityIdentifier(OwlAccessibilityID.Templates.pickDisabledApp)
               Button("添加 ID") { if model.addDisabledBundleID(disabledBundleIDInput) { disabledBundleIDInput = "" } }
-                .disabled(disabledBundleIDInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(disabledBundleIDInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityIdentifier(OwlAccessibilityID.Templates.addDisabledApp)
             }
-            TextField("或手动输入 bundle ID（如 com.apple.TextEdit）", text: $disabledBundleIDInput).textFieldStyle(.roundedBorder).accessibilityIdentifier("template-automatic-disabled-app")
+            TextField("或手动输入 bundle ID（如 com.apple.TextEdit）", text: $disabledBundleIDInput).textFieldStyle(.roundedBorder).accessibilityIdentifier(OwlAccessibilityID.Templates.automaticDisabledApp)
           }.padding(.top, 6)
-        }
+        }.accessibilityIdentifier(OwlAccessibilityID.Templates.disabledAppsDisclosure)
       }.padding(.top, 8)
-    }.font(.system(size: 12.5, weight: .medium)).foregroundStyle(palette.ink2)
+    }.font(.system(size: 12.5, weight: .medium)).foregroundStyle(palette.ink2).accessibilityIdentifier(OwlAccessibilityID.Templates.libraryManagement)
   }
   private var stickySaveBar: some View {
     VStack(spacing: 0) { SettingsCardDivider(palette: palette); saveBar.padding(.horizontal, 16).padding(.vertical, 12) }.background(palette.card2)
@@ -350,8 +354,8 @@ struct OwlTemplatePage: View {
       VStack(alignment: .leading, spacing: 8) {
         Text("导入待处理：可保存修改，但不能调用。修正后验证启用，或明确转为普通文本。").font(.caption).foregroundStyle(.orange)
         HStack {
-          Button("验证并启用") { model.enableReviewedDraft() }.accessibilityIdentifier("template-review-enable")
-          Button("按字面保留：转为普通文本") { model.convertReviewedDraftToPlainText() }.accessibilityIdentifier("template-review-plain")
+          Button("验证并启用") { model.enableReviewedDraft() }.accessibilityIdentifier(OwlAccessibilityID.Templates.reviewEnable)
+          Button("按字面保留：转为普通文本") { model.convertReviewedDraftToPlainText() }.accessibilityIdentifier(OwlAccessibilityID.Templates.reviewPlain)
         }
         ForEach(Array(OwlRaycastImport.compatibilityIssues(model.draft).enumerated()), id: \.offset) { _, issue in
           Text(issue.location(in: model.draft.body) + "：" + issue.message).font(.caption).foregroundStyle(.orange)
@@ -363,26 +367,27 @@ struct OwlTemplatePage: View {
     SettingsCard(title: "基本与触发", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
       VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 8) {
-          TextField("标题（必填）", text: $model.draft.title).textFieldStyle(.roundedBorder).accessibilityIdentifier("template-title")
+          TextField("标题（必填）", text: $model.draft.title).textFieldStyle(.roundedBorder).accessibilityIdentifier(OwlAccessibilityID.Templates.title)
           Button { model.draft.isPinned.toggle() } label: {
             HStack(spacing: 4) { Image(systemName: model.draft.isPinned ? "pin.fill" : "pin").font(.system(size: 11, weight: .medium)); Text("置顶").font(.system(size: 12, weight: .medium)) }
               .foregroundStyle(model.draft.isPinned ? palette.onAccent : palette.ink2).padding(.horizontal, 10).padding(.vertical, 5)
               .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(model.draft.isPinned ? palette.accent : palette.ink.opacity(0.06)))
           }.buttonStyle(.owlPlain).accessibilityAddTraits(model.draft.isPinned ? [.isButton, .isSelected] : .isButton).accessibilityLabel("置顶")
+            .accessibilityValue(model.draft.isPinned ? "on" : "off").accessibilityIdentifier(OwlAccessibilityID.Templates.pinToggle)
         }
         SettingsCardDivider(palette: palette)
-        SettingsToggleRow(title: "归类为提示词", subtitle: "开启后可在 ⌃⇧S 的「提示词」分栏直接筛选", isOn: model.draft.category == .prompt, palette: palette) {
-          model.setCategory(model.draft.category == .prompt ? .general : .prompt)
-        }.accessibilityIdentifier("template-category-prompt")
+        SettingsToggleRow(title: "归类为提示词", subtitle: "开启后可在 ⌃⇧S 的「提示词」分栏直接筛选", isOn: model.draft.category == .prompt, palette: palette,
+          accessibilityID: OwlAccessibilityID.Templates.categoryPrompt) { model.setCategory(model.draft.category == .prompt ? .general : .prompt) }
         SettingsCardDivider(palette: palette)
         VStack(alignment: .leading, spacing: 8) {
           HStack(spacing: 8) { Text("触发词").font(.system(size: 13, weight: .medium)).foregroundStyle(palette.ink); Spacer(minLength: 8); triggerBadge(presentation.triggerStatus) }
-          TextField("触发词（选填，例如 ;think）", text: Binding(get: { model.draft.trigger ?? "" }, set: { model.setTrigger($0) })).textFieldStyle(.roundedBorder).accessibilityIdentifier("template-trigger")
+          TextField("触发词（选填，例如 ;think）", text: Binding(get: { model.draft.trigger ?? "" }, set: { model.setTrigger($0) })).textFieldStyle(.roundedBorder)
+            .accessibilityIdentifier(OwlAccessibilityID.Templates.trigger)
           if let suggestion = model.automaticTriggerSuggestion {
             Button { model.setTrigger(suggestion) } label: {
               HStack(spacing: 6) { Image(systemName: "wand.and.stars").font(.system(size: 11, weight: .semibold)); Text("加上 ; 自动展开（\(suggestion)）").font(.system(size: 12, weight: .medium)) }
                 .foregroundStyle(palette.onAccent).padding(.horizontal, 10).padding(.vertical, 6).background(Capsule().fill(palette.accent))
-            }.buttonStyle(.owlPlain).accessibilityIdentifier("template-fix-trigger-prefix")
+            }.buttonStyle(.owlPlain).accessibilityIdentifier(OwlAccessibilityID.Templates.fixTriggerPrefix)
           }
         }
       }
@@ -400,6 +405,7 @@ struct OwlTemplatePage: View {
       }
     }()
     return Text(badge.label).font(.system(size: 11, weight: .medium)).foregroundStyle(badge.fg).padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(badge.bg))
+      .accessibilityValue(badge.label).accessibilityIdentifier(OwlAccessibilityID.Templates.triggerBadge)
   }
   private func bodyAndVariablesCard(parsed: OwlTemplateEngine.Parsed, presentation: OwlTemplateEditorPresentation) -> some View {
     let previewContext = OwlTemplateEngine.FrozenContext(
@@ -411,23 +417,22 @@ struct OwlTemplatePage: View {
     return SettingsCard(title: "正文与动态变量", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
       VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 6) {
-          toolbarChip("+ 参数", id: "template-insert-parameter") { triggerBodyInsertion(.parameter) }
-          toolbarChip("+ 剪贴板", id: "template-insert-clipboard") { triggerBodyInsertion(.clipboard) }
-          toolbarChip("+ 今日日期", id: "template-insert-date-quick") { triggerBodyInsertion(.quickDate) }
-          toolbarChip("+ 光标", id: "template-insert-cursor") { triggerBodyInsertion(.cursor) }
+          toolbarChip("+ 参数", id: OwlAccessibilityID.Templates.insertParameter) { triggerBodyInsertion(.parameter) }
+          toolbarChip("+ 剪贴板", id: OwlAccessibilityID.Templates.insertClipboard) { triggerBodyInsertion(.clipboard) }
+          toolbarChip("+ 今日日期", id: OwlAccessibilityID.Templates.insertDateQuick) { triggerBodyInsertion(.quickDate) }
+          toolbarChip("+ 光标", id: OwlAccessibilityID.Templates.insertCursor) { triggerBodyInsertion(.cursor) }
           Spacer(minLength: 0)
         }
         if !brackets.isEmpty { bracketBanner(brackets) }
         OwlTemplateBodyEditor(
           documentID: model.draft.id, text: Binding(get: { model.draft.body }, set: { model.setBody($0) }),
           selectedRange: $model.bodySelection, pendingCaretLocation: $model.pendingCaretLocation, diagnosticSelection: $diagnosticSelection, palette: palette
-        ).frame(height: 172).owlSurface(palette.card2, border: palette.ink.opacity(0.14)).accessibilityIdentifier("template-body")
+        ).frame(height: 172).owlSurface(palette.card2, border: palette.ink.opacity(0.14)).accessibilityIdentifier(OwlAccessibilityID.Templates.body)
         if !preview.diagnostics.isEmpty { diagnosticsView(preview.diagnostics) }
         if presentation.showPreviewSection { SettingsCardDivider(palette: palette); previewSection(parsed: parsed, preview: preview) }
       }
     }
   }
-
   private func bracketBanner(_ brackets: [String]) -> some View {
     HStack(alignment: .center, spacing: 10) {
       VStack(alignment: .leading, spacing: 2) {
@@ -437,24 +442,19 @@ struct OwlTemplatePage: View {
       Spacer(minLength: 8)
       Button("一键转为可填参数") { model.convertBracketsToParameters() }
         .font(.system(size: 12, weight: .medium)).foregroundStyle(palette.onAccent).padding(.horizontal, 10).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(palette.accent)).buttonStyle(.owlPlain).accessibilityIdentifier("template-convert-brackets")
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(palette.accent)).buttonStyle(.owlPlain).accessibilityIdentifier(OwlAccessibilityID.Templates.convertBrackets)
     }.padding(10).owlSurface(palette.accent.opacity(0.09), border: palette.accent.opacity(0.22))
   }
-
   private func toolbarChip(_ title: String, id: String, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(palette.ink).padding(.horizontal, 9).padding(.vertical, 5)
         .owlSurface(palette.ink.opacity(0.06), border: palette.ink.opacity(0.10), radius: 6)
     }.buttonStyle(.owlPlain).accessibilityIdentifier(id)
   }
-
   private func triggerBodyInsertion(_ insertion: OwlTemplateLegacyInsertion) {
-    if model.draft.syntax == .legacyDoubleBraces { pendingLegacyInsertion = insertion; showSyntaxChange = true; return }
-    applyInsertion(insertion)
+    if model.draft.syntax == .legacyDoubleBraces { pendingLegacyInsertion = insertion; showSyntaxChange = true; return }; applyInsertion(insertion)
   }
-
   private func performLegacyInsertion() { guard let insertion = pendingLegacyInsertion else { return }; pendingLegacyInsertion = nil; applyInsertion(insertion) }
-
   private func applyInsertion(_ insertion: OwlTemplateLegacyInsertion) {
     let range = model.bodySelection
     switch insertion {
@@ -465,7 +465,6 @@ struct OwlTemplatePage: View {
     case .temporal(let kind, let format, let offset): _ = model.insertTemporalField(kind: kind, format: format, offset: offset, at: range)
     }
   }
-
   private func previewSection(parsed: OwlTemplateEngine.Parsed, preview: OwlTemplateEngine.Evaluation) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       if !parsed.parameters.isEmpty {
@@ -491,12 +490,12 @@ struct OwlTemplatePage: View {
       Text("展开结果预览（试填值不保存）").font(.caption).foregroundStyle(palette.ink2)
       if let offset = preview.cursorOffset {
         Text(OwlTemplateCursorPlacement.positionDescription(text: preview.previewText, offset: offset)).font(.caption).foregroundStyle(palette.ink2)
-          .accessibilityIdentifier("template-editor-cursor-preview")
+          .accessibilityIdentifier(OwlAccessibilityID.Templates.editorCursorPreview)
       }
       ScrollView(.vertical) {
         Text(verbatim: preview.previewText).font(.system(size: 12, design: .monospaced)).foregroundStyle(palette.ink)
           .textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .topLeading)
-      }.padding(10).frame(minHeight: 72, maxHeight: 132).owlSurface(palette.card2, border: palette.ink.opacity(0.08)).accessibilityIdentifier("template-preview")
+      }.padding(10).frame(minHeight: 72, maxHeight: 132).owlSurface(palette.card2, border: palette.ink.opacity(0.08)).accessibilityIdentifier(OwlAccessibilityID.Templates.preview)
     }
   }
 
@@ -510,19 +509,22 @@ struct OwlTemplatePage: View {
       }
     }
   }
-
   private var saveBar: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
-        Button("保存") { if model.save() { onTemplatesChanged?() } }.accessibilityIdentifier("template-save")
+        Button("保存") { if model.save() { onTemplatesChanged?() } }.accessibilityIdentifier(OwlAccessibilityID.Templates.save)
           .disabled(!hasLoadedLibrary || !model.canEdit).buttonStyle(OwlFilledButtonStyle(palette: palette)).fixedSize()
-        Button("复制为新条目") { withSavedDraft { model.draft = model.draft.duplicated(); model.status = "副本尚未保存。" } }
-          .disabled(!hasLoadedLibrary || !model.canEdit).buttonStyle(OwlTemplateSecondaryButtonStyle(palette: palette))
+        Button("复制为新条目") { withSavedDraft { model.draft = model.draft.duplicated(); model.status = "副本尚未保存。" } }.disabled(!hasLoadedLibrary || !model.canEdit)
+          .buttonStyle(OwlTemplateSecondaryButtonStyle(palette: palette)).accessibilityIdentifier(OwlAccessibilityID.Templates.duplicate)
         Button("删除…", role: .destructive) { deletion = model.library.entries.first { $0.id == model.draft.id }; showingDelete = deletion != nil }
-          .disabled(!model.canEdit || !model.library.entries.contains { $0.id == model.draft.id }).buttonStyle(OwlTemplateSecondaryButtonStyle(palette: palette))
+          .disabled(!model.canEdit || !model.library.entries.contains { $0.id == model.draft.id })
+          .buttonStyle(OwlTemplateSecondaryButtonStyle(palette: palette)).accessibilityIdentifier(OwlAccessibilityID.Templates.delete)
         Spacer()
       }
-      if !model.status.isEmpty { Text(model.status).font(.caption).foregroundStyle(palette.ink2).fixedSize(horizontal: false, vertical: true) }
+      if !model.status.isEmpty {
+        Text(model.status).font(.caption).foregroundStyle(palette.ink2).fixedSize(horizontal: false, vertical: true)
+          .accessibilityValue(model.status).accessibilityIdentifier(OwlAccessibilityID.Templates.status)
+      }
     }
   }
   private func withSavedDraft(_ action: @escaping () -> Void) { if model.hasUnsavedChanges { pendingAction = action; showingUnsaved = true } else { action() } }
@@ -571,7 +573,6 @@ struct OwlTemplatePage: View {
     }
   }
 }
-
 private struct OwlTemplateStarterCard: View {
   let palette: OwlCandidatePalette; let theme: OwlCandidateTheme; let reduceTransparency: Bool; let canEdit: Bool; let onInstall: () -> Void
   var body: some View {
@@ -586,7 +587,7 @@ private struct OwlTemplateStarterCard: View {
           HStack(spacing: 6) { Text(trigger).owlTriggerChip(palette); Text(label).font(.system(size: 11.5)).foregroundStyle(palette.ink2) }
         }
       }
-      Button("载入 3 条入门示例", action: onInstall).buttonStyle(OwlFilledButtonStyle(palette: palette)).disabled(!canEdit).accessibilityIdentifier("template-install-starters")
+      Button("载入 3 条入门示例", action: onInstall).buttonStyle(OwlFilledButtonStyle(palette: palette)).disabled(!canEdit).accessibilityIdentifier(OwlAccessibilityID.Templates.installStarters)
     }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
       .owlSurface(reduceTransparency ? palette.card : palette.card.opacity(0.92), border: palette.accent.opacity(0.22), radius: theme.cornerRadius)
   }
@@ -606,10 +607,10 @@ private struct OwlTemplateEntryRow: View {
         if !entry.tags.isEmpty { Text(entry.tags.joined(separator: " · ")).font(.caption2).foregroundStyle(palette.ink3).lineLimit(1) }
       }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
         .owlSurface(selected ? palette.accent.opacity(0.12) : .clear, border: selected ? palette.accent.opacity(0.28) : .clear).contentShape(Rectangle())
-    }.buttonStyle(.owlPlain)
+    }.buttonStyle(.owlPlain).accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+      .accessibilityValue(selected ? "selected" : "unselected").accessibilityIdentifier(OwlAccessibilityID.Templates.entryRow(entry.id.uuidString))
   }
 }
-
 private struct OwlTemplateAdvancedCard: View {
   @ObservedObject var model: OwlTemplateEditorModel; let palette: OwlCandidatePalette; let theme: OwlCandidateTheme; let reduceTransparency: Bool
   @Binding var showAdvanced: Bool; let onTemporalInsert: (OwlTemplateEngine.TemporalKind, String, String) -> Void; let onUpgradeSyntax: () -> Void
@@ -620,14 +621,14 @@ private struct OwlTemplateAdvancedCard: View {
         VStack(alignment: .leading, spacing: 12) {
           Picker("调用方式", selection: Binding(get: { model.draft.invocationMode }, set: { model.setInvocationMode($0) })) {
             Text("仅搜索").tag(OwlTemplateEntry.InvocationMode.searchOnly); Text("候选确认（大写 K）").tag(OwlTemplateEntry.InvocationMode.candidate); Text("自动展开").tag(OwlTemplateEntry.InvocationMode.automatic)
-          }
+          }.accessibilityValue(model.draft.invocationMode.rawValue).accessibilityIdentifier(OwlAccessibilityID.Templates.invocationMode)
           if model.draft.invocationMode == .candidate { Text("输入大写 K 后接触发词，选择候选调用；普通拼音不会混入模板。也可从模板面板搜索调用。").font(.caption).foregroundStyle(palette.ink2) }
           if model.draft.invocationMode == .automatic {
             Picker("展开时机", selection: $model.draft.expansionMode) {
               Text("立即展开").tag(OwlTemplateEntry.ExpansionMode.immediate)
               Text("分隔符后保留").tag(OwlTemplateEntry.ExpansionMode.delimiterKeep)
               Text("分隔符后丢弃").tag(OwlTemplateEntry.ExpansionMode.delimiterDrop)
-            }.accessibilityIdentifier("template-expansion-mode")
+            }.accessibilityValue(model.draft.expansionMode.rawValue).accessibilityIdentifier(OwlAccessibilityID.Templates.expansionMode)
             Text("自动触发词须为 ;、;;、/、\\、: 后接字母、数字、下划线或连字符，区分大小写。分隔符：空格、Tab、Return，以及中英文标点。").font(.caption).foregroundStyle(palette.ink2)
           }
           SettingsCardDivider(palette: palette)
@@ -644,7 +645,7 @@ private struct OwlTemplateAdvancedCard: View {
           SettingsCardDivider(palette: palette)
           Picker("正文类型", selection: $model.draft.bodyType) {
             Text("普通文本").tag(OwlTemplateEntry.BodyType.plainText); Text("模板").tag(OwlTemplateEntry.BodyType.template)
-          }.accessibilityIdentifier("template-body-type")
+          }.accessibilityValue(model.draft.bodyType.rawValue).accessibilityIdentifier(OwlAccessibilityID.Templates.bodyType)
           if model.draft.bodyType == .template && model.draft.syntax == .legacyDoubleBraces {
             HStack {
               Text("旧式变量：只解释双花括号，单花括号原样保留。").font(.caption).foregroundStyle(palette.ink2); Spacer()
@@ -654,15 +655,15 @@ private struct OwlTemplateAdvancedCard: View {
           SettingsCardDivider(palette: palette)
           DisclosureGroup("插入日期与时间字段") {
             VStack(alignment: .leading, spacing: 8) {
-              TextField("格式（留空使用系统默认）", text: $temporalFormat).textFieldStyle(.roundedBorder).accessibilityIdentifier("template-temporal-format")
+              TextField("格式（留空使用系统默认）", text: $temporalFormat).textFieldStyle(.roundedBorder).accessibilityIdentifier(OwlAccessibilityID.Templates.temporalFormat)
               Text("例如 yyyy-MM-dd、HH:mm:ss；yyyy 是日历年，YYYY 是周所属年；英文原文放在单引号内。").font(.caption).foregroundStyle(palette.ink3)
               Link("Unicode 日期格式说明", destination: URL(string: "https://unicode.org/reports/tr35/tr35-dates.html#Date_Field_Symbol_Table")!).font(.caption)
-              TextField("偏移（例如 +1M -2d 或 +30m）", text: $temporalOffset).textFieldStyle(.roundedBorder).accessibilityIdentifier("template-temporal-offset")
+              TextField("偏移（例如 +1M -2d 或 +30m）", text: $temporalOffset).textFieldStyle(.roundedBorder).accessibilityIdentifier(OwlAccessibilityID.Templates.temporalOffset)
               Text("m 是分钟，M 是月；多个偏移从左到右依次计算。").font(.caption).foregroundStyle(palette.ink3)
               HStack {
-                Button("插入日期") { onTemporalInsert(.date, temporalFormat, temporalOffset) }.accessibilityIdentifier("template-insert-date")
-                Button("插入时间") { onTemporalInsert(.time, temporalFormat, temporalOffset) }.accessibilityIdentifier("template-insert-time")
-                Button("插入日期时间") { onTemporalInsert(.datetime, temporalFormat, temporalOffset) }.accessibilityIdentifier("template-insert-datetime")
+                Button("插入日期") { onTemporalInsert(.date, temporalFormat, temporalOffset) }.accessibilityIdentifier(OwlAccessibilityID.Templates.insertDate)
+                Button("插入时间") { onTemporalInsert(.time, temporalFormat, temporalOffset) }.accessibilityIdentifier(OwlAccessibilityID.Templates.insertTime)
+                Button("插入日期时间") { onTemporalInsert(.datetime, temporalFormat, temporalOffset) }.accessibilityIdentifier(OwlAccessibilityID.Templates.insertDatetime)
               }
               Text("使用或明确预览时取一次时间；填空和插入沿用本次时间、时区、区域与日历。").font(.caption).foregroundStyle(palette.ink3)
             }.padding(.top, 6)
@@ -670,14 +671,14 @@ private struct OwlTemplateAdvancedCard: View {
           SettingsCardDivider(palette: palette)
           SettingsToggleRow(
             title: "开放给 Agent", subtitle: "开启后本机 Agent 可以读取并预览此条目；写入输入框仍需你在法墨的预览里确认。",
-            isOn: model.draft.isExposedToAgents, palette: palette
-          ) { model.draft.isExposedToAgents.toggle() }.accessibilityIdentifier("template-exposed-to-agents")
+            isOn: model.draft.isExposedToAgents, palette: palette, accessibilityID: OwlAccessibilityID.Templates.exposedToAgents
+          ) { model.draft.isExposedToAgents.toggle() }
         }.padding(.top, 10)
-      }.font(.system(size: 13, weight: .medium)).foregroundStyle(palette.ink).accessibilityIdentifier("template-advanced-disclosure")
+      }.font(.system(size: 13, weight: .medium)).foregroundStyle(palette.ink)
+        .accessibilityValue(showAdvanced ? "expanded" : "collapsed").accessibilityIdentifier(OwlAccessibilityID.Templates.advancedDisclosure)
     }
   }
 }
-
 private extension View {
   func owlSurface(_ fill: Color, border: Color, radius: CGFloat = 8) -> some View {
     background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(fill))
@@ -733,7 +734,6 @@ private struct OwlTemplateFilePanelWindow: NSViewRepresentable {
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); host.window = window }
   }
 }
-
 /// AppKit selection lets diagnostic highlights and Rust cursor insertions track UTF-16 ranges accurately.
 private struct OwlTemplateBodyEditor: NSViewRepresentable {
   let documentID: UUID; @Binding var text: String; @Binding var selectedRange: NSRange
@@ -747,7 +747,7 @@ private struct OwlTemplateBodyEditor: NSViewRepresentable {
     editor.smartInsertDeleteEnabled = false; editor.isAutomaticQuoteSubstitutionEnabled = false; editor.isAutomaticDashSubstitutionEnabled = false
     editor.isAutomaticTextReplacementEnabled = false; editor.isAutomaticSpellingCorrectionEnabled = false
     editor.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-    editor.drawsBackground = true; editor.textContainerInset = NSSize(width: 6, height: 8); editor.setAccessibilityIdentifier("template-body")
+    editor.drawsBackground = true; editor.textContainerInset = NSSize(width: 6, height: 8); editor.setAccessibilityIdentifier(OwlAccessibilityID.Templates.body)
     applyColors(to: scroll, editor: editor); editor.string = text
     if NSMaxRange(selectedRange) <= (text as NSString).length { editor.setSelectedRange(selectedRange) }
     return scroll
@@ -763,7 +763,6 @@ private struct OwlTemplateBodyEditor: NSViewRepresentable {
     scroll.backgroundColor = NSColor(palette.card2); editor.backgroundColor = NSColor(palette.card2)
     editor.textColor = NSColor(palette.ink); editor.insertionPointColor = NSColor(palette.ink)
   }
-
   private func syncText(in editor: NSTextView, coordinator: Coordinator) {
     if coordinator.documentID != documentID {
       editor.undoManager?.removeAllActions(); editor.string = text; coordinator.documentID = documentID

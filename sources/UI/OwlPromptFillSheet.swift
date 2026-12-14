@@ -201,24 +201,26 @@ private struct OwlPromptFillView: View {
           Text("可取消，复制材料后重新调用；或本次按空文本继续。")
             .font(.caption).foregroundStyle(.secondary)
           Button("本次按空文本继续") { model.continueWithEmptyClipboard() }
-            .accessibilityIdentifier("template-continue-empty-clipboard")
-        }.accessibilityIdentifier("template-missing-clipboard")
+            .accessibilityIdentifier(OwlAccessibilityID.PromptFill.continueEmptyClipboard)
+        }.accessibilityIdentifier(OwlAccessibilityID.PromptFill.missingClipboard)
       }
       if let failure = model.invocation.preparationFailure, model.isEditing {
-        Text(failure.message).font(.callout).accessibilityIdentifier("template-preservation-outcome")
+        Text(failure.message).font(.callout)
+          .accessibilityIdentifier(OwlAccessibilityID.PromptFill.preservationOutcome)
       }
       if let offset = model.invocation.retainedResult?.cursorOffset ?? model.evaluation.cursorOffset {
         Text(OwlTemplateCursorPlacement.positionDescription(text: model.filledBody, offset: offset))
-          .font(.caption).accessibilityIdentifier("template-cursor-preview")
+          .font(.caption).accessibilityIdentifier(OwlAccessibilityID.PromptFill.cursorPreview)
       }
       if let outcome = model.invocation.outcome {
-        Text(outcome.message).font(.callout).accessibilityIdentifier("template-delivery-outcome")
+        Text(outcome.message).font(.callout)
+          .accessibilityIdentifier(OwlAccessibilityID.PromptFill.deliveryOutcome)
       }
       Text("展开结果预览").font(.caption)
       ScrollView([.horizontal, .vertical]) {
         Text(verbatim: model.filledBody).font(.system(.body, design: .monospaced))
           .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-      }.frame(minHeight: 100, maxHeight: 220).accessibilityIdentifier("template-result-preview")
+      }.frame(minHeight: 100, maxHeight: 220).accessibilityIdentifier(OwlAccessibilityID.PromptFill.resultPreview)
       if model.isEditing && !model.evaluation.diagnostics.isEmpty {
         ScrollView {
           VStack(alignment: .leading) {
@@ -269,9 +271,11 @@ private struct OwlPromptFillView: View {
         if multiline.contains(key) || model.values[key]?.contains("\n") == true {
           TextEditor(text: Binding(get: { model.values[key] ?? "" }, set: { model.values[key] = $0 }))
             .frame(height: 80).focused($focused, equals: key)
+            .accessibilityIdentifier(OwlAccessibilityID.PromptFill.parameterField(key))
         } else {
           TextField(parameter.name, text: Binding(get: { model.values[key] ?? "" }, set: { model.values[key] = $0 }))
             .textFieldStyle(.roundedBorder).focused($focused, equals: key).onSubmit { if model.canConfirm { onInsert() } }
+            .accessibilityIdentifier(OwlAccessibilityID.PromptFill.parameterField(key))
           Button("多行输入") { multiline.insert(key) }.font(.caption)
         }
       } else {
@@ -280,6 +284,7 @@ private struct OwlPromptFillView: View {
           if !parameter.isRequired { Text("本次留空").tag(Optional("")) }
           ForEach(parameter.options, id: \.self) { option in Text(option).tag(Optional(option)) }
         }.labelsHidden().focused($focused, equals: key)
+          .accessibilityIdentifier(OwlAccessibilityID.PromptFill.parameterField(key))
       }
       if model.evaluation.missingKeys.contains(parameter.key) {
         Text(parameter.isRequired ? "此参数尚未完成。" : "尚未填写；可选择本次留空。").font(.caption).foregroundStyle(.secondary)
@@ -289,17 +294,21 @@ private struct OwlPromptFillView: View {
 
   private var buttons: some View {
     HStack(spacing: 10) {
-      if let status = model.copyStatus { Text(status).font(.caption).accessibilityIdentifier("template-copy-status") }
+      if let status = model.copyStatus {
+        Text(status).font(.caption).accessibilityIdentifier(OwlAccessibilityID.PromptFill.copyStatus)
+      }
       Spacer()
       Button(model.isEditing ? "取消" : "关闭", action: onCancel)
         .keyboardShortcut(.cancelAction)
+        .accessibilityIdentifier(OwlAccessibilityID.PromptFill.cancel)
       if model.invocation.outcome != nil {
         Button("复制结果") { model.copyResult() }
-          .accessibilityIdentifier("template-copy-result")
+          .accessibilityIdentifier(OwlAccessibilityID.PromptFill.copyResult)
       } else {
         Button(model.invocation.preparationFailure == nil ? "插入" : "保留结果供复制", action: onInsert)
           .keyboardShortcut(.return, modifiers: .command)
           .disabled(!model.canConfirm)
+          .accessibilityIdentifier(OwlAccessibilityID.PromptFill.confirm)
       }
     }
   }

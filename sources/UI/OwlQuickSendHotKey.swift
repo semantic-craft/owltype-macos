@@ -51,6 +51,15 @@ enum OwlHotKeySlot: CaseIterable, Sendable {
     }
   }
 
+  var accessibilityKey: String {
+    switch self {
+    case .quickSendPanel: return "quickSendPanel"
+    case .aiWritingPanel: return "aiWritingPanel"
+    case .selectionMenu: return "selectionMenu"
+    case .pinCandidate: return "pinCandidate"
+    }
+  }
+
   /// Feature name used in the recorder's labels/accessibility strings. Lives here (NOT in a
   /// `settings-` source file) so it stays invisible to `OwlSettingsCoverageTests`.
   var displayName: String {
@@ -484,6 +493,7 @@ struct OwlHotKeyRecorderRow: View {
           }
           .buttonStyle(.owlPlain)
           .accessibilityLabel("清除\(slot.displayName)快捷键")
+          .accessibilityIdentifier(OwlAccessibilityID.Shortcuts.hotKeyClear(slot.accessibilityKey))
         }
         Button(action: toggleRecording) {
           Text(isRecording ? "请按下快捷键…" : (combo?.label ?? "点击录制"))
@@ -500,6 +510,8 @@ struct OwlHotKeyRecorderRow: View {
         .accessibilityLabel(isRecording
                             ? "正在录制\(slot.displayName)快捷键，Esc 取消"
                             : "录制\(slot.displayName)快捷键")
+        .accessibilityValue(isRecording ? "recording" : (combo?.label ?? "unset"))
+        .accessibilityIdentifier(OwlAccessibilityID.Shortcuts.hotKeyRecorder(slot.accessibilityKey))
       }
       if isRecording {
         Text(recordingHintText)

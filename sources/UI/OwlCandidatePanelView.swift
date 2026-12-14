@@ -231,6 +231,8 @@ struct OwlCandidatePanelView: View {
     .frame(maxWidth: vertical ? .infinity : nil, alignment: .leading)
     .accessibilityElement(children: .combine)
     .accessibilityLabel("输入串 \(state.preedit)")
+    .accessibilityValue(state.preedit)
+    .accessibilityIdentifier(OwlAccessibilityID.CandidatePanel.preeditHeader)
   }
 
   private enum PreeditPiece {
@@ -424,7 +426,8 @@ struct OwlCandidatePanelView: View {
     .contextMenu { pinMenu(candidate) }
     .accessibilityElement(children: .combine)
     .accessibilityLabel(Text(candidate.text))
-    .accessibilityIdentifier("scroll-candidate-\(candidate.id)")
+    .accessibilityValue("preview")
+    .accessibilityIdentifier(OwlAccessibilityID.CandidatePanel.scrollCandidate(candidate.id))
   }
 
   /// Expand/collapse affordance — lives in the candidate row (not the preedit header,
@@ -439,6 +442,8 @@ struct OwlCandidatePanelView: View {
       .contentShape(Rectangle())
       .onTapGesture { state.isExpanded.toggle(); onToggleExpand?() }
       .accessibilityLabel(state.isExpanded ? "收起候选" : "展开候选")
+      .accessibilityValue(state.isExpanded ? "expanded" : "collapsed")
+      .accessibilityIdentifier(OwlAccessibilityID.CandidatePanel.expandToggle)
   }
 
   /// A compact pill: number + word. Highlighted → filled accent pill, onAccent text,
@@ -498,7 +503,9 @@ struct OwlCandidatePanelView: View {
     }
     .contextMenu { pinMenu(candidate) }
     .accessibilityElement(children: .combine)
-    .accessibilityIdentifier("current-candidate-\(candidate.id)")
+    .accessibilityAddTraits(selected ? .isSelected : [])
+    .accessibilityValue(selected ? "highlighted" : "normal")
+    .accessibilityIdentifier(OwlAccessibilityID.CandidatePanel.currentCandidate(candidate.id))
   }
 
   /// Page indicator: a dim prev-dot, the accent current-dot, a dim next-dot — each
@@ -510,14 +517,16 @@ struct OwlCandidatePanelView: View {
     HStack(spacing: geometry.spacing) {
       if state.hasPrevPage {
         pageDotButton(palette.ink3.opacity(0.5), label: "上一页", geometry: geometry) { onPage(true) }
-          .accessibilityIdentifier("candidate-page-previous")
+          .accessibilityIdentifier(OwlAccessibilityID.CandidatePanel.pagePrevious)
       }
       dot(palette.accent, diameter: geometry.dotDiameter)
         .frame(width: geometry.hitSize, height: geometry.hitSize)
         .accessibilityLabel("当前页")
+        .accessibilityValue("\(state.page + 1)")
+        .accessibilityIdentifier(OwlAccessibilityID.CandidatePanel.pageCurrent)
       if state.hasNextPage {
         pageDotButton(palette.ink3.opacity(0.5), label: "下一页", geometry: geometry) { onPage(false) }
-          .accessibilityIdentifier("candidate-page-next")
+          .accessibilityIdentifier(OwlAccessibilityID.CandidatePanel.pageNext)
       }
     }
     .padding(.trailing, geometry.trailingPadding)
@@ -652,6 +661,9 @@ struct OwlCandidatePanelView: View {
     }
     .contextMenu { pinMenu(candidate) }
     .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(selected ? .isSelected : [])
+    .accessibilityValue(selected ? "highlighted" : "normal")
+    .accessibilityIdentifier(OwlAccessibilityID.CandidatePanel.verticalCandidate(candidate.id))
   }
 }
 

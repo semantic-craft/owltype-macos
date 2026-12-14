@@ -78,7 +78,7 @@ struct OwlSettingsView: View {
     .background(windowBackground)
     .animation(reduceMotion ? nil : .snappy(duration: 0.12), value: state.currentSchemaId)
     .animation(reduceMotion ? nil : .snappy(duration: 0.15), value: state.skin)
-    .accessibilityIdentifier("OwlSettingsView")
+    .accessibilityIdentifier(OwlAccessibilityID.Settings.window)
     .onAppear {
       // Delegate-free reseed so direct settings-view hosts and window reopen read the complete
       // candidate appearance lifecycle from its module boundary.
@@ -128,6 +128,8 @@ struct OwlSettingsView: View {
       Text(engineFooterText)
         .font(.system(size: 11))
         .foregroundStyle(palette.ink3)
+        .accessibilityIdentifier(OwlAccessibilityID.Settings.engineFooter)
+        .accessibilityValue(engineFooterText)
       Spacer(minLength: 0)
     }
     .padding(.horizontal, 16)
@@ -189,7 +191,8 @@ struct OwlSettingsView: View {
     .listRowInsets(EdgeInsets())
     .listRowBackground(Color.clear)
     .accessibilityAddTraits(selected ? .isSelected : [])
-    .accessibilityIdentifier("settings.sidebar.\(page.rawValue)")
+    .accessibilityValue(selected ? "selected" : "unselected")
+    .accessibilityIdentifier(OwlAccessibilityID.Settings.sidebar(page.rawValue))
   }
 
   // MARK: - Detail
@@ -361,6 +364,8 @@ struct OwlSettingsView: View {
     }
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+    .accessibilityValue(selected ? "selected" : "unselected")
+    .accessibilityIdentifier(OwlAccessibilityID.Settings.schemaRow(schema.id))
   }
 
   // MARK: - Actions
@@ -373,18 +378,18 @@ struct OwlSettingsView: View {
           .foregroundStyle(palette.ink3)
           .frame(maxWidth: .infinity, alignment: .leading)
 
-        actionButton(title: OwlInputMenuTitles.deploy, systemImage: "arrow.triangle.2.circlepath") {
+        actionButton(title: OwlInputMenuTitles.deploy, systemImage: "arrow.triangle.2.circlepath", accessibilityID: OwlAccessibilityID.About.deploy) {
           _ = onRedeploy()
         }
-        actionButton(title: OwlInputMenuTitles.resetUserDict, systemImage: "trash", action: userDataActions.resetUserDict)
-        actionButton(title: OwlInputMenuTitles.configFolder, systemImage: "folder", action: onOpenDataFolder)
-        actionButton(title: OwlInputMenuTitles.logs, systemImage: "doc.text.magnifyingglass", action: onOpenLog)
-        actionButton(title: OwlInputMenuTitles.onboarding, systemImage: "sparkles", action: onShowOnboarding)
+        actionButton(title: OwlInputMenuTitles.resetUserDict, systemImage: "trash", accessibilityID: OwlAccessibilityID.About.resetUserDict, action: userDataActions.resetUserDict)
+        actionButton(title: OwlInputMenuTitles.configFolder, systemImage: "folder", accessibilityID: OwlAccessibilityID.About.configFolder, action: onOpenDataFolder)
+        actionButton(title: OwlInputMenuTitles.logs, systemImage: "doc.text.magnifyingglass", accessibilityID: OwlAccessibilityID.About.logs, action: onOpenLog)
+        actionButton(title: OwlInputMenuTitles.onboarding, systemImage: "sparkles", accessibilityID: OwlAccessibilityID.About.onboarding, action: onShowOnboarding)
       }
     }
   }
 
-  private func actionButton(title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+  private func actionButton(title: String, systemImage: String, accessibilityID: String, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       HStack(spacing: 8) {
         Image(systemName: systemImage)
@@ -403,6 +408,7 @@ struct OwlSettingsView: View {
     }
     .buttonStyle(.owlPlain)
     .accessibilityLabel(title)
+    .accessibilityIdentifier(accessibilityID)
   }
 
   private var notoSerifSCDownloadPrompt: some View {
@@ -417,6 +423,7 @@ struct OwlSettingsView: View {
       }
       .buttonStyle(OwlFilledButtonStyle(palette: palette))
       .accessibilityLabel("下载 Noto Serif SC 字体")
+      .accessibilityIdentifier(OwlAccessibilityID.Appearance.downloadNotoSerifSC)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -430,6 +437,7 @@ struct OwlSettingsView: View {
       }
       .buttonStyle(OwlFilledButtonStyle(palette: palette))
       .accessibilityLabel("下载 Maple Mono CN 字体包")
+      .accessibilityIdentifier(OwlAccessibilityID.Appearance.downloadMapleMono)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -523,7 +531,9 @@ struct OwlSettingsView: View {
           OwlSegmentedControl(
             selection: orientationBinding,
             options: [("自动", .auto), ("横排", .horizontal), ("竖排", .vertical), ("多行", .scroll)],
-            palette: palette
+            palette: palette,
+            accessibilityID: OwlAccessibilityID.Appearance.orientation,
+            segmentID: { OwlAccessibilityID.Appearance.orientationOption($0.rawValue) }
           )
           Text("横排显示单行候选，竖排显示纵向列表。多行在翻页后显示多页候选，上方保留上一页，下方显示后续页，各列对齐。点击候选区的展开箭头可临时切换为列表。")
             .font(.system(size: 11))
@@ -532,7 +542,9 @@ struct OwlSettingsView: View {
             OwlSegmentedControl(
               selection: scrollRowsBinding,
               options: [("跟 1 页", 1), ("跟 2 页", 2), ("跟 3 页", 3), ("跟 4 页", 4)],
-              palette: palette
+              palette: palette,
+              accessibilityID: OwlAccessibilityID.Appearance.scrollRows,
+              segmentID: { OwlAccessibilityID.Appearance.scrollRowsOption($0) }
             )
             Text("前/后页行稍淡、无序号，可用鼠标点选；数字键仍只对应带序号的当前页。")
               .font(.system(size: 11))
@@ -547,7 +559,9 @@ struct OwlSettingsView: View {
           OwlSegmentedControl(
             selection: fontSelectionBinding,
             options: [("默认", .default), ("衬线", .serif), ("圆体", .rounded), ("Noto Serif SC", .notoSerifSC), ("Maple Mono", .mapleMono)],
-            palette: palette
+            palette: palette,
+            accessibilityID: OwlAccessibilityID.Appearance.font,
+            segmentID: { OwlAccessibilityID.Appearance.fontOption($0.rawValue) }
           )
           if state.candidateFont.unavailableSelection == .notoSerifSC {
             notoSerifSCDownloadPrompt
@@ -564,7 +578,9 @@ struct OwlSettingsView: View {
           OwlSegmentedControl(
             selection: fontSizeBinding,
             options: [("小", .small), ("中", .medium), ("大", .large), ("特大", .extraLarge)],
-            palette: palette
+            palette: palette,
+            accessibilityID: OwlAccessibilityID.Appearance.fontSize,
+            segmentID: { OwlAccessibilityID.Appearance.fontSizeOption($0.rawValue) }
           )
           Text("候选字与面板留白一起缩放，整块候选窗按档位放大或收紧。")
             .font(.system(size: 11))
@@ -578,12 +594,16 @@ struct OwlSettingsView: View {
           OwlSegmentedControl(
             selection: pageSizeBinding,
             options: [("3", 3), ("4", 4), ("5", 5), ("6", 6), ("7", 7), ("8", 8), ("9", 9)],
-            palette: palette
+            palette: palette,
+            accessibilityID: OwlAccessibilityID.Appearance.pageSize,
+            segmentID: { OwlAccessibilityID.Appearance.pageSizeOption($0) }
           )
           .disabled(isApplyingCandidatePageSize)
           Text(candidatePageSizeApplyStatus ?? "改后立即生效（无需「重新部署」）。")
             .font(.system(size: 11))
             .foregroundStyle(palette.ink3)
+            .accessibilityIdentifier(OwlAccessibilityID.Appearance.pageSizeStatus)
+            .accessibilityValue(candidatePageSizeApplyStatus ?? "ready")
         }
 
         Toggle(isOn: animationsBinding) {
@@ -592,6 +612,8 @@ struct OwlSettingsView: View {
             .foregroundStyle(palette.ink2)
         }
         .tint(palette.accent)
+        .accessibilityIdentifier(OwlAccessibilityID.Appearance.animations)
+        .accessibilityValue(state.panelAnimationsEnabled ? "on" : "off")
 
         VStack(alignment: .leading, spacing: 6) {
           Toggle(isOn: showPreeditBinding) {
@@ -600,6 +622,8 @@ struct OwlSettingsView: View {
               .foregroundStyle(palette.ink2)
           }
           .tint(palette.accent)
+          .accessibilityIdentifier(OwlAccessibilityID.Appearance.showPreedit)
+          .accessibilityValue(state.panelShowPreedit ? "on" : "off")
           Text("关掉后候选窗顶部不再重复拼音串，仅保留 App 内联预编辑。竖排下始终不显示。")
             .font(.system(size: 11))
             .foregroundStyle(palette.ink3)
@@ -613,7 +637,9 @@ struct OwlSettingsView: View {
           OwlSegmentedControl(
             selection: candidateFormatBinding,
             options: [("标准", .full), ("隐藏注释", .noComment), ("仅候选", .candidateOnly)],
-            palette: palette
+            palette: palette,
+            accessibilityID: OwlAccessibilityID.Appearance.candidateFormat,
+            segmentID: { OwlAccessibilityID.Appearance.candidateFormatOption($0.rawValue) }
           )
           Text("标准=序号+候选+注释；隐藏注释=去掉拼音/释义；仅候选=只留候选字。")
             .font(.system(size: 11))
@@ -628,6 +654,8 @@ struct OwlSettingsView: View {
               .foregroundStyle(palette.ink2)
           }
           .tint(palette.accent)
+          .accessibilityIdentifier(OwlAccessibilityID.Appearance.showPaging)
+          .accessibilityValue(state.panelShowPaging ? "on" : "off")
           Text("关掉后候选条不再显示上/下页圆点（鼠标翻页入口）；键盘翻页键不受影响。")
             .font(.system(size: 11))
             .foregroundStyle(palette.ink3)
@@ -641,6 +669,8 @@ struct OwlSettingsView: View {
               .foregroundStyle(palette.ink2)
           }
           .tint(palette.accent)
+          .accessibilityIdentifier(OwlAccessibilityID.Appearance.inlineCandidate)
+          .accessibilityValue(state.panelInlineCandidate ? "on" : "off")
           Text("把高亮候选直接预览到 App 内联文本中（切换方案或重新输入后生效）。")
             .font(.system(size: 11))
             .foregroundStyle(palette.ink3)
@@ -654,7 +684,9 @@ struct OwlSettingsView: View {
           OwlSegmentedControl(
             selection: notificationsBinding,
             options: [("始终", .always), ("智能", .appropriate), ("从不", .never)],
-            palette: palette
+            palette: palette,
+            accessibilityID: OwlAccessibilityID.Appearance.notifications,
+            segmentID: { OwlAccessibilityID.Appearance.notificationsOption($0.rawValue) }
           )
           Text("方案 / 中英 / 简繁 切换时是否弹出提示；智能只在切换方案时提示。")
             .font(.system(size: 11))
@@ -717,6 +749,8 @@ struct OwlSettingsView: View {
         RoundedRectangle(cornerRadius: 8, style: .continuous)
           .fill(palette.card2)
       }
+      .accessibilityIdentifier(OwlAccessibilityID.Settings.statusLine)
+      .accessibilityValue(state.statusMessage)
   }
 
   // MARK: - Shared chrome

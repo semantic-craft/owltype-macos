@@ -84,6 +84,8 @@ struct OwlSkinPage: View {
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     .accessibilityLabel(skin.displayName)
+    .accessibilityValue(selected ? "selected" : "unselected")
+    .accessibilityIdentifier(OwlAccessibilityID.Skin.skinCard(skin.rawValue))
   }
 
   /// 明暗: the candidate panel's appearance mode, edited through the appearance lifecycle module.
@@ -100,7 +102,9 @@ struct OwlSkinPage: View {
         OwlSegmentedControl(
           selection: binding,
           options: [("跟随系统", .system), ("亮", .light), ("暗", .dark)],
-          palette: palette
+          palette: palette,
+          accessibilityID: OwlAccessibilityID.Skin.appearance,
+          segmentID: { OwlAccessibilityID.Skin.appearanceOption($0.rawValue) }
         )
         Text("影响候选窗的明暗显示。")
           .font(.system(size: 12))

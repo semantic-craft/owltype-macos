@@ -236,8 +236,21 @@ struct OwlQuickReplyView: View {
         .buttonStyle(.owlPlain)
         .disabled(viewModel.isLoading)
         .help(template.subtitle)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityValue(isSelected ? "selected" : "unselected")
+        .accessibilityIdentifier(OwlAccessibilityID.AIWindow.quickReplyTemplate(templateKey(template)))
       }
       Spacer()
+    }
+  }
+
+  private func templateKey(_ template: OwlReplyTemplate) -> String {
+    switch template {
+    case .agree: return "agree"
+    case .decline: return "decline"
+    case .inquiry: return "inquiry"
+    case .gratitude: return "gratitude"
+    case .followUp: return "followUp"
     }
   }
 
@@ -302,6 +315,7 @@ struct OwlQuickReplyView: View {
           .cornerRadius(5)
       }
       .buttonStyle(.owlPlain)
+      .accessibilityIdentifier(OwlAccessibilityID.AIWindow.quickReplyChoose(index))
     }
     .padding(8)
     .background(RoundedRectangle(cornerRadius: 7).fill(palette.card2.opacity(0.85)))
@@ -317,6 +331,7 @@ struct OwlQuickReplyView: View {
         viewModel.load()
       }
       .buttonStyle(.owlPlain)
+      .accessibilityIdentifier(OwlAccessibilityID.AIWindow.quickReplyRetry)
     }
     .frame(maxWidth: .infinity, minHeight: 90)
   }
@@ -330,6 +345,7 @@ struct OwlQuickReplyView: View {
         viewModel.load()
       }
       .buttonStyle(.owlPlain)
+      .accessibilityIdentifier(OwlAccessibilityID.AIWindow.quickReplyRegenerate)
     }
     .frame(maxWidth: .infinity, minHeight: 90)
   }

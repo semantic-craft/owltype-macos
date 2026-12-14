@@ -13,6 +13,28 @@ enum OwlVoiceCapsuleState: Equatable, Sendable {
   case polishing(rawTranscript: String)
   case completed(finalText: String)
   case failed(String)
+
+  var accessibilityStateValue: String {
+    switch self {
+    case .idle: return "idle"
+    case let .recording(_, _, isLocked): return isLocked ? "recording_locked" : "recording"
+    case .recognizing: return "recognizing"
+    case .polishing: return "polishing"
+    case .completed: return "completed"
+    case .failed: return "failed"
+    }
+  }
+}
+
+private struct OwlVoiceCapsuleAccessibleContainer: View {
+  var viewModel: OwlVoiceCapsuleViewModel
+
+  var body: some View {
+    OwlVoiceCapsuleView(viewModel: viewModel)
+      .accessibilityElement(children: .combine)
+      .accessibilityIdentifier(OwlAccessibilityID.VoiceCapsule.panel)
+      .accessibilityValue(viewModel.state.accessibilityStateValue)
+  }
 }
 
 @MainActor
@@ -20,13 +42,13 @@ class OwlVoiceCapsulePanel: OwlFloatingPanel {
   static let shared = OwlVoiceCapsulePanel()
 
   let viewModel = OwlVoiceCapsuleViewModel()
-  private var hostingView: NSHostingView<OwlVoiceCapsuleView>?
+  private var hostingView: NSHostingView<OwlVoiceCapsuleAccessibleContainer>?
 
   init() {
     super.init(contentRect: NSRect(x: 0, y: 0, width: 280, height: 44))
 
     ignoresMouseEvents = true
-    let view = OwlVoiceCapsuleView(viewModel: viewModel)
+    let view = OwlVoiceCapsuleAccessibleContainer(viewModel: viewModel)
     let hosting = NSHostingView(rootView: view)
     self.hostingView = hosting
     self.contentView = hosting

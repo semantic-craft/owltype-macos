@@ -88,6 +88,7 @@ struct OwlEmojiPanelView: View {
       }
       .buttonStyle(.owlPlain)
       .accessibilityLabel("关闭")
+      .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.close)
     }
     .padding(.horizontal, 12)
     .padding(.top, 11)
@@ -127,6 +128,8 @@ struct OwlEmojiPanelView: View {
     .buttonStyle(.owlPlain)
     .accessibilityLabel(tab.label)
     .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    .accessibilityValue(selected ? "selected" : "unselected")
+    .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.categoryTab(tab.id))
   }
 
   // MARK: Grid
@@ -167,6 +170,8 @@ struct OwlEmojiPanelView: View {
       .onTapGesture { pick(glyph.char) }
       .help(glyph.keywords.isEmpty ? glyph.char : glyph.keywords)
       .accessibilityLabel(glyph.keywords.isEmpty ? glyph.char : glyph.keywords)
+      .accessibilityValue(selected ? "selected" : "unselected")
+      .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.glyph(glyph.char))
   }
 
   private func wideRow(_ glyph: OwlGlyph) -> some View {
@@ -185,6 +190,8 @@ struct OwlEmojiPanelView: View {
       .contentShape(Rectangle())
       .onTapGesture { pick(glyph.char) }
       .accessibilityLabel(glyph.keywords.isEmpty ? glyph.char : glyph.keywords)
+      .accessibilityValue(selected ? "selected" : "unselected")
+      .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.glyph(glyph.char))
   }
 
   private var emptyState: some View {
@@ -210,6 +217,7 @@ struct OwlEmojiPanelView: View {
               .frame(width: 26, height: 26)
               .contentShape(Rectangle())
               .onTapGesture { pick(char) }
+              .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.recentGlyph(char))
           }
         }
       }
@@ -231,6 +239,8 @@ struct OwlEmojiPanelView: View {
         .background { Capsule().fill(palette.accent) }
         .padding(.bottom, 14)
         .transition(.opacity)
+        .accessibilityValue(copiedToast)
+        .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.toast)
     }
   }
 

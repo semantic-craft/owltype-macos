@@ -21,20 +21,23 @@ final class OwlSettingsUITests: XCTestCase {
   func testAppModeMemoryUsesFullWidthSettingsToggle() throws {
     let app = try launchSettings()
     defer { app.terminate() }
-    let row = app.buttons["settings.rememberAppMode"]
+    let row = app.buttons[OwlAccessibilityID.Keyboard.rememberAppMode]
     XCTAssertTrue(row.waitForExistence(timeout: 3), "Memory must use the shared settings toggle row")
     guard row.exists else { return }
-    let manage = app.buttons["settings.manageAppMemory"]
+    let manage = app.buttons[OwlAccessibilityID.Keyboard.manageAppMemory]
     XCTAssertEqual(row.frame.maxX, manage.frame.maxX, accuracy: 2,
                    "The toggle must align with the card's trailing controls")
     XCTAssertGreaterThan(row.frame.width, 400, "The whole settings row must be clickable")
     XCTAssertTrue(row.isSelected)
+    XCTAssertEqual(row.value as? String, "on")
     app.activate()
     row.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).click()
     XCTAssertFalse(row.isSelected)
+    XCTAssertEqual(row.value as? String, "off")
     app.activate()
     row.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).click()
     XCTAssertTrue(row.isSelected)
+    XCTAssertEqual(row.value as? String, "on")
     let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
     screenshot.name = "App mode memory — shared settings toggle"
     screenshot.lifetime = .keepAlways
@@ -84,16 +87,16 @@ final class OwlSettingsUITests: XCTestCase {
 
     openPage("quickSend", in: app)
     XCTAssertFalse(app.staticTexts["提示词助手"].exists)
-    type("template-title", text: "uitest snippet", in: app)
-    type("template-body", text: "first line\nsecond line", in: app)
-    tap("template-save", in: app)
+    type(OwlAccessibilityID.Templates.title, text: "uitest snippet", in: app)
+    type(OwlAccessibilityID.Templates.body, text: "first line\nsecond line", in: app)
+    tap(OwlAccessibilityID.Templates.save, in: app)
     XCTAssertTrue(app.buttons["uitest snippet"].waitForExistence(timeout: 3))
     tap("提示词", in: app)
     XCTAssertTrue(app.buttons["uitest snippet"].waitForNonExistence(timeout: 3))
-    tap("新建", in: app)
-    type("template-title", text: "uitest prompt", in: app)
-    type("template-body", text: "prompt body", in: app)
-    tap("template-save", in: app)
+    tap(OwlAccessibilityID.Templates.newDraft, in: app)
+    type(OwlAccessibilityID.Templates.title, text: "uitest prompt", in: app)
+    type(OwlAccessibilityID.Templates.body, text: "prompt body", in: app)
+    tap(OwlAccessibilityID.Templates.save, in: app)
     XCTAssertTrue(app.buttons["uitest prompt"].waitForExistence(timeout: 3))
     tap("全部", in: app)
     XCTAssertTrue(app.buttons["uitest snippet"].waitForExistence(timeout: 3))
@@ -153,17 +156,19 @@ final class OwlSettingsUITests: XCTestCase {
     let entry = app.buttons["e2e snippet"]
     XCTAssertTrue(entry.waitForExistence(timeout: 3))
     entry.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).click()
-    let title = app.textFields["template-title"]
+    let title = app.textFields[OwlAccessibilityID.Templates.title]
     XCTAssertEqual(title.value as? String, "e2e snippet")
 
     openPage("agent", in: app)
-    let exposure = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "agent-template-"))
+    let exposure = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", OwlAccessibilityID.Agent.templateExposurePrefix))
     let snippet = exposure.matching(NSPredicate(format: "label == %@", "e2e snippet")).firstMatch
     XCTAssertTrue(snippet.waitForExistence(timeout: 3))
     XCTAssertFalse(snippet.isSelected)
+    XCTAssertEqual(snippet.value as? String, "off")
     let snippetID = snippet.identifier
     snippet.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).click()
     XCTAssertTrue(snippet.isSelected)
+    XCTAssertEqual(snippet.value as? String, "on")
     openPage("quickSend", in: app)
     openPage("agent", in: app)
     let reloaded = app.buttons[snippetID]
@@ -173,13 +178,68 @@ final class OwlSettingsUITests: XCTestCase {
       return
     }
     XCTAssertTrue(reloaded.isSelected, "Exposure survives leaving and reloading the page")
+    XCTAssertEqual(reloaded.value as? String, "on")
+  }
+
+  func testAccessibilityValuesReflectStateTransitionsAcrossPages() throws {
+    let app = try launchSettings()
+    defer { app.terminate() }
+
+    let doublePinyinRadio = app.buttons[OwlAccessibilityID.Keyboard.inputMethod("doublePinyin")]
+    XCTAssertTrue(doublePinyinRadio.waitForExistence(timeout: 3))
+    let initialDoublePinyinValue = doublePinyinRadio.value as? String
+    XCTAssertTrue(initialDoublePinyinValue == "selected" || initialDoublePinyinValue == "unselected")
+    tap(OwlAccessibilityID.Keyboard.inputMethod("doublePinyin"), in: app)
+    XCTAssertEqual(doublePinyinRadio.value as? String, "selected")
+    let doublePinyinPicker = app.popUpButtons[OwlAccessibilityID.Keyboard.doublePinyinPicker]
+    XCTAssertTrue(doublePinyinPicker.waitForExistence(timeout: 3), "Trailing Picker must stay accessible beside radio button")
+
+    let habitsTab = app.buttons[OwlAccessibilityID.Keyboard.tab("habits")]
+    XCTAssertTrue(habitsTab.waitForExistence(timeout: 3))
+    XCTAssertEqual(habitsTab.value as? String, "unselected")
+    tap(OwlAccessibilityID.Keyboard.tab("habits"), in: app)
+    XCTAssertEqual(habitsTab.value as? String, "selected")
+
+    openPage("project", in: app)
+    let cloudToggle = app.buttons[OwlAccessibilityID.Skills.cloudEnabled]
+    XCTAssertTrue(cloudToggle.waitForExistence(timeout: 3))
+    let cloudBefore = cloudToggle.value as? String
+    XCTAssertTrue(cloudBefore == "on" || cloudBefore == "off")
+    tap(OwlAccessibilityID.Skills.cloudEnabled, in: app)
+    XCTAssertEqual(cloudToggle.value as? String, cloudBefore == "on" ? "off" : "on")
+    let axPermission = app.buttons[OwlAccessibilityID.Skills.accessibilityPermission]
+    XCTAssertTrue(axPermission.waitForExistence(timeout: 3))
+    let axStatus = axPermission.value as? String
+    XCTAssertTrue(axStatus == "trusted" || axStatus == "untrusted")
+
+    openPage("agent", in: app)
+    let agentMaster = app.buttons[OwlAccessibilityID.Agent.enabledToggle]
+    XCTAssertTrue(agentMaster.waitForExistence(timeout: 3))
+    let agentBefore = agentMaster.value as? String
+    XCTAssertTrue(agentBefore == "on" || agentBefore == "off")
+    tap(OwlAccessibilityID.Agent.enabledToggle, in: app)
+    XCTAssertEqual(agentMaster.value as? String, agentBefore == "on" ? "off" : "on")
+
+    openPage("skin", in: app)
+    let darkAppearance = app.buttons[OwlAccessibilityID.Skin.appearanceOption("dark")]
+    XCTAssertTrue(darkAppearance.waitForExistence(timeout: 3))
+    tap(OwlAccessibilityID.Skin.appearanceOption("dark"), in: app)
+    XCTAssertEqual(darkAppearance.value as? String, "selected")
+    let lightAppearance = app.buttons[OwlAccessibilityID.Skin.appearanceOption("light")]
+    XCTAssertEqual(lightAppearance.value as? String, "unselected")
+
+    openPage("diagnostics", in: app)
+    let summary = app.descendants(matching: .any)[OwlAccessibilityID.Diagnostics.summaryCode]
+    XCTAssertTrue(summary.waitForExistence(timeout: 4))
+    XCTAssertFalse((summary.value as? String ?? "").isEmpty)
+    XCTAssertTrue(app.buttons[OwlAccessibilityID.Diagnostics.refresh].waitForExistence(timeout: 3))
   }
 
   func testReopenSettingsRestoresMinimizedEditorAndCanOpenAfterClose() throws {
     let app = try launchSettings()
     defer { app.terminate() }
     openPage("quickSend", in: app)
-    let title = app.textFields["template-title"]
+    let title = app.textFields[OwlAccessibilityID.Templates.title]
     XCTAssertTrue(title.waitForExistence(timeout: 3))
     title.click()
     title.typeText("unfinished")
@@ -195,7 +255,8 @@ final class OwlSettingsUITests: XCTestCase {
     XCTAssertTrue(window.waitForNonExistence(timeout: 3))
     reopenFromMenu(in: app)
     XCTAssertTrue(window.waitForExistence(timeout: 3))
-    XCTAssertTrue(app.buttons["settings.sidebar.keyboard"].isSelected)
+    XCTAssertTrue(app.buttons[OwlAccessibilityID.Settings.sidebar("keyboard")].isSelected)
+    XCTAssertEqual(app.buttons[OwlAccessibilityID.Settings.sidebar("keyboard")].value as? String, "selected")
   }
 
   private func reopenFromMenu(in app: XCUIApplication) {
@@ -244,7 +305,7 @@ final class OwlSettingsUITests: XCTestCase {
     app.launchEnvironment["OWL_TEST_LOG_DIR"] = root.appendingPathComponent("logs", isDirectory: true).path
     app.launch()
     let ready = app.windows.firstMatch.waitForExistence(timeout: 5)
-      || app.otherElements["OwlSettingsView"].waitForExistence(timeout: 5)
+      || app.otherElements[OwlAccessibilityID.Settings.window].waitForExistence(timeout: 5)
       || app.buttons["双拼输入"].waitForExistence(timeout: 5)
       || app.staticTexts["法墨输入法"].waitForExistence(timeout: 5)
     XCTAssertTrue(ready, "Settings window did not become accessible")
@@ -252,7 +313,7 @@ final class OwlSettingsUITests: XCTestCase {
   }
 
   private func openPage(_ page: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-    let row = app.buttons["settings.sidebar.\(page)"]
+    let row = app.buttons[OwlAccessibilityID.Settings.sidebar(page)]
     guard row.waitForExistence(timeout: 3) else {
       attachHierarchy(of: app, named: "Missing sidebar page \(page)")
       XCTFail("Missing sidebar page \(page)", file: file, line: line)
@@ -261,6 +322,7 @@ final class OwlSettingsUITests: XCTestCase {
     app.activate()
     row.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).click()
     XCTAssertTrue(row.isSelected, "Right-side click should select \(page)", file: file, line: line)
+    XCTAssertEqual(row.value as? String, "selected", file: file, line: line)
   }
 
   private func tapMany(_ labels: [String], in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {

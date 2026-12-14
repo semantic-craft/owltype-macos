@@ -155,6 +155,7 @@ struct OwlAppEnglishSheet: View {
       }
       .buttonStyle(.owlPlain)
       .accessibilityLabel("移除")
+      .accessibilityIdentifier(OwlAccessibilityID.Keyboard.appEnglishRemove(id))
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 8)
@@ -176,6 +177,7 @@ struct OwlAppEnglishSheet: View {
       }
       .buttonStyle(.owlPlain)
       .accessibilityLabel("添加…")
+      .accessibilityIdentifier(OwlAccessibilityID.Keyboard.appEnglishAdd)
 
       Button(action: { dismiss() }) {
         Text("完成")
@@ -190,6 +192,7 @@ struct OwlAppEnglishSheet: View {
       }
       .buttonStyle(.owlPlain)
       .accessibilityLabel("完成")
+      .accessibilityIdentifier(OwlAccessibilityID.Keyboard.appEnglishDone)
     }
   }
 

@@ -192,15 +192,21 @@ struct OwlTemplatePickerView: View {
           Text("全部片段").tag(false)
           Text("提示词").tag(true)
         }.pickerStyle(.segmented).frame(width: 200)
+          .accessibilityValue(promptOnly ? "prompt" : "all")
+          .accessibilityIdentifier(OwlAccessibilityID.TemplatePicker.scopePicker)
         Picker("标签", selection: $selectedTag) {
           Text("全部标签").tag(nil as String?)
           ForEach(OwlTemplateStore.tags(in: entries), id: \.self) { Text($0).tag(Optional($0)) }
         }.frame(maxWidth: 210)
+          .accessibilityValue(selectedTag ?? "all")
+          .accessibilityIdentifier(OwlAccessibilityID.TemplatePicker.tagPicker)
         Spacer()
         Button("关闭", action: onClose)
+          .accessibilityIdentifier(OwlAccessibilityID.TemplatePicker.close)
       }
       TextField("搜索标题、正文、标签或触发词", text: Binding(get: { model.query }, set: { model.setQuery($0) }))
-        .focused($searchFocused).onSubmit { insertSelected() }.accessibilityIdentifier("template-search")
+        .focused($searchFocused).onSubmit { insertSelected() }
+        .accessibilityIdentifier(OwlAccessibilityID.TemplatePicker.search)
       if let error { Text(error).foregroundStyle(.red) }
       HStack(alignment: .top, spacing: 12) {
         ScrollView {
@@ -218,6 +224,9 @@ struct OwlTemplatePickerView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
                   .background(model.isSelected(index) ? Color.accentColor.opacity(0.16) : .clear)
               }.buttonStyle(.owlPlain)
+                .accessibilityAddTraits(model.isSelected(index) ? .isSelected : [])
+                .accessibilityValue(model.isSelected(index) ? "selected" : "unselected")
+                .accessibilityIdentifier(OwlAccessibilityID.TemplatePicker.row(row.id))
             }
           }
         }.frame(width: 240)
@@ -230,7 +239,7 @@ struct OwlTemplatePickerView: View {
             ScrollView([.horizontal, .vertical]) {
               Text(verbatim: selected.body).font(.system(.body, design: .monospaced))
                 .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .topLeading)
-            }.accessibilityIdentifier("template-full-preview")
+            }.accessibilityIdentifier(OwlAccessibilityID.TemplatePicker.fullPreview)
           } else {
             Text(entries.isEmpty ? "在快捷片段设置中创建条目" : "无匹配条目")
             Spacer()
@@ -245,8 +254,9 @@ struct OwlTemplatePickerView: View {
           onPreview(selected)
           onClose()
         }.disabled(selected == nil || selected?.executionIssue != nil)
-          .accessibilityIdentifier("template-open-result-preview")
+          .accessibilityIdentifier(OwlAccessibilityID.TemplatePicker.openResultPreview)
         Button("插入") { insertSelected() }.disabled(selected == nil || selected?.executionIssue != nil)
+          .accessibilityIdentifier(OwlAccessibilityID.TemplatePicker.insert)
       }
     }.padding(14).frame(width: 650, height: 450).background(.regularMaterial)
       .onAppear { searchFocused = true }

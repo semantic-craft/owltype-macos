@@ -137,6 +137,8 @@ struct OwlKeyboardPage: View {
           .foregroundStyle(palette.ink2)
           .fixedSize(horizontal: false, vertical: true)
           .frame(maxWidth: .infinity, alignment: .leading)
+          .accessibilityIdentifier(OwlAccessibilityID.Keyboard.applyFailure)
+          .accessibilityValue(message)
       }
     }
   }
@@ -150,7 +152,9 @@ struct OwlKeyboardPage: View {
         ("五笔设置", KeyboardTab.wubi),
         ("标点与习惯", KeyboardTab.habits)
       ],
-      palette: palette
+      palette: palette,
+      accessibilityID: OwlAccessibilityID.Keyboard.tabs,
+      segmentID: { OwlAccessibilityID.Keyboard.tab($0.rawValue) }
     )
     .frame(maxWidth: .infinity)
   }
@@ -165,6 +169,8 @@ struct OwlKeyboardPage: View {
           Text("随包 SQLite 词库已就绪（v\(OwlRustCompatibleResources.packageVersion) · \(OwlRustCompatibleResources.configurationVersion)）")
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(palette.ink3)
+            .accessibilityIdentifier(OwlAccessibilityID.Keyboard.dictPackStatus)
+            .accessibilityValue("ready:\(OwlRustCompatibleResources.packageVersion)")
           Spacer(minLength: 8)
         }
         Text("词库与二元/三元语言模型直接从 Bundle.main.sharedSupportURL/msime 下的预置 SQLite 资源加载，无需额外下载或部署。")
@@ -224,6 +230,7 @@ struct OwlKeyboardPage: View {
             title: method.displayName,
             isSelected: methodBinding.wrappedValue == method,
             palette: palette,
+            accessibilityID: OwlAccessibilityID.Keyboard.inputMethod(method.rawValue),
             onSelect: { methodBinding.wrappedValue = method }
           ) {
             if method == .doublePinyin {
@@ -265,6 +272,8 @@ struct OwlKeyboardPage: View {
       .fixedSize()
       .disabled(!pickerEnabled)
       .opacity(Self.doublePinyinPickerOpacity(for: methodBinding.wrappedValue))
+      .accessibilityIdentifier(OwlAccessibilityID.Keyboard.doublePinyinPicker)
+      .accessibilityValue(schemeBinding.wrappedValue.displayName)
     }
   }
 
@@ -293,6 +302,8 @@ struct OwlKeyboardPage: View {
     .fixedSize()
     .disabled(!enabled)
     .opacity(enabled ? 1 : 0.4)
+    .accessibilityIdentifier(OwlAccessibilityID.Keyboard.wubiSchemePicker)
+    .accessibilityValue(schemeBinding.wrappedValue.displayName)
   }
 
   // MARK: - 默认状态（搜狗式：新会话 / 切 App 时的初始态）
@@ -330,11 +341,11 @@ struct OwlKeyboardPage: View {
     ) {
       VStack(spacing: 0) {
         OwlAppModeControls(palette: palette)
-        defaultStatePickerRow(title: "初始中英文", selection: asciiBinding, offLabel: "中文", onLabel: "英文")
+        defaultStatePickerRow(title: "初始中英文", selection: asciiBinding, offLabel: "中文", onLabel: "英文", accessibilityID: OwlAccessibilityID.Keyboard.defaultAsciiMode)
         SettingsCardDivider(palette: palette)
-        defaultStatePickerRow(title: "简繁体", selection: traditionalBinding, offLabel: "简体", onLabel: "繁体")
+        defaultStatePickerRow(title: "简繁体", selection: traditionalBinding, offLabel: "简体", onLabel: "繁体", accessibilityID: OwlAccessibilityID.Keyboard.defaultTraditional)
         SettingsCardDivider(palette: palette)
-        defaultStatePickerRow(title: "全半角", selection: fullShapeBinding, offLabel: "半角", onLabel: "全角")
+        defaultStatePickerRow(title: "全半角", selection: fullShapeBinding, offLabel: "半角", onLabel: "全角", accessibilityID: OwlAccessibilityID.Keyboard.defaultFullShape)
         HStack {
           VStack(alignment: .leading, spacing: 4) {
             Text("指定应用初始英文").font(.system(size: 13))
@@ -346,6 +357,8 @@ struct OwlKeyboardPage: View {
             appEnglishSnapshot = OwlKeyboardPreferences.appEnglishBundleIDs
             showAppEnglishSheet = true
           }
+          .accessibilityIdentifier(OwlAccessibilityID.Keyboard.manageAppEnglish)
+          .accessibilityValue(appEnglishSummary)
         }.padding(.vertical, 10)
         Text("简繁体打开后全拼 / 双拼 / 五笔候选转繁体（s2t），立即生效。")
           .font(.system(size: 12))
@@ -362,7 +375,8 @@ struct OwlKeyboardPage: View {
     title: String,
     selection: Binding<Bool>,
     offLabel: String,
-    onLabel: String
+    onLabel: String,
+    accessibilityID: String
   ) -> some View {
     HStack(spacing: 11) {
       Text(title)
@@ -376,6 +390,8 @@ struct OwlKeyboardPage: View {
       .pickerStyle(.menu)
       .labelsHidden()
       .fixedSize()
+      .accessibilityIdentifier(accessibilityID)
+      .accessibilityValue(selection.wrappedValue ? onLabel : offLabel)
     }
     .padding(.vertical, 8)
   }
@@ -418,7 +434,9 @@ struct OwlKeyboardPage: View {
           OwlSegmentedControl(
             selection: modeBinding,
             options: OwlWubiCandidateMode.allCases.map { ($0.displayName, $0) },
-            palette: palette
+            palette: palette,
+            accessibilityID: OwlAccessibilityID.Keyboard.wubiCandidateMode,
+            segmentID: { OwlAccessibilityID.Keyboard.wubiCandidateModeOption($0.rawValue) }
           )
           .frame(width: 220)
           .disabled(!configBackedRowsEnabled)
@@ -439,6 +457,7 @@ struct OwlKeyboardPage: View {
           isOn: state.keyboardWubiAutoClear,
           palette: palette,
           isEnabled: configBackedRowsEnabled,
+          accessibilityID: OwlAccessibilityID.Keyboard.wubiAutoClear,
           onToggle: { toggle(.wubiAutoClear) }
         )
         SettingsCardDivider(palette: palette)
@@ -447,6 +466,7 @@ struct OwlKeyboardPage: View {
           isOn: state.keyboardWubiEnglishChannel,
           palette: palette,
           isEnabled: configBackedRowsEnabled,
+          accessibilityID: OwlAccessibilityID.Keyboard.wubiEnglishChannel,
           onToggle: { toggle(.wubiEnglishChannel) }
         )
         Text("按 `（反引号）后直接打英文单词，候选出英文、上屏后回到五笔；不切换模式，也不影响四码上屏。")
@@ -461,6 +481,7 @@ struct OwlKeyboardPage: View {
           isOn: state.keyboardWubiUserDictLearning,
           palette: palette,
           isEnabled: configBackedRowsEnabled,
+          accessibilityID: OwlAccessibilityID.Keyboard.wubiUserDictLearning,
           onToggle: { toggle(.wubiUserDictLearning) }
         )
       }
@@ -485,6 +506,7 @@ struct OwlKeyboardPage: View {
           keys: ["⇧"],
           palette: palette,
           isEnabled: configBackedRowsEnabled,
+          accessibilityID: OwlAccessibilityID.Shortcuts.shiftSwitchCJK,
           onToggle: { toggle(.shiftSwitchCJK) }
         )
         SettingsCardDivider(palette: palette)
@@ -493,6 +515,7 @@ struct OwlKeyboardPage: View {
           isOn: state.keyboardGoodOldCapsLock,
           palette: palette,
           isEnabled: configBackedRowsEnabled,
+          accessibilityID: OwlAccessibilityID.Shortcuts.goodOldCapsLock,
           onToggle: { toggle(.goodOldCapsLock) }
         )
       }
@@ -519,6 +542,7 @@ struct OwlKeyboardPage: View {
           keys: ["- ="],
           palette: palette,
           isEnabled: configBackedRowsEnabled,
+          accessibilityID: OwlAccessibilityID.Shortcuts.pageMinusEquals,
           onToggle: { toggle(.pageMinusEquals) }
         )
         SettingsCardDivider(palette: palette)
@@ -528,6 +552,7 @@ struct OwlKeyboardPage: View {
           keys: ["[ ]"],
           palette: palette,
           isEnabled: configBackedRowsEnabled,
+          accessibilityID: OwlAccessibilityID.Shortcuts.pageBrackets,
           onToggle: { toggle(.pageBrackets) }
         )
         SettingsCardDivider(palette: palette)
@@ -537,6 +562,7 @@ struct OwlKeyboardPage: View {
           keys: [", 。"],
           palette: palette,
           isEnabled: configBackedRowsEnabled,
+          accessibilityID: OwlAccessibilityID.Shortcuts.pageCommaPeriod,
           onToggle: { toggle(.pageCommaPeriod) }
         )
         SettingsCardDivider(palette: palette)
@@ -546,6 +572,7 @@ struct OwlKeyboardPage: View {
           keys: ["; '"],
           palette: palette,
           isEnabled: configBackedRowsEnabled,
+          accessibilityID: OwlAccessibilityID.Shortcuts.select23Semicolon,
           onToggle: { toggle(.select23Semicolon) }
         )
       }
@@ -628,6 +655,8 @@ struct OwlKeyboardPage: View {
           Text(fuzzyEnabledCount == 0 ? "未开启" : "已开启 \(fuzzyEnabledCount) 项")
             .font(.system(size: 12))
             .foregroundStyle(palette.ink3)
+            .accessibilityIdentifier(OwlAccessibilityID.Keyboard.fuzzySummary)
+            .accessibilityValue("\(fuzzyEnabledCount)")
         }
         Spacer(minLength: 8)
         Button(action: { showFuzzySheet = true }) {
@@ -645,6 +674,8 @@ struct OwlKeyboardPage: View {
         .disabled(isAutoApplyingConfig)
         .opacity(isAutoApplyingConfig ? 0.55 : 1)
         .accessibilityLabel("设置模糊拼音")
+        .accessibilityIdentifier(OwlAccessibilityID.Keyboard.fuzzyOpen)
+        .accessibilityValue("\(fuzzyEnabledCount)")
       }
       .padding(.vertical, 4)
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -665,6 +696,7 @@ struct OwlKeyboardPage: View {
           title: "逐键候选重排",
           isOn: state.keyboardRerankEnabled,
           palette: palette,
+          accessibilityID: OwlAccessibilityID.Keyboard.keyboardRerank,
           onToggle: { toggleKeyboardRerank() }
         )
         Text("每次按键用 4.3 MB 本地模型轻量排序；按真实来源保护精确词、用户置顶、快捷短语和生成句。\(rerankResourceSummary(.keyboard))")
@@ -675,6 +707,8 @@ struct OwlKeyboardPage: View {
           .font(.system(size: 12, weight: .medium))
           .foregroundStyle(palette.ink2)
           .frame(maxWidth: .infinity, alignment: .leading)
+          .accessibilityIdentifier(OwlAccessibilityID.Keyboard.keyboardRerankStatus)
+          .accessibilityValue(rerankStatusValue(.keyboard))
 
         SettingsCardDivider(palette: palette)
 
@@ -682,6 +716,7 @@ struct OwlKeyboardPage: View {
           title: "停顿候选重排",
           isOn: state.settledRerankEnabled,
           palette: palette,
+          accessibilityID: OwlAccessibilityID.Keyboard.settledRerank,
           onToggle: { toggleSettledRerank() }
         )
         Text("停止输入 150 ms 后用 24.3 MB 桌面模型在后台重排；旧结果会丢弃并归还模型，不阻塞继续输入。\(rerankResourceSummary(.settled))")
@@ -692,6 +727,8 @@ struct OwlKeyboardPage: View {
           .font(.system(size: 12, weight: .medium))
           .foregroundStyle(palette.ink2)
           .frame(maxWidth: .infinity, alignment: .leading)
+          .accessibilityIdentifier(OwlAccessibilityID.Keyboard.settledRerankStatus)
+          .accessibilityValue(rerankStatusValue(.settled))
 
         Text("两个开关默认关闭。模型来自 metasequoiaime/chinese-ime-lm model-v1；权重许可 Apache-2.0，来源与完整 SHA-256 随模型 manifest 提供。")
           .font(.system(size: 11))
@@ -717,6 +754,7 @@ struct OwlKeyboardPage: View {
           isOn: state.keyboardCJKPunctToggle,
           palette: palette,
           isEnabled: configBackedRowsEnabled,
+          accessibilityID: OwlAccessibilityID.Keyboard.cjkPunctToggle,
           onToggle: { toggle(.cjkPunctToggle) }
         )
         SettingsCardDivider(palette: palette)
@@ -725,6 +763,7 @@ struct OwlKeyboardPage: View {
           isOn: state.keyboardSlashSymbolMenu,
           palette: palette,
           isEnabled: symbolMenusEnabled,
+          accessibilityID: OwlAccessibilityID.Keyboard.slashSymbolMenu,
           onToggle: { toggle(.slashSymbolMenu) }
         )
         Text("打开后按 / 键从 、 / ／ ÷ 里挑一个；关闭时维持默认行为：提交当前中文候选、切到英文并直接输入 /。")
@@ -739,6 +778,7 @@ struct OwlKeyboardPage: View {
           isOn: state.keyboardAngleSymbolMenu,
           palette: palette,
           isEnabled: symbolMenusEnabled,
+          accessibilityID: OwlAccessibilityID.Keyboard.angleSymbolMenu,
           onToggle: { toggle(.angleSymbolMenu) }
         )
         Text("按 < 键从 《 〈 < 「 “ 里挑一个；首选仍是 《，继续打字会自动上屏首选。配合「成对输入」，选出的开括号（含弯引号）会自动补全成对。")
@@ -762,6 +802,7 @@ struct OwlKeyboardPage: View {
           title: "在候选中显示 emoji",
           isOn: state.candidateEmojiEnabled,
           palette: palette,
+          accessibilityID: OwlAccessibilityID.Keyboard.candidateEmoji,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.candidateEmojiEnabled) {
               OwlEmojiPreferences.candidateEmojiEnabled = $0
@@ -771,7 +812,8 @@ struct OwlKeyboardPage: View {
         )
         SettingsToggleRow(
           title: "普通候选中显示快捷短语", isOn: state.quickPhraseCandidates,
-          palette: palette, onToggle: { toggle(.quickPhraseCandidates) }
+          palette: palette, accessibilityID: OwlAccessibilityID.Keyboard.quickPhraseCandidates,
+          onToggle: { toggle(.quickPhraseCandidates) }
         )
         Text("打开后，打字时 emoji 会作为候选出现（如 weixiao → 微笑 😊）。默认开启，与水杉一致。")
           .font(.system(size: 12))
@@ -795,6 +837,7 @@ struct OwlKeyboardPage: View {
           title: "中文与英文间加入空格",
           isOn: state.keyboardCJKAlnumSpacing,
           palette: palette,
+          accessibilityID: OwlAccessibilityID.Keyboard.cjkAlnumSpacing,
           onToggle: { toggleCJKAlnumSpacing() }
         )
         SettingsCardDivider(palette: palette)
@@ -805,6 +848,7 @@ struct OwlKeyboardPage: View {
           title: "成对输入",
           isOn: state.keyboardAutoPairBrackets,
           palette: palette,
+          accessibilityID: OwlAccessibilityID.Keyboard.autoPairBrackets,
           onToggle: { toggle(.autoPairBrackets) }
         )
         Text("输入中文括号或引号时补全闭合符，闭合符随当前组合一起提交。默认关闭；关闭后引号保持正常前后交替。")
@@ -933,6 +977,16 @@ struct OwlKeyboardPage: View {
       return "状态：文件大小不符（\(size) bytes）"
     }
     return "状态：随包文件已就位，输入后加载"
+  }
+
+  private func rerankStatusValue(_ kind: OwlRerankModelKind) -> String {
+    guard OwlExperimentalPreferences.rerankEnabled(for: kind) else { return "disabled" }
+    if let runtime = rerankRuntimeStatuses[kind] { return runtime.state }
+    let descriptor = OwlRerankModelDescriptor.descriptor(for: kind)
+    guard let url = descriptor.url(sharedSupportURL: Bundle.main.sharedSupportURL) else { return "unavailable" }
+    let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.uint64Value
+    guard let size else { return "missing" }
+    return size == descriptor.expectedSize ? "bundled" : "size_mismatch"
   }
 
   private func refreshFuzzySnapshotAndApplyIfNeeded() {
