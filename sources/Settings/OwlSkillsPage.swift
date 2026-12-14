@@ -67,6 +67,7 @@ struct OwlSkillsPage: View {
           subtitle: "开启后，在任意 App 里选中文字、快速双击 ⌥（Option）键即可呼出工具箱：用下方技能加工选中文本，或直接下指令。不会一选中就自动弹出；关闭后双击不响应，仍可用录制的召唤快捷键呼出。",
           isOn: state.selectionMenuEnabled,
           palette: palette,
+          accessibilityID: OwlAccessibilityID.Skills.selectionMenuEnabled,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.selectionMenuEnabled) {
               OwlSelectionMenuPreferences.isEnabled = $0
@@ -102,6 +103,8 @@ struct OwlSkillsPage: View {
           }
           .buttonStyle(.borderless)
           .accessibilityLabel(accessibilityTrusted ? "辅助功能已授权，点此打开权限设置" : "辅助功能未授权，点此前往授权")
+          .accessibilityValue(accessibilityTrusted ? "trusted" : "untrusted")
+          .accessibilityIdentifier(OwlAccessibilityID.Skills.accessibilityPermission)
         }
         .padding(.top, 10)
       }
@@ -122,6 +125,7 @@ struct OwlSkillsPage: View {
           subtitle: "下方全部内置技能都要联网，都归这个开关管。关闭后技能列表整体停用，双击 ⌥ 与召唤快捷键都不再打开工具箱，「任意提问」也一并停用。",
           isOn: state.cloudEnabled,
           palette: palette,
+          accessibilityID: OwlAccessibilityID.Skills.cloudEnabled,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.cloudEnabled) {
               OwlCloudPreferences.isEnabled = $0
@@ -153,6 +157,7 @@ struct OwlSkillsPage: View {
           isOn: state.askAnythingSkillEnabled,
           palette: palette,
           isEnabled: state.cloudEnabled,
+          accessibilityID: OwlAccessibilityID.Skills.askAnything,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.askAnythingSkillEnabled) {
               OwlSelectionMenuPreferences.askEnabled = $0
@@ -167,6 +172,7 @@ struct OwlSkillsPage: View {
           isOn: state.sourceVerificationSkillEnabled,
           palette: palette,
           isEnabled: state.cloudEnabled,
+          accessibilityID: OwlAccessibilityID.Skills.sourceVerification,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.sourceVerificationSkillEnabled) {
               OwlSelectionMenuPreferences.sourceVerificationEnabled = $0
@@ -181,6 +187,7 @@ struct OwlSkillsPage: View {
           isOn: state.researchAssistSkillEnabled,
           palette: palette,
           isEnabled: state.cloudEnabled,
+          accessibilityID: OwlAccessibilityID.Skills.researchAssist,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.researchAssistSkillEnabled) {
               OwlSelectionMenuPreferences.researchAssistEnabled = $0
@@ -195,6 +202,7 @@ struct OwlSkillsPage: View {
           isOn: state.publishFormattingSkillEnabled,
           palette: palette,
           isEnabled: state.cloudEnabled,
+          accessibilityID: OwlAccessibilityID.Skills.publishFormatting,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.publishFormattingSkillEnabled) {
               OwlSelectionMenuPreferences.publishFormattingEnabled = $0
@@ -209,6 +217,7 @@ struct OwlSkillsPage: View {
           isOn: state.translationSkillEnabled,
           palette: palette,
           isEnabled: state.cloudEnabled,
+          accessibilityID: OwlAccessibilityID.Skills.translation,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.translationSkillEnabled) {
               OwlSelectionMenuPreferences.translationEnabled = $0
@@ -223,6 +232,7 @@ struct OwlSkillsPage: View {
           isOn: state.polishSkillEnabled,
           palette: palette,
           isEnabled: state.cloudEnabled,
+          accessibilityID: OwlAccessibilityID.Skills.polish,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.polishSkillEnabled) {
               OwlSelectionMenuPreferences.polishEnabled = $0
@@ -237,6 +247,7 @@ struct OwlSkillsPage: View {
           isOn: state.promptOptimizeSkillEnabled,
           palette: palette,
           isEnabled: state.cloudEnabled,
+          accessibilityID: OwlAccessibilityID.Skills.promptOptimize,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.promptOptimizeSkillEnabled) {
               OwlSelectionMenuPreferences.promptOptimizeEnabled = $0
@@ -251,6 +262,7 @@ struct OwlSkillsPage: View {
           isOn: state.goalBriefSkillEnabled,
           palette: palette,
           isEnabled: state.cloudEnabled,
+          accessibilityID: OwlAccessibilityID.Skills.goalBrief,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.goalBriefSkillEnabled) {
               OwlSelectionMenuPreferences.goalBriefEnabled = $0

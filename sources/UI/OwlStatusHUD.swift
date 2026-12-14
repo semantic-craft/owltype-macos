@@ -93,6 +93,8 @@ struct OwlStatusHUDView: View {
       // 投影不在这里画：SwiftUI 的 .shadow 不撑布局，而窗口尺寸 = contentView.fittingSize，
       // 模糊没有落点。改由 NSPanel 的 `hasShadow` 按内容 alpha 画（见下方 OwlStatusHUD.init）。
       .accessibilityLabel("状态 \(state.message)")
+      .accessibilityValue(state.message)
+      .accessibilityIdentifier(OwlAccessibilityID.StatusHUD.toast)
   }
 
   /// Half-transparent glass matching the candidate panel; opaque card under Reduce Transparency.

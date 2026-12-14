@@ -109,7 +109,12 @@ struct OwlAgentPage: View {
   private var switchCard: some View {
     SettingsCard(title: "Agent 接入", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
       VStack(alignment: .leading, spacing: 12) {
-        SettingsToggleRow(title: "允许本机 Agent 连接", isOn: enabled, palette: palette) {
+        SettingsToggleRow(
+          title: "允许本机 Agent 连接",
+          isOn: enabled,
+          palette: palette,
+          accessibilityID: OwlAccessibilityID.Agent.enabledToggle
+        ) {
           enabled.toggle()
           OwlAgentAccessPreferences.setEnabled(enabled)
         }
@@ -129,16 +134,20 @@ struct OwlAgentPage: View {
             SettingsToggleRow(
               title: entry.title,
               isOn: entry.isExposedToAgents,
-              palette: palette
+              palette: palette,
+              accessibilityID: OwlAccessibilityID.Agent.templateExposure(entry.id.uuidString)
             ) { setExposed(!entry.isExposedToAgents, entry.id) }
-            .accessibilityIdentifier("agent-template-\(entry.id.uuidString)")
           }
         } else if libraryNote.isEmpty {
           ProgressView("正在读取模板…").controlSize(.small)
         } else {
           note(libraryNote)
         }
-        if !status.isEmpty { note(status) }
+        if !status.isEmpty {
+          note(status)
+            .accessibilityIdentifier(OwlAccessibilityID.Agent.status)
+            .accessibilityValue(status)
+        }
       }
     }
   }
@@ -174,6 +183,7 @@ struct OwlAgentPage: View {
           }
           Button("清空记录") { OwlAgentCallLog.shared.clear(); records = [] }
             .buttonStyle(.bordered)
+            .accessibilityIdentifier(OwlAccessibilityID.Agent.clearLog)
         }
       }
     }
@@ -193,7 +203,8 @@ struct OwlAgentPage: View {
         copied = id
       }
       .buttonStyle(.bordered)
-      .accessibilityIdentifier("agent-copy-\(id)")
+      .accessibilityIdentifier(OwlAccessibilityID.Agent.copySnippet(id))
+      .accessibilityValue(copied == id ? "copied" : "ready")
     }
   }
 

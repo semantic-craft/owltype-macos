@@ -778,11 +778,11 @@ final class OwlScrollLayoutTests: XCTestCase {
       state.candidateFormat = format
       state.fontSize = format == .full ? OwlPanelFontSize.extraLarge.base : OwlPanelFontSize.medium.base
       let result = try render(state)
-      let currentFirst = try XCTUnwrap(result.frames["current-candidate-0"])
-      let currentSecond = try XCTUnwrap(result.frames["current-candidate-1"])
-      let previousFirst = try XCTUnwrap(result.frames["scroll-candidate-0"])
-      let previousSecond = try XCTUnwrap(result.frames["scroll-candidate-1"])
-      let last = try XCTUnwrap(result.frames["scroll-candidate-6"])
+      let currentFirst = try XCTUnwrap(result.frames[OwlAccessibilityID.CandidatePanel.currentCandidate(0)])
+      let currentSecond = try XCTUnwrap(result.frames[OwlAccessibilityID.CandidatePanel.currentCandidate(1)])
+      let previousFirst = try XCTUnwrap(result.frames[OwlAccessibilityID.CandidatePanel.scrollCandidate(0)])
+      let previousSecond = try XCTUnwrap(result.frames[OwlAccessibilityID.CandidatePanel.scrollCandidate(1)])
+      let last = try XCTUnwrap(result.frames[OwlAccessibilityID.CandidatePanel.scrollCandidate(6)])
       XCTAssertGreaterThan(currentFirst.width, 0)
       XCTAssertEqual(currentFirst.minX, previousFirst.minX, accuracy: 0.5, format.rawValue)
       XCTAssertEqual(currentFirst.minX, last.minX, accuracy: 0.5, format.rawValue)
@@ -802,13 +802,13 @@ final class OwlScrollLayoutTests: XCTestCase {
     state.hasNextPage = true
     let visible = try render(state, snapshot: true)
     XCTAssertEqual(hidden.size.width, visible.size.width, accuracy: 0.5)
-    let next = try XCTUnwrap(visible.frames["candidate-page-next"])
-    let previous = try XCTUnwrap(visible.frames["candidate-page-previous"])
-    let last = try XCTUnwrap(visible.frames["scroll-candidate-6"])
+    let next = try XCTUnwrap(visible.frames[OwlAccessibilityID.CandidatePanel.pageNext])
+    let previous = try XCTUnwrap(visible.frames[OwlAccessibilityID.CandidatePanel.pagePrevious])
+    let last = try XCTUnwrap(visible.frames[OwlAccessibilityID.CandidatePanel.scrollCandidate(6)])
     XCTAssertGreaterThan(next.width, 0)
     XCTAssertLessThanOrEqual(max(next.maxY, previous.maxY), last.minY)
-    XCTAssertNil(hidden.frames["candidate-page-next"])
-    XCTAssertNil(hidden.frames["candidate-page-previous"])
+    XCTAssertNil(hidden.frames[OwlAccessibilityID.CandidatePanel.pageNext])
+    XCTAssertNil(hidden.frames[OwlAccessibilityID.CandidatePanel.pagePrevious])
   }
 
   func testBeforeFirstPageMultilineKeepsControlsInline() throws {
@@ -822,8 +822,8 @@ final class OwlScrollLayoutTests: XCTestCase {
     let compact = try render(state)
     XCTAssertEqual(multiline.size.height, compact.size.height, accuracy: 0.5)
     XCTAssertEqual(multiline.size.width, compact.size.width, accuracy: 0.5)
-    let next = try XCTUnwrap(multiline.frames["candidate-page-next"])
-    let candidate = try XCTUnwrap(multiline.frames["current-candidate-2"])
+    let next = try XCTUnwrap(multiline.frames[OwlAccessibilityID.CandidatePanel.pageNext])
+    let candidate = try XCTUnwrap(multiline.frames[OwlAccessibilityID.CandidatePanel.currentCandidate(2)])
     XCTAssertGreaterThanOrEqual(next.minX, candidate.maxX)
     XCTAssertEqual(next.midY, candidate.midY, accuracy: 0.5)
   }

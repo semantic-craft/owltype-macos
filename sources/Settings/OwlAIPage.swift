@@ -134,6 +134,18 @@ struct OwlAIPage: View {
     return "未设置"
   }
 
+  private var voiceASRKeyAccessibilityValue: String {
+    guard loadedKeyStatusRevision == keyStatusRevision else { return "loading" }
+    if voiceASRHasDedicatedKey { return "dedicated" }
+    if voiceASRHasSharedKey { return "shared" }
+    return "empty"
+  }
+
+  private func providerRowAccessibilityValue(_ profile: OwlProviderProfile, isActive: Bool) -> String {
+    let keyStatus = providerKeyStates[profile.id]?.rawValue ?? "pending"
+    return isActive ? "default,\(keyStatus)" : keyStatus
+  }
+
   // MARK: - 语音输入 · 云端语音识别
 
   private var activeVoiceASRPreset: OwlVoiceASRPreset {
@@ -156,6 +168,7 @@ struct OwlAIPage: View {
           subtitle: "按住右 Option (⌥) 说话，松手即上屏；按住期间点空格锁定免提，按 Esc 取消，按其他键自动退让组合键。",
           isOn: state.voiceInputEnabled,
           palette: palette,
+          accessibilityID: OwlAccessibilityID.AI.voiceInputEnabled,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.voiceInputEnabled) { enabled in
               OwlVoiceSettings.isEnabled = enabled
@@ -175,6 +188,7 @@ struct OwlAIPage: View {
           subtitle: "转写后调用 DeepSeek 智能去除口水词、纠偏同音词与补全标点；若超时无感降级直接上屏原文。",
           isOn: state.voicePolishEnabled,
           palette: palette,
+          accessibilityID: OwlAccessibilityID.AI.voicePolishEnabled,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.voicePolishEnabled) {
               OwlVoiceSettings.isPolishEnabled = $0
@@ -198,10 +212,14 @@ struct OwlAIPage: View {
           }
           .fixedSize()
           .accessibilityLabel("选择语音识别预设")
+          .accessibilityIdentifier(OwlAccessibilityID.AI.voiceASRPreset)
+          .accessibilityValue(activeVoiceASRPreset.id)
           Spacer(minLength: 8)
           Text(voiceASRKeyStatusText)
             .font(.system(size: 12, design: .monospaced))
             .foregroundStyle(palette.ink3)
+            .accessibilityIdentifier(OwlAccessibilityID.AI.voiceASRKeyStatus)
+            .accessibilityValue(voiceASRKeyAccessibilityValue)
         }
       }
       voiceASRAPIKeyRows
@@ -213,6 +231,7 @@ struct OwlAIPage: View {
     formRow("端点") {
       TextField("ASR 端点，如 https://api.openai.com/v1/audio/transcriptions", text: $voiceEndpointInput)
         .textFieldStyle(.roundedBorder)
+        .accessibilityIdentifier(OwlAccessibilityID.AI.voiceASREndpoint)
     }
     if activeVoiceASRPreset.id == OwlVoiceASRCatalog.deepseek.id {
       Text("DeepSeek 自动识别语种，无需选择模型；录音结束后转写，不支持热词提示。每次录音最长 60 秒。")
@@ -223,6 +242,7 @@ struct OwlAIPage: View {
         HStack(spacing: 8) {
           TextField("ASR 模型，如 gpt-transcribe", text: $voiceModelInput)
             .textFieldStyle(.roundedBorder)
+            .accessibilityIdentifier(OwlAccessibilityID.AI.voiceASRModel)
           Menu {
             ForEach(voiceAvailableModels, id: \.self) { id in
               Button(id) {
@@ -235,7 +255,9 @@ struct OwlAIPage: View {
           }
           .fixedSize()
           .accessibilityLabel("选择语音识别模型")
-          smallButton("拉取模型") { fetchVoiceModels() }
+          .accessibilityIdentifier(OwlAccessibilityID.AI.voiceASRModelMenu)
+          .accessibilityValue(voiceModelInput.isEmpty ? "empty" : voiceModelInput)
+          smallButton("拉取模型", accessibilityID: OwlAccessibilityID.AI.voiceASRFetchModels) { fetchVoiceModels() }
         }
       }
     }
@@ -246,15 +268,16 @@ struct OwlAIPage: View {
             : "ASR API Key（写入 Keychain，同名供应商自动复用）",
           text: $asrKeyInput)
           .textFieldStyle(.roundedBorder)
-        smallButton("粘贴") {
+          .accessibilityIdentifier(OwlAccessibilityID.AI.voiceASRKey)
+        smallButton("粘贴", accessibilityID: OwlAccessibilityID.AI.voiceASRPasteKey) {
           if let str = NSPasteboard.general.string(forType: .string) {
             asrKeyInput = OwlProviderCore.call("trim", ["text": str])
           }
         }
-        smallButton("保存") { saveVoiceASRSettings() }
+        smallButton("保存", accessibilityID: OwlAccessibilityID.AI.voiceASRSave) { saveVoiceASRSettings() }
           .disabled(activeVoiceASRPreset.requiresAPIKey && loadedKeyStatusRevision != keyStatusRevision)
         if voiceASRHasDedicatedKey {
-          smallButton("清除") { clearVoiceASRAPIKey() }
+          smallButton("清除", accessibilityID: OwlAccessibilityID.AI.voiceASRClearKey) { clearVoiceASRAPIKey() }
         }
       }
     }
@@ -358,6 +381,7 @@ struct OwlAIPage: View {
           subtitle: "打字停顿 120ms 后触发云端生成式「AI 联想」，首条 AI 候选固定在候选窗首页末位展示且带 AI 徽标，前排本地候选不跳变。",
           isOn: state.aiAssociationEnabled,
           palette: palette,
+          accessibilityID: OwlAccessibilityID.AI.aiAssociation,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.aiAssociationEnabled) {
               OwlAICandidatePreferences.aiAssociationEnabled = $0
@@ -370,6 +394,7 @@ struct OwlAIPage: View {
           subtitle: "在英文输入模式下停顿同样提供云端 AI 候选补全与联想。",
           isOn: state.aiEnglishCandidateEnabled,
           palette: palette,
+          accessibilityID: OwlAccessibilityID.AI.aiEnglishCandidate,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.aiEnglishCandidateEnabled) {
               OwlAICandidatePreferences.aiEnglishCandidateEnabled = $0
@@ -382,6 +407,7 @@ struct OwlAIPage: View {
           subtitle: "打字停顿后基于上文语义从本地候选列表中智能提权最匹配词条至首位，零词表外幻觉。",
           isOn: state.jevDiscriminativeRerankEnabled,
           palette: palette,
+          accessibilityID: OwlAccessibilityID.AI.jevRerank,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.jevDiscriminativeRerankEnabled) {
               OwlAICandidatePreferences.jevDiscriminativeRerankEnabled = $0
@@ -394,6 +420,7 @@ struct OwlAIPage: View {
           subtitle: "按快捷键（默认 ⌃⇧K）呼出非激活 AI 对话面板，支持一键上屏与替换选区。",
           isOn: state.aiWritingPanelEnabled,
           palette: palette,
+          accessibilityID: OwlAccessibilityID.AI.aiWritingPanel,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.aiWritingPanelEnabled) {
               OwlAIWritingSettings.isEnabled = $0
@@ -409,6 +436,7 @@ struct OwlAIPage: View {
           subtitle: "供「任意提问」和「来源核验」使用，需配置 \(Self.searchName) 密钥。\(Self.searchModel) 作答并附来源；无可用档案时，任意提问退回普通问答。",
           isOn: state.askWebSearchEnabled,
           palette: palette,
+          accessibilityID: OwlAccessibilityID.AI.askWebSearch,
           onToggle: {
             OwlSettingsActions.toggle(state: state, keyPath: \.askWebSearchEnabled) {
               OwlAskWebSearchSettings.isEnabled = $0
@@ -483,19 +511,23 @@ struct OwlAIPage: View {
       }
       .buttonStyle(.owlPlain)
       .accessibilityLabel(isActive ? "\(profile.displayName)（当前默认）" : "设为默认：\(profile.displayName)")
+      .accessibilityValue(providerRowAccessibilityValue(profile, isActive: isActive))
       .accessibilityAddTraits(isActive ? .isSelected : [])
+      .accessibilityIdentifier(OwlAccessibilityID.AI.providerRow(profile.id))
 
       Button(action: { beginEdit(profile) }) {
         Image(systemName: "slider.horizontal.3")
       }
       .buttonStyle(.borderless)
       .accessibilityLabel("修改模型：\(profile.displayName)")
+      .accessibilityIdentifier(OwlAccessibilityID.AI.providerEdit(profile.id))
 
       Button(action: { deleteProvider(profile) }) {
         Image(systemName: "trash")
       }
       .buttonStyle(.borderless)
       .accessibilityLabel("删除供应商")
+      .accessibilityIdentifier(OwlAccessibilityID.AI.providerDelete(profile.id))
     }
     .padding(.vertical, 8)
   }
@@ -533,11 +565,13 @@ struct OwlAIPage: View {
       HStack(spacing: 8) {
         TextField("Workspace ID 或 API Host", text: qwenWorkspaceBinding)
           .textFieldStyle(.roundedBorder)
-        smallButton("保存空间") { saveQwenWorkspaceSetting() }
+          .accessibilityIdentifier(OwlAccessibilityID.AI.qwenWorkspaceHost)
+        smallButton("保存空间", accessibilityID: OwlAccessibilityID.AI.qwenWorkspaceSave) { saveQwenWorkspaceSetting() }
       }
       SecureField("新 Workspace 的 API Key（换空间时必填）", text: $qwenWorkspaceKeyInput)
         .textFieldStyle(.roundedBorder)
         .font(.system(size: 13))
+        .accessibilityIdentifier(OwlAccessibilityID.AI.qwenWorkspaceKey)
       Text(qwenWorkspaceHelp)
         .font(.system(size: 11.5, design: .monospaced))
         .foregroundStyle(palette.ink3)
@@ -599,6 +633,8 @@ struct OwlAIPage: View {
     }
     .fixedSize()
     .accessibilityLabel("选择供应商预设")
+    .accessibilityIdentifier(OwlAccessibilityID.AI.providerPreset)
+    .accessibilityValue(providerName.isEmpty ? "unselected" : providerName)
   }
 
   /// 端点：预设自动匹配、只读展示；自定义时才可编辑。
@@ -606,14 +642,19 @@ struct OwlAIPage: View {
     if isCustomProvider {
       TextField("https 端点", text: $providerEndpoint)
         .textFieldStyle(.roundedBorder)
+        .accessibilityIdentifier(OwlAccessibilityID.AI.providerEndpoint)
     } else if let host = URL(string: providerEndpoint)?.host {
       Text(host)
         .font(.system(size: 12.5, design: .monospaced))
         .foregroundStyle(palette.ink3)
+        .accessibilityIdentifier(OwlAccessibilityID.AI.providerEndpoint)
+        .accessibilityValue(host)
     } else {
       Text("选预设后自动填充")
         .font(.system(size: 12.5))
         .foregroundStyle(palette.ink3)
+        .accessibilityIdentifier(OwlAccessibilityID.AI.providerEndpoint)
+        .accessibilityValue("empty")
     }
   }
 
@@ -622,6 +663,7 @@ struct OwlAIPage: View {
     HStack(spacing: 8) {
       TextField("模型，如 gpt-4o / deepseek-chat", text: $providerModel)
         .textFieldStyle(.roundedBorder)
+        .accessibilityIdentifier(OwlAccessibilityID.AI.providerModel)
       if !availableModels.isEmpty {
         Menu {
           ForEach(availableModels, id: \.self) { id in
@@ -632,11 +674,13 @@ struct OwlAIPage: View {
         }
         .fixedSize()
         .accessibilityLabel("选择模型")
+        .accessibilityIdentifier(OwlAccessibilityID.AI.providerModelMenu)
+        .accessibilityValue(providerModel.isEmpty ? "empty" : providerModel)
       }
-      smallButton("拉取最新") { fetchModels() }
+      smallButton("拉取最新", accessibilityID: OwlAccessibilityID.AI.providerFetchModels) { fetchModels() }
       // 与「拉取最新」并排但管两件事：那个只证明主机通、Key 有效，**完全不检查你选的型号**。
       // 详见 `OwlProviderConnectivityCheck`。
-      smallButton("验证连通性") { checkConnectivity() }
+      smallButton("验证连通性", accessibilityID: OwlAccessibilityID.AI.providerCheckConnectivity) { checkConnectivity() }
     }
   }
 
@@ -645,7 +689,8 @@ struct OwlAIPage: View {
     HStack(spacing: 8) {
       SecureField(secureFieldPrompt, text: $providerKeyInput)
         .textFieldStyle(.roundedBorder)
-      smallButton("粘贴") { pasteProviderKey() }
+        .accessibilityIdentifier(OwlAccessibilityID.AI.providerKey)
+      smallButton("粘贴", accessibilityID: OwlAccessibilityID.AI.providerPasteKey) { pasteProviderKey() }
     }
   }
 
@@ -653,15 +698,17 @@ struct OwlAIPage: View {
   private var addFooter: some View {
     HStack(spacing: 8) {
       if editingProfile == nil {
-        smallButton("添加并设为默认") { addProvider() }
+        smallButton("添加并设为默认", accessibilityID: OwlAccessibilityID.AI.providerAdd) { addProvider() }
       } else {
-        smallButton("保存修改") { saveEdit() }
-        smallButton("取消") { cancelEdit() }
+        smallButton("保存修改", accessibilityID: OwlAccessibilityID.AI.providerSaveEdit) { saveEdit() }
+        smallButton("取消", accessibilityID: OwlAccessibilityID.AI.providerCancelEdit) { cancelEdit() }
       }
       if !providerStatus.isEmpty {
         Text(providerStatus)
           .font(.system(size: 12))
           .foregroundStyle(palette.ink3)
+          .accessibilityIdentifier(OwlAccessibilityID.AI.providerStatus)
+          .accessibilityValue(providerStatus)
       }
     }
   }
@@ -927,7 +974,7 @@ struct OwlAIPage: View {
     }
   }
 
-  private func smallButton(_ title: String, action: @escaping () -> Void) -> some View {
+  private func smallButton(_ title: String, accessibilityID: String? = nil, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Text(title)
         .font(.system(size: 13, weight: .medium))
@@ -938,5 +985,6 @@ struct OwlAIPage: View {
     }
     .buttonStyle(.owlPlain)
     .accessibilityLabel(title)
+    .owlAccessibilityIdentifier(accessibilityID)
   }
 }

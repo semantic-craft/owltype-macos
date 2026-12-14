@@ -51,6 +51,14 @@ enum OwlAIWritingMode: String, CaseIterable, Identifiable, Sendable {
     case .quickReply: return "bolt.fill"
     }
   }
+
+  var accessibilityKey: String {
+    switch self {
+    case .chat: return "chat"
+    case .polish: return "polish"
+    case .quickReply: return "quickReply"
+    }
+  }
 }
 
 struct OwlAIConversationView: View {
@@ -211,6 +219,9 @@ struct OwlAIConversationView: View {
           .cornerRadius(5)
         }
         .buttonStyle(.owlPlain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityValue(isSelected ? "selected" : "unselected")
+        .accessibilityIdentifier(OwlAccessibilityID.AIWindow.modeTab(mode.accessibilityKey))
       }
     }
   }
@@ -244,6 +255,8 @@ struct OwlAIConversationView: View {
       .padding(.vertical, 3)
       .foregroundColor(color)
       .overlay(Capsule().stroke(color.opacity(0.5), lineWidth: 1))
+      .accessibilityValue(label)
+      .accessibilityIdentifier(OwlAccessibilityID.AIWindow.routeSeal)
   }
 
   // MARK: - Captured context (pull-quote)
@@ -303,6 +316,7 @@ struct OwlAIConversationView: View {
     }
     .buttonStyle(.owlPlain)
     .accessibilityLabel(action.title)
+    .accessibilityIdentifier(OwlAccessibilityID.AIWindow.skillChip(action.rawValue))
   }
 
   // MARK: - Conversation flow (question bubbles ↔ typeset serif answers)
@@ -407,6 +421,7 @@ struct OwlAIConversationView: View {
       .foregroundColor(palette.ink)
       .focused($inputFocused)
       .onSubmit(submit)
+      .accessibilityIdentifier(OwlAccessibilityID.AIWindow.composerInput)
       HStack {
         Text(NSLocalizedString("⌥⏎ 换行", comment: "newline hint"))
           .font(.system(size: 10))
@@ -422,6 +437,7 @@ struct OwlAIConversationView: View {
         }
         .buttonStyle(.owlPlain)
         .disabled(!canSend)
+        .accessibilityIdentifier(OwlAccessibilityID.AIWindow.composerSend)
       }
     }
     .padding(10)
@@ -451,6 +467,7 @@ struct OwlAIConversationView: View {
         }
         .buttonStyle(.owlPlain)
         .accessibilityLabel(NSLocalizedString("移除任务", comment: "remove composer task"))
+        .accessibilityIdentifier(OwlAccessibilityID.AIWindow.composerRemoveTask)
       }
       ForEach(task.clarifications, id: \.self) { clarification in
         Text("· \(clarification)")
@@ -500,6 +517,7 @@ struct OwlAIConversationView: View {
           }
           .buttonStyle(.owlPlain)
           .disabled(currentAnswer == nil)
+          .accessibilityIdentifier(OwlAccessibilityID.AIWindow.writeback)
           .keyboardShortcut(.defaultAction)
           .background(
             Button("") {
@@ -512,25 +530,42 @@ struct OwlAIConversationView: View {
           )
         }
 
-        quietButton(NSLocalizedString("复制", comment: "copy button"), enabled: currentAnswer != nil) {
+        quietButton(
+          NSLocalizedString("复制", comment: "copy button"),
+          enabled: currentAnswer != nil,
+          accessibilityID: OwlAccessibilityID.AIWindow.copy
+        ) {
           if let answer = currentAnswer { onCopy(answer) }
         }
         // 「复制粘贴回去」的一键动线：复制结果 + 关窗（关窗自动把焦点还给原 App），回去 ⌘V 即贴。
-        quietButton(NSLocalizedString("复制并关闭", comment: "copy and close button"),
-                    enabled: currentAnswer != nil) {
+        quietButton(
+          NSLocalizedString("复制并关闭", comment: "copy and close button"),
+          enabled: currentAnswer != nil,
+          accessibilityID: OwlAccessibilityID.AIWindow.copyAndClose
+        ) {
           guard let answer = currentAnswer else { return }
           onCopy(answer)
           onClose()
         }
-        quietButton(NSLocalizedString("重新生成", comment: "regenerate button"),
-                    enabled: !model.lastQuestion.isEmpty && !isStreaming) {
+        quietButton(
+          NSLocalizedString("重新生成", comment: "regenerate button"),
+          enabled: !model.lastQuestion.isEmpty && !isStreaming,
+          accessibilityID: OwlAccessibilityID.AIWindow.regenerate
+        ) {
           model.regenerate()
         }
-        quietButton(NSLocalizedString("停止", comment: "stop button"), enabled: isStreaming) {
+        quietButton(
+          NSLocalizedString("停止", comment: "stop button"),
+          enabled: isStreaming,
+          accessibilityID: OwlAccessibilityID.AIWindow.stop
+        ) {
           model.stop()
         }
-        quietButton(NSLocalizedString("新对话", comment: "new conversation button"),
-                    enabled: !turns.isEmpty && !isStreaming) {
+        quietButton(
+          NSLocalizedString("新对话", comment: "new conversation button"),
+          enabled: !turns.isEmpty && !isStreaming,
+          accessibilityID: OwlAccessibilityID.AIWindow.newConversation
+        ) {
           model.newConversation()
           state = model.state
           turns = model.turns
@@ -538,19 +573,25 @@ struct OwlAIConversationView: View {
         }
       }
       Spacer()
-      quietButton(NSLocalizedString("取消 (Esc)", comment: "cancel button"), enabled: true, action: onClose)
+      quietButton(
+        NSLocalizedString("取消 (Esc)", comment: "cancel button"),
+        enabled: true,
+        accessibilityID: OwlAccessibilityID.AIWindow.close,
+        action: onClose
+      )
         .keyboardShortcut(.cancelAction)
     }
   }
 
   /// Quiet text button (editorial): no bordered chrome, just ink2 text that dims when disabled.
-  private func quietButton(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+  private func quietButton(_ title: String, enabled: Bool, accessibilityID: String, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Text(title).font(.system(size: 12, weight: .medium))
     }
     .buttonStyle(.owlPlain)
     .foregroundColor(enabled ? palette.ink2 : palette.ink3.opacity(0.5))
     .disabled(!enabled)
+    .accessibilityIdentifier(accessibilityID)
   }
 
   // MARK: - Helpers

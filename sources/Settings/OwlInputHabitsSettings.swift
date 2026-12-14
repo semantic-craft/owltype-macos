@@ -12,15 +12,16 @@ struct OwlAppModeControls: View {
         title: "记住每个应用的中英文状态",
         isOn: memory.enabled,
         palette: palette,
+        accessibilityID: OwlAccessibilityID.Keyboard.rememberAppMode,
         onToggle: { memory.enabled.toggle() }
       )
-      .accessibilityIdentifier("settings.rememberAppMode")
       HStack {
         Text("回到应用时恢复上次选择；没有记录时使用初始状态。")
           .font(.system(size: 12)).foregroundStyle(palette.ink3)
         Spacer(minLength: 8)
         Button("管理记忆…") { showMemory = true }
-          .accessibilityIdentifier("settings.manageAppMemory")
+          .accessibilityIdentifier(OwlAccessibilityID.Keyboard.manageAppMemory)
+          .accessibilityValue("\(memory.modes.count)")
       }
     }
     .padding(.bottom, 10)
@@ -40,11 +41,16 @@ struct OwlAppModeControls: View {
               Spacer()
               Text(memory.modes[app] == true ? "英文" : "中文")
               Button("忘记") { memory.forget(app) }
+                .accessibilityIdentifier(OwlAccessibilityID.Keyboard.appMemoryForget(app))
             }
           }
         }
         Text("忘记后，下次进入该应用使用初始状态。").font(.caption).foregroundStyle(.secondary)
-        HStack { Spacer(); Button("完成") { showMemory = false } }
+        HStack {
+          Spacer()
+          Button("完成") { showMemory = false }
+            .accessibilityIdentifier(OwlAccessibilityID.Keyboard.appMemoryDone)
+        }
       }
       .padding(24).frame(width: 560, height: 400)
     }
@@ -71,9 +77,11 @@ struct OwlPinnedWordsSettings: View {
           .font(.system(size: 12)).foregroundStyle(palette.ink3)
         HStack {
           Text("已置顶 \(pins.words.count) 个词").font(.system(size: 13))
+            .accessibilityIdentifier(OwlAccessibilityID.Shortcuts.pinnedWordsCount)
+            .accessibilityValue("\(pins.words.count)")
           Spacer()
           Button("管理置顶词…") { showWords = true }
-            .accessibilityIdentifier("settings.managePinnedWords")
+            .accessibilityIdentifier(OwlAccessibilityID.Shortcuts.managePinnedWords)
         }
       }
     }
@@ -89,10 +97,15 @@ struct OwlPinnedWordsSettings: View {
               Spacer()
               Text("\(word.code) · \(word.traditional ? "繁体" : "简体")").foregroundStyle(.secondary)
               Button("取消置顶") { pins.remove(word) }
+                .accessibilityIdentifier(OwlAccessibilityID.Shortcuts.unpinWord(word.id))
             }
           }
         }
-        HStack { Spacer(); Button("完成") { showWords = false } }
+        HStack {
+          Spacer()
+          Button("完成") { showWords = false }
+            .accessibilityIdentifier(OwlAccessibilityID.Shortcuts.pinnedWordsDone)
+        }
       }
       .padding(24).frame(width: 560, height: 400)
     }

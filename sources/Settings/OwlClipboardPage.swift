@@ -136,6 +136,7 @@ struct OwlClipboardPage: View {
           title: "启用剪贴板面板",
           isOn: enabled,
           palette: palette,
+          accessibilityID: OwlAccessibilityID.Clipboard.enabledToggle,
           onToggle: {
             status = OwlSettingsActions.setClipboardEnabled(!enabled) {
               enabled = $0
@@ -162,18 +163,22 @@ struct OwlClipboardPage: View {
           }
           .buttonStyle(OwlFilledButtonStyle(palette: palette))
           .disabled(!enabled)
+          .accessibilityIdentifier(OwlAccessibilityID.Clipboard.captureButton)
 
           Button(action: clearAll) {
             Label("清空记录", systemImage: "trash")
           }
           .buttonStyle(.bordered)
           .disabled(entries.isEmpty)
+          .accessibilityIdentifier(OwlAccessibilityID.Clipboard.clearButton)
         }
         if !status.isEmpty {
           Text(status)
             .font(.system(size: 12))
             .foregroundStyle(palette.ink3)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier(OwlAccessibilityID.Clipboard.status)
+            .accessibilityValue(status)
         }
       }
     }
@@ -186,6 +191,7 @@ struct OwlClipboardPage: View {
           .font(.system(size: 13))
           .foregroundStyle(palette.ink3)
           .frame(maxWidth: .infinity, alignment: .leading)
+          .accessibilityIdentifier(OwlAccessibilityID.Clipboard.historyEmpty)
       } else {
         VStack(spacing: 0) {
           ForEach(entries) { entry in
@@ -201,6 +207,8 @@ struct OwlClipboardPage: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 8)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(OwlAccessibilityID.Clipboard.entryRow(entry.id.uuidString))
             if entry.id != entries.last?.id {
               SettingsCardDivider(palette: palette)
             }

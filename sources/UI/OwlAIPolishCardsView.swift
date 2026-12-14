@@ -295,6 +295,7 @@ struct OwlAIPolishCardsView: View {
         }
         .buttonStyle(.owlPlain)
         .help("复制候选文本")
+        .accessibilityIdentifier(OwlAccessibilityID.AIWindow.polishCardCopy(index))
 
         // macOS Keycap Badge
         Text("[ \(shortcut) ]")
@@ -333,6 +334,7 @@ struct OwlAIPolishCardsView: View {
         .cornerRadius(5)
       }
       .buttonStyle(.owlPlain)
+      .accessibilityIdentifier(OwlAccessibilityID.AIWindow.polishCardChoose(index))
     }
     .padding(10)
     .background(RoundedRectangle(cornerRadius: 8).fill(palette.card2.opacity(0.85)))
@@ -348,6 +350,7 @@ struct OwlAIPolishCardsView: View {
         viewModel.load()
       }
       .buttonStyle(.owlPlain)
+      .accessibilityIdentifier(OwlAccessibilityID.AIWindow.polishRetry)
     }
     .frame(maxWidth: .infinity, minHeight: 100)
   }
@@ -361,6 +364,7 @@ struct OwlAIPolishCardsView: View {
         viewModel.load()
       }
       .buttonStyle(.owlPlain)
+      .accessibilityIdentifier(OwlAccessibilityID.AIWindow.polishRegenerate)
     }
     .frame(maxWidth: .infinity, minHeight: 100)
   }

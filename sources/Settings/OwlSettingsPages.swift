@@ -60,20 +60,20 @@ struct OwlAboutPage: View {
       reduceTransparency: reduceTransparency
     ) {
       VStack(alignment: .leading, spacing: 0) {
-        infoRow(label: "法墨输入法", value: appVersionDisplay)
+        infoRow(label: "法墨输入法", value: appVersionDisplay, accessibilityID: OwlAccessibilityID.About.appVersion)
         SettingsCardDivider(palette: palette)
-        infoRow(label: "构建标识", value: appBuildIdentityDisplay)
+        infoRow(label: "构建标识", value: appBuildIdentityDisplay, accessibilityID: OwlAccessibilityID.About.buildIdentity)
         SettingsCardDivider(palette: palette)
         infoRow(label: "设计与开发", value: "深圳大学法律人工智能实训实验室")
         if !state.engineVersion.isEmpty {
           SettingsCardDivider(palette: palette)
-          infoRow(label: "水杉 Rust 引擎", value: state.engineVersion)
+          infoRow(label: "水杉 Rust 引擎", value: state.engineVersion, accessibilityID: OwlAccessibilityID.About.engineVersion)
         }
         SettingsCardDivider(palette: palette)
-        infoRow(label: "已安装方案", value: "\(state.schemas.count) 个")
+        infoRow(label: "已安装方案", value: "\(state.schemas.count) 个", accessibilityID: OwlAccessibilityID.About.schemaCount, accessibilityValue: "\(state.schemas.count)")
         if !state.currentInputSourceDisplayName.isEmpty {
           SettingsCardDivider(palette: palette)
-          infoRow(label: "当前系统输入源", value: state.currentInputSourceDisplayName)
+          infoRow(label: "当前系统输入源", value: state.currentInputSourceDisplayName, accessibilityID: OwlAccessibilityID.About.currentInputSource)
         }
         SettingsCardDivider(palette: palette)
         updateRow
@@ -92,13 +92,14 @@ struct OwlAboutPage: View {
       Spacer(minLength: 8)
       Button("检查更新") { NSApp.owlAppDelegate.checkForUpdates() }
         .disabled(!NSApp.owlAppDelegate.updateController.updater.canCheckForUpdates)
+        .accessibilityIdentifier(OwlAccessibilityID.About.checkForUpdates)
     }
     .padding(.vertical, 8)
   }
 
   @ViewBuilder
-  private func infoRow(label: String, value: String) -> some View {
-    HStack(spacing: 10) {
+  private func infoRow(label: String, value: String, accessibilityID: String? = nil, accessibilityValue: String? = nil) -> some View {
+    let row = HStack(spacing: 10) {
       Text(label)
         .font(.system(size: 14))
         .foregroundStyle(palette.ink)
@@ -109,6 +110,15 @@ struct OwlAboutPage: View {
         .textSelection(.enabled)
     }
     .padding(.vertical, 8)
+    if let accessibilityID {
+      row.accessibilityRepresentation {
+        Text("\(label)：\(value)")
+          .accessibilityValue(accessibilityValue ?? value)
+          .accessibilityIdentifier(accessibilityID)
+      }
+    } else {
+      row
+    }
   }
 
   /// "1.0 (42)" from Info.plist, or "未知" if the keys are missing (never crashes).
@@ -214,7 +224,12 @@ struct OwlDiagnosticsPage: View {
   private func summaryCard(_ report: OwlTISReport) -> some View {
     SettingsCard(title: "诊断概要", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
       VStack(alignment: .leading, spacing: 8) {
-        line(label: "结论", value: report.summary.code ?? "全部可判定 TIS 层健康")
+        line(
+          label: "结论",
+          value: report.summary.code ?? "全部可判定 TIS 层健康",
+          accessibilityID: OwlAccessibilityID.Diagnostics.summaryCode,
+          accessibilityValue: report.summary.code ?? "healthy"
+        )
         if let message = report.summary.userMessage {
           line(label: "说明", value: message)
         }
@@ -241,15 +256,20 @@ struct OwlDiagnosticsPage: View {
   }
 
   @ViewBuilder
-  private func layerRow(_ layer: LayerResult) -> some View {
+  func layerRow(_ layer: LayerResult) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 8) {
-        Text(Self.glyph(layer.ok))
-          .font(.system(size: 14, weight: .bold))
-          .foregroundStyle(Self.color(layer.ok, palette: palette))
-        Text(Self.layerName(layer.layer))
-          .font(.system(size: 14))
-          .foregroundStyle(palette.ink)
+        HStack(spacing: 8) {
+          Text(Self.glyph(layer.ok))
+            .font(.system(size: 14, weight: .bold))
+            .foregroundStyle(Self.color(layer.ok, palette: palette))
+          Text(Self.layerName(layer.layer))
+            .font(.system(size: 14))
+            .foregroundStyle(palette.ink)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(layer.ok == true ? "ok" : (layer.ok == false ? "failed" : "unknown"))
+        .accessibilityIdentifier(OwlAccessibilityID.Diagnostics.layerRow(layer.layer.rawValue))
         if let code = layer.code {
           Spacer(minLength: 8)
           Text(code)
@@ -265,6 +285,7 @@ struct OwlDiagnosticsPage: View {
     }
     .padding(.vertical, 8)
     .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .contain)
   }
 
   // MARK: Identity / data root
@@ -300,6 +321,7 @@ struct OwlDiagnosticsPage: View {
           refreshID = UUID()
         }
         .disabled(OwlTestStorage.isEnabled)
+        .accessibilityIdentifier(OwlAccessibilityID.Diagnostics.makeDefault)
         Spacer(minLength: 8)
       }
       Text(makeDefaultStatus)
@@ -307,6 +329,8 @@ struct OwlDiagnosticsPage: View {
         .foregroundStyle(palette.ink2)
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier(OwlAccessibilityID.Diagnostics.makeDefaultStatus)
+        .accessibilityValue(makeDefaultStatus)
     }
     .padding(.vertical, 8)
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -332,15 +356,17 @@ struct OwlDiagnosticsPage: View {
     SettingsCard(title: "支持", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
       HStack(spacing: 10) {
         Button("刷新") { refreshID = UUID() }
+          .accessibilityIdentifier(OwlAccessibilityID.Diagnostics.refresh)
         Button("导出诊断包") { exportSupportBundle(report) }
+          .accessibilityIdentifier(OwlAccessibilityID.Diagnostics.exportBundle)
         Spacer()
       }
     }
   }
 
   @ViewBuilder
-  private func line(label: String, value: String) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: 10) {
+  private func line(label: String, value: String, accessibilityID: String? = nil, accessibilityValue: String? = nil) -> some View {
+    let row = HStack(alignment: .firstTextBaseline, spacing: 10) {
       Text(label)
         .font(.system(size: 14))
         .foregroundStyle(palette.ink)
@@ -353,6 +379,15 @@ struct OwlDiagnosticsPage: View {
     }
     .padding(.vertical, 8)
     .frame(maxWidth: .infinity, alignment: .leading)
+    if let accessibilityID {
+      row.accessibilityRepresentation {
+        Text("\(label)：\(value)")
+          .accessibilityValue(accessibilityValue ?? value)
+          .accessibilityIdentifier(accessibilityID)
+      }
+    } else {
+      row
+    }
   }
 
   // MARK: Presentation helpers (pure)

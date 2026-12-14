@@ -58,8 +58,20 @@ struct OwlPolishStyleBar: View {
         .buttonStyle(.owlPlain)
         .disabled(isDisabled)
         .help(style.subtitle)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityValue(isSelected ? "selected" : "unselected")
+        .accessibilityIdentifier(OwlAccessibilityID.AIWindow.polishStyle(styleKey(style)))
       }
       Spacer()
+    }
+  }
+
+  private func styleKey(_ style: OwlPolishStyle) -> String {
+    switch style {
+    case .faithful: return "faithful"
+    case .conciseWritten: return "conciseWritten"
+    case .properBusiness: return "properBusiness"
+    case .spokenToWritten: return "spokenToWritten"
     }
   }
 }

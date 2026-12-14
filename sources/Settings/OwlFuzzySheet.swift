@@ -104,27 +104,27 @@ struct OwlFuzzySheet: View {
       reduceTransparency: reduceTransparency
     ) {
       VStack(spacing: 0) {
-        row("zh = z（翘舌）", isOn: zhz) {
+        row("zh = z（翘舌）", isOn: zhz, accessibilityID: OwlAccessibilityID.Keyboard.fuzzyPair("zhz")) {
           zhz = OwlSettingsActions.toggleLocalBool(zhz) { OwlFuzzyPreferences.zhz = $0 }
         }
         SettingsCardDivider(palette: palette)
-        row("ch = c（翘舌）", isOn: chc) {
+        row("ch = c（翘舌）", isOn: chc, accessibilityID: OwlAccessibilityID.Keyboard.fuzzyPair("chc")) {
           chc = OwlSettingsActions.toggleLocalBool(chc) { OwlFuzzyPreferences.chc = $0 }
         }
         SettingsCardDivider(palette: palette)
-        row("sh = s（翘舌）", isOn: shs) {
+        row("sh = s（翘舌）", isOn: shs, accessibilityID: OwlAccessibilityID.Keyboard.fuzzyPair("shs")) {
           shs = OwlSettingsActions.toggleLocalBool(shs) { OwlFuzzyPreferences.shs = $0 }
         }
         SettingsCardDivider(palette: palette)
-        row("n = l", isOn: nl) {
+        row("n = l", isOn: nl, accessibilityID: OwlAccessibilityID.Keyboard.fuzzyPair("nl")) {
           nl = OwlSettingsActions.toggleLocalBool(nl) { OwlFuzzyPreferences.nl = $0 }
         }
         SettingsCardDivider(palette: palette)
-        row("r = l", isOn: rl) {
+        row("r = l", isOn: rl, accessibilityID: OwlAccessibilityID.Keyboard.fuzzyPair("rl")) {
           rl = OwlSettingsActions.toggleLocalBool(rl) { OwlFuzzyPreferences.rl = $0 }
         }
         SettingsCardDivider(palette: palette)
-        row("f = h", isOn: fh) {
+        row("f = h", isOn: fh, accessibilityID: OwlAccessibilityID.Keyboard.fuzzyPair("fh")) {
           fh = OwlSettingsActions.toggleLocalBool(fh) { OwlFuzzyPreferences.fh = $0 }
         }
       }
@@ -141,15 +141,15 @@ struct OwlFuzzySheet: View {
       reduceTransparency: reduceTransparency
     ) {
       VStack(spacing: 0) {
-        row("an = ang", isOn: anang) {
+        row("an = ang", isOn: anang, accessibilityID: OwlAccessibilityID.Keyboard.fuzzyPair("anang")) {
           anang = OwlSettingsActions.toggleLocalBool(anang) { OwlFuzzyPreferences.anang = $0 }
         }
         SettingsCardDivider(palette: palette)
-        row("en = eng", isOn: eneng) {
+        row("en = eng", isOn: eneng, accessibilityID: OwlAccessibilityID.Keyboard.fuzzyPair("eneng")) {
           eneng = OwlSettingsActions.toggleLocalBool(eneng) { OwlFuzzyPreferences.eneng = $0 }
         }
         SettingsCardDivider(palette: palette)
-        row("in = ing", isOn: ining) {
+        row("in = ing", isOn: ining, accessibilityID: OwlAccessibilityID.Keyboard.fuzzyPair("ining")) {
           ining = OwlSettingsActions.toggleLocalBool(ining) { OwlFuzzyPreferences.ining = $0 }
         }
       }
@@ -158,11 +158,12 @@ struct OwlFuzzySheet: View {
 
   /// One fuzzy-pair check row. `onToggle` flips the local mirror + persists; the row
   /// reflects `isOn` immediately. No key chips (the pair label carries the meaning).
-  private func row(_ title: String, isOn: Bool, onToggle: @escaping () -> Void) -> some View {
+  private func row(_ title: String, isOn: Bool, accessibilityID: String, onToggle: @escaping () -> Void) -> some View {
     SettingsCheckRow(
       title: title,
       isOn: isOn,
       palette: palette,
+      accessibilityID: accessibilityID,
       onToggle: onToggle
     )
   }
@@ -185,6 +186,7 @@ struct OwlFuzzySheet: View {
       }
       .buttonStyle(.owlPlain)
       .accessibilityLabel("完成")
+      .accessibilityIdentifier(OwlAccessibilityID.Keyboard.fuzzyDone)
     }
   }
 }

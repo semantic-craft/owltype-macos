@@ -64,6 +64,8 @@
 		FA000203CAFE0203CAFE0203 /* OwlStyleFlags.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA000202CAFE0202CAFE0202 /* OwlStyleFlags.swift */; };
 		FA000011CAFE0011CAFE0011 /* OwlCandidatePanelState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA000001CAFE0001CAFE0001 /* OwlCandidatePanelState.swift */; };
 		FA000012CAFE0012CAFE0012 /* OwlCandidatePanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA000002CAFE0002CAFE0002 /* OwlCandidatePanelView.swift */; };
+		A11C0002CAFE0002CAFE0002 /* OwlAccessibilityID.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11C0001CAFE0001CAFE0001 /* OwlAccessibilityID.swift */; };
+		A11C0003CAFE0003CAFE0003 /* OwlAccessibilityID.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11C0001CAFE0001CAFE0001 /* OwlAccessibilityID.swift */; };
 		FA010801CAFE0108CAFE0108 /* OwlCandidatePanelGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA010800CAFE0108CAFE0108 /* OwlCandidatePanelGeometry.swift */; };
 		FA000013CAFE0013CAFE0013 /* OwlSwiftUICandidatePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA000003CAFE0003CAFE0003 /* OwlSwiftUICandidatePanel.swift */; };
 		FA000014CAFE0014CAFE0014 /* OwlSettingsState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA000004CAFE0004CAFE0004 /* OwlSettingsState.swift */; };
@@ -208,6 +210,7 @@
 		E2E00002CAFE0002CAFE0002 /* OwlE2EFeatureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2E00002CAFE0002CAFE0001 /* OwlE2EFeatureTests.swift */; };
 		24912619084A4D62AF759D54 /* OwlKeyboardSettingsApplicationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E88208014E44BDE91225F9C /* OwlKeyboardSettingsApplicationTests.swift */; };
 		FA00011ACAFE011ACAFE011A /* OwlSettingsCoverageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA000119CAFE0119CAFE0119 /* OwlSettingsCoverageTests.swift */; };
+		A11C0005CAFE0005CAFE0005 /* OwlAccessibilityRegistryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11C0004CAFE0004CAFE0004 /* OwlAccessibilityRegistryTests.swift */; };
 		FA000121CAFE0121CAFE0121 /* OwlSettingsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA000120CAFE0120CAFE0120 /* OwlSettingsUITests.swift */; };
 		FA0000A1CAFE00A1CAFE00A1 /* ActivationPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA0000A2CAFE00A2CAFE00A2 /* ActivationPolicyTests.swift */; };
 		FAC10001CAFE0001CAFE0001 /* InstallerActivationPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAC10002CAFE0002CAFE0002 /* InstallerActivationPolicyTests.swift */; };
@@ -376,6 +379,7 @@
 		FA000202CAFE0202CAFE0202 /* OwlStyleFlags.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlStyleFlags.swift; path = sources/Settings/OwlStyleFlags.swift; sourceTree = "<group>"; };
 		FA000001CAFE0001CAFE0001 /* OwlCandidatePanelState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlCandidatePanelState.swift; path = sources/Candidates/OwlCandidatePanelState.swift; sourceTree = "<group>"; };
 		FA000002CAFE0002CAFE0002 /* OwlCandidatePanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlCandidatePanelView.swift; path = sources/UI/OwlCandidatePanelView.swift; sourceTree = "<group>"; };
+		A11C0001CAFE0001CAFE0001 /* OwlAccessibilityID.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlAccessibilityID.swift; path = sources/UI/OwlAccessibilityID.swift; sourceTree = "<group>"; };
 		FA010800CAFE0108CAFE0108 /* OwlCandidatePanelGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlCandidatePanelGeometry.swift; path = sources/UI/OwlCandidatePanelGeometry.swift; sourceTree = "<group>"; };
 		FA000003CAFE0003CAFE0003 /* OwlSwiftUICandidatePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlSwiftUICandidatePanel.swift; path = sources/UI/OwlSwiftUICandidatePanel.swift; sourceTree = "<group>"; };
 		FA000004CAFE0004CAFE0004 /* OwlSettingsState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlSettingsState.swift; path = sources/Settings/OwlSettingsState.swift; sourceTree = "<group>"; };
@@ -537,6 +541,7 @@
 		E2E00002CAFE0002CAFE0001 /* OwlE2EFeatureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlE2EFeatureTests.swift; path = tests/OwlE2EFeatureTests.swift; sourceTree = "<group>"; };
 		1E88208014E44BDE91225F9C /* OwlKeyboardSettingsApplicationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlKeyboardSettingsApplicationTests.swift; path = tests/OwlKeyboardSettingsApplicationTests.swift; sourceTree = "<group>"; };
 		FA000119CAFE0119CAFE0119 /* OwlSettingsCoverageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlSettingsCoverageTests.swift; path = tests/OwlSettingsCoverageTests.swift; sourceTree = "<group>"; };
+		A11C0004CAFE0004CAFE0004 /* OwlAccessibilityRegistryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlAccessibilityRegistryTests.swift; path = tests/OwlAccessibilityRegistryTests.swift; sourceTree = "<group>"; };
 		FA000120CAFE0120CAFE0120 /* OwlSettingsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlSettingsUITests.swift; path = tests/OwlSettingsUITests.swift; sourceTree = "<group>"; };
 		FA0000A2CAFE00A2CAFE00A2 /* ActivationPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ActivationPolicyTests.swift; path = tests/ActivationPolicyTests.swift; sourceTree = "<group>"; };
 		FAC10002CAFE0002CAFE0002 /* InstallerActivationPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = InstallerActivationPolicyTests.swift; path = tests/InstallerActivationPolicyTests.swift; sourceTree = "<group>"; };
@@ -647,6 +652,7 @@
 				FA000200CAFE0200CAFE0200 /* OwlStatusHUD.swift */,
 				FA000001CAFE0001CAFE0001 /* OwlCandidatePanelState.swift */,
 				FA000002CAFE0002CAFE0002 /* OwlCandidatePanelView.swift */,
+				A11C0001CAFE0001CAFE0001 /* OwlAccessibilityID.swift */,
 				FA010800CAFE0108CAFE0108 /* OwlCandidatePanelGeometry.swift */,
 				FA000003CAFE0003CAFE0003 /* OwlSwiftUICandidatePanel.swift */,
 				FA000004CAFE0004CAFE0004 /* OwlSettingsState.swift */,
@@ -808,6 +814,7 @@
 				E2E00002CAFE0002CAFE0001 /* OwlE2EFeatureTests.swift */,
 				1E88208014E44BDE91225F9C /* OwlKeyboardSettingsApplicationTests.swift */,
 				FA000119CAFE0119CAFE0119 /* OwlSettingsCoverageTests.swift */,
+				A11C0004CAFE0004CAFE0004 /* OwlAccessibilityRegistryTests.swift */,
 				FA000120CAFE0120CAFE0120 /* OwlSettingsUITests.swift */,
 				FA0000A2CAFE00A2CAFE00A2 /* ActivationPolicyTests.swift */,
 				FAC10002CAFE0002CAFE0002 /* InstallerActivationPolicyTests.swift */,
@@ -1156,6 +1163,7 @@
 				FA000201CAFE0201CAFE0201 /* OwlStatusHUD.swift in Sources */,
 				FA000011CAFE0011CAFE0011 /* OwlCandidatePanelState.swift in Sources */,
 				FA000012CAFE0012CAFE0012 /* OwlCandidatePanelView.swift in Sources */,
+				A11C0002CAFE0002CAFE0002 /* OwlAccessibilityID.swift in Sources */,
 				FA010801CAFE0108CAFE0108 /* OwlCandidatePanelGeometry.swift in Sources */,
 				FA000013CAFE0013CAFE0013 /* OwlSwiftUICandidatePanel.swift in Sources */,
 				FA000014CAFE0014CAFE0014 /* OwlSettingsState.swift in Sources */,
@@ -1321,6 +1329,7 @@
 				E2E00002CAFE0002CAFE0002 /* OwlE2EFeatureTests.swift in Sources */,
 				24912619084A4D62AF759D54 /* OwlKeyboardSettingsApplicationTests.swift in Sources */,
 				FA00011ACAFE011ACAFE011A /* OwlSettingsCoverageTests.swift in Sources */,
+				A11C0005CAFE0005CAFE0005 /* OwlAccessibilityRegistryTests.swift in Sources */,
 				FA0000A1CAFE00A1CAFE00A1 /* ActivationPolicyTests.swift in Sources */,
 				FAC10001CAFE0001CAFE0001 /* InstallerActivationPolicyTests.swift in Sources */,
 				FAC10003CAFE0003CAFE0003 /* InstallerActivationPolicy.swift in Sources */,
@@ -1408,6 +1417,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				FA000121CAFE0121CAFE0121 /* OwlSettingsUITests.swift in Sources */,
+				A11C0003CAFE0003CAFE0003 /* OwlAccessibilityID.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

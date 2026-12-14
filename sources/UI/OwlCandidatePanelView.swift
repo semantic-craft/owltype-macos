@@ -231,6 +231,8 @@ struct OwlCandidatePanelView: View {
     .frame(maxWidth: vertical ? .infinity : nil, alignment: .leading)
     .accessibilityElement(children: .combine)
     .accessibilityLabel("输入串 \(state.preedit)")
+    .accessibilityValue(state.preedit)
+    .accessibilityIdentifier(OwlAccessibilityID.CandidatePanel.preeditHeader)
   }
 
   private enum PreeditPiece {
@@ -393,7 +395,14 @@ struct OwlCandidatePanelView: View {
     geometry: OwlCandidatePanelGeometry.ScrollPill,
     labelSlot: CGFloat
   ) -> some View {
-    HStack(spacing: geometry.contentSpacing) {
+    let selectScrollCandidate: () -> Void = {
+      if let onSelectToken {
+        onSelectToken(candidate.token)
+      } else {
+        onSelectAbsolute?(candidate.id)
+      }
+    }
+    return HStack(spacing: geometry.contentSpacing) {
       // 主行序号的空槽：只占宽、不画字（0 = 本次不显示序号，两侧都没有槽，照样对齐）。
       if labelSlot > 0 {
         Color.clear.frame(width: labelSlot, height: 0)
@@ -414,17 +423,14 @@ struct OwlCandidatePanelView: View {
     .padding(.vertical, geometry.verticalPadding)
     .contentShape(Rectangle())
     // `candidate.id` 在前/后页行里是整张候选列表的绝对下标（见 `OwlScrollRow`）。
-    .onTapGesture {
-      if let onSelectToken {
-        onSelectToken(candidate.token)
-      } else {
-        onSelectAbsolute?(candidate.id)
-      }
-    }
+    .onTapGesture(perform: selectScrollCandidate)
     .contextMenu { pinMenu(candidate) }
     .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(.isButton)
+    .accessibilityAction(.default, selectScrollCandidate)
     .accessibilityLabel(Text(candidate.text))
-    .accessibilityIdentifier("scroll-candidate-\(candidate.id)")
+    .accessibilityValue("preview")
+    .accessibilityIdentifier(OwlAccessibilityID.CandidatePanel.scrollCandidate(candidate.id))
   }
 
   /// Expand/collapse affordance — lives in the candidate row (not the preedit header,
@@ -432,13 +438,20 @@ struct OwlCandidatePanelView: View {
   private func expandChevron(
     geometry: OwlCandidatePanelGeometry.ExpandChevron
   ) -> some View {
-    Image(systemName: state.isExpanded ? "chevron.up" : "chevron.down")
-      .font(.system(size: geometry.fontSize, weight: .semibold))
-      .foregroundStyle(palette.ink3)
-      .padding(geometry.hitPadding)
-      .contentShape(Rectangle())
-      .onTapGesture { state.isExpanded.toggle(); onToggleExpand?() }
-      .accessibilityLabel(state.isExpanded ? "收起候选" : "展开候选")
+    Button {
+      state.isExpanded.toggle()
+      onToggleExpand?()
+    } label: {
+      Image(systemName: state.isExpanded ? "chevron.up" : "chevron.down")
+        .font(.system(size: geometry.fontSize, weight: .semibold))
+        .foregroundStyle(palette.ink3)
+        .padding(geometry.hitPadding)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.owlPlain)
+    .accessibilityLabel(state.isExpanded ? "收起候选" : "展开候选")
+    .accessibilityValue(state.isExpanded ? "expanded" : "collapsed")
+    .accessibilityIdentifier(OwlAccessibilityID.CandidatePanel.expandToggle)
   }
 
   /// A compact pill: number + word. Highlighted → filled accent pill, onAccent text,
@@ -448,6 +461,13 @@ struct OwlCandidatePanelView: View {
     geometry: OwlCandidatePanelGeometry
   ) -> some View {
     let selected = candidate.id == state.highlightedIndex
+    let selectCandidate = {
+      if let onSelectToken {
+        onSelectToken(candidate.token)
+      } else {
+        onSelect(candidate.id)
+      }
+    }
     // 字↔数字：序号与词之间的间距（仿搜狗，序号更贴近词、成组；5pt，原 7 偏散）。
     return HStack(spacing: geometry.compactPill.contentSpacing) {
       // Feature 7: 仅候选 preset hides the序号/字母 label.
@@ -489,16 +509,13 @@ struct OwlCandidatePanelView: View {
     // 离面板内壁恒为容器的 resolved inset（多行相邻行距也从同一 geometry 取得）。
     .background { if selected { selectionFill(cornerRadius: geometry.selectionRadius) } }
     .contentShape(Rectangle())
-    .onTapGesture {
-      if let onSelectToken {
-        onSelectToken(candidate.token)
-      } else {
-        onSelect(candidate.id)
-      }
-    }
+    .onTapGesture(perform: selectCandidate)
     .contextMenu { pinMenu(candidate) }
     .accessibilityElement(children: .combine)
-    .accessibilityIdentifier("current-candidate-\(candidate.id)")
+    .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    .accessibilityAction(.default, selectCandidate)
+    .accessibilityValue(selected ? "highlighted" : "normal")
+    .accessibilityIdentifier(OwlAccessibilityID.CandidatePanel.currentCandidate(candidate.id))
   }
 
   /// Page indicator: a dim prev-dot, the accent current-dot, a dim next-dot — each
@@ -510,14 +527,18 @@ struct OwlCandidatePanelView: View {
     HStack(spacing: geometry.spacing) {
       if state.hasPrevPage {
         pageDotButton(palette.ink3.opacity(0.5), label: "上一页", geometry: geometry) { onPage(true) }
-          .accessibilityIdentifier("candidate-page-previous")
+          .accessibilityIdentifier(OwlAccessibilityID.CandidatePanel.pagePrevious)
       }
       dot(palette.accent, diameter: geometry.dotDiameter)
         .frame(width: geometry.hitSize, height: geometry.hitSize)
-        .accessibilityLabel("当前页")
+        .accessibilityRepresentation {
+          Text("当前页")
+            .accessibilityValue("\(state.page + 1)")
+            .accessibilityIdentifier(OwlAccessibilityID.CandidatePanel.pageCurrent)
+        }
       if state.hasNextPage {
         pageDotButton(palette.ink3.opacity(0.5), label: "下一页", geometry: geometry) { onPage(false) }
-          .accessibilityIdentifier("candidate-page-next")
+          .accessibilityIdentifier(OwlAccessibilityID.CandidatePanel.pageNext)
       }
     }
     .padding(.trailing, geometry.trailingPadding)
@@ -603,6 +624,13 @@ struct OwlCandidatePanelView: View {
   ) -> some View {
     let selected = candidate.id == state.highlightedIndex
     let row = geometry.listRow
+    let selectCandidate = {
+      if let onSelectToken {
+        onSelectToken(candidate.token)
+      } else {
+        onSelect(candidate.id)
+      }
+    }
     return VStack(alignment: .leading, spacing: row.contentSpacing) {
       HStack(spacing: row.itemSpacing) {
         // Feature 7: 仅候选 preset hides the序号/字母 label.
@@ -643,15 +671,13 @@ struct OwlCandidatePanelView: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .background { if selected { selectionFill(cornerRadius: geometry.selectionRadius) } }
     .contentShape(Rectangle())
-    .onTapGesture {
-      if let onSelectToken {
-        onSelectToken(candidate.token)
-      } else {
-        onSelect(candidate.id)
-      }
-    }
+    .onTapGesture(perform: selectCandidate)
     .contextMenu { pinMenu(candidate) }
     .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    .accessibilityAction(.default, selectCandidate)
+    .accessibilityValue(selected ? "highlighted" : "normal")
+    .accessibilityIdentifier(OwlAccessibilityID.CandidatePanel.verticalCandidate(candidate.id))
   }
 }
 

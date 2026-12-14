@@ -22,7 +22,7 @@ struct OwlRaycastImportView: View {
           enableAutomatic = enabled
           preview.setAutomatic(enabled)
         }
-      )).accessibilityIdentifier("raycast-import-automatic")
+      )).accessibilityIdentifier(OwlAccessibilityID.Templates.raycastImportAutomatic)
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 14) {
           ForEach(preview.rows.indices, id: \.self) { index in
@@ -37,11 +37,12 @@ struct OwlRaycastImportView: View {
         .font(.caption)
       HStack {
         Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+          .accessibilityIdentifier(OwlAccessibilityID.Templates.raycastImportCancel)
         Spacer()
         Button("导入所选 \(review.selectedIndices.count) 项") {
           do { try onImport(preview); dismiss() } catch { self.error = error.localizedDescription }
         }.disabled(review.selectedIndices.count == 0 || validation != nil)
-          .keyboardShortcut(.defaultAction).accessibilityIdentifier("raycast-import-confirm")
+          .keyboardShortcut(.defaultAction).accessibilityIdentifier(OwlAccessibilityID.Templates.raycastImportConfirm)
       }
     }.padding(20).frame(minWidth: 560, idealWidth: 700, minHeight: 440, idealHeight: 620)
   }
