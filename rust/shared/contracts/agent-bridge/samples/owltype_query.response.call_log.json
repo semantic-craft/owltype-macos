@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":33,"result":{"domain":"call_log","totalCount":2,"truncated":false,"entries":[{"at":"2026-12-14T12:00:00Z","client":"grok 1.0.70 (node)","peerProcess":"node","method":"owltype_snapshot","outcome":"ok"},{"at":"2026-12-14T11:59:00Z","client":"owltype-mcp 0.1.0","method":"owltype_status","outcome":"ok"}]}}

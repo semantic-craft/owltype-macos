@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":41,"method":"owltype_act","params":{"action":"set_keyboard_option","params":{"key":"pageSize","value":6.0}}}

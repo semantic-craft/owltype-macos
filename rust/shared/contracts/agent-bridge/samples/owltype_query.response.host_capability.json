@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":35,"result":{"domain":"host_capability","bundleId":"com.apple.TextEdit","isSecureInput":false,"allowsSelectedRange":true,"allowsSurroundingText":true,"allowsReplacementRange":true,"selectedRangeReason":"allowedDefault","surroundingTextReason":"allowedDefault","replacementRangeReason":"allowedAppKitClient"}}

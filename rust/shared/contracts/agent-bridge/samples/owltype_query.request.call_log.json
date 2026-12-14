@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":33,"method":"owltype_query","params":{"domain":"call_log","limit":10}}

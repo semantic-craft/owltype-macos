@@ -48,6 +48,8 @@ private final class TestClient {
     }
     var timeout = timeval(tv_sec: 2, tv_usec: 0)
     setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    var noSigPipe: Int32 = 1
+    setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
     let connected = withUnsafePointer(to: &address) {
       $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
     }
@@ -241,6 +243,50 @@ final class OwlAgentBridgeTests: XCTestCase {
     let client = try XCTUnwrap(TestClient(socketPath))
     XCTAssertNil(client.hello())
   }
+
+  func testPeerParentProcessProvenanceAndDisplayName() throws {
+    let resolved = OwlAgentBridge.resolveParentProcessName(of: getpid())
+    if let resolved {
+      XCTAssertFalse(resolved.isEmpty)
+      XCTAssertFalse(resolved.contains("/"), "provenance must record basename only")
+    }
+    XCTAssertNil(OwlAgentBridge.resolveParentProcessName(of: 0))
+    XCTAssertNil(OwlAgentBridge.resolveParentProcessName(of: 1))
+
+    let helper = OwlAgentBridgeProtocol.Component(name: "owltype-mcp", version: "0.1.0")
+    let reported = OwlAgentBridgeProtocol.Component(name: "grok", version: "1.0.70")
+    XCTAssertEqual(OwlAgentBridgeClient(helper: helper, agentClient: reported, processID: 1, peerProcess: nil).displayName, "grok 1.0.70")
+    XCTAssertEqual(OwlAgentBridgeClient(helper: helper, agentClient: reported, processID: 1, peerProcess: "Grok").displayName, "grok 1.0.70")
+    XCTAssertEqual(OwlAgentBridgeClient(helper: helper, agentClient: reported, processID: 1, peerProcess: "Terminal").displayName, "grok 1.0.70 (Terminal)")
+    XCTAssertEqual(OwlAgentBridgeClient(helper: helper, agentClient: nil, processID: 1, peerProcess: "node").displayName, "owltype-mcp 0.1.0 (node)")
+    let emptyName = OwlAgentBridgeProtocol.Component(name: "", version: "1.0")
+    XCTAssertEqual(OwlAgentBridgeClient(helper: helper, agentClient: emptyName, processID: 1, peerProcess: "node").displayName, "node")
+    let dirty = OwlAgentBridgeProtocol.Component(name: "evil\r\nfake\t", version: "1.0\u{1B}\u{7F}")
+    XCTAssertEqual(OwlAgentBridgeClient(helper: helper, agentClient: dirty, processID: 1, peerProcess: "Terminal\n").displayName, "evil fake 1.0 (Terminal)")
+  }
+
+  func testFloatNullAndOversizedHelloParamsReturnInvalidParamsWithRequestID() throws {
+    try bridge.start()
+    let client = try XCTUnwrap(TestClient(socketPath))
+    let longName = String(repeating: "x", count: 129)
+    client.send(#"{"jsonrpc":"2.0","id":9,"method":"hello","params":{"protocolVersion":1,"helper":{"name":"owltype-mcp","version":"0.1.0"},"agentClient":{"name":"\#(longName)","version":"1.0"}}}"#)
+    let badHello = try XCTUnwrap(client.receive())
+    XCTAssertEqual(badHello["id"], .number(9))
+    XCTAssertEqual(badHello["error"]?["code"], .number(-32602))
+
+    _ = client.hello()
+    let cases: [(Int, String)] = [
+      (20, #"{"jsonrpc":"2.0","id":20,"method":"owltype_snapshot","params":{"sections":null}}"#),
+      (30, #"{"jsonrpc":"2.0","id":30,"method":"owltype_query","params":{"domain":"pins","limit":5.0}}"#),
+      (41, #"{"jsonrpc":"2.0","id":41,"method":"owltype_act","params":{"action":"set_keyboard_option","params":{"key":"pageSize","value":6.0}}}"#)
+    ]
+    for (expectedID, payload) in cases {
+      client.send(payload)
+      let response = try XCTUnwrap(client.receive())
+      XCTAssertEqual(response["id"], .number(Double(expectedID)))
+      XCTAssertEqual(response["error"]?["code"], .number(-32602), payload)
+    }
+  }
 }
 
 final class OwlAgentAccessTests: XCTestCase {
@@ -388,6 +434,362 @@ final class OwlAgentAccessTests: XCTestCase {
     XCTAssertEqual(status.resourceGeneration, "generation-7")
     XCTAssertEqual(status.exposedTemplateCount, 2)
   }
+
+  private func configuredAccess() -> OwlAgentAccess {
+    let instance = access()
+    instance.isSecureInputEnabled = { false }
+    instance.keyboardSnapshot = {
+      OwlAgentKeyboardSnapshot(
+        inputMethod: "pinyin", doublePinyinScheme: "flypy", wubiScheme: "jidian86", pageSize: 5,
+        fuzzyMask: 3, keyboardRerankEnabled: true, settledRerankEnabled: false,
+        appEnglishBundleIDs: ["com.microsoft.VSCode", "com.apple.Terminal"], rememberAppMode: true
+      )
+    }
+    instance.pinsSnapshot = {
+      let items = (0..<120).map { OwlAgentBridgeProtocol.PinnedWord(code: "code\($0)", text: "词\($0)", traditional: false) }
+      return OwlAgentPinsSnapshot(revision: 9, items: items)
+    }
+    instance.providerMetadataSnapshot = {
+      OwlAgentProvidersSnapshot(
+        cloudEnabled: true, voiceInputEnabled: false, selectionMenuEnabled: true,
+        profiles: [
+          OwlAgentProviderMetadata(
+            id: "p1", name: "DeepSeek",
+            endpoint: ["https://", "user", ":", "secret-key", "@api.deepseek.com:443/v1/chat?token=leak"].joined(),
+            model: "deepseek-chat", isDefault: true, verifiedAt: Date(timeIntervalSince1970: 1_765_706_400)
+          ),
+          OwlAgentProviderMetadata(
+            id: "p2", name: "Opaque",
+            endpoint: "https:sk-secret-token",
+            model: "m", isDefault: false, verifiedAt: nil
+          ),
+          OwlAgentProviderMetadata(
+            id: "p3", name: "Backslash",
+            endpoint: "https://api.deepseek.com\\v1\\secret",
+            model: "m", isDefault: false, verifiedAt: nil
+          )
+        ]
+      )
+    }
+    instance.tisDiagnosticsReport = {
+      let homePrefix = ["/", "Users", "/"].joined()
+      let identity = OwlTISReport.Identity(
+        expectedBundleID: OwlInstaller.inputSourcePrefix,
+        expectedSourceIDs: [OwlInstaller.InputMode.hans.rawValue],
+        primarySourceID: OwlInstaller.InputMode.hans.rawValue,
+        installPath: "/Library/Input Methods/Owltype.app", installed: true,
+        installedBundleID: OwlInstaller.inputSourcePrefix, bundleIDMatches: true,
+        runningBundlePath: "\(homePrefix)tester/DerivedData/Owltype.app", installCode: nil
+      )
+      let dataRoot = OwlTISReport.DataRoot(path: "\(homePrefix)tester/Library/Application Support/Owltype", exists: true, code: nil)
+      let claims = LSClaimReport(bundleID: OwlInstaller.inputSourcePrefix, claimCount: 1, unsignedCount: 0, claims: [], code: nil, detail: "ok")
+      let layers = [
+        LayerResult(layer: .register, ok: true, code: nil, detail: "checked at \(homePrefix)tester/Library"),
+        LayerResult(layer: .menuVisible, ok: nil, code: nil, detail: "read-only ceiling")
+      ]
+      let summary = OwlTISReport.Summary(code: nil, userMessage: nil, firstFailingLayer: nil,
+                                         actionable: "healthy at \(homePrefix)tester/Library")
+      return OwlTISReport(identity: identity, dataRoot: dataRoot, launchServices: claims,
+                          currentSourceID: OwlInstaller.InputMode.hans.rawValue, sources: [], layers: layers, summary: summary)
+    }
+    instance.hostCapabilityFact = {
+      OwlAgentHostCapabilityFact(bundleID: "com.google.Chrome", isSecureInput: false, linksElectronFramework: false)
+    }
+    return instance
+  }
+
+  func testSnapshotDefaultsAndFullSectionRedaction() throws {
+    OwlAgentAccessPreferences.setEnabled(true, defaults)
+    let instance = configuredAccess()
+
+    guard case .success(let defaultVal) = answer(instance, .owltypeSnapshot(.init(sections: nil))) else {
+      return XCTFail("expected default snapshot")
+    }
+    let defaultSnap = try OwlAgentBridgeProtocol.decodeStrict(OwlAgentBridgeProtocol.SnapshotResult.self, from: defaultVal)
+    XCTAssertEqual(defaultSnap.sections, [.status, .keyboard, .agent])
+    XCTAssertNotNil(defaultSnap.status)
+    XCTAssertNotNil(defaultSnap.keyboard)
+    XCTAssertNotNil(defaultSnap.agent)
+    XCTAssertNil(defaultSnap.providers)
+    XCTAssertEqual(defaultSnap.agent?.allowConfigWrite, false)
+    XCTAssertEqual(defaultSnap.agent?.contractVersion, 2)
+    XCTAssertEqual(defaultSnap.keyboard?.appEnglishBundleIDs, ["com.apple.Terminal", "com.microsoft.VSCode"])
+    XCTAssertEqual(defaultSnap.keyboard?.fuzzyPinyinEnabled, true)
+
+    guard case .success(let fullVal) = answer(instance, .owltypeSnapshot(.init(sections: OwlAgentBridgeProtocol.SnapshotSection.allCases))) else {
+      return XCTFail("expected full snapshot")
+    }
+    let fullSnap = try OwlAgentBridgeProtocol.decodeStrict(OwlAgentBridgeProtocol.SnapshotResult.self, from: fullVal)
+    XCTAssertEqual(fullSnap.templatesSummary?.exposedCount, 2)
+    XCTAssertEqual(fullSnap.templatesSummary?.totalCount, 3)
+    XCTAssertEqual(fullSnap.pins?.count, 120)
+    XCTAssertEqual(fullSnap.pins?.truncated, true)
+    XCTAssertEqual(fullSnap.pins?.items.count, 100)
+    XCTAssertEqual(fullSnap.providers?.profiles.map(\.endpointHost), ["api.deepseek.com", "", "api.deepseek.com"])
+    XCTAssertEqual(fullSnap.diagnostics?.tisStatus, "ok")
+    XCTAssertEqual(fullSnap.diagnostics?.isOwltypeSelected, true)
+    let serialized = String(decoding: fullVal.data, as: UTF8.self)
+    XCTAssertFalse(serialized.contains("secret-key"))
+    XCTAssertFalse(serialized.contains("sk-secret-token"))
+    XCTAssertFalse(serialized.contains("secret"))
+    XCTAssertFalse(serialized.contains("token=leak"))
+    XCTAssertFalse(serialized.contains("私有"))
+    XCTAssertFalse(serialized.contains("不开放"))
+  }
+
+  func testTisDiagnosticsExecutesOnMainThreadForSnapshotAndQuery() throws {
+    OwlAgentAccessPreferences.setEnabled(true, defaults)
+    let instance = configuredAccess()
+    var mainThreadChecks: [Bool] = []
+    let baseReport = instance.tisDiagnosticsReport
+    instance.tisDiagnosticsReport = {
+      mainThreadChecks.append(Thread.isMainThread)
+      return baseReport()
+    }
+    let client = OwlAgentBridgeClient(helper: .init(name: "owltype-mcp", version: "0.1.0"), agentClient: nil, processID: 1)
+    for call: OwlAgentBridgeProtocol.Call in [
+      .owltypeSnapshot(.init(sections: [.diagnostics])),
+      .owltypeQuery(.init(domain: .tisDiagnostics, limit: nil, query: nil))
+    ] {
+      let done = expectation(description: "off-main call")
+      var reply: OwlAgentBridgeReply?
+      DispatchQueue.global(qos: .userInitiated).async {
+        instance.handle(call, from: client, cancellation: OwlAgentBridgeCancellation()) {
+          reply = $0
+          done.fulfill()
+        }
+      }
+      wait(for: [done], timeout: 2)
+      guard case .success = reply else { return XCTFail("expected success") }
+    }
+    XCTAssertEqual(mainThreadChecks, [true, true], "Carbon TIS diagnostics must run on the main thread")
+  }
+
+  func testQueryCoversAllSixDomainsWithRedaction() throws {
+    OwlAgentAccessPreferences.setEnabled(true, defaults)
+    let instance = configuredAccess()
+
+    guard case .success(let tplVal) = answer(instance, .owltypeQuery(.init(domain: .templates, limit: 10, query: "签"))) else {
+      return XCTFail("expected templates query")
+    }
+    let tplRes = try OwlAgentBridgeProtocol.decodeStrict(OwlAgentBridgeProtocol.QueryResult.self, from: tplVal)
+    if case .templates(let total, let truncated, let templates) = tplRes {
+      XCTAssertEqual(total, 1)
+      XCTAssertFalse(truncated)
+      XCTAssertEqual(templates.map(\.title), ["签名"])
+    } else { XCTFail("wrong domain") }
+
+    guard case .success(let pinVal) = answer(instance, .owltypeQuery(.init(domain: .pins, limit: 5, query: "code1"))) else {
+      return XCTFail("expected pins query")
+    }
+    let pinRes = try OwlAgentBridgeProtocol.decodeStrict(OwlAgentBridgeProtocol.QueryResult.self, from: pinVal)
+    if case .pins(_, let truncated, let revision, let pins) = pinRes {
+      XCTAssertTrue(truncated)
+      XCTAssertEqual(revision, 9)
+      XCTAssertEqual(pins.count, 5)
+    } else { XCTFail("wrong domain") }
+
+    guard case .success(let catVal) = answer(instance, .owltypeQuery(.init(domain: .keyboardCatalog, limit: 50, query: "fuzzy"))) else {
+      return XCTFail("expected keyboard catalog query")
+    }
+    let catRes = try OwlAgentBridgeProtocol.decodeStrict(OwlAgentBridgeProtocol.QueryResult.self, from: catVal)
+    if case .keyboardCatalog(let total, _, let options, let schemas) = catRes {
+      XCTAssertEqual(total, 9)
+      XCTAssertEqual(options.count, 9)
+      XCTAssertFalse(schemas.isEmpty)
+    } else { XCTFail("wrong domain") }
+
+    guard case .success(let tisVal) = answer(instance, .owltypeQuery(.init(domain: .tisDiagnostics, limit: nil, query: nil))) else {
+      return XCTFail("expected tis diagnostics query")
+    }
+    let tisText = String(decoding: tisVal.data, as: UTF8.self)
+    XCTAssertFalse(tisText.contains("tester"), "user home directory must be redacted")
+    let tisRes = try OwlAgentBridgeProtocol.decodeStrict(OwlAgentBridgeProtocol.QueryResult.self, from: tisVal)
+    if case .tisDiagnostics(let payload) = tisRes {
+      XCTAssertEqual(payload.tisStatus, "ok")
+      XCTAssertTrue(payload.isOwltypeSelected)
+      XCTAssertEqual(payload.layers.count, 2)
+    } else { XCTFail("wrong domain") }
+
+    guard case .success(let capVal) = answer(instance, .owltypeQuery(.init(domain: .hostCapability, limit: nil, query: nil))) else {
+      return XCTFail("expected host capability query")
+    }
+    let capRes = try OwlAgentBridgeProtocol.decodeStrict(OwlAgentBridgeProtocol.QueryResult.self, from: capVal)
+    if case .hostCapability(let payload) = capRes {
+      XCTAssertEqual(payload.bundleId, "com.google.Chrome")
+      XCTAssertFalse(payload.allowsSelectedRange)
+      XCTAssertFalse(payload.allowsSurroundingText)
+      XCTAssertEqual(payload.selectedRangeReason, "deniedChromiumClient")
+    } else { XCTFail("wrong domain") }
+
+    guard case .success(let logVal) = answer(instance, .owltypeQuery(.init(domain: .callLog, limit: 10, query: nil))) else {
+      return XCTFail("expected call log query")
+    }
+    let logRes = try OwlAgentBridgeProtocol.decodeStrict(OwlAgentBridgeProtocol.QueryResult.self, from: logVal)
+    if case .callLog(let total, _, let entries) = logRes {
+      XCTAssertGreaterThanOrEqual(total, 5)
+      XCTAssertFalse(entries.isEmpty)
+    } else { XCTFail("wrong domain") }
+  }
+
+  func testActRefusesByDefaultWithCapabilityDisabledAndMutatesNothing() {
+    OwlAgentAccessPreferences.setEnabled(true, defaults)
+    XCTAssertFalse(OwlAgentAccessPreferences.isConfigWriteAllowed(defaults))
+    let instance = configuredAccess()
+    var mutated = false
+    instance.applyInputMode = { _ in mutated = true; return OwlAgentActionOutcome(applied: true, detail: nil) }
+    instance.applyKeyboardOption = { _ in mutated = true; return true }
+    instance.applyAppEnglish = { _, _ in mutated = true; return true }
+    instance.applyPinWord = { _, _, _, _ in mutated = true; return OwlAgentActionOutcome(applied: true, detail: nil) }
+    instance.redeployEngine = { mutated = true; return true }
+
+    let calls: [OwlAgentBridgeProtocol.ActParams] = [
+      .init(action: .setInputMode, params: ["mode": .string("english")]),
+      .init(action: .setKeyboardOption, params: ["key": .string("pageSize"), "value": .number(6)]),
+      .init(action: .setAppEnglish, params: ["bundleId": .string("com.apple.Terminal"), "enabled": .bool(true)]),
+      .init(action: .pinWord, params: ["code": .string("famo"), "text": .string("法墨")]),
+      .init(action: .unpinWord, params: ["code": .string("famo"), "text": .string("法墨")]),
+      .init(action: .redeployEngine, params: nil)
+    ]
+    for call in calls {
+      guard case .failure(let error) = answer(instance, .owltypeAct(call)) else {
+        return XCTFail("expected capability_disabled for \(call.action.rawValue)")
+      }
+      XCTAssertEqual(error.code, .capabilityDisabled)
+    }
+    XCTAssertFalse(mutated, "no writer may execute while OwlAgentAllowConfigWrite is false")
+  }
+
+  func testActExecutesAllSixReversibleActionsWhenAllowed() throws {
+    OwlAgentAccessPreferences.setEnabled(true, defaults)
+    OwlAgentAccessPreferences.setConfigWriteAllowed(true, defaults)
+    let instance = configuredAccess()
+
+    var recordedMode: Bool?
+    var recordedWrites: [OwlAgentKeyboardOptionWrite] = []
+    var recordedAppEnglish: (String, Bool)?
+    var recordedPins: [(String, String, Bool, Bool)] = []
+    var redeployed = 0
+
+    instance.applyInputMode = { recordedMode = $0; return OwlAgentActionOutcome(applied: true, detail: $0 ? "inputMode=english" : "inputMode=chinese") }
+    instance.applyKeyboardOption = { recordedWrites.append($0); return true }
+    instance.applyAppEnglish = { recordedAppEnglish = ($0, $1); return true }
+    instance.applyPinWord = { code, text, trad, pin in
+      recordedPins.append((code, text, trad, pin))
+      return OwlAgentActionOutcome(applied: true, detail: pin ? "pinned" : "unpinned")
+    }
+    instance.redeployEngine = { redeployed += 1; return true }
+
+    guard case .success(let modeVal) = answer(instance, .owltypeAct(.init(action: .setInputMode, params: ["mode": .string("english")]))) else {
+      return XCTFail("expected set_input_mode success")
+    }
+    XCTAssertEqual(try OwlAgentBridgeProtocol.decodeStrict(OwlAgentBridgeProtocol.ActResult.self, from: modeVal).applied, true)
+    XCTAssertEqual(recordedMode, true)
+
+    guard case .success = answer(instance, .owltypeAct(.init(action: .setKeyboardOption, params: ["key": .string("pageSize"), "value": .number(7)]))),
+          case .success = answer(instance, .owltypeAct(.init(action: .setKeyboardOption, params: ["key": .string("fuzzy.zhz"), "value": .bool(true)]))) else {
+      return XCTFail("expected set_keyboard_option success")
+    }
+    XCTAssertEqual(recordedWrites.map(\.key), ["pageSize", "fuzzy.zhz"])
+    XCTAssertEqual(recordedWrites[0].intValue, 7)
+    XCTAssertEqual(recordedWrites[1].boolValue, true)
+
+    guard case .success = answer(instance, .owltypeAct(.init(action: .setAppEnglish, params: ["bundleId": .string("com.apple.Terminal"), "enabled": .bool(true)]))) else {
+      return XCTFail("expected set_app_english success")
+    }
+    XCTAssertEqual(recordedAppEnglish?.0, "com.apple.Terminal")
+    XCTAssertEqual(recordedAppEnglish?.1, true)
+
+    guard case .success = answer(instance, .owltypeAct(.init(action: .pinWord, params: ["code": .string("famo"), "text": .string("法墨"), "traditional": .bool(false)]))),
+          case .success = answer(instance, .owltypeAct(.init(action: .unpinWord, params: ["code": .string("famo"), "text": .string("法墨")]))) else {
+      return XCTFail("expected pin/unpin success")
+    }
+    XCTAssertEqual(recordedPins.count, 2)
+    XCTAssertEqual(recordedPins[0].3, true)
+    XCTAssertEqual(recordedPins[1].3, false)
+
+    guard case .success(let redeployVal) = answer(instance, .owltypeAct(.init(action: .redeployEngine, params: nil))) else {
+      return XCTFail("expected redeploy success")
+    }
+    let redeployRes = try OwlAgentBridgeProtocol.decodeStrict(OwlAgentBridgeProtocol.ActResult.self, from: redeployVal)
+    XCTAssertTrue(redeployRes.applied)
+    XCTAssertEqual(redeployed, 1)
+
+    guard case .failure(let badKey) = answer(instance, .owltypeAct(.init(action: .setKeyboardOption, params: ["key": .string("OwlAgentAllowConfigWrite"), "value": .bool(true)]))) else {
+      return XCTFail("expected invalid_params for forbidden key")
+    }
+    XCTAssertEqual(badKey.code, .invalidParams)
+    XCTAssertEqual(badKey.data?.field, "key")
+  }
+
+  @MainActor
+  func testSetInputModeReportsNoActiveSessionAndLiveRollbackRestoresPreferences() {
+    var posted: [Bool] = []
+    let noSession = OwlAgentAccess.liveApplyInputMode(true, hasActiveSession: false) { posted.append($0) }
+    XCTAssertEqual(noSession, OwlAgentActionOutcome(applied: false, detail: "no_active_session"))
+    XCTAssertTrue(posted.isEmpty)
+    let active = OwlAgentAccess.liveApplyInputMode(true, hasActiveSession: true) { posted.append($0) }
+    XCTAssertEqual(active, OwlAgentActionOutcome(applied: true, detail: "inputMode=english"))
+    XCTAssertEqual(posted, [true])
+
+    let origPageSize = OwlKeyboardPreferences.pageSize
+    let origMethod = OwlKeyboardPreferences.inputMethod
+    let origShift = OwlKeyboardPreferences.shiftSwitchCJK
+    let origZhz = OwlFuzzyPreferences.zhz
+    let origApps = OwlKeyboardPreferences.appEnglishBundleIDs
+    defer {
+      OwlKeyboardPreferences.pageSize = origPageSize
+      OwlKeyboardPreferences.inputMethod = origMethod
+      OwlKeyboardPreferences.shiftSwitchCJK = origShift
+      OwlFuzzyPreferences.zhz = origZhz
+      OwlKeyboardPreferences.appEnglishBundleIDs = origApps
+    }
+
+    let pageWrite = OwlAgentKeyboardOptionWrite(key: "pageSize", category: "selection", boolValue: nil,
+                                                intValue: origPageSize == 7 ? 6 : 7, stringValue: nil, reappliesConfiguration: true)
+    XCTAssertFalse(OwlAgentAccess.liveApplyKeyboardOption(pageWrite, applyConfig: { _ in false }))
+    XCTAssertEqual(OwlKeyboardPreferences.pageSize, origPageSize)
+
+    let methodWrite = OwlAgentKeyboardOptionWrite(key: "inputMethod", category: "selection", boolValue: nil, intValue: nil,
+                                                  stringValue: origMethod == .wubi ? "pinyin" : "wubi", reappliesConfiguration: true)
+    XCTAssertFalse(OwlAgentAccess.liveApplyKeyboardOption(methodWrite, applyConfig: { _ in true }, selectSchema: { _ in false }))
+    XCTAssertEqual(OwlKeyboardPreferences.inputMethod, origMethod)
+
+    let switchWrite = OwlAgentKeyboardOptionWrite(key: "shiftSwitchCJK", category: "switch", boolValue: !origShift,
+                                                  intValue: nil, stringValue: nil, reappliesConfiguration: true)
+    XCTAssertFalse(OwlAgentAccess.liveApplyKeyboardOption(switchWrite, applyConfig: { _ in false }))
+    XCTAssertEqual(OwlKeyboardPreferences.shiftSwitchCJK, origShift)
+
+    let fuzzyWrite = OwlAgentKeyboardOptionWrite(key: "fuzzy.zhz", category: "fuzzy", boolValue: !origZhz,
+                                                 intValue: nil, stringValue: nil, reappliesConfiguration: true)
+    XCTAssertFalse(OwlAgentAccess.liveApplyKeyboardOption(fuzzyWrite, applyConfig: { _ in false }))
+    XCTAssertEqual(OwlFuzzyPreferences.zhz, origZhz)
+
+    XCTAssertFalse(OwlAgentAccess.liveApplyAppEnglish(bundleID: "com.example.Rollback", enabled: true, applyConfig: { _ in false }))
+    XCTAssertEqual(OwlKeyboardPreferences.appEnglishBundleIDs, origApps)
+  }
+
+  @MainActor
+  func testUnpinWordIsIdempotentWithoutIncrementingRevision() {
+    let pinStore = OwlPinnedWords(defaults: defaults)
+    XCTAssertEqual(pinStore.revision, 0)
+
+    let firstPin = OwlAgentAccess.liveApplyPinWord(code: "famo", text: "法墨", traditional: false, pin: true, store: pinStore)
+    XCTAssertEqual(firstPin, OwlAgentActionOutcome(applied: true, detail: "pinned"))
+    XCTAssertEqual(pinStore.revision, 1)
+
+    let dupPin = OwlAgentAccess.liveApplyPinWord(code: "famo", text: "法墨", traditional: false, pin: true, store: pinStore)
+    XCTAssertEqual(dupPin, OwlAgentActionOutcome(applied: true, detail: "already_pinned"))
+    XCTAssertEqual(pinStore.revision, 1)
+
+    let firstUnpin = OwlAgentAccess.liveApplyPinWord(code: "famo", text: "法墨", traditional: false, pin: false, store: pinStore)
+    XCTAssertEqual(firstUnpin, OwlAgentActionOutcome(applied: true, detail: "unpinned"))
+    XCTAssertEqual(pinStore.revision, 2)
+
+    let repeatedUnpin = OwlAgentAccess.liveApplyPinWord(code: "famo", text: "法墨", traditional: false, pin: false, store: pinStore)
+    XCTAssertEqual(repeatedUnpin, OwlAgentActionOutcome(applied: true, detail: "not_pinned"))
+    XCTAssertEqual(pinStore.revision, 2, "unpinning a missing word must not increment revision")
+  }
 }
 
 /// The built owltype-mcp (bin/, from scripts/build-rust-ffi.sh) against this bridge, with the real
@@ -467,5 +869,130 @@ final class OwlAgentHelperInteropTests: XCTestCase {
     let status = try OwlAgentBridgeProtocol.decodeStrict(OwlAgentBridgeProtocol.Status.self, from: try XCTUnwrap(result["structuredContent"]))
     XCTAssertEqual(status.inputSchema, .init(id: "rime_ice", name: "雾凇拼音"))
     XCTAssertEqual(status.resourceGeneration, "generation-1")
+  }
+
+  func testRealHelperExposesEightToolsAndEnforcesSnapshotRedactionAndActGate() throws {
+    let built = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("bin/owltype-mcp")
+    try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: built.path), "bin/owltype-mcp is not built")
+    let directory = URL(fileURLWithPath: "/tmp", isDirectory: true).appendingPathComponent("owlhi8-\(UUID().uuidString.prefix(8))")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let helper = directory.appendingPathComponent("owltype-mcp")
+    try FileManager.default.copyItem(at: built, to: helper)
+    let sign = Process()
+    sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+    sign.arguments = ["--force", "--sign", "-", helper.path]
+    try sign.run()
+    sign.waitUntilExit()
+    XCTAssertEqual(sign.terminationStatus, 0)
+    var code: SecStaticCode?
+    var info: CFDictionary?
+    XCTAssertEqual(SecStaticCodeCreateWithPath(helper as CFURL, [], &code), errSecSuccess)
+    XCTAssertEqual(SecCodeCopySigningInformation(code!, SecCSFlags(rawValue: kSecCSSigningInformation), &info), errSecSuccess)
+    let cdhash = try XCTUnwrap((info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data)
+
+    let defaults = makeIsolatedDefaults(prefix: "OwlAgentHelperInterop8Tests")
+    OwlAgentAccessPreferences.setEnabled(true, defaults)
+    OwlAgentAccessPreferences.setConfigWriteAllowed(false, defaults)
+    let access = OwlAgentAccess(defaults: defaults)
+    access.inputSnapshot = { OwlAgentInputSnapshot(schemaID: "rime_ice", asciiMode: false) }
+    access.resourceGeneration = { "generation-2" }
+    access.providerMetadataSnapshot = {
+      OwlAgentProvidersSnapshot(
+        cloudEnabled: true, voiceInputEnabled: false, selectionMenuEnabled: true,
+        profiles: [OwlAgentProviderMetadata(id: "p1", name: "DeepSeek",
+                                            endpoint: ["https://", "user", ":", "topsecret", "@api.deepseek.com/v1?k=1"].joined(),
+                                            model: "deepseek-chat", isDefault: true, verifiedAt: nil)]
+      )
+    }
+    var switchedASCII: Bool?
+    access.applyInputMode = { switchedASCII = $0; return OwlAgentActionOutcome(applied: true, detail: $0 ? "inputMode=english" : "inputMode=chinese") }
+
+    let socket = directory.appendingPathComponent("AgentBridge/bridge.sock")
+    let policy = OwlAgentPeerVerifier.Policy.bundledHelper(path: helper.resolvingSymlinksInPath().path, cdhash: cdhash)
+    let bridge = OwlAgentBridge(socketURL: socket, verifier: OwlAgentPeerVerifier(policy: policy), service: access)
+    try bridge.start()
+    defer { bridge.stop() }
+
+    let process = Process()
+    process.executableURL = helper
+    process.environment = ["OWLTYPE_AGENT_BRIDGE_SOCKET": socket.path]
+    let input = Pipe()
+    let output = Pipe()
+    process.standardInput = input
+    process.standardOutput = output
+    try process.run()
+    defer { process.terminate() }
+
+    let lock = NSLock()
+    var buffer = Data()
+    var replies: [Int: OwlJSONValue] = [:]
+    var waitingID: Int?
+    var waitingExpectation: XCTestExpectation?
+    output.fileHandleForReading.readabilityHandler = { handle in
+      let chunk = handle.availableData
+      guard !chunk.isEmpty else { return }
+      lock.withLock {
+        buffer.append(chunk)
+        while let newline = buffer.firstIndex(of: 0x0A) {
+          let line = Data(buffer[buffer.startIndex..<newline])
+          buffer.removeSubrange(buffer.startIndex...newline)
+          if let value = try? JSONDecoder().decode(OwlJSONValue.self, from: line),
+             case .number(let num) = value["id"] {
+            let id = Int(num)
+            replies[id] = value
+            if waitingID == id, let exp = waitingExpectation {
+              waitingID = nil
+              waitingExpectation = nil
+              exp.fulfill()
+            }
+          }
+        }
+      }
+    }
+    defer { output.fileHandleForReading.readabilityHandler = nil }
+
+    func rpc(_ id: Int, _ line: String) throws -> OwlJSONValue {
+      let exp = expectation(description: "rpc-\(id)")
+      lock.withLock {
+        if replies[id] != nil {
+          exp.fulfill()
+        } else {
+          waitingID = id
+          waitingExpectation = exp
+        }
+      }
+      input.fileHandleForWriting.write(Data((line + "\n").utf8))
+      wait(for: [exp], timeout: 10)
+      return try XCTUnwrap(lock.withLock { replies[id] })
+    }
+
+    _ = try rpc(1, #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"interop-8","version":"2"}}}"#)
+    input.fileHandleForWriting.write(Data((#"{"jsonrpc":"2.0","method":"notifications/initialized"}"# + "\n").utf8))
+
+    let listReply = try rpc(2, #"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#)
+    guard case .array(let tools) = listReply["result"]?["tools"] else { return XCTFail("expected tools array") }
+    let names = tools.compactMap { tool -> String? in if case .string(let name) = tool["name"] { return name }; return nil }
+    XCTAssertEqual(names, ["owltype_status", "templates_list", "template_get", "template_render", "deliver_text", "owltype_snapshot", "owltype_query", "owltype_act"])
+
+    let snapReply = try rpc(3, #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"owltype_snapshot","arguments":{"sections":["status","providers","agent"]}}}"#)
+    XCTAssertEqual(snapReply["result"]?["isError"], .bool(false))
+    let snapText = String(decoding: try XCTUnwrap(snapReply["result"]?["structuredContent"]).data, as: UTF8.self)
+    XCTAssertTrue(snapText.contains("api.deepseek.com"))
+    XCTAssertFalse(snapText.contains("topsecret"))
+
+    let blockedAct = try rpc(4, #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"owltype_act","arguments":{"action":"set_input_mode","params":"{\"mode\":\"english\"}"}}}"#)
+    XCTAssertEqual(blockedAct["result"]?["isError"], .bool(true))
+    if case .array(let content) = blockedAct["result"]?["content"], case .string(let msg) = content.first?["text"] {
+      XCTAssertTrue(msg.contains("capability_disabled"), msg)
+    } else { XCTFail("expected error text") }
+    XCTAssertNil(switchedASCII)
+
+    OwlAgentAccessPreferences.setConfigWriteAllowed(true, defaults)
+    let allowedAct = try rpc(5, #"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"owltype_act","arguments":{"action":"set_input_mode","params":"{\"mode\":\"english\"}"}}}"#)
+    XCTAssertEqual(allowedAct["result"]?["isError"], .bool(false))
+    XCTAssertEqual(allowedAct["result"]?["structuredContent"]?["applied"], .bool(true))
+    XCTAssertEqual(switchedASCII, true)
   }
 }

@@ -11,10 +11,22 @@ directory is the contract between those two processes.
   One UTF-8 JSON object per line, at most 1 MiB, JSON-RPC 2.0.
 - **Handshake:** `hello` is the first request on every connection. It carries the bridge
   `protocolVersion` (independent of the MCP protocol version the helper negotiates with its
-  client) and names the helper and the agent client for the App's call log.
-- **Methods:** `owltype_status`, `templates_list`, `template_get`, `template_render` and
-  `deliver_text`, named as the MCP tools. Template methods see only templates the user exposed to
-  agents; an unexposed template answers `template_not_found`, the same as a missing one.
+  client) and names the helper and the agent client for the App's call log. Owltype also resolves
+  the verified helper's parent process basename via `sysctl` (`KERN_PROC_PID`) + `proc_pidpath`
+  for call-log provenance.
+- **Methods:** `owltype_status`, `templates_list`, `template_get`, `template_render`,
+  `deliver_text`, `owltype_snapshot`, `owltype_query`, and `owltype_act`, named as the MCP tools
+  and derived directly from `bridge.schema.json`. Template methods see only templates the user
+  exposed to agents; an unexposed template answers `template_not_found`, the same as a missing one.
+- **`owltype_snapshot` & `owltype_query`:** read-only redacted views over Owltype status, keyboard
+  preferences, exposed templates summary/search, pinned words, provider hosts (never Keychain
+  secrets), TIS diagnostics (no home directory paths), call log, and frontmost host capability
+  decisions (zero user text).
+- **`owltype_act`:** reversible configuration and mode actions (`set_input_mode`,
+  `set_keyboard_option`, `set_app_english`, `pin_word`, `unpin_word`, `redeploy_engine`) gated by
+  `OwlAgentAllowConfigWrite` (default off; refused with `capability_disabled` / `-32006` before any
+  mutation). Parameters are validated against `owl-app-core`'s keyboard catalog whitelist and
+  executed through existing single-writers. Zero destructive actions are exposed.
 - **`deliver_text`:** the App shows a native preview and writes only after the user confirms. The
   answer is one of four statuses:
 
@@ -35,7 +47,7 @@ directory is the contract between those two processes.
 
 `bridge.schema.json` documents every message. The Rust `bridge` module and Swift
 `OwlAgentBridgeProtocol` are the enforcement: both reject unknown fields, so no field carrying
-input text can be added on one side only. `samples/` holds one file per message, named
+input text or secrets can be added on one side only. `samples/` holds one file per message, named
 `<method>.request[.variant].json`, `<method>.response[.variant].json` or `error.<code>.json`;
 `samples/invalid/` holds messages both sides must reject. Tests on both sides read these files:
 

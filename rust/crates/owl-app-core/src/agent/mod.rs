@@ -2,6 +2,7 @@
 mod call_log;
 mod config;
 pub(crate) mod delivery;
+mod domain_ops;
 mod protocol;
 mod templates;
 
@@ -19,6 +20,14 @@ pub fn rule(rule: &str, args: Value) -> Result<Value, String> {
         "delivery_validate_params" => delivery::validate_params(args),
         "agent_call_log_append" => call_log::CallLogCore::append(args),
         "outcome_title" => call_log::title(args),
+        "hello_validate_params" => domain_ops::hello_validate_params(args),
+        "snapshot_resolve_sections" => domain_ops::snapshot_resolve_sections(args),
+        "snapshot_assemble" => domain_ops::snapshot_assemble(args),
+        "query_validate_params" => domain_ops::query_validate_params(args),
+        "query_execute" => domain_ops::query_execute(args),
+        "check_config_write" => domain_ops::check_config_write(args),
+        "act_validate_params" => domain_ops::act_validate_params(args),
+        "act_plan" => domain_ops::act_plan(args),
         _ => Err(format!("unknown_agent_rule:{rule}")),
     }
 }

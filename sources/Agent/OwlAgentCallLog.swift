@@ -13,6 +13,7 @@ struct OwlAgentCallRecord: Codable, Equatable, Sendable {
   var at: Date
   /// The agent client named in `hello` (for example "grok 1.0.70"), else the helper.
   var client: String
+  var peerProcess: String?
   var method: String
   /// "ok", a `deliver_text` status ("delivered", "cancelled", …) or a bridge error code name.
   var outcome: String
@@ -66,6 +67,7 @@ final class OwlAgentCallLog: @unchecked Sendable {
           "records": OwlAppCore.payload(current),
           "client_name": component.name,
           "client_version": component.version,
+          "peer_process": client.peerProcess as Any? ?? NSNull(),
           "method": call.method.rawValue,
           "reply_status": replyStatus as Any? ?? NSNull(),
           "reply_error_code": replyErrorCode as Any? ?? NSNull(),
@@ -84,7 +86,6 @@ final class OwlAgentCallLog: @unchecked Sendable {
       persist([])
     }
   }
-
 
   private func loadedLocked() -> [OwlAgentCallRecord] {
     if let cached { return cached }

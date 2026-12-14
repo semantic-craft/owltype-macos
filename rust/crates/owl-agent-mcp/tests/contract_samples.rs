@@ -105,6 +105,21 @@ fn samples_cover_every_method_outcome_and_error() {
     }
     assert_eq!(statuses, DeliverResult::STATUSES.into_iter().collect());
     assert_eq!(reasons, TargetChangedReason::ALL.into_iter().collect());
+
+    let mut domains = BTreeSet::new();
+    let mut actions = BTreeSet::new();
+    for (name, value) in samples(&contract_dir().join("samples")) {
+        if name.starts_with("owltype_query.request") {
+            let params: QueryParams = serde_json::from_value(value["params"].clone()).unwrap();
+            domains.insert(params.domain);
+        }
+        if name.starts_with("owltype_act.request") {
+            let params: ActParams = serde_json::from_value(value["params"].clone()).unwrap();
+            actions.insert(params.action);
+        }
+    }
+    assert_eq!(domains, QueryDomain::ALL.into_iter().collect());
+    assert_eq!(actions, ActAction::ALL.into_iter().collect());
 }
 
 #[test]
@@ -122,11 +137,25 @@ fn schema_lists_match_the_types() {
     assert_eq!(schema["deliverStatuses"], serde_json::json!(DeliverResult::STATUSES));
     let reasons: Vec<Value> = TargetChangedReason::ALL.iter().map(|r| serde_json::to_value(r).unwrap()).collect();
     assert_eq!(schema["targetChangedReasons"], Value::Array(reasons));
+    let sections: Vec<Value> = SnapshotSection::ALL.iter().map(|s| serde_json::to_value(s).unwrap()).collect();
+    assert_eq!(schema["snapshotSections"], Value::Array(sections));
+    let domains: Vec<Value> = QueryDomain::ALL.iter().map(|d| serde_json::to_value(d).unwrap()).collect();
+    assert_eq!(schema["queryDomains"], Value::Array(domains));
+    let actions: Vec<Value> = ActAction::ALL.iter().map(|a| serde_json::to_value(a).unwrap()).collect();
+    assert_eq!(schema["actActions"], Value::Array(actions));
     let deliver = &schema["$defs"]["deliverParams"]["properties"];
     assert_eq!(deliver["text"]["maxLength"], MAX_DELIVER_CHARS);
     assert_eq!(deliver["timeoutMs"]["minimum"], *DELIVER_TIMEOUT_RANGE_MS.start());
     assert_eq!(deliver["timeoutMs"]["maximum"], *DELIVER_TIMEOUT_RANGE_MS.end());
     assert_eq!(deliver["timeoutMs"]["default"], DEFAULT_DELIVER_TIMEOUT_MS);
+    let query = &schema["$defs"]["queryParams"]["properties"];
+    assert_eq!(query["limit"]["minimum"], *QUERY_LIMIT_RANGE.start());
+    assert_eq!(query["limit"]["maximum"], *QUERY_LIMIT_RANGE.end());
+    assert_eq!(query["limit"]["default"], DEFAULT_QUERY_LIMIT);
+    assert_eq!(query["query"]["maxLength"], MAX_QUERY_CHARS);
+    let component = &schema["$defs"]["component"]["properties"];
+    assert_eq!(component["name"]["maxLength"], MAX_COMPONENT_NAME_CHARS);
+    assert_eq!(component["version"]["maxLength"], MAX_COMPONENT_VERSION_CHARS);
 }
 
 #[test]
@@ -180,6 +209,11 @@ fn mcp_tool_schemas_stay_in_lockstep_with_bridge_schema() {
             let arguments = actual["properties"]["arguments"].as_object_mut().unwrap();
             assert_eq!(arguments.get("type"), Some(&serde_json::json!(["object", "string"])));
             arguments.insert("type".into(), Value::String("object".into()));
+        }
+        if name == "owltype_act" {
+            let params = actual["properties"]["params"].as_object_mut().unwrap();
+            assert_eq!(params.get("type"), Some(&serde_json::json!(["object", "string"])));
+            params.insert("type".into(), Value::String("object".into()));
         }
 
         assert_eq!(actual, expected, "{name} input schema drifted from $defs.{def_name}");
