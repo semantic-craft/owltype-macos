@@ -269,25 +269,6 @@
 		A6E83ACA708E088370F10D90 /* OwlAgentDeliveryPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E73ACA708E088370F10D90 /* OwlAgentDeliveryPanel.swift */; };
 		A6E8D9F50B28DE30EFE04BC7 /* OwlAgentDeliveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E7D9F50B28DE30EFE04BC7 /* OwlAgentDeliveryTests.swift */; };
 		A6E888FED8F25AA3C15839E4 /* OwlAgentSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E788FED8F25AA3C15839E4 /* OwlAgentSettingsTests.swift */; };
-		VOIC0101CAFE0101CAFE0101 /* OwlAudioRecordingProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0001CAFE0001CAFE0001 /* OwlAudioRecordingProtocol.swift */; };
-		VOIC0102CAFE0102CAFE0102 /* OwlMicrophonePermission.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0002CAFE0002CAFE0002 /* OwlMicrophonePermission.swift */; };
-		VOIC0103CAFE0103CAFE0103 /* OwlVoiceAudioRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0003CAFE0003CAFE0003 /* OwlVoiceAudioRecorder.swift */; };
-		VOIC0104CAFE0104CAFE0104 /* OwlVoiceCapsulePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0004CAFE0004CAFE0004 /* OwlVoiceCapsulePanel.swift */; };
-		VOIC0106CAFE0106CAFE0106 /* OwlVoiceCapsuleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0006CAFE0006CAFE0006 /* OwlVoiceCapsuleView.swift */; };
-		VOIC0107CAFE0107CAFE0107 /* OwlVoiceError.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0007CAFE0007CAFE0007 /* OwlVoiceError.swift */; };
-		VOIC0108CAFE0108CAFE0108 /* OwlVoiceASRClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0008CAFE0008CAFE0008 /* OwlVoiceASRClient.swift */; };
-		VOIC0109CAFE0109CAFE0109 /* OwlVoiceInputCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0009CAFE0009CAFE0009 /* OwlVoiceInputCoordinator.swift */; };
-		VOIC0111CAFE0111CAFE0111 /* OwlVoiceNetworkTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0011CAFE0011CAFE0011 /* OwlVoiceNetworkTransport.swift */; };
-		VOIC0113CAFE0113CAFE0113 /* OwlVoiceSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0013CAFE0013CAFE0013 /* OwlVoiceSettings.swift */; };
-		VOIC0114CAFE0114CAFE0114 /* OwlWAVPacker.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0014CAFE0014CAFE0014 /* OwlWAVPacker.swift */; };
-		VOIC0115CAFE0115CAFE0115 /* OwlVoiceHotwordsExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0015CAFE0015CAFE0015 /* OwlVoiceHotwordsExtractor.swift */; };
-		VOIC0301CAFE0301CAFE0301 /* OwlVoiceAudioRecorderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0201CAFE0201CAFE0201 /* OwlVoiceAudioRecorderTests.swift */; };
-		VOIC0302CAFE0302CAFE0302 /* OwlVoiceASRClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0202CAFE0202CAFE0202 /* OwlVoiceASRClientTests.swift */; };
-		VOIC0303CAFE0303CAFE0303 /* OwlVoiceCapsuleHUDTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0203CAFE0203CAFE0203 /* OwlVoiceCapsuleHUDTests.swift */; };
-		VOIC0304CAFE0304CAFE0304 /* OwlVoiceInputIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0204CAFE0204CAFE0204 /* OwlVoiceInputIntegrationTests.swift */; };
-		VOIC0305CAFE0305CAFE0305 /* OwlVoiceHotwordsExtractorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0205CAFE0205CAFE0205 /* OwlVoiceHotwordsExtractorTests.swift */; };
-		VOIC0306CAFE0306CAFE0306 /* OwlVoiceDeepSeekPostProcessorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0206CAFE0206CAFE0206 /* OwlVoiceDeepSeekPostProcessorTests.swift */; };
-		VOIC0307CAFE0307CAFE0307 /* OwlAIVoiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = VOIC0207CAFE0207CAFE0207 /* OwlAIVoiceTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -582,25 +563,6 @@
 		A6E73ACA708E088370F10D90 /* OwlAgentDeliveryPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlAgentDeliveryPanel.swift; path = sources/Agent/OwlAgentDeliveryPanel.swift; sourceTree = "<group>"; };
 		A6E7D9F50B28DE30EFE04BC7 /* OwlAgentDeliveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlAgentDeliveryTests.swift; path = tests/OwlAgentDeliveryTests.swift; sourceTree = "<group>"; };
 		A6E788FED8F25AA3C15839E4 /* OwlAgentSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlAgentSettingsTests.swift; path = tests/OwlAgentSettingsTests.swift; sourceTree = "<group>"; };
-		VOIC0001CAFE0001CAFE0001 /* OwlAudioRecordingProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlAudioRecordingProtocol.swift; path = sources/Voice/OwlAudioRecordingProtocol.swift; sourceTree = "<group>"; };
-		VOIC0002CAFE0002CAFE0002 /* OwlMicrophonePermission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlMicrophonePermission.swift; path = sources/Voice/OwlMicrophonePermission.swift; sourceTree = "<group>"; };
-		VOIC0003CAFE0003CAFE0003 /* OwlVoiceAudioRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVoiceAudioRecorder.swift; path = sources/Voice/OwlVoiceAudioRecorder.swift; sourceTree = "<group>"; };
-		VOIC0004CAFE0004CAFE0004 /* OwlVoiceCapsulePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVoiceCapsulePanel.swift; path = sources/Voice/OwlVoiceCapsulePanel.swift; sourceTree = "<group>"; };
-		VOIC0006CAFE0006CAFE0006 /* OwlVoiceCapsuleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVoiceCapsuleView.swift; path = sources/Voice/OwlVoiceCapsuleView.swift; sourceTree = "<group>"; };
-		VOIC0007CAFE0007CAFE0007 /* OwlVoiceError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVoiceError.swift; path = sources/Voice/OwlVoiceError.swift; sourceTree = "<group>"; };
-		VOIC0008CAFE0008CAFE0008 /* OwlVoiceASRClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVoiceASRClient.swift; path = sources/Voice/OwlVoiceASRClient.swift; sourceTree = "<group>"; };
-		VOIC0009CAFE0009CAFE0009 /* OwlVoiceInputCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVoiceInputCoordinator.swift; path = sources/Voice/OwlVoiceInputCoordinator.swift; sourceTree = "<group>"; };
-		VOIC0011CAFE0011CAFE0011 /* OwlVoiceNetworkTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVoiceNetworkTransport.swift; path = sources/Voice/OwlVoiceNetworkTransport.swift; sourceTree = "<group>"; };
-		VOIC0013CAFE0013CAFE0013 /* OwlVoiceSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVoiceSettings.swift; path = sources/Voice/OwlVoiceSettings.swift; sourceTree = "<group>"; };
-		VOIC0014CAFE0014CAFE0014 /* OwlWAVPacker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlWAVPacker.swift; path = sources/Voice/OwlWAVPacker.swift; sourceTree = "<group>"; };
-		VOIC0015CAFE0015CAFE0015 /* OwlVoiceHotwordsExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVoiceHotwordsExtractor.swift; path = sources/Voice/OwlVoiceHotwordsExtractor.swift; sourceTree = "<group>"; };
-		VOIC0201CAFE0201CAFE0201 /* OwlVoiceAudioRecorderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVoiceAudioRecorderTests.swift; path = tests/OwlVoiceAudioRecorderTests.swift; sourceTree = "<group>"; };
-		VOIC0202CAFE0202CAFE0202 /* OwlVoiceASRClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVoiceASRClientTests.swift; path = tests/OwlVoiceASRClientTests.swift; sourceTree = "<group>"; };
-		VOIC0203CAFE0203CAFE0203 /* OwlVoiceCapsuleHUDTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVoiceCapsuleHUDTests.swift; path = tests/OwlVoiceCapsuleHUDTests.swift; sourceTree = "<group>"; };
-		VOIC0204CAFE0204CAFE0204 /* OwlVoiceInputIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVoiceInputIntegrationTests.swift; path = tests/OwlVoiceInputIntegrationTests.swift; sourceTree = "<group>"; };
-		VOIC0205CAFE0205CAFE0205 /* OwlVoiceHotwordsExtractorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVoiceHotwordsExtractorTests.swift; path = tests/OwlVoiceHotwordsExtractorTests.swift; sourceTree = "<group>"; };
-		VOIC0206CAFE0206CAFE0206 /* OwlVoiceDeepSeekPostProcessorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVoiceDeepSeekPostProcessorTests.swift; path = tests/OwlVoiceDeepSeekPostProcessorTests.swift; sourceTree = "<group>"; };
-		VOIC0207CAFE0207CAFE0207 /* OwlAIVoiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlAIVoiceTests.swift; path = tests/OwlAIVoiceTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -772,18 +734,6 @@
 				FAA00033CAFE0033CAFE0033 /* OwlUserDictReset.swift */,
 				FA0000D8CAFE00D8CAFE00D8 /* OwlExperimentalPreferences.swift */,
 				B35D2FE72BF00839009D156B /* BridgingFunctions.swift */,
-				VOIC0001CAFE0001CAFE0001 /* OwlAudioRecordingProtocol.swift */,
-				VOIC0002CAFE0002CAFE0002 /* OwlMicrophonePermission.swift */,
-				VOIC0003CAFE0003CAFE0003 /* OwlVoiceAudioRecorder.swift */,
-				VOIC0004CAFE0004CAFE0004 /* OwlVoiceCapsulePanel.swift */,
-				VOIC0006CAFE0006CAFE0006 /* OwlVoiceCapsuleView.swift */,
-				VOIC0007CAFE0007CAFE0007 /* OwlVoiceError.swift */,
-				VOIC0008CAFE0008CAFE0008 /* OwlVoiceASRClient.swift */,
-				VOIC0009CAFE0009CAFE0009 /* OwlVoiceInputCoordinator.swift */,
-				VOIC0011CAFE0011CAFE0011 /* OwlVoiceNetworkTransport.swift */,
-				VOIC0013CAFE0013CAFE0013 /* OwlVoiceSettings.swift */,
-				VOIC0014CAFE0014CAFE0014 /* OwlWAVPacker.swift */,
-				VOIC0015CAFE0015CAFE0015 /* OwlVoiceHotwordsExtractor.swift */,
 				B38E9B8F2BE9AE1E0036ABEF /* Owltype-Bridging-Header.h */,
 			);
 			name = Sources;
@@ -792,13 +742,6 @@
 		FA0000A0CAFE00A0CAFE00A0 /* Tests */ = {
 			isa = PBXGroup;
 			children = (
-				VOIC0201CAFE0201CAFE0201 /* OwlVoiceAudioRecorderTests.swift */,
-				VOIC0202CAFE0202CAFE0202 /* OwlVoiceASRClientTests.swift */,
-				VOIC0203CAFE0203CAFE0203 /* OwlVoiceCapsuleHUDTests.swift */,
-				VOIC0204CAFE0204CAFE0204 /* OwlVoiceInputIntegrationTests.swift */,
-				VOIC0205CAFE0205CAFE0205 /* OwlVoiceHotwordsExtractorTests.swift */,
-				VOIC0206CAFE0206CAFE0206 /* OwlVoiceDeepSeekPostProcessorTests.swift */,
-				VOIC0207CAFE0207CAFE0207 /* OwlAIVoiceTests.swift */,
 				A6E7D9F50B28DE30EFE04BC7 /* OwlAgentDeliveryTests.swift */,
 				A6E788FED8F25AA3C15839E4 /* OwlAgentSettingsTests.swift */,
 				A6E7900E31F98FC3F6B4A358 /* OwlAgentTemplatesTests.swift */,
@@ -1288,18 +1231,6 @@
 				FAA00030CAFE0030CAFE0030 /* OwlUserDictResetPrompt.swift in Sources */,
 				FA0001F0CAFE01F0CAFE01F0 /* EngineRuntime.swift in Sources */,
 				B35D2FE82BF00839009D156B /* BridgingFunctions.swift in Sources */,
-				VOIC0101CAFE0101CAFE0101 /* OwlAudioRecordingProtocol.swift in Sources */,
-				VOIC0102CAFE0102CAFE0102 /* OwlMicrophonePermission.swift in Sources */,
-				VOIC0103CAFE0103CAFE0103 /* OwlVoiceAudioRecorder.swift in Sources */,
-				VOIC0104CAFE0104CAFE0104 /* OwlVoiceCapsulePanel.swift in Sources */,
-				VOIC0106CAFE0106CAFE0106 /* OwlVoiceCapsuleView.swift in Sources */,
-				VOIC0107CAFE0107CAFE0107 /* OwlVoiceError.swift in Sources */,
-				VOIC0108CAFE0108CAFE0108 /* OwlVoiceASRClient.swift in Sources */,
-				VOIC0109CAFE0109CAFE0109 /* OwlVoiceInputCoordinator.swift in Sources */,
-				VOIC0111CAFE0111CAFE0111 /* OwlVoiceNetworkTransport.swift in Sources */,
-				VOIC0113CAFE0113CAFE0113 /* OwlVoiceSettings.swift in Sources */,
-				VOIC0114CAFE0114CAFE0114 /* OwlWAVPacker.swift in Sources */,
-				VOIC0115CAFE0115CAFE0115 /* OwlVoiceHotwordsExtractor.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1307,13 +1238,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				VOIC0301CAFE0301CAFE0301 /* OwlVoiceAudioRecorderTests.swift in Sources */,
-				VOIC0302CAFE0302CAFE0302 /* OwlVoiceASRClientTests.swift in Sources */,
-				VOIC0303CAFE0303CAFE0303 /* OwlVoiceCapsuleHUDTests.swift in Sources */,
-				VOIC0304CAFE0304CAFE0304 /* OwlVoiceInputIntegrationTests.swift in Sources */,
-				VOIC0305CAFE0305CAFE0305 /* OwlVoiceHotwordsExtractorTests.swift in Sources */,
-				VOIC0306CAFE0306CAFE0306 /* OwlVoiceDeepSeekPostProcessorTests.swift in Sources */,
-				VOIC0307CAFE0307CAFE0307 /* OwlAIVoiceTests.swift in Sources */,
 				A6E8D9F50B28DE30EFE04BC7 /* OwlAgentDeliveryTests.swift in Sources */,
 				A6E888FED8F25AA3C15839E4 /* OwlAgentSettingsTests.swift in Sources */,
 				A6E8900E31F98FC3F6B4A358 /* OwlAgentTemplatesTests.swift in Sources */,

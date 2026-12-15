@@ -234,10 +234,6 @@ final class OwlSettingsState {
   var aiEnglishCandidateEnabled: Bool = OwlAICandidatePreferences.aiEnglishCandidateEnabled
   /// Jev 选词提权 (mirror of `OwlAICandidatePreferences.jevDiscriminativeRerankEnabled`). Default false.
   var jevDiscriminativeRerankEnabled: Bool = OwlAICandidatePreferences.jevDiscriminativeRerankEnabled
-  /// 语音输入 (mirror of `OwlVoiceSettings.isEnabled`). Default false.
-  var voiceInputEnabled: Bool = OwlVoiceSettings.isEnabled
-  /// 语音润色 (mirror of `OwlVoiceSettings.isPolishEnabled`). Default false.
-  var voicePolishEnabled: Bool = OwlVoiceSettings.isPolishEnabled
   /// AI 对话面板 (mirror of `OwlAIWritingSettings.isEnabled`). Default true.
   var aiWritingPanelEnabled: Bool = OwlAIWritingSettings.isEnabled
   /// 划词菜单总开关 + 划词工具箱页内置技能 mirrors.

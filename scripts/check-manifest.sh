@@ -63,6 +63,13 @@ fi
 assert_eq "Hans TISInputSourceID" "$C:$OWL_SOURCE_ID_HANS:TISInputSourceID" "$OWL_SOURCE_ID_HANS"
 assert_eq "Hant TISInputSourceID" "$C:$OWL_SOURCE_ID_HANT:TISInputSourceID" "$OWL_SOURCE_ID_HANT"
 
+if /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$PLIST" >/dev/null 2>&1; then
+  printf 'FAIL: NSMicrophoneUsageDescription must not be present in %s\n' "$PLIST" >&2
+  fail=1
+else
+  printf 'PASS: NSMicrophoneUsageDescription absent\n'
+fi
+
 for mode in "$OWL_SOURCE_ID_HANS" "$OWL_SOURCE_ID_HANT"; do
   assert_eq "$mode menuIcon"    "$C:$mode:tsInputModeMenuIconFileKey"          "$OWL_MENU_ICON"
   assert_eq "$mode altMenuIcon" "$C:$mode:tsInputModeAlternateMenuIconFileKey" "$OWL_MENU_ICON"

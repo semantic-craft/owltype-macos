@@ -121,7 +121,7 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
     }
     return OwlAgentProvidersSnapshot(
       cloudEnabled: OwlCloudPreferences.isEnabled,
-      voiceInputEnabled: OwlVoiceSettings.isEnabled,
+      voiceInputEnabled: false,
       selectionMenuEnabled: OwlSelectionMenuPreferences.isEnabled,
       profiles: profiles
     )

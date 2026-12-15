@@ -33,7 +33,6 @@ struct OwlAIPage: View {
   @State private var defaultProviderID: String?
   @State private var providerKeyStates: [String: OwlProviderRegistry.KeyState] = [:]
   @State private var keyStatusRevision = UUID()
-  @State private var loadedKeyStatusRevision: UUID?
   @State private var providerID = OwlLLMProviderCatalog.customID
   @State private var providerName = ""
   @State private var providerEndpoint = "https://api.openai.com/v1/chat/completions"
@@ -51,21 +50,11 @@ struct OwlAIPage: View {
   /// 百炼 Workspace ID / API Host。非密钥，所有 Qwen 供应商档案共用这一项。
   @State private var qwenWorkspaceInput = ""
   @State private var qwenWorkspaceKeyInput = ""
-  @State private var voiceASRProviderID = OwlVoiceSettings.asrProviderID
-  @State private var voiceEndpointInput = OwlVoiceSettings.asrEndpoint
-  @State private var voiceModelInput = OwlVoiceSettings.asrModel
-  @State private var voiceFetchedModels: [String] = []
-  @State private var asrKeyInput = ""
-  @State private var asrKeyConfigured = false
-  @State private var voiceASRHasDedicatedKey = false
-  @State private var voiceASRHasSharedKey = false
-  @State private var voiceASRStatus = ""
 
   var body: some View {
     ScrollView {
       VStack(spacing: 20) {
         providerSectionCard
-        voiceInputSettingsCard
         aiCapabilitiesAndSearchCard
       }
       .padding(20)
@@ -83,13 +72,13 @@ struct OwlAIPage: View {
         qwenWorkspaceInput = host
       }
       didLoadProviders = true
-      refreshVoiceASRKeyState()
+      refreshProviderKeyStates()
     }
-    .onChange(of: providers) { _, _ in refreshVoiceASRKeyState() }
+    .onChange(of: providers) { _, _ in refreshProviderKeyStates() }
     .task(id: keyStatusRevision) { await loadKeyStatus() }
   }
 
-  private func refreshVoiceASRKeyState() {
+  private func refreshProviderKeyStates() {
     keyStatusRevision = UUID()
   }
 
@@ -97,274 +86,25 @@ struct OwlAIPage: View {
     guard didLoadProviders else { return }
     let revision = keyStatusRevision
     let profiles = providers
-    let providerID = voiceASRProviderID
-    let requiresKey = activeVoiceASRPreset.requiresAPIKey
     let snapshot = await Task.detached(priority: .utility) {
       let reader = OwlProviderRegistry()
       let defaultID = reader.defaultProfile?.id
       guard !OwlTestStorage.isEnabled else {
-        return (defaultID, [String: OwlProviderRegistry.KeyState](), false, false)
+        return (defaultID, [String: OwlProviderRegistry.KeyState]())
       }
       let states = Dictionary(
         profiles.map { ($0.id, reader.keyState(for: $0)) },
         uniquingKeysWith: { first, _ in first }
       )
-      guard requiresKey else { return (defaultID, states, false, false) }
-      let dedicated = (try? OwlVoiceSettings.readDedicatedASRAPIKey(
-        forProviderID: providerID, secrets: reader.secrets))?
-        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      let shared = OwlVoiceSettings.readConfiguredProfileKey(
-        forProviderID: providerID, store: reader.store, secrets: reader.secrets) ?? ""
-      return (defaultID, states, !dedicated.isEmpty, !shared.isEmpty)
+      return (defaultID, states)
     }.value
     guard !Task.isCancelled, revision == keyStatusRevision else { return }
-    (defaultProviderID, providerKeyStates, voiceASRHasDedicatedKey, voiceASRHasSharedKey) = snapshot
-    asrKeyConfigured = voiceASRHasDedicatedKey || voiceASRHasSharedKey
-    loadedKeyStatusRevision = revision
-  }
-
-  private var voiceASRKeyStatusText: String {
-    guard loadedKeyStatusRevision == keyStatusRevision else { return "正在读取密钥状态…" }
-    if voiceASRHasDedicatedKey {
-      return "已单独设置"
-    }
-    if voiceASRHasSharedKey {
-      return "已复用供应商密钥"
-    }
-    return "未设置"
-  }
-
-  private var voiceASRKeyAccessibilityValue: String {
-    guard loadedKeyStatusRevision == keyStatusRevision else { return "loading" }
-    if voiceASRHasDedicatedKey { return "dedicated" }
-    if voiceASRHasSharedKey { return "shared" }
-    return "empty"
+    (defaultProviderID, providerKeyStates) = snapshot
   }
 
   private func providerRowAccessibilityValue(_ profile: OwlProviderProfile, isActive: Bool) -> String {
     let keyStatus = providerKeyStates[profile.id]?.rawValue ?? "pending"
     return isActive ? "default,\(keyStatus)" : keyStatus
-  }
-
-  // MARK: - 语音输入 · 云端语音识别
-
-  private var activeVoiceASRPreset: OwlVoiceASRPreset {
-    OwlVoiceASRCatalog.preset(id: voiceASRProviderID)
-  }
-
-  private var voiceAvailableModels: [String] {
-    let current = OwlProviderCore.call("trim", ["text": voiceModelInput]) as String
-    let seed = current.isEmpty || activeVoiceASRPreset.curatedModels.contains(current)
-      ? activeVoiceASRPreset.curatedModels
-      : [current] + activeVoiceASRPreset.curatedModels
-    return OwlProviderModelList.merged(curated: seed, fetched: voiceFetchedModels)
-  }
-
-  private var voiceInputSettingsCard: some View {
-    SettingsCard(title: "语音输入 · 云端语音识别", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      VStack(spacing: 0) {
-        SettingsToggleRow(
-          title: "语音输入",
-          subtitle: "按住右 Option (⌥) 说话，松手即上屏；按住期间点空格锁定免提，按 Esc 取消，按其他键自动退让组合键。",
-          isOn: state.voiceInputEnabled,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.AI.voiceInputEnabled,
-          onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.voiceInputEnabled) { enabled in
-              OwlVoiceSettings.isEnabled = enabled
-              if enabled, !OwlDefaults.isRunningUnitTests, OwlMicrophonePermission.status == .notDetermined {
-                Task { _ = await OwlMicrophonePermission.request() }
-              }
-            }
-          }
-        )
-        SettingsCardDivider(palette: palette)
-        voiceASRConfigRows
-          .padding(.horizontal, 14)
-          .padding(.vertical, 12)
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "语音润色",
-          subtitle: "转写后调用 DeepSeek 智能去除口水词、纠偏同音词与补全标点；若超时无感降级直接上屏原文。",
-          isOn: state.voicePolishEnabled,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.AI.voicePolishEnabled,
-          onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.voicePolishEnabled) {
-              OwlVoiceSettings.isPolishEnabled = $0
-            }
-          }
-        )
-      }
-    }
-  }
-
-  private var voiceASRConfigRows: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      formRow("预设") {
-        HStack(spacing: 8) {
-          Menu {
-            ForEach(OwlVoiceASRCatalog.presets) { preset in
-              Button(preset.displayName) { selectVoiceASRPreset(preset) }
-            }
-          } label: {
-            Text(activeVoiceASRPreset.displayName)
-          }
-          .fixedSize()
-          .accessibilityLabel("选择语音识别预设")
-          .accessibilityIdentifier(OwlAccessibilityID.AI.voiceASRPreset)
-          .accessibilityValue(activeVoiceASRPreset.id)
-          Spacer(minLength: 8)
-          Text(voiceASRKeyStatusText)
-            .font(.system(size: 12, design: .monospaced))
-            .foregroundStyle(palette.ink3)
-            .accessibilityIdentifier(OwlAccessibilityID.AI.voiceASRKeyStatus)
-            .accessibilityValue(voiceASRKeyAccessibilityValue)
-        }
-      }
-      voiceASRAPIKeyRows
-    }
-  }
-
-  @ViewBuilder
-  private var voiceASRAPIKeyRows: some View {
-    formRow("端点") {
-      TextField("ASR 端点，如 https://api.openai.com/v1/audio/transcriptions", text: $voiceEndpointInput)
-        .textFieldStyle(.roundedBorder)
-        .accessibilityIdentifier(OwlAccessibilityID.AI.voiceASREndpoint)
-    }
-    if activeVoiceASRPreset.id == OwlVoiceASRCatalog.deepseek.id {
-      Text("DeepSeek 自动识别语种，无需选择模型；录音结束后转写，不支持热词提示。每次录音最长 60 秒。")
-        .font(.system(size: 12))
-        .foregroundStyle(palette.ink3)
-    } else {
-      formRow("模型") {
-        HStack(spacing: 8) {
-          TextField("ASR 模型，如 gpt-transcribe", text: $voiceModelInput)
-            .textFieldStyle(.roundedBorder)
-            .accessibilityIdentifier(OwlAccessibilityID.AI.voiceASRModel)
-          Menu {
-            ForEach(voiceAvailableModels, id: \.self) { id in
-              Button(id) {
-                voiceModelInput = id
-                OwlVoiceSettings.asrModel = id
-              }
-            }
-          } label: {
-            Text("选择")
-          }
-          .fixedSize()
-          .accessibilityLabel("选择语音识别模型")
-          .accessibilityIdentifier(OwlAccessibilityID.AI.voiceASRModelMenu)
-          .accessibilityValue(voiceModelInput.isEmpty ? "empty" : voiceModelInput)
-          smallButton("拉取模型", accessibilityID: OwlAccessibilityID.AI.voiceASRFetchModels) { fetchVoiceModels() }
-        }
-      }
-    }
-    formRow("密钥") {
-      HStack(spacing: 8) {
-        SecureField(
-          asrKeyConfigured ? "已设置 ●●●●●●（输入新 Key 可覆盖）"
-            : "ASR API Key（写入 Keychain，同名供应商自动复用）",
-          text: $asrKeyInput)
-          .textFieldStyle(.roundedBorder)
-          .accessibilityIdentifier(OwlAccessibilityID.AI.voiceASRKey)
-        smallButton("粘贴", accessibilityID: OwlAccessibilityID.AI.voiceASRPasteKey) {
-          if let str = NSPasteboard.general.string(forType: .string) {
-            asrKeyInput = OwlProviderCore.call("trim", ["text": str])
-          }
-        }
-        smallButton("保存", accessibilityID: OwlAccessibilityID.AI.voiceASRSave) { saveVoiceASRSettings() }
-          .disabled(activeVoiceASRPreset.requiresAPIKey && loadedKeyStatusRevision != keyStatusRevision)
-        if voiceASRHasDedicatedKey {
-          smallButton("清除", accessibilityID: OwlAccessibilityID.AI.voiceASRClearKey) { clearVoiceASRAPIKey() }
-        }
-      }
-    }
-    formRow("") {
-      Text("""
-        格式 \(activeVoiceASRPreset.keyHint) · 存系统钥匙串。上方已配置同名供应商时自动复用密钥；\
-        开启下方「语音润色」时自动复用已配置的 DeepSeek 供应商密钥。\(voiceASRStatus.isEmpty ? "" : "\n\n\(voiceASRStatus)")
-        """)
-        .font(.system(size: 12))
-        .foregroundStyle(palette.ink3)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-  }
-
-  private func selectVoiceASRPreset(_ preset: OwlVoiceASRPreset) {
-    voiceASRProviderID = preset.id
-    voiceASRHasDedicatedKey = false
-    voiceASRHasSharedKey = false
-    asrKeyConfigured = false
-    voiceEndpointInput = preset.endpoint
-    voiceModelInput = preset.defaultModel
-    voiceFetchedModels = []
-    voiceASRStatus = ""
-    OwlVoiceSettings.asrProviderID = preset.id
-    OwlVoiceSettings.asrEndpoint = preset.endpoint
-    OwlVoiceSettings.asrModel = preset.defaultModel
-    refreshVoiceASRKeyState()
-  }
-
-  private func saveVoiceASRSettings() {
-    let result = OwlSettingsActions.saveVoiceASRSettings(
-      providerID: voiceASRProviderID,
-      endpoint: voiceEndpointInput,
-      model: voiceModelInput,
-      apiKey: asrKeyInput,
-      isKeyAlreadyConfigured: asrKeyConfigured
-    )
-    asrKeyInput = result.input
-    voiceEndpointInput = result.endpoint
-    voiceModelInput = result.model
-    voiceASRStatus = result.status
-    refreshVoiceASRKeyState()
-  }
-
-  private func clearVoiceASRAPIKey() {
-    voiceASRStatus = OwlSettingsActions.clearVoiceASRAPIKey(providerID: voiceASRProviderID)
-    asrKeyInput = ""
-    refreshVoiceASRKeyState()
-  }
-
-  private func fetchVoiceModels() {
-    let trimmedEndpoint = OwlProviderCore.call("trim", ["text": voiceEndpointInput]) as String
-    let effectiveEndpoint = trimmedEndpoint.isEmpty ? activeVoiceASRPreset.endpoint : trimmedEndpoint
-    guard let endpoint = URL(string: effectiveEndpoint), OwlProviderRegistry.isHTTPS(endpoint) else {
-      voiceASRStatus = "端点必须是 https。"
-      return
-    }
-    let typedKey = OwlProviderCore.call("trim", ["text": asrKeyInput]) as String
-    let storedKey = (try? OwlVoiceSettings.readASRAPIKey(
-      forProviderID: voiceASRProviderID, store: registry.store, secrets: registry.secrets))?
-      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    let effectiveKey = !typedKey.isEmpty ? typedKey : storedKey
-    guard !effectiveKey.isEmpty else {
-      voiceASRStatus = "请先填入 \(activeVoiceASRPreset.keyLabel) 再拉取"
-      return
-    }
-    voiceASRStatus = "拉取模型中…"
-    Task {
-      do {
-        let models = try await OwlProviderModelList.fetch(
-          endpoint: endpoint, apiKey: effectiveKey, authStyle: .bearer)
-        await MainActor.run {
-          voiceFetchedModels = models
-          if voiceModelInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            voiceModelInput = voiceAvailableModels.first ?? activeVoiceASRPreset.defaultModel
-          }
-          voiceASRStatus = models.isEmpty
-            ? "已连接，但未解析到模型"
-            : "拉到 \(models.count) 个模型，点「选择」切换"
-        }
-      } catch {
-        await MainActor.run {
-          voiceASRStatus = "拉取失败，请检查端点与 Key"
-        }
-      }
-    }
   }
 
   // MARK: - AI 能力与联网搜索
@@ -779,7 +519,7 @@ struct OwlAIPage: View {
     let change = registry.upsert(form, key: providerKeyInput)
     providers = change.profiles
     providerStatus = change.outcome.statusText
-    refreshVoiceASRKeyState()
+    refreshProviderKeyStates()
     guard case .added = change.outcome else { return }
     if providerID == "qwen" { qwenWorkspaceInput = OwlQwenWorkspaceSettings.apiHost() }
     fillCustomPreset()
@@ -810,7 +550,7 @@ struct OwlAIPage: View {
           // 新增或换 Key 时 profile 还没存这把 Key，由 registry 在保存同一组端点 + Key 时补标。
           registry.probeSucceeded(endpoint: endpoint, key: key, editing: probedProfile)
           providers = registry.profiles
-          refreshVoiceASRKeyState()
+          refreshProviderKeyStates()
         }
       } catch {
         await MainActor.run { providerStatus = "拉取失败，请检查端点与 Key" }
@@ -847,7 +587,7 @@ struct OwlAIPage: View {
         // 与 `fetchModels` 同一条。
         registry.probeSucceeded(endpoint: endpoint, key: key, editing: probedProfile)
         providers = registry.profiles
-        refreshVoiceASRKeyState()
+        refreshProviderKeyStates()
       }
     }
   }
@@ -934,7 +674,7 @@ struct OwlAIPage: View {
     )
     providers = change.profiles
     providerStatus = change.outcome.statusText
-    refreshVoiceASRKeyState()
+    refreshProviderKeyStates()
     if case .saved = change.outcome {
       if providerID == "qwen" { qwenWorkspaceInput = OwlQwenWorkspaceSettings.apiHost() }
       editingProfile = nil
@@ -964,7 +704,7 @@ struct OwlAIPage: View {
     let change = registry.delete(profile)
     providers = change.profiles
     providerStatus = change.outcome.statusText
-    refreshVoiceASRKeyState()
+    refreshProviderKeyStates()
     // 删掉的正是正在编辑的那条 → 表单退回新增态，否则「保存修改」会写回一条已删除的 profile。
     if editingProfile?.id == profile.id {
       editingProfile = nil

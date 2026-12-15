@@ -78,9 +78,7 @@ enum OwlLLMProviderCatalog {
   static func capabilitySummary(for profile: OwlProviderProfile) -> String {
     switch inferredProviderID(for: profile) {
     case "deepseek":
-      return "LLM · 联网搜索 · 语音润色"
-    case "openai", "gemini":
-      return "LLM · 语音识别"
+      return "LLM · 联网搜索"
     default:
       return "LLM"
     }

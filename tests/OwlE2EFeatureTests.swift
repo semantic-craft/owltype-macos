@@ -1,6 +1,6 @@
 //
 //  OwlE2EFeatureTests.swift
-//  OwltypeTests — 4-Tier E2E Feature Test Suite for Lanes A, B, C & Quality Guardrails
+//  OwltypeTests — 4-Tier E2E Feature Test Suite for Lanes A, C & Quality Guardrails
 //
 //  Covers all 24 features defined in PROJECT.md through a 4-Tier requirement-driven taxonomy:
 //  - Tier 1: Feature Coverage (Single-feature happy paths)
@@ -126,159 +126,6 @@ final class OwlE2EFeatureTests: XCTestCase {
     XCTAssertEqual(Set(reranked), Set(locals), "Zero hallucination guarantee: no words outside local candidates generated")
   }
 
-  /// Feature 8: Pure In-Memory 16kHz WAV Recording (Lane B / M3 #393)
-  func testT1_08_PureInMemory16kHzWAVRecording() async throws {
-    let recorder = OwlE2EMockAudioRecorder()
-    var capturedLevel: Float = 0.0
-
-    try recorder.startRecording { level in
-      capturedLevel = level
-    }
-    XCTAssertTrue(recorder.isRecording)
-    XCTAssertGreaterThan(capturedLevel, 0.0)
-
-    let wavData = try await recorder.stopRecording()
-    XCTAssertFalse(recorder.isRecording)
-    XCTAssertGreaterThan(wavData.count, 44, "WAV data must exceed 44 header bytes")
-
-    let verification = OwlE2EMockAudioRecorder.verifyWavHeader(wavData)
-    XCTAssertTrue(verification.isValid, "Must generate valid RIFF WAVE header")
-    XCTAssertEqual(verification.sampleRate, 16000, "Sample rate must be exactly 16000Hz")
-    XCTAssertEqual(verification.channels, 1, "Audio channels must be mono (1)")
-  }
-
-  /// Feature 9: Dual-Trigger & Non-Activating HUD (Lane B / M3 #393)
-  func testT1_09_DualTriggerAndFloatingCapsuleHUD() {
-    enum TriggerMode {
-      case holdToSpeak
-      case clickToToggle
-    }
-
-    var currentMode: TriggerMode = .holdToSpeak
-    XCTAssertEqual(currentMode, .holdToSpeak)
-
-    currentMode = .clickToToggle
-    XCTAssertEqual(currentMode, .clickToToggle, "Both hold-to-speak and click-to-toggle are supported")
-
-    let mockRecorder = OwlE2EMockAudioRecorder()
-    mockRecorder.simulatedAudioLevels = [0.12, 0.45, 0.78, 0.95, 0.30]
-    var levelsReceived: [Float] = []
-
-    XCTAssertNoThrow(try mockRecorder.startRecording { level in
-      levelsReceived.append(level)
-    })
-    XCTAssertEqual(levelsReceived.count, 5, "Floating capsule HUD receives real-time RMS levels for waveform")
-  }
-
-  /// Feature 10: xAI Grok ASR Cloud Client & Injection (Lane B / M3 #393)
-  func testT1_10_GrokASRCloudClientAndInjection() async throws {
-    let asr = OwlE2EMockGrokASRService()
-    asr.defaultTranscript = "召开项目架构评审会议"
-
-    let recorder = OwlE2EMockAudioRecorder()
-    let wav = recorder.makeWavData(sampleCount: 16000)
-
-    let transcript = try await asr.transcribe(audioWavData: wav, prompt: "会议")
-    XCTAssertEqual(transcript, "召开项目架构评审会议")
-    XCTAssertEqual(asr.recordedAudioDataCount, wav.count)
-    XCTAssertEqual(asr.recordedPrompt, "会议")
-
-    // Direct injection into host client simulator
-    let host = OwlE2EAIWritingPanelSimulator(initialHostText: "当前文档：")
-    host.commitToCursor(text: transcript)
-    XCTAssertEqual(host.currentHostText, "当前文档：召开项目架构评审会议")
-  }
-
-  /// Feature 11: 3-Source Hotwords Extraction (Lane B / M4 #396)
-  func testT1_11_ThreeSourceHotwordsExtraction() {
-    let extractor = OwlE2EMockHotwordsExtractor(
-      pinnedWords: ["大模型", "架构设计"],
-      customWords: ["法墨输入法", "高吞吐"],
-      frequentBigrams: ["部署上线", "快速响应"]
-    )
-
-    let hotwords = extractor.extractHotwords(limit: 10)
-    XCTAssertTrue(hotwords.contains("大模型"), "Includes pinned words")
-    XCTAssertTrue(hotwords.contains("法墨输入法"), "Includes custom words")
-    XCTAssertTrue(hotwords.contains("部署上线"), "Includes personal high-frequency bigrams")
-    XCTAssertEqual(hotwords.count, 6)
-  }
-
-  /// Feature 12: 800-Byte UTF-8 Token-Safe Budgeting (Lane B / M4 #396)
-  func testT1_12_800ByteTokenSafeBudgeting() {
-    let extractor = OwlE2EMockHotwordsExtractor()
-    let preContext = "关于深度学习与自然语言处理技术的讨论"
-    let longHotwords = (1...100).map { "专业高频技术词汇\($0)" }
-
-    let prompt = extractor.buildPrompt(preContext: preContext, hotwords: longHotwords, maxBytes: 800)
-    XCTAssertLessThanOrEqual(prompt.utf8.count, 800, "Prompt must strictly stay within 800 UTF-8 bytes")
-    XCTAssertFalse(prompt.isEmpty)
-    XCTAssertTrue(prompt.contains("前文: \(preContext)"))
-  }
-
-  /// Feature 13: Real-Time Subtitle Preview (Lane B / M5 #398)
-  func testT1_13_RealTimeSubtitlePreview() async throws {
-    let recorder = OwlE2EMockAudioRecorder()
-    let extractor = OwlE2EMockHotwordsExtractor()
-    let asr = OwlE2EMockGrokASRService()
-    asr.defaultTranscript = "原文字幕预览"
-    let polisher = OwlE2EMockDeepSeekPolishService()
-    polisher.simulatedLatency = 0.05
-
-    let pipeline = OwlE2EVoicePipeline(
-      recorder: recorder,
-      hotwordsExtractor: extractor,
-      asrService: asr,
-      polishService: polisher
-    )
-
-    var previewShown: String?
-    let result = try await pipeline.processVoiceInput(preContext: nil) { preview in
-      previewShown = preview
-    }
-
-    XCTAssertEqual(previewShown, "原文字幕预览", "Voice capsule presents instant subtitle preview upon ASR return")
-    XCTAssertEqual(result.raw, "原文字幕预览")
-  }
-
-  /// Feature 14: DeepSeek LLM Voice Polish (Lane B / M5 #398)
-  func testT1_14_DeepSeekLLMVoicePolish() async throws {
-    let polisher = OwlE2EMockDeepSeekPolishService()
-    XCTAssertTrue(polisher.thinkingDisabled, "DeepSeek call must disable thinking")
-
-    let raw = "那个嗯我们明天要把服务部属到生产环境啊"
-    let polished = try await polisher.polish(rawTranscript: raw)
-
-    XCTAssertFalse(polished.contains("那个"), "Fillers like '那个' removed")
-    XCTAssertFalse(polished.contains("嗯"), "Fillers like '嗯' removed")
-    XCTAssertFalse(polished.contains("啊"), "Fillers like '啊' removed")
-    XCTAssertTrue(polished.contains("部署"), "Homophone '部属' corrected to '部署'")
-    XCTAssertTrue(polished.hasSuffix("。"), "Punctuation added")
-  }
-
-  /// Feature 15: 4s Timeout & Fallback Degradation (Lane B / M5 #398)
-  func testT1_15_FourSecondTimeoutAndFallback() async throws {
-    let recorder = OwlE2EMockAudioRecorder()
-    let extractor = OwlE2EMockHotwordsExtractor()
-    let asr = OwlE2EMockGrokASRService()
-    asr.defaultTranscript = "这是原始转写文字"
-    let polisher = OwlE2EMockDeepSeekPolishService()
-    polisher.shouldTimeout = true // Will hang > 4s
-
-    // Test with short 0.1s timeout parameter for fast test execution
-    let pipeline = OwlE2EVoicePipeline(
-      recorder: recorder,
-      hotwordsExtractor: extractor,
-      asrService: asr,
-      polishService: polisher,
-      timeoutSeconds: 0.1
-    )
-
-    let result = try await pipeline.processVoiceInput(preContext: nil) { _ in }
-    XCTAssertTrue(result.fallbackUsed, "Seamless fallback activated on timeout")
-    XCTAssertEqual(result.final, "这是原始转写文字", "Zero text loss: raw transcript emitted on timeout")
-  }
-
   /// Feature 16: Floating AI Dialog Panel & Invocations (Lane C / M6 #394)
   func testT1_16_FloatingAIDialogPanelInvocations() {
     let panel = OwlE2EAIWritingPanelSimulator(initialHostText: "nih")
@@ -346,28 +193,45 @@ final class OwlE2EFeatureTests: XCTestCase {
     XCTAssertTrue(check.isPure, "Hot path (sources/Controller, sources/Engine) must have 0 forbidden network/LLM symbols: \(check.violations)")
   }
 
+  func testMicrophoneCapabilityAndAudioCaptureStayAbsent() throws {
+    let rootURL = URL(fileURLWithPath: repoRoot)
+    let infoPlistData = try Data(contentsOf: rootURL.appendingPathComponent("resources/Info.plist"))
+    let infoPlist = try XCTUnwrap(
+      PropertyListSerialization.propertyList(from: infoPlistData, format: nil) as? [String: Any]
+    )
+    XCTAssertNil(infoPlist["NSMicrophoneUsageDescription"])
+
+    let entitlementsData = try Data(contentsOf: rootURL.appendingPathComponent("resources/Owltype.entitlements"))
+    let entitlements = try XCTUnwrap(
+      PropertyListSerialization.propertyList(from: entitlementsData, format: nil) as? [String: Any]
+    )
+    XCTAssertNil(entitlements["com.apple.security.device.audio-input"])
+
+    let sourcesURL = rootURL.appendingPathComponent("sources")
+    let enumerator = try XCTUnwrap(FileManager.default.enumerator(at: sourcesURL, includingPropertiesForKeys: nil))
+    let forbiddenRegex = try NSRegularExpression(pattern: #"\b(AVFoundation|AVAudioEngine|AVCaptureDevice)\b"#)
+    var violations: [String] = []
+    for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
+      let content = try String(contentsOf: fileURL, encoding: .utf8)
+      let range = NSRange(location: 0, length: (content as NSString).length)
+      for match in forbiddenRegex.matches(in: content, range: range) {
+        let token = (content as NSString).substring(with: match.range)
+        let relative = fileURL.path.replacingOccurrences(of: repoRoot + "/", with: "")
+        violations.append("\(relative): \(token)")
+      }
+    }
+    XCTAssertEqual(violations, [], "Owltype sources must not import AVFoundation or reference audio capture APIs")
+  }
+
   /// Feature 22: Offline Mock/Stub Infrastructure (M8 Gate)
   func testT1_22_OfflineMockStubInfrastructure() async throws {
-    // Verifies that all mock implementations run without network dependencies
     let cloudMock = OwlE2EMockCloudCandidateService()
-    let wavRecorder = OwlE2EMockAudioRecorder()
-    let asrMock = OwlE2EMockGrokASRService()
-    let polishMock = OwlE2EMockDeepSeekPolishService()
     let selectionMock = OwlE2EMockSelectionPolishClient()
     let replyMock = OwlE2EMockReplyGenerator()
 
     let sampleTicket = OwlE2EAICandidateTicket(sessionID: 1, generation: 1, rawInput: "test", actionEpoch: 1)
     let candidateList = try await cloudMock.generateCandidates(ticket: sampleTicket, preContext: nil)
     XCTAssertFalse(candidateList.isEmpty)
-
-    let wav = try await wavRecorder.stopRecording()
-    XCTAssertGreaterThan(wav.count, 44)
-
-    let asr = try await asrMock.transcribe(audioWavData: wav, prompt: nil)
-    XCTAssertFalse(asr.isEmpty)
-
-    let polished = try await polishMock.polish(rawTranscript: asr)
-    XCTAssertFalse(polished.isEmpty)
 
     let selectionCandidates = try await selectionMock.polishSelection(text: "hello", style: .originalFidelity)
     XCTAssertEqual(selectionCandidates.count, 2)
@@ -472,57 +336,6 @@ final class OwlE2EFeatureTests: XCTestCase {
     XCTAssertNil(pick, "When LLM selects 'none', rerank returns nil and local candidate order is undisturbed")
   }
 
-  /// T2.5: In-memory WAV buffer boundary conditions
-  func testT2_05_WAVBufferBoundaryConditions() {
-    let recorder = OwlE2EMockAudioRecorder()
-
-    // 0 sample WAV
-    let zeroWav = recorder.makeWavData(sampleCount: 0)
-    let checkZero = OwlE2EMockAudioRecorder.verifyWavHeader(zeroWav)
-    XCTAssertTrue(checkZero.isValid, "0-sample WAV still has valid 44-byte header")
-
-    // 1 sample WAV
-    let oneWav = recorder.makeWavData(sampleCount: 1)
-    let checkOne = OwlE2EMockAudioRecorder.verifyWavHeader(oneWav)
-    XCTAssertTrue(checkOne.isValid)
-    XCTAssertEqual(oneWav.count, 44 + 2) // 44 header + 2 bytes for 16-bit mono
-  }
-
-  /// T2.6: Hotwords 800-byte boundary non-splitting of UTF-8 multi-byte characters
-  func testT2_06_HotwordsUTF8BoundaryNonSplitting() {
-    let extractor = OwlE2EMockHotwordsExtractor()
-    // Create string of 3-byte Chinese characters
-    let chineseStr = String(repeating: "测", count: 300) // 900 UTF-8 bytes
-
-    let budgeted = extractor.buildPrompt(preContext: nil, hotwords: [chineseStr], maxBytes: 800)
-    XCTAssertLessThanOrEqual(budgeted.utf8.count, 800)
-
-    // Ensure valid string without broken surrogate or corrupted bytes
-    let roundtrip = String(data: Data(budgeted.utf8), encoding: .utf8)
-    XCTAssertNotNil(roundtrip, "UTF-8 budgeting must never produce corrupted multibyte characters")
-  }
-
-  /// T2.7: DeepSeek timeout edge timing and error degradation
-  func testT2_07_DeepSeekTimeoutEdgeTimingAndErrors() async throws {
-    let recorder = OwlE2EMockAudioRecorder()
-    let extractor = OwlE2EMockHotwordsExtractor()
-    let asr = OwlE2EMockGrokASRService()
-    asr.defaultTranscript = "网络异常时的音频转写"
-    let polisher = OwlE2EMockDeepSeekPolishService()
-    polisher.shouldFail = true // Upstream 500/timeout error
-
-    let pipeline = OwlE2EVoicePipeline(
-      recorder: recorder,
-      hotwordsExtractor: extractor,
-      asrService: asr,
-      polishService: polisher
-    )
-
-    let result = try await pipeline.processVoiceInput(preContext: nil) { _ in }
-    XCTAssertTrue(result.fallbackUsed, "Upstream error must trigger fallback")
-    XCTAssertEqual(result.final, "网络异常时的音频转写", "Raw transcript preserved with 100% fidelity")
-  }
-
   /// T2.8: AI Writing Panel oversized text and empty selection
   func testT2_08_AIWritingPanelOversizedTextAndEmptySelection() async throws {
     let client = OwlE2EMockSelectionPolishClient()
@@ -606,62 +419,6 @@ final class OwlE2EFeatureTests: XCTestCase {
     XCTAssertEqual(promoted.count, locals.count)
   }
 
-  /// T3.3: Lane B Full Voice Pipeline: Record -> Hotwords -> Grok ASR -> Preview -> DeepSeek Polish -> Injection
-  func testT3_03_LaneBFullVoicePipeline_RecordToPolishToHostInjection() async throws {
-    let recorder = OwlE2EMockAudioRecorder()
-    let extractor = OwlE2EMockHotwordsExtractor(
-      pinnedWords: ["微服务架构"],
-      customWords: ["云原生生态"],
-      frequentBigrams: ["高可用部署"]
-    )
-    let asr = OwlE2EMockGrokASRService()
-    asr.defaultTranscript = "那个嗯我们今天讨论微服务架构的高可用部属方案啊"
-    let polisher = OwlE2EMockDeepSeekPolishService()
-
-    let pipeline = OwlE2EVoicePipeline(
-      recorder: recorder,
-      hotwordsExtractor: extractor,
-      asrService: asr,
-      polishService: polisher
-    )
-
-    var previewCaptured = ""
-    let result = try await pipeline.processVoiceInput(preContext: "技术方案备忘：") { preview in
-      previewCaptured = preview
-    }
-
-    XCTAssertEqual(previewCaptured, "那个嗯我们今天讨论微服务架构的高可用部属方案啊")
-    XCTAssertFalse(result.fallbackUsed)
-    XCTAssertEqual(result.final, "我们今天讨论微服务架构的高可用部署方案。")
-
-    // Inject to host
-    let host = OwlE2EAIWritingPanelSimulator(initialHostText: "技术方案备忘：\n")
-    host.commitToCursor(text: result.final)
-    XCTAssertEqual(host.currentHostText, "技术方案备忘：\n我们今天讨论微服务架构的高可用部署方案。")
-  }
-
-  /// T3.4: Lane B Degradation Chain: Voice Input -> Slow Polisher -> 4s Timeout Fallback
-  func testT3_04_LaneBDegradationChain_SlowPolisherTimeoutToRawTranscript() async throws {
-    let recorder = OwlE2EMockAudioRecorder()
-    let extractor = OwlE2EMockHotwordsExtractor()
-    let asr = OwlE2EMockGrokASRService()
-    asr.defaultTranscript = "紧急转写任务内容"
-    let polisher = OwlE2EMockDeepSeekPolishService()
-    polisher.shouldTimeout = true
-
-    let pipeline = OwlE2EVoicePipeline(
-      recorder: recorder,
-      hotwordsExtractor: extractor,
-      asrService: asr,
-      polishService: polisher,
-      timeoutSeconds: 0.1 // Short timeout for test
-    )
-
-    let result = try await pipeline.processVoiceInput(preContext: nil) { _ in }
-    XCTAssertTrue(result.fallbackUsed)
-    XCTAssertEqual(result.final, "紧急转写任务内容")
-  }
-
   /// T3.5: Lane C Typing Invocation Chain: /ai Command -> Clear Preedit -> Execute Prompt -> Commit
   func testT3_05_LaneCTypingInvocationChain_SlashAiToPromptToWriteback() async throws {
     let panel = OwlE2EAIWritingPanelSimulator(initialHostText: "在编写单元测试时 /ai")
@@ -732,38 +489,6 @@ final class OwlE2EFeatureTests: XCTestCase {
     XCTAssertEqual(window[4].text, "线程安全与数据竞争保护")
   }
 
-  /// T4.2: Scenario "Noisy Meeting Voice Dictation Workload"
-  func testT4_02_Scenario_NoisyMeetingVoiceMinutesDictation() async throws {
-    let recorder = OwlE2EMockAudioRecorder()
-    let extractor = OwlE2EMockHotwordsExtractor(
-      pinnedWords: ["季度敏捷迭代", "性能瓶颈"],
-      customWords: ["混沌工程演练"],
-      frequentBigrams: ["回归测试", "指标大盘"]
-    )
-    let asr = OwlE2EMockGrokASRService()
-    asr.defaultTranscript = "呃那个关于第四季度的敏捷迭代，我们必须解决性能瓶颈，然后安排混沌工程演练啊"
-    let polisher = OwlE2EMockDeepSeekPolishService()
-
-    let pipeline = OwlE2EVoicePipeline(
-      recorder: recorder,
-      hotwordsExtractor: extractor,
-      asrService: asr,
-      polishService: polisher
-    )
-
-    var liveSubtitle = ""
-    let result = try await pipeline.processVoiceInput(preContext: "会议纪要：") { sub in
-      liveSubtitle = sub
-    }
-
-    XCTAssertFalse(liveSubtitle.isEmpty)
-    XCTAssertFalse(result.fallbackUsed)
-    XCTAssertTrue(result.final.contains("季度敏捷迭代"))
-    XCTAssertTrue(result.final.contains("混沌工程演练"))
-    XCTAssertFalse(result.final.contains("那个"))
-    XCTAssertFalse(result.final.contains("呃"))
-  }
-
   /// T4.3: Scenario "Urgent Email Reply & Polishing Workload"
   func testT4_03_Scenario_CustomerServiceUrgentEmailReply() async throws {
     let emailContext = "客户催促：请问我们昨天反馈的支付接口超时问题何时能够修复？"
@@ -804,28 +529,6 @@ final class OwlE2EFeatureTests: XCTestCase {
       let items = layout.layout(localCandidates: ["飞机", "非极", "肥鸡", "飞吉", "肺积"], aiCandidate: nil)
       XCTAssertEqual(items.count, 5)
       XCTAssertTrue(items.allSatisfy { $0.provenance == .local })
-    }
-
-    // Voice pipeline in airplane mode
-    let recorder = OwlE2EMockAudioRecorder()
-    let extractor = OwlE2EMockHotwordsExtractor()
-    let asr = OwlE2EMockGrokASRService()
-    asr.shouldFail = true // No network to xAI Grok
-    let polisher = OwlE2EMockDeepSeekPolishService()
-
-    let pipeline = OwlE2EVoicePipeline(
-      recorder: recorder,
-      hotwordsExtractor: extractor,
-      asrService: asr,
-      polishService: polisher
-    )
-
-    do {
-      _ = try await pipeline.processVoiceInput(preContext: nil) { _ in }
-      XCTFail("Should handle ASR network failure gracefully")
-    } catch {
-      // Expected caught error, zero crash
-      XCTAssertTrue(true, "Pipeline reports error without application crash")
     }
   }
 }
