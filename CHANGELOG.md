@@ -1,3 +1,9 @@
+<a name="2.5.15"></a>
+## 2.5.15 (2026-12-15)
+
+- 彻底移除语音输入子系统与麦克风权限：删除 `sources/Voice/`、AI 设置页语音输入卡片、`Info.plist` 中的 `NSMicrophoneUsageDescription` 以及 `Owltype.entitlements` 中的 `com.apple.security.device.audio-input`，避免打字输入法在后台持有麦克风或导致蓝牙耳机从 A2DP 降级为 16 kHz 单声道 HFP 通话模式；保留 `agent-bridge` v2 契约中 `voiceInputEnabled: false` 兼容字段，并在打包清单校验与单元测试中新增防回退门禁。（#479）
+- Remove the voice input subsystem and microphone capability completely: delete `sources/Voice/`, the voice input settings card, `NSMicrophoneUsageDescription` in `Info.plist`, and `com.apple.security.device.audio-input` in `Owltype.entitlements` so the typing input method can never hold the microphone or force Bluetooth headphones from A2DP stereo into 16 kHz mono HFP mode; keep `voiceInputEnabled: false` in the `agent-bridge` v2 contract and enforce zero microphone/audio-capture APIs in manifest checks and unit tests. (#479)
+
 <a name="2.5.14"></a>
 ## 2.5.14 (2026-12-15)
 
