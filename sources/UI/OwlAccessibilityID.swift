@@ -199,18 +199,6 @@ enum OwlAccessibilityID {
     static let providerSaveEdit = "ai.provider.saveEdit"
     static let providerCancelEdit = "ai.provider.cancelEdit"
     static let providerStatus = "ai.provider.status"
-    static let voiceInputEnabled = "ai.voice.enabled"
-    static let voiceASRPreset = "ai.voice.asrPreset"
-    static let voiceASRKeyStatus = "ai.voice.asrKeyStatus"
-    static let voiceASREndpoint = "ai.voice.asrEndpoint"
-    static let voiceASRModel = "ai.voice.asrModel"
-    static let voiceASRModelMenu = "ai.voice.asrModelMenu"
-    static let voiceASRFetchModels = "ai.voice.asrFetchModels"
-    static let voiceASRKey = "ai.voice.asrKey"
-    static let voiceASRPasteKey = "ai.voice.asrPasteKey"
-    static let voiceASRSave = "ai.voice.asrSave"
-    static let voiceASRClearKey = "ai.voice.asrClearKey"
-    static let voicePolishEnabled = "ai.voice.polishEnabled"
     static let aiAssociation = "ai.capability.association"
     static let aiEnglishCandidate = "ai.capability.englishCandidate"
     static let jevRerank = "ai.capability.jevRerank"
@@ -307,10 +295,6 @@ enum OwlAccessibilityID {
 
   enum StatusHUD {
     static let toast = "statusHUD.toast"
-  }
-
-  enum VoiceCapsule {
-    static let panel = "voiceCapsule.panel"
   }
 
   enum AIWindow {
@@ -550,18 +534,6 @@ extension OwlAccessibilityID {
     AI.providerSaveEdit,
     AI.providerCancelEdit,
     AI.providerStatus,
-    AI.voiceInputEnabled,
-    AI.voiceASRPreset,
-    AI.voiceASRKeyStatus,
-    AI.voiceASREndpoint,
-    AI.voiceASRModel,
-    AI.voiceASRModelMenu,
-    AI.voiceASRFetchModels,
-    AI.voiceASRKey,
-    AI.voiceASRPasteKey,
-    AI.voiceASRSave,
-    AI.voiceASRClearKey,
-    AI.voicePolishEnabled,
     AI.aiAssociation,
     AI.aiEnglishCandidate,
     AI.jevRerank,
@@ -615,7 +587,6 @@ extension OwlAccessibilityID {
     StatusBar.traditional,
     StatusBar.settings,
     StatusHUD.toast,
-    VoiceCapsule.panel,
     AIWindow.routeSeal,
     AIWindow.composerInput,
     AIWindow.composerSend,

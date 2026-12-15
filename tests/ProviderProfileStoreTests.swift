@@ -232,11 +232,11 @@ final class ProviderProfileStoreTests: XCTestCase {
     let geminiProfile = OwlProviderProfile(
       displayName: geminiPreset.displayName, endpoint: URL(string: geminiPreset.endpoint)!,
       model: geminiPreset.model, providerID: "gemini")
-    XCTAssertEqual(OwlLLMProviderCatalog.capabilitySummary(for: geminiProfile), "LLM · 语音识别")
+    XCTAssertEqual(OwlLLMProviderCatalog.capabilitySummary(for: geminiProfile), "LLM")
     let deepSeekProfile = OwlProviderProfile(
       displayName: "DeepSeek", endpoint: URL(string: "https://api.deepseek.com/v1/chat/completions")!,
       model: "deepseek-flash", providerID: "deepseek")
-    XCTAssertEqual(OwlLLMProviderCatalog.capabilitySummary(for: deepSeekProfile), "LLM · 联网搜索 · 语音润色")
+    XCTAssertEqual(OwlLLMProviderCatalog.capabilitySummary(for: deepSeekProfile), "LLM · 联网搜索")
 
     let defaultMiniMaxModel = "MiniMax-M3.1-Flash"
     let minimaxModels = ["MiniMax-M3.1-Flash", "MiniMax-M3"]

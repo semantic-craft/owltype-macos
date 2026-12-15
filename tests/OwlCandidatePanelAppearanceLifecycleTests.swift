@@ -25,17 +25,15 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
   func testHostFacingPanelsCannotBecomeKeyOrMain() {
     let candidate = OwlSwiftUICandidatePanel()
     let status = OwlInputStatusPanel.shared
-    let voice = OwlVoiceCapsulePanel()
     let delivery = OwlAgentDeliveryPanel()
     let emoji = OwlEmojiPanel()
     let statusHUD = OwlStatusHUD()
-    for panel in [candidate, status, voice, delivery, emoji, statusHUD] as [NSPanel] {
+    for panel in [candidate, status, delivery, emoji, statusHUD] as [NSPanel] {
       let name = String(describing: type(of: panel))
       XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel), name)
       XCTAssertFalse(panel.canBecomeKey, name)
       XCTAssertFalse(panel.canBecomeMain, name)
     }
-    XCTAssertTrue(voice.ignoresMouseEvents, "The display-only capsule must let clicks reach the host")
     XCTAssertFalse(candidate.ignoresMouseEvents)
     XCTAssertFalse(status.ignoresMouseEvents)
     XCTAssertFalse(delivery.ignoresMouseEvents)

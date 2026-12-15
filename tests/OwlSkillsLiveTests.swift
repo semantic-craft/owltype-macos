@@ -107,24 +107,6 @@ private enum OwlLiveEvalSupport {
 @MainActor
 final class OwlSkillsLiveTests: XCTestCase {
 
-  func testDeepSeekASRTranscribesSpokenAudio() async throws {
-    let key = try OwlLiveKey.deepSeek.value()
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let audio = directory.appendingPathComponent("speech.wav")
-    let synthesizer = Process()
-    synthesizer.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-    synthesizer.arguments = ["-o", audio.path, "--data-format=LEI16@16000", "--channels=1",
-                            "The weather is sunny today."]
-    try synthesizer.run()
-    synthesizer.waitUntilExit()
-    XCTAssertEqual(synthesizer.terminationStatus, 0)
-    let client = OwlVoiceASRClient(providerID: "deepseek", apiKeyProvider: { key })
-    let transcript = try await client.transcribe(audioWavData: Data(contentsOf: audio), prompt: nil)
-    XCTAssertTrue(transcript.lowercased().contains("sunny"), "Unexpected transcript: \(transcript)")
-  }
-
   /// `~/.owl-test-workspace` 可填 Workspace ID、完整 API Host 或 Responses URL；不把任何
   /// 个人 Workspace 写进仓库。未配置时才回退通用域名。
   private static let endpoint: URL = {
@@ -998,76 +980,6 @@ final class OwlResponsesPromptEvaluationLiveTests: XCTestCase {
     guard !sorted.isEmpty else { return 0 }
     let index = max(0, min(sorted.count - 1, Int(ceil(Double(sorted.count) * fraction)) - 1))
     return sorted[index]
-  }
-
-  // MARK: - 语音输入实盘联通性：OpenAI (gpt-transcribe) & Google Gemini (gemini-3.5-transcribe)
-
-  func testVoiceASRLiveOpenAIAndGemini() async throws {
-    let openAIKey = try OwlLiveKey.openAI.value()
-    let geminiKey = try OwlLiveKey.gemini.value()
-
-    let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: tempDir) }
-
-    let aiffURL = tempDir.appendingPathComponent("tts.aiff")
-    let rawWavURL = tempDir.appendingPathComponent("raw.wav")
-
-    let sayProc = Process()
-    sayProc.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-    sayProc.arguments = ["-v", "Tingting", "-o", aiffURL.path, "你好，今天天气很好，正在测试法墨输入法的语音识别。"]
-    try sayProc.run()
-    sayProc.waitUntilExit()
-    XCTAssertEqual(sayProc.terminationStatus, 0)
-
-    let convProc = Process()
-    convProc.executableURL = URL(fileURLWithPath: "/usr/bin/afconvert")
-    convProc.arguments = ["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", aiffURL.path, rawWavURL.path]
-    try convProc.run()
-    convProc.waitUntilExit()
-    XCTAssertEqual(convProc.terminationStatus, 0)
-
-    let rawWav = try Data(contentsOf: rawWavURL)
-    let dataMarker = Data([0x64, 0x61, 0x74, 0x61]) // "data"
-    let dataRange = try XCTUnwrap(rawWav.range(of: dataMarker))
-    let pcmStart = dataRange.upperBound + 4
-    let pcmData = rawWav.subdata(in: pcmStart..<rawWav.count)
-    let packedWav = OwlWAVPacker.pack16kMono(pcmData: pcmData)
-    XCTAssertGreaterThan(packedWav.count, 32000, "Synthesized 16kHz mono WAV must be > 1s")
-
-    let openAIClient = OwlVoiceASRClient(
-      providerID: OwlVoiceASRCatalog.openai.id,
-      endpoint: URL(string: OwlVoiceASRCatalog.openai.endpoint)!,
-      model: OwlVoiceASRCatalog.openai.defaultModel,
-      apiKeyProvider: { openAIKey }
-    )
-    let openAITranscript = try await openAIClient.transcribe(audioWavData: packedWav, prompt: "法墨输入法")
-    print("KOTONE_LIVE [OpenAI ASR \(OwlVoiceASRCatalog.openai.defaultModel)] -> \(openAITranscript)")
-    XCTAssertTrue(openAITranscript.contains("法墨"), "OpenAI gpt-transcribe output: \(openAITranscript)")
-
-    let geminiClient = OwlVoiceASRClient(
-      providerID: OwlVoiceASRCatalog.gemini.id,
-      endpoint: URL(string: OwlVoiceASRCatalog.gemini.endpoint)!,
-      model: OwlVoiceASRCatalog.gemini.defaultModel,
-      apiKeyProvider: { geminiKey }
-    )
-    let geminiTranscript = try await geminiClient.transcribe(audioWavData: packedWav, prompt: "法墨输入法")
-    print("KOTONE_LIVE [Gemini ASR \(OwlVoiceASRCatalog.gemini.defaultModel)] -> \(geminiTranscript)")
-    XCTAssertTrue(geminiTranscript.contains("法墨"), "Gemini gemini-3.5-transcribe output: \(geminiTranscript)")
-
-    let deepSeekKey = try OwlLiveKey.deepSeek.value()
-    let polisher = OwlVoicePolisher(
-      requestTimeout: 10.0,
-      apiKeyProvider: { deepSeekKey },
-      isEnabledChecker: { true }
-    )
-    let polished = try await polisher.polishWithTimeout(
-      rawTranscript: "嗯那个你好今天天气很好正在测试法墨输入法的语音识别",
-      hotwords: ["法墨输入法"],
-      preContext: nil
-    )
-    print("KOTONE_LIVE [DeepSeek Polisher \(polisher.model)] -> \(polished)")
-    XCTAssertTrue(polished.contains("法墨输入法"), "DeepSeek polisher output: \(polished)")
   }
 }
 

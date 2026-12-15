@@ -68,7 +68,7 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
       try NSRegularExpression(pattern: #"accessibilityID\s*:\s*""#),
       try NSRegularExpression(pattern: #"segmentID\s*:\s*\{[^}]*""#)
     ]
-    let directories = ["sources/Settings", "sources/UI", "sources/Voice", "sources/Agent"]
+    let directories = ["sources/Settings", "sources/UI", "sources/Agent"]
     var violations: [String] = []
 
     for fileURL in try Self.swiftFiles(under: directories, excluding: registryURL) {
@@ -207,13 +207,6 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     hudState.message = "中"
     let hudNodes = renderAXByID(OwlStatusHUDView(state: hudState))
     XCTAssertEqual(hudNodes[OwlAccessibilityID.StatusHUD.toast]?.value, "中")
-
-    let voicePanel = OwlVoiceCapsulePanel()
-    voicePanel.present(state: .recording(level: 0.4, duration: 2.0, isHandsFreeLocked: true), anchor: .zero)
-    defer { voicePanel.dismiss() }
-    pumpAXTree(for: voicePanel.contentView)
-    let voiceNodes = collectAXByID(from: voicePanel.contentView)
-    XCTAssertEqual(voiceNodes[OwlAccessibilityID.VoiceCapsule.panel]?.value, "recording_locked")
 
     let deliveryPanel = OwlAgentDeliveryPanel()
     deliveryPanel.show(text: "preview text", agentName: "Codex") { _ in }

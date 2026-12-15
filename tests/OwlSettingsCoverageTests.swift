@@ -154,8 +154,6 @@ final class OwlSettingsCoverageTests: XCTestCase {
     "AI 联想",                        // Milestone M1 (Issue #392)
     "英文模式 AI 候选",               // Milestone M1 (Issue #392)
     "Jev 选词",                       // Milestone M2 (Issue #395)
-    "语音输入",                       // Milestone M3 (Issue #393)
-    "语音润色",                       // Milestone M5 (Issue #398)
     "AI 对话面板",                    // Milestone M6 (Issue #394)
     "联网搜索",                        // 任意提问专属：开启后交给可联网供应商作答
     "启用划词工具箱",                  // 2026-07-26 重设计：自动弹出改双击 ⌥ 召唤，开关随之改名
@@ -199,17 +197,6 @@ final class OwlSettingsCoverageTests: XCTestCase {
     // 「唤起热键」不再列入：快捷短语面板与划词菜单都改用 UI 层的 OwlHotKeyRecorderRow 录制器，
     // 标签随之离开 settings- 源文件（与录制器其余文案同一策略）。
     "粘贴",
-    // 语音输入 · 云端语音识别：预设、端点、模型、拉取模型、ASR API Key 存取与 OpenAI 账号登录状态/验证，
-    // 行为由 OwlAIVoiceTests 与 OwlVoiceASRClientTests 覆盖。
-    "已设置 ●●●●●●（输入新 Key 可覆盖）",
-    "保存",
-    "清除",
-    "选择语音识别预设",
-    "ASR 端点，如 https://api.openai.com/v1/audio/transcriptions",
-    "ASR 模型，如 gpt-transcribe",
-    "选择语音识别模型",
-    "拉取模型",
-    "ASR API Key（写入 Keychain，同名供应商自动复用）",
   ]
 
   private static let expectedSourceMarkers = [
@@ -225,8 +212,6 @@ final class OwlSettingsCoverageTests: XCTestCase {
     // 这个区别是原地改模型不用重贴 Key 的用户可见凭据，两支都钉住。
     "API Key（\\(hint)写入 Keychain，可留空稍后再填）",
     "API Key（\\(hint)留空＝保持现有 Key 不变）",
-    "OwlSettingsActions.saveVoiceASRSettings(",
-    "OwlSettingsActions.clearVoiceASRAPIKey(",
     "toggle(.quickPhraseCandidates)",
     "OwlExperimentalPreferences.keyboardRerankEnabled",
     "OwlExperimentalPreferences.settledRerankEnabled",
