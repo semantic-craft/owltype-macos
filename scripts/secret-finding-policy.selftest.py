@@ -262,12 +262,16 @@ class SecretFindingPolicyTests(unittest.TestCase):
             self.assertFalse(decision.rejected)
             self.assertIn("Mach-O", decision.waiver or "")
 
-            # LE odd in Helpers + MH_BUNDLE in PlugIns.
+            # LE odd in Helpers + MH_BUNDLE in PlugIns + nested Contents/Library/*.app (DMG installer).
             le_blob = _build_macho64(_sparse_utf16(SAMPLE_RAW, endian="LE", odd=True), filetype=8)
             helper = self._write_bundle_file(root, "Owltype.app/Contents/Helpers/owltype-mcp", le_blob)
             plugin = self._write_bundle_file(root, "Owltype.app/Contents/PlugIns/Ext.bundle/Ext", le_blob)
+            nested_dmg = self._write_bundle_file(
+                root, "OwltypeInstaller.app/Contents/Library/Owltype.app/Contents/MacOS/Owltype", be_blob
+            )
             self.assertFalse(POLICY.decide(self._finding(helper)).rejected)
             self.assertFalse(POLICY.decide(self._finding(plugin)).rejected)
+            self.assertFalse(POLICY.decide(self._finding(nested_dmg)).rejected)
 
             # Universal FAT_MAGIC (32-bit) and FAT_MAGIC_64 (64-bit).
             s_a = _build_macho64(b"\xaa\xbb\xcc\xdd" * 16, filetype=6)
@@ -383,11 +387,14 @@ class SecretFindingPolicyTests(unittest.TestCase):
                     self.assertTrue(POLICY.decide(self._finding(binary)).rejected)
 
             valid = _build_macho64(sparse)
-            # Path boundary, traversal, nested-app-in-Resources, and symlink checks.
+            # Path boundary, traversal, nested-app-in-Resources, case-insensitive resources, and symlink checks.
             for bad_rel in (
                 "Owltype.app/Contents/Resources/blob",
                 "Owltype.app/Contents/Resources/Evil.app/Contents/MacOS/Evil",
                 "Owltype.app/Contents/Frameworks/Foo.framework/Resources/data.bin",
+                "Owltype.app/Contents/Frameworks/Foo.framework/resources/data.bin",
+                "OwltypeInstaller.app/Contents/Library/random.bin",
+                "OwltypeInstaller.app/Contents/Library/Owltype.app/Contents/Resources/blob",
                 ".app/Contents/MacOS/EmptyStem",
             ):
                 with self.subTest(bad_rel=bad_rel):
@@ -414,6 +421,25 @@ class SecretFindingPolicyTests(unittest.TestCase):
             (sym_contents / "MacOS").symlink_to(real_dir)
             self.assertTrue(POLICY.decide(self._finding(sym_contents / "MacOS/Owltype")).rejected)
             self.assertTrue(POLICY.decide(self._finding(root / "Owltype.app/Contents/MacOS/Missing")).rejected)
+
+    def test_size_cap_and_lru_cache_invalidation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            valid = _build_macho64(_sparse_utf16(SAMPLE_RAW))
+            binary = self._write_bundle_file(root, "Owltype.app/Contents/MacOS/Owltype", valid)
+            self.assertFalse(POLICY.decide(self._finding(binary)).rejected)
+            # Overwriting with an unsafe binary invalidates the (path, size, mtime_ns) cache key.
+            unsafe = _build_macho64(SAMPLE_RAW.encode("utf-16-be")) + b"\x00" * 64
+            binary.write_bytes(unsafe)
+            self.assertTrue(POLICY.decide(self._finding(binary)).rejected)
+            # Enforcing MAX_MACHO_SCAN_BYTES rejects oversized files without reading them.
+            original_cap = POLICY.MAX_MACHO_SCAN_BYTES
+            try:
+                POLICY.MAX_MACHO_SCAN_BYTES = 16
+                capped = self._write_bundle_file(root, "Cap/Owltype.app/Contents/MacOS/Owltype", valid)
+                self.assertTrue(POLICY.decide(self._finding(capped)).rejected)
+            finally:
+                POLICY.MAX_MACHO_SCAN_BYTES = original_cap
 
 
 if __name__ == "__main__":

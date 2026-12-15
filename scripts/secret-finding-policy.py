@@ -408,7 +408,7 @@ S_REGULAR = 0x0
 ZEROFILL_SECTION_TYPES = {0x1, 0xC, 0x12}
 S_ATTR_PURE_INSTRUCTIONS = 0x80000000
 BUNDLE_EXEC_DIRS = {"MacOS", "Helpers", "Frameworks", "PlugIns"}
-BUNDLE_FORBIDDEN_SUBDIRS = {"Resources", "SharedSupport"}
+BUNDLE_FORBIDDEN_SUBDIRS_CF = {"resources", "sharedsupport"}
 # Matches TruffleHog pkg/decoders/utf16.go + utf8.go isPrintableByte (0x20..0x7E only).
 UTF16_BE_ASCII = re.compile(rb"\x00[\x20-\x7e]")
 UTF16_LE_ASCII = re.compile(rb"[\x20-\x7e]\x00")
@@ -420,7 +420,7 @@ CROSS_ENDIAN_CHUNK_WINDOW = 65536
 
 def _app_executable_location(path: pathlib.Path) -> bool:
     parts = path.parts
-    if len(parts) < 4 or ".." in parts or "." in parts:
+    if len(parts) < 4 or ".." in parts:
         return False
     outer_index = next(
         (idx for idx, part in enumerate(parts) if part.endswith(".app") and len(part) > 4),
@@ -428,16 +428,28 @@ def _app_executable_location(path: pathlib.Path) -> bool:
     )
     if outer_index is None or outer_index + 3 >= len(parts):
         return False
-    if parts[outer_index + 1] != "Contents" or parts[outer_index + 2] not in BUNDLE_EXEC_DIRS:
+    if parts[outer_index + 1] != "Contents":
         return False
-    if any(part in BUNDLE_FORBIDDEN_SUBDIRS for part in parts[outer_index + 3 : -1]):
+    exec_index = outer_index + 2
+    if parts[exec_index] == "Library":
+        # Apple nested-code convention: Outer.app/Contents/Library/Inner.app/Contents/<exec_dir>/...
+        inner_index = outer_index + 3
+        if (inner_index + 3 >= len(parts)
+                or not (parts[inner_index].endswith(".app") and len(parts[inner_index]) > 4)
+                or parts[inner_index + 1] != "Contents"
+                or parts[inner_index + 2] not in BUNDLE_EXEC_DIRS):
+            return False
+        exec_index = inner_index + 2
+    elif parts[exec_index] not in BUNDLE_EXEC_DIRS:
+        return False
+    if any(part.casefold() in BUNDLE_FORBIDDEN_SUBDIRS_CF for part in parts[exec_index + 1 : -1]):
         return False
     app_depth = len(parts) - 1 - outer_index
     for depth in range(app_depth + 1):
         candidate = path if depth == 0 else path.parents[depth - 1]
         if candidate.is_symlink():
             return False
-    exec_root = pathlib.Path(*parts[: outer_index + 3])
+    exec_root = pathlib.Path(*parts[: exec_index + 1])
     try:
         return path.resolve().is_relative_to(exec_root.resolve())
     except OSError:
