@@ -129,8 +129,11 @@ portable_scripts() {
     scripts/release-bundle.selftest.py \
     scripts/release-cohort-state.py \
     scripts/release_source.py \
-    scripts/safe-extract-tar.py
+    scripts/safe-extract-tar.py \
+    scripts/secret-finding-policy.py \
+    scripts/secret-finding-policy.selftest.py
   parallel_checks \
+    'python3 scripts/secret-finding-policy.selftest.py' \
     'python3 scripts/fetch-msime-resources.selftest.py' \
     'python3 scripts/fetch-msime-others.selftest.py' \
     'python3 scripts/msime_pin.selftest.py' \
