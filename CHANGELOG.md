@@ -1,3 +1,13 @@
+<a name="2.5.14"></a>
+## 2.5.14 (2026-12-15)
+
+- 本机 Agent 接入升级为同构深度领域契约（`contractVersion = 2`，保持 `protocolVersion = 1` 与既有 5 个工具完全兼容）：在 `owltype-mcp` 新增自动派生的 `owltype_snapshot`、`owltype_query` 与 `owltype_act`（总计 8 个 MCP 工具），支持脱敏快照、键盘/置顶词/调用日志/TIS 与宿主能力查询，以及受独立默认关闭开关 `OwlAgentAllowConfigWrite` 保护的可逆配置写入，并在调用记录中附带经 `sysctl`/`proc_pidpath` 核验的父进程来源。（#473）
+- 统一设置页与悬浮面板的无障碍可观测性：新增集中式 `OwlAccessibilityID` 注册表与语义 `accessibilityValue`，升级共享控件及全部 11 个设置页、候选窗、状态条、语音胶囊、AI 面板与投递面板支持 `AXPress` 与免 OCR 读取，并落地静态加实时 AX 防回归测试 `OwlAccessibilityRegistryTests`。（#474）
+- 随包单二进制 `Contents/Helpers/owltype-mcp` 内嵌多模式 `--json` CLI（软链为 `owltype` 时自动切入 CLI 模式，无参 `owltype-mcp` 保持 stdio MCP 兼容），提供确定性退出码与错误信封；「设置 → Agent 接入」新增二级写权限开关、实时桥接状态与 `~/.local/bin/owltype` 一键安装卡片，并在 `scripts/ime-acceptance-host.swift` 补齐只读脱敏 `ax-snapshot`。（#475）
+- Upgrade local Agent access to an isomorphic deep-domain contract (`contractVersion = 2`, keeping `protocolVersion = 1` and all 5 existing tools wire-compatible): add `owltype_snapshot`, `owltype_query`, and `owltype_act` derived from `bridge.schema.json` (8 MCP tools total), gated behind a default-off `OwlAgentAllowConfigWrite` switch for reversible config writes only, with `sysctl`/`proc_pidpath` parent-process provenance in call logs. (#473)
+- Centralize macOS Accessibility across Settings and floating panels with a typed `OwlAccessibilityID` registry, semantic `accessibilityValue` readouts, `AXPress` support on interactive cards and candidate rows, and static plus live `OwlAccessibilityRegistryTests` regression checks. (#474)
+- Embed a multicall `--json` CLI with deterministic exit codes into the existing signed `Contents/Helpers/owltype-mcp` binary (invokable via `owltype` symlink while keeping zero-arg `owltype-mcp` stdio MCP unchanged), add the config-write toggle, bridge status readout, and user-space `~/.local/bin/owltype` installer card in Agent settings, and add read-only redacted `ax-snapshot` to `scripts/ime-acceptance-host.swift`. (#475)
+
 <a name="2.5.13"></a>
 ## 2.5.13 (2026-12-12)
 
