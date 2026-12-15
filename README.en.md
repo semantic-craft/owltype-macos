@@ -6,14 +6,14 @@
 
 **An open-source macOS Rust input method crafted for everyday typing and AI workflows.**
 
-MSIME Rust Engine · Pinyin / Double Pinyin / Wubi 86 & 98 / Mixed Input · Cloud Voice ASR · AI Candidates & Jev Reranking · Prompt Snippets · 4-in-1 Installer & Repair Wizard
+MSIME Rust Engine · Pinyin / Double Pinyin / Wubi 86 & 98 / Mixed Input · AI Candidates & Jev Reranking · Prompt Snippets · 4-in-1 Installer & Repair Wizard
 
-[![Latest Release: 2.5.14](https://img.shields.io/badge/release-2.5.14-brightgreen)](https://downloads.responsay.com/owltype/releases/2.5.14/Owltype-2.5.14.dmg)
+[![Latest Release: 2.5.15](https://img.shields.io/badge/release-2.5.15-brightgreen)](https://downloads.responsay.com/owltype/releases/2.5.15/Owltype-2.5.15.dmg)
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black)](https://responsay.com/owltype/)
 [![Apple Silicon](https://img.shields.io/badge/Apple_Silicon-arm64-grey)](#download-and-install)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE.txt)
 
-### [📥 Download Owltype 2.5.14 Installer DMG (Owltype-2.5.14.dmg)](https://downloads.responsay.com/owltype/releases/2.5.14/Owltype-2.5.14.dmg)
+### [📥 Download Owltype 2.5.15 Installer DMG (Owltype-2.5.15.dmg)](https://downloads.responsay.com/owltype/releases/2.5.15/Owltype-2.5.15.dmg)
 
 [Download & Install](#download-and-install) · [AI Workflows](#built-for-ai-workflows) · [Features](#features) · [Installer & Repair](#installer-and-recovery) · [Feedback](#project-and-feedback) · [中文](README.md)
 
@@ -25,20 +25,20 @@ MSIME Rust Engine · Pinyin / Double Pinyin / Wubi 86 & 98 / Mixed Input · Clou
 
 > **System requirements**: macOS 14.0 (Sonoma) or later · Native Apple Silicon binary; Intel Macs are no longer supported · Signed with Apple Developer ID and notarized by Apple.
 
-| Package | Use case | Immutable 2.5.14 link | Stable latest alias |
+| Package | Use case | Immutable 2.5.15 link | Stable latest alias |
 | --- | --- | --- | --- |
-| **📥 Owltype Installer DMG (Recommended)** | First-time install, upgrades, repair, and full uninstall via the built-in 4-in-1 `OwltypeInstaller.app` wizard | [**Owltype-2.5.14.dmg**](https://downloads.responsay.com/owltype/releases/2.5.14/Owltype-2.5.14.dmg) | [responsay.com/owltype/Owltype.dmg](https://responsay.com/owltype/Owltype.dmg) |
-| **📦 Standard PKG Installer** | Standard macOS Installer or managed deployment | [Owltype.pkg](https://downloads.responsay.com/owltype/releases/2.5.14/Owltype.pkg) | [responsay.com/owltype/Owltype.pkg](https://responsay.com/owltype/Owltype.pkg) |
-| **🔄 In-place Update PKG** | Direct upgrade over an existing installation while preserving user dictionaries and settings | [Owltype-update.pkg](https://downloads.responsay.com/owltype/releases/2.5.14/Owltype-update.pkg) | [responsay.com/owltype/Owltype-update.pkg](https://responsay.com/owltype/Owltype-update.pkg) |
+| **📥 Owltype Installer DMG (Recommended)** | First-time install, upgrades, repair, and full uninstall via the built-in 4-in-1 `OwltypeInstaller.app` wizard | [**Owltype-2.5.15.dmg**](https://downloads.responsay.com/owltype/releases/2.5.15/Owltype-2.5.15.dmg) | [responsay.com/owltype/Owltype.dmg](https://responsay.com/owltype/Owltype.dmg) |
+| **📦 Standard PKG Installer** | Standard macOS Installer or managed deployment | [Owltype.pkg](https://downloads.responsay.com/owltype/releases/2.5.15/Owltype.pkg) | [responsay.com/owltype/Owltype.pkg](https://responsay.com/owltype/Owltype.pkg) |
+| **🔄 In-place Update PKG** | Direct upgrade over an existing installation while preserving user dictionaries and settings | [Owltype-update.pkg](https://downloads.responsay.com/owltype/releases/2.5.15/Owltype-update.pkg) | [responsay.com/owltype/Owltype-update.pkg](https://responsay.com/owltype/Owltype-update.pkg) |
 
-- **Verification and provenance**: [SHA-256 Manifest](https://downloads.responsay.com/owltype/releases/2.5.14/OWLTYPE-FILE-MANIFEST.sha256) · [SPDX SBOM](https://downloads.responsay.com/owltype/releases/2.5.14/OWLTYPE-SBOM.spdx.json) · [App Provenance](https://downloads.responsay.com/owltype/releases/2.5.14/OWLTYPE-APP-PROVENANCE.txt) · [Latest Release Metadata `latest.json`](https://downloads.responsay.com/owltype/latest.json)
+- **Verification and provenance**: [SHA-256 Manifest](https://downloads.responsay.com/owltype/releases/2.5.15/OWLTYPE-FILE-MANIFEST.sha256) · [SPDX SBOM](https://downloads.responsay.com/owltype/releases/2.5.15/OWLTYPE-SBOM.spdx.json) · [App Provenance](https://downloads.responsay.com/owltype/releases/2.5.15/OWLTYPE-APP-PROVENANCE.txt) · [Latest Release Metadata `latest.json`](https://downloads.responsay.com/owltype/latest.json)
 - **In-app updates**: Users on `2.0.10` or later can update directly from **About → Check for Updates** (Sparkle feed: `https://downloads.responsay.com/owltype/v3/appcast.xml`).
 
 ### Quick start in 3 steps
 
-1. Download and open [**Owltype-2.5.14.dmg**](https://downloads.responsay.com/owltype/releases/2.5.14/Owltype-2.5.14.dmg), launch **法墨安装器** (`OwltypeInstaller.app`), and click **安装输入法** (Install). Approve the macOS administrator prompt when asked.
+1. Download and open [**Owltype-2.5.15.dmg**](https://downloads.responsay.com/owltype/releases/2.5.15/Owltype-2.5.15.dmg), launch **法墨安装器** (`OwltypeInstaller.app`), and click **安装输入法** (Install). Approve the macOS administrator prompt when asked.
 2. The installer places the bundle at `/Library/Input Methods/Owltype.app` and converges your current login session without blocking. If Owltype is not yet enabled in your input menu, follow Step 2 in the wizard to enable **法墨** under **System Settings → Keyboard → Input Sources**.
-3. Open Owltype Settings, select your preferred input scheme under **键盘输入** (Keyboard), and confirm local dictionary preparation. Everyday typing runs entirely on-device; configure a provider under **AI** only if you want cloud voice transcription or AI assistance.
+3. Open Owltype Settings, select your preferred input scheme under **键盘输入** (Keyboard), and confirm local dictionary preparation. Everyday typing runs entirely on-device; configure a provider under **AI** only if you want AI assistance.
 
 ![Owltype candidate window](docs/screenshots/candidates.png)
 
@@ -48,7 +48,7 @@ MSIME Rust Engine · Pinyin / Double Pinyin / Wubi 86 & 98 / Mixed Input · Clou
 
 Owltype is a personal hobby project shaped around everyday typing and AI-assisted workflows on macOS.
 
-The project originally started on top of **[RIME / Squirrel (鼠须管)](https://github.com/rime/squirrel)**. Later, inspired by **[Metasequoia IME (`msime` / 水杉输入法)](https://github.com/metasequoiaime/msime)** and its clean Rust input engine and dictionary architecture, Owltype switched its core input engine, SQLite dictionaries, and neural reranking models to Metasequoia IME starting in `2.1.0`, while keeping the personal typing habits, shortcuts, and workflow tweaks formed during earlier RIME-based daily use, alongside built-in `/` slash-command handling, parameterized prompt snippets, cloud voice transcription, and selection tools.
+The project originally started on top of **[RIME / Squirrel (鼠须管)](https://github.com/rime/squirrel)**. Later, inspired by **[Metasequoia IME (`msime` / 水杉输入法)](https://github.com/metasequoiaime/msime)** and its clean Rust input engine and dictionary architecture, Owltype switched its core input engine, SQLite dictionaries, and neural reranking models to Metasequoia IME starting in `2.1.0`, while keeping the personal typing habits, shortcuts, and workflow tweaks formed during earlier RIME-based daily use, alongside built-in `/` slash-command handling, parameterized prompt snippets, and selection tools.
 
 > 💡 **If you are looking for a more comprehensive, full-featured input method across platforms and languages, we strongly recommend downloading upstream [Metasequoia IME (水杉输入法 / MSIME-Apple)](https://github.com/metasequoiaime/MSIME-Apple) directly**; or **[Squirrel (鼠须管)](https://github.com/rime/squirrel)** if you prefer full RIME schema customization. Owltype is primarily an opinionated hobby project built around the author's personal preferences.
 
@@ -79,28 +79,21 @@ The project originally started on top of **[RIME / Squirrel (鼠须管)](https:/
 - **Bundled SQLite dictionaries and neural reranking**: Ships with pinned (`dict-v2.1.19`) SQLite dictionaries (Pinyin, Wubi 86/98, English, Emoji, and kaomoji) plus dual reranking models (`keyboard-model.bin` and `settled-model.bin`). Confirming setup prepares the dictionaries transactionally on disk while replaying your learned word frequencies and pinned candidates (`⌃⇧P`).
 - **4-tab keyboard settings and candidate layout**: Keyboard settings are organized into four horizontal tabs (`方案与状态` / `拼音设置` / `五笔设置` / `标点与习惯`). Candidates default to a vertical 4-item list with Wubi code hints off by default (toggleable in Wubi settings).
 
-### 2. Cloud voice input (ASR) and non-activating voice capsule
-
-- **MSIME single-key hold gesture and non-activating HUD**: Hold Right Option (`⌥`) to speak, release to transcribe and commit, press Space while holding to lock hands-free mode, or press `Option + another key` to yield immediately to shortcuts (`ChordCancel`). Streams 16 kHz mono WAV audio from memory while displaying a floating non-activating voice capsule that never steals focus from your active text field.
-- **Three cloud ASR routes and automatic hotword injection**: Built-in support for **OpenAI (`gpt-transcribe`), Google Gemini (`gemini-3.5-transcribe`), and OpenAI Account Login (Codex CLI ChatGPT Dictation)**. Owltype automatically extracts up to 800 UTF-8 bytes of personal hotwords from your pinned words, custom phrases, and top learned vocabulary to boost recognition accuracy.
-- **Optional DeepSeek speech polishing**: Cleans filler words, fixes homophone typos, and restores punctuation with a 4.0-second hard timeout and generation-isolated callbacks, falling back to the raw transcript on timeout or network error.
-
-### 3. AI candidates, Jev reranking, and AI writing panel
+### 2. AI candidates, Jev reranking, and AI writing panel
 
 - **Generative AI Candidates (`[AI]`)**: When enabled, a 300 ms typing pause sends bounded pre-composition UTF-16 context and the current input code to append a cloud-generated candidate at the end of the first page.
 - **Discriminative Jev Reranking (`[Jev]`)**: Promotes the most contextually appropriate local candidate to the first slot on typing pause without inventing out-of-vocabulary words.
-- **AI writing panel and dual-candidate polishing**: Summon via `⇧K`, the status menu, or `/ai`. Includes 4 polishing styles (preserve meaning, formal, concise, expand) with side-by-side dual candidates (`[1]` / `[2]` quick commit) and 6 quick-reply templates, writing back via IMK direct insertion, Accessibility selection replacement, or clipboard fallback.
+- **AI writing panel and dual-candidate polishing**: Summon via `⌃⇧K`, the status menu, or `/ai`. Includes 4 polishing styles (preserve meaning, formal, concise, expand) with side-by-side dual candidates (`[1]` / `[2]` quick commit) and 6 quick-reply templates, writing back via IMK direct insertion, Accessibility selection replacement, or clipboard fallback.
 
-### 4. Selected-text toolbox (8 actions)
+### 3. Selected-text toolbox (8 actions)
 
 With cloud AI enabled and Accessibility permission granted, the selection toolbar offers eight individually toggleable tools: **Ask Anything**, **Polish**, **Translate**, **Source Verification** (grouped legal, case, and literature portals plus Volcengine Ark / DeepSeek web verification), **Research Assistance**, **Prompt Optimization**, **Task Brief**, and **Publication Formatting**.
 
-### 5. 3-card AI settings and automatic key reuse
+### 4. AI settings and model providers
 
-The **AI** settings page is organized into three cards:
+The **AI** settings page is organized into two cards:
 1. **Model Providers (Configure just one)**: Five core presets (**Qwen, Doubao, OpenAI, Google Gemini, DeepSeek**) with capability badges plus custom OpenAI-compatible endpoints.
-2. **Voice Input · Cloud ASR**: Supports OpenAI, Google Gemini, and OpenAI Account Login (ChatGPT Dictation), and **automatically reuses** your configured Gemini or OpenAI model provider API key when available, with optional dedicated voice keys and automatic DeepSeek key reuse for speech polishing.
-3. **AI Capabilities & Web Search**: Unified toggles for AI candidates, selection tools, Kotone replies, and web search verification.
+2. **AI Capabilities & Web Search**: Unified toggles for AI candidates, the AI dialog panel, and web search verification.
 
 | Appearance | Keyboard input |
 | --- | --- |
@@ -110,7 +103,7 @@ The **AI** settings page is organized into three cards:
 
 ## Installer and recovery
 
-`Owltype-2.5.14.dmg` includes the standalone **OwltypeInstaller (`OwltypeInstaller.app`)** with a two-step onboarding wizard and a bottom **Maintenance & Uninstall** drawer offering four actions:
+`Owltype-2.5.15.dmg` includes the standalone **OwltypeInstaller (`OwltypeInstaller.app`)** with a two-step onboarding wizard and a bottom **Maintenance & Uninstall** drawer offering four actions:
 
 1. **Install / Update**: Installs `/Library/Input Methods/Owltype.app` with administrator privileges, converges the active IMK/TIS session without blocking, and guides you through enabling the input source.
 2. **Repair Install (Keep dictionaries & settings)**: Reinstalls the bundle and refreshes LaunchServices, InputMethodKit, and TIS registrations while keeping all user data intact.
@@ -119,9 +112,11 @@ The **AI** settings page is organized into three cards:
 
 ---
 
-## Recent updates (2.5.14)
+## Recent updates (2.5.15)
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
+
+- **2.5.15 (2026-12-15)** — Remove the voice input subsystem and microphone capability (`NSMicrophoneUsageDescription` and `com.apple.security.device.audio-input`) so Owltype never opens the microphone or forces Bluetooth headphones into HFP mode; keep `agent-bridge` v2 `voiceInputEnabled: false` compatibility and enforce zero microphone/audio-capture APIs via manifest and unit-test guards. (#479)
 
 - **2.5.14 (2026-12-15)** — Deep-domain Agent Bridge (`owltype_snapshot`, `owltype_query`, and opt-in `OwlAgentAllowConfigWrite`-gated `owltype_act` across 8 schema-derived MCP tools with verified parent-process provenance), multicall `--json` CLI inside `Contents/Helpers/owltype-mcp` (symlinkable to `~/.local/bin/owltype` from Settings), centralized `OwlAccessibilityID` + semantic `accessibilityValue` + `AXPress` coverage across Settings and floating panels, and read-only redacted `ax-snapshot`. (#473, #474, #475)
 
@@ -140,8 +135,8 @@ See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 ## Privacy boundary
 
 - **Everyday typing stays on-device**: Keystrokes, composition, candidate ranking, dictionary preparation, and snippet expansion run locally without uploading your typing data.
-- **Cloud AI and voice are off by default**: Network requests occur only when you explicitly trigger voice recording, a selection action, or the AI writing panel, or when you separately enable opt-in AI Candidates.
-- **Strict context bounds**: Requests include only the text or prompt you submit (or bounded pre-composition UTF-16 context and local hotwords when AI Candidates or Voice ASR is active). Owltype never captures screenshots, unrelated windows, or browsing history.
+- **Cloud AI is off by default**: Network requests occur only when you explicitly trigger a selection action or the AI writing panel, or when you separately enable opt-in AI Candidates. Owltype never requests or accesses the microphone.
+- **Strict context bounds**: Requests include only the text or prompt you submit (or bounded pre-composition UTF-16 context when AI Candidates is active). Owltype never captures screenshots, unrelated windows, or browsing history.
 - **API keys live in macOS Keychain**: Secrets are stored in the system Keychain, never in plain-text preference files.
 
 See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md) for details.
@@ -150,8 +145,8 @@ See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md) for details.
 
 ## Project and feedback
 
-- **Installer downloads**: [Website & Downloads](https://responsay.com/owltype/) · [Direct DMG Download (2.5.14)](https://downloads.responsay.com/owltype/releases/2.5.14/Owltype-2.5.14.dmg) · [Direct PKG Download (2.5.14)](https://downloads.responsay.com/owltype/releases/2.5.14/Owltype.pkg)
-- **Issues & testing feedback**: [GitHub Issues](https://github.com/semantic-craft/owltype-macos/issues). When reporting an issue, please include your Owltype version (for example, `2.5.14`), macOS version, chip architecture, host application, and steps to reproduce.
+- **Installer downloads**: [Website & Downloads](https://responsay.com/owltype/) · [Direct DMG Download (2.5.15)](https://downloads.responsay.com/owltype/releases/2.5.15/Owltype-2.5.15.dmg) · [Direct PKG Download (2.5.15)](https://downloads.responsay.com/owltype/releases/2.5.15/Owltype.pkg)
+- **Issues & testing feedback**: [GitHub Issues](https://github.com/semantic-craft/owltype-macos/issues). When reporting an issue, please include your Owltype version (for example, `2.5.15`), macOS version, chip architecture, host application, and steps to reproduce.
 - **Progress page**: [Alignment & Delivery Progress](progress/index.html)
 - **Windows edition**: [semantic-craft/owltype-win](https://github.com/semantic-craft/owltype-win) (maintained independently).
 
