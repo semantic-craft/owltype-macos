@@ -67,8 +67,6 @@ extension OwlAppCore {
     catch { preconditionFailure("Invalid native App core payload") }
   }
 
-  static let defaultKeyboard: EffectiveKeyboard = required(["operation": "keyboard_effective", "raw": [:]])
-
   static func required<Value: Decodable>(_ request: [String: Any]) -> Value {
     do { return try call(request) } catch { preconditionFailure("Incompatible Owltype App core ABI: \(error)") }
   }

@@ -1,6 +1,6 @@
 pub mod app_input_memory;
 pub mod commit_transform;
-mod dollar_fragment;
+pub mod dollar_fragment;
 pub mod emoji;
 pub mod forced_finalize;
 pub mod hotkey;

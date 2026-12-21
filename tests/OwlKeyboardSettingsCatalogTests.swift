@@ -87,16 +87,24 @@ final class OwlKeyboardSettingsCatalogTests: XCTestCase {
     XCTAssertEqual(OwlKeyboardSwitch.cjkPunctToggle.row.application, .sessionOption(.asciiPunct))
 
     // The FFI ignores unknown option names, so a typo would silently do nothing: every name must
-    // be an explicit arm of its `set_option` match.
-    let ffi = URL(fileURLWithPath: #filePath)
+    // be handled either by `apply_session_option` in `lib.rs` or staged in `configure` in
+    // `session_runtime.rs`.
+    let ffiDir = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()
       .deletingLastPathComponent()
-      .appendingPathComponent("rust/crates/owl-msime-ffi/src/lib.rs")
-    let source = try String(contentsOf: ffi, encoding: .utf8)
+      .appendingPathComponent("rust/crates/owl-msime-ffi/src")
+    let libSource = try String(contentsOf: ffiDir.appendingPathComponent("lib.rs"), encoding: .utf8)
+    let runtimeSource = try String(
+      contentsOf: ffiDir.appendingPathComponent("session_runtime.rs"), encoding: .utf8)
     for option in OwlKeyboardSwitch.engineOptions {
-      XCTAssertTrue(source.contains("\"\(option.name)\" =>"), "FFI has no set_option arm for \(option.name)")
+      let handledInLib = libSource.contains("\"\(option.name)\" =>")
+      let handledInConfigure = runtimeSource.contains("flag(\"\(option.name)\"")
+        || runtimeSource.contains(".get(\"\(option.name)\"")
+      XCTAssertTrue(
+        handledInLib || handledInConfigure,
+        "FFI has no set_option / configure handler for \(option.name)")
     }
-    XCTAssertTrue(source.contains("\"\(EngineOption.asciiPunct.rawValue)\" =>"))
+    XCTAssertTrue(libSource.contains("\"\(EngineOption.asciiPunct.rawValue)\" =>"))
   }
 
   func testDirectWritesAndRemovalsInvalidateWarmCaches() {

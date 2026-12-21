@@ -21,42 +21,6 @@ char *owl_msime_smart_punctuation_json(const char *request);
  */
 typedef struct OwlMsimeSession OwlMsimeSession;
 
-OwlMsimeSession *owl_msime_session_create(
-    const char *pinyin_db_path,
-    const char *english_db_path,
-    const char *user_data_dir,
-    uint32_t page_size
-);
-
-/*
- * Creates a session over four exact, non-overlapping EngineOptions roots.
- * Every root is created if absent and used as given: no msime-* child is
- * appended. Their existing ancestors are resolved before any directory is
- * created, so the supplied strings need not already be canonical. Paths
- * containing ".." are rejected before writes.
- *
- * On success, returns an opaque session and leaves *error_out NULL when
- * error_out is non-NULL. On failure, returns NULL; when error_out is
- * non-NULL it receives a newly allocated UTF-8 message that the caller frees
- * with owl_msime_string_free. Pass NULL for error_out when no message is
- * needed.
- *
- * The returned session does not own or delete any of these roots. A caller
- * may remove a disposable runtime root only after owl_msime_session_destroy;
- * the persistent user_data_dir must outlive runtime updates and lease
- * releases. page_size 0 means 5 and other values clamp to 1...10.
- */
-OwlMsimeSession *owl_msime_session_create_with_roots(
-    const char *pinyin_db_path,
-    const char *english_db_path,
-    const char *resources_dir,
-    const char *user_data_dir,
-    const char *cache_dir,
-    const char *dictionaries_dir,
-    uint32_t page_size,
-    char **error_out
-);
-
 /*
  * Prepares an upstream dictionary generation and creates one session over it.
  * resources_dir must contain msime-pinyin.db and msime-english.db directly.
@@ -66,20 +30,8 @@ OwlMsimeSession *owl_msime_session_create_with_roots(
  * [0-9A-Za-z_-]. user_data_dir and cache_dir must be exact, non-overlapping
  * absolute roots.
  *
- * The legacy and explicit-roots constructors above are unchanged. On failure,
- * this entry returns NULL and, when error_out is non-NULL, stores a newly
+ * On failure returns NULL and, when error_out is non-NULL, stores a newly
  * allocated UTF-8 message released by owl_msime_string_free.
- */
-OwlMsimeSession *owl_msime_session_create_with_generation(
-    const char *resources_dir,
-    const char *user_data_dir,
-    const char *cache_dir,
-    const char *content_id,
-    uint32_t page_size,
-    char **error_out
-);
-
-/* Same generation lifecycle, with a separate immutable auxiliary catalog root.
  * resources_dir supplies the main/English dictionaries to stage and replay.
  * auxiliary_resources_dir supplies bundled catalogs (including msime-others.db),
  * is never written, and must not overlap writable roots. Existing generations
@@ -94,6 +46,35 @@ OwlMsimeSession *owl_msime_session_create_with_auxiliary_resources(
     uint32_t page_size,
     char **error_out
 );
+
+/* NSEvent keyDown (10) or flagsChanged (12), with the first Unicode scalar
+ * of each string or UINT32_MAX if absent. Type 0 is reserved for synthetic
+ * replay. Pass back armed/fragment until the host resets them. */
+typedef struct {
+    uint64_t flags;
+    uint64_t last_flags;
+    uint32_t characters;
+    uint32_t ignoring;
+    uint16_t key_code;
+    uint8_t event_type;
+    bool ascii;
+    bool full_shape;
+    bool linear;
+    bool shuangpin;
+    bool shift_switch;
+    bool old_caps;
+    bool slash_menu;
+    bool angle_menu;
+    bool select23;
+    bool minus_equals;
+    bool brackets;
+    bool comma_period;
+    bool armed;
+    bool fragment;
+} OwlMsimeKeyEvent;
+
+/* One synchronous routing step. Free the JSON result with owl_msime_string_free. */
+char *owl_msime_session_key_json(OwlMsimeSession *session, OwlMsimeKeyEvent event);
 
 void owl_msime_session_destroy(OwlMsimeSession *session);
 

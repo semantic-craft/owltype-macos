@@ -79,37 +79,24 @@ pub const MODIFIER_KEYCODES: &[u16] = &[
     0x3f, // Function
 ];
 
-pub fn resolve_key_chars<'a>(
-    characters_ignoring_modifiers: Option<&'a str>,
-    characters: Option<&'a str>,
+/// Shared by the JSON classifier and the native session. Only the leading
+/// scalars are relevant, so the native path need not allocate three Strings.
+pub fn classify_key_fields(
+    event_type: &str,
+    key_code: u16,
+    characters: Option<char>,
+    ignoring: Option<char>,
     modifiers: u64,
-) -> Option<&'a str> {
-    let mut key_chars = characters_ignoring_modifiers;
-    let capital_modifiers = (modifiers & !(NS_SHIFT_FLAG | NS_CAPS_LOCK_FLAG)) == 0;
-    if let Some(first_char) = key_chars.and_then(|s| s.chars().next()) {
-        if (capital_modifiers && !first_char.is_alphabetic())
-            || (!capital_modifiers && !first_char.is_ascii())
-        {
-            key_chars = characters;
-        }
-    }
-    key_chars
-}
-
-pub fn classify_user_action_with<F>(event: &RawKeyEvent, osx_keycode_to_engine: F) -> UserAction
-where
-    F: Fn(u16, Option<char>, bool, bool) -> u32,
-{
-    let modifiers = event.modifier_flags;
-    let changes = event.last_modifiers ^ modifiers;
-
-    match event.event_type.as_str() {
+    last_modifiers: u64,
+) -> UserAction {
+    let changes = last_modifiers ^ modifiers;
+    match event_type {
         "flagsChanged" => {
-            if event.last_modifiers == modifiers {
+            if last_modifiers == modifiers {
                 return UserAction::FlagsUnchanged;
             }
             let mut engine_modifiers = osx_modifiers_to_engine(modifiers);
-            let mut key_code = event.key_code;
+            let mut key_code = key_code;
             if !MODIFIER_KEYCODES.contains(&key_code) {
                 match infer_modifier_keycode(changes) {
                     Some(inferred) => key_code = inferred,
@@ -156,16 +143,16 @@ where
             if modifiers & NS_COMMAND_FLAG != 0 {
                 return UserAction::CommandPassthrough;
             }
-            let key_chars = resolve_key_chars(
-                event.characters_ignoring_modifiers.as_deref(),
-                event.characters.as_deref(),
-                modifiers,
-            );
-            let Some(first_char) = key_chars.and_then(|s| s.chars().next()) else {
-                return UserAction::Ignored;
+            let Some(base) = ignoring else { return UserAction::Ignored };
+            let capital_only = modifiers & !(NS_SHIFT_FLAG | NS_CAPS_LOCK_FLAG) == 0;
+            let resolved = if (capital_only && !base.is_alphabetic()) || (!capital_only && !base.is_ascii()) {
+                characters
+            } else {
+                Some(base)
             };
+            let Some(first_char) = resolved else { return UserAction::Ignored };
             let engine_keycode = osx_keycode_to_engine(
-                event.key_code,
+                key_code,
                 Some(first_char),
                 modifiers & NS_SHIFT_FLAG != 0,
                 modifiers & NS_CAPS_LOCK_FLAG != 0,
@@ -293,7 +280,14 @@ pub fn osx_keycode_to_engine(keycode: u16, keychar: Option<char>, shift: bool, c
 }
 
 pub fn classify_user_action(event: &RawKeyEvent) -> UserAction {
-    classify_user_action_with(event, osx_keycode_to_engine)
+    classify_key_fields(
+        &event.event_type,
+        event.key_code,
+        event.characters.as_deref().and_then(|s| s.chars().next()),
+        event.characters_ignoring_modifiers.as_deref().and_then(|s| s.chars().next()),
+        event.modifier_flags,
+        event.last_modifiers,
+    )
 }
 
 pub fn classify_user_action_value(val: &Value) -> Result<UserAction, String> {

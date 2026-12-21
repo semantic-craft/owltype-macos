@@ -1,26 +1,8 @@
-//
-//  OwlUserAction.swift
-//  Owltype
-//
-//  The PURE key-event classifier (task 06-22-pure-input-pipeline-refactor).
-//
-//  Pipeline:  NSEvent → OwlUserAction (PURE classify) → feed the engine (processKey, stateful)
-//             → OwlClientAction[] → apply(client) (single side-effect point).
-//
-//  This file owns ONLY the "what semantic action is this key event?" decision, lifted verbatim
-//  out of `OwlInputController.handle()` (the `keyChars`/`capitalModifiers` character resolution
-//  and the flagsChanged press/release ordering buffer). It is a pure value enum + a pure
-//  classifier: no AppKit-instance state is held, no engine, no IMK. Reading an `NSEvent`'s
-//  fields as classifier INPUT is fine (mirrors azooKey's `KeyEventCore`); the classifier itself
-//  works on plain value fields (`OwlKeyEvent`) so it is fully unit-testable headless.
-//
-//  IMPORTANT (the task's hard constraint): The engine still owns ALL conversion state
-//  (`EngineComposition` via `InputEngine`). This is NOT a `OwlInputState` reducer — it only classifies
-//  a single raw key event into the rime keycode/modifier pair(s) the controller must feed
-//  the engine, plus the press/release ORDERING for flagsChanged. State stays in the engine.
-//
+// Raw macOS input for the session. The standalone classifier remains available
+// for host-only interception and replay, where no engine mutation is wanted.
 
 import AppKit
+import Carbon
 
 /// A de-platformed snapshot of the fields `handle()` reads off an `NSEvent`, so the classifier
 /// is pure (mirrors azooKey's `KeyEventCore`). `lastModifiers` is the controller's previously
@@ -71,8 +53,39 @@ struct OwlKeyEvent: Equatable {
   }
 }
 
-/// The semantic action a raw key event maps to. The controller feeds the resulting rime
-/// keycode/modifier pair(s) to the engine (which owns conversion state) and then runs `engineUpdate`.
+extension OwlKeyEvent {
+  /// Host punctuation, overlay selection and rerank triggers only. The session
+  /// always receives the original fields, including the keyboard layout.
+  var hostKey: (UInt32, UInt32)? {
+    guard let scalar = charactersIgnoringModifiers?.unicodeScalars.first else { return nil }
+    // For ambiguous layouts the host must use the same physical fallback as
+    // the session, e.g. a Cyrillic letter inside a marked punctuation pair.
+    // The extended macOS key range (0x40...) includes the keypad and JIS keys.
+    if !scalar.isASCII || characters != charactersIgnoringModifiers
+      || Int(keyCode) == kVK_ISO_Section || keyCode >= 0x40 {
+      guard case let .keyDown(key, flags) = OwlUserActionClassifier.classify(self) else { return nil }
+      return (key, flags)
+    }
+    var flags: UInt32 = 0
+    if modifierFlags.contains(.control) { flags |= kControlMask.rawValue }
+    if modifierFlags.contains(.option) { flags |= kAltMask.rawValue }
+    if modifierFlags.contains(.shift) { flags |= kShiftMask.rawValue }
+    if modifierFlags.contains(.capsLock) { flags |= kLockMask.rawValue }
+    switch Int(keyCode) {
+    case kVK_Delete: return (UInt32(XK_BackSpace), flags)
+    case kVK_Return: return (UInt32(XK_Return), flags)
+    case kVK_Space: return (UInt32(XK_space), flags)
+    default:
+      if (97...122).contains(scalar.value) && modifierFlags.contains(.shift) != modifierFlags.contains(.capsLock) {
+        return (scalar.value - 32, flags)
+      }
+      return (scalar.value, flags)
+    }
+  }
+}
+
+/// Read-only interpretation for host shortcuts and replay. Live session input
+/// always carries the original key event.
 enum OwlUserAction: Equatable {
   /// A real key press to feed the engine. `engineKeycode == 0` is NOT produced (the classifier drops
   /// it, matching the old `if engineKeycode != 0` guard); a non-zero keycode here is always fed.
@@ -125,8 +138,7 @@ enum OwlUserAction: Equatable {
   }
 }
 
-/// The pure classifier. Lifted verbatim from `OwlInputController.handle()`; reuses the existing
-/// `OwlKeycode` helpers in `MacOSKeyCodes.swift` (never reimplements key translation).
+/// Standalone classification for the automatic expansion replay buffer.
 enum OwlUserActionClassifier {
 
   /// Classify a de-platformed key event. PURE: no engine, no IMK, no `NSScreen`.

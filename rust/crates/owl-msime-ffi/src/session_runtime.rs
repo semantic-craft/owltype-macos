@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, CStr, CString};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use msime_engine::host::{
 use msime_engine::{
     advise_generation_page_cache, ensure_english_schema, ensure_wubi_merged,
     reject_redirected_directory, roots_overlap, GenerationPrefetch, RuntimePaths, SchemeSet,
-    SchemeType, ShuangpinCustomTable, ShuangpinProfileKind,
+    QuickPhraseEntry, SchemeType, ShuangpinCustomTable, ShuangpinProfileKind,
 };
 use msime_input_runtime::{Action, Runtime, View};
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,10 @@ use crate::session_roots::{
 };
 
 pub struct OwlMsimeSession {
+    pub(crate) caps_toggle: bool,
+    pub(crate) dollar_tokens: Vec<String>,
+    #[cfg(test)]
+    pub(crate) rebuilds: usize,
     pub(crate) runtime: Runtime<EngineSession>,
     pub(crate) rerank: rerank::RerankState,
     pub(crate) options: EngineOptions,
@@ -51,8 +55,11 @@ pub struct OwlMsimeSession {
     pub(crate) _temp_dir: Option<TempDir>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub(crate) struct ActionPayload {
+    #[serde(default)]
+    pub(crate) options: HashMap<String, bool>,
+    pub(crate) candidate_mode: Option<String>,
     pub(crate) op: String,
     #[serde(default)]
     pub(crate) ch: Option<String>,
@@ -391,7 +398,6 @@ pub(crate) fn is_known_pinyin_scheme(name: &str) -> bool {
     matches!(name, "quanpin" | "wubi" | "wubi_pinyin") || shuangpin_profile_for_name(name).is_some()
 }
 
-
 impl OwlMsimeSession {
     pub fn create(
         pinyin_db_path: &str,
@@ -600,6 +606,10 @@ impl OwlMsimeSession {
         })));
 
         Ok(Self {
+            caps_toggle: false,
+            dollar_tokens: Vec::new(),
+            #[cfg(test)]
+            rebuilds: 0,
             runtime,
             rerank: rerank::RerankState::default(),
             options,
@@ -701,7 +711,10 @@ impl OwlMsimeSession {
         }
     }
 
-    pub(crate) fn open_punctuation_menu(&mut self, trigger: char) -> Result<SnapshotResponseDto, String> {
+    pub(crate) fn open_punctuation_menu(
+        &mut self,
+        trigger: char,
+    ) -> Result<SnapshotResponseDto, String> {
         if PunctuationMenu::new(trigger, 0).is_none() {
             return Err(format!("unsupported punctuation menu trigger: {trigger}"));
         }
@@ -820,7 +833,11 @@ impl OwlMsimeSession {
         self.build_punctuation_menu_snapshot(true, None, false)
     }
 
-    pub(crate) fn peek_punctuation_candidates(&self, start: usize, count: usize) -> SnapshotResponseDto {
+    pub(crate) fn peek_punctuation_candidates(
+        &self,
+        start: usize,
+        count: usize,
+    ) -> SnapshotResponseDto {
         let mut dto = self.build_punctuation_menu_snapshot(true, None, false);
         let Some(menu) = self.punctuation_menu.as_ref() else {
             return dto;
@@ -856,7 +873,11 @@ impl OwlMsimeSession {
         dto.consumed = true;
     }
 
-    pub(crate) fn sync_pinned_state_for_upcoming_input(&self, next_input: String, caret_at_end: bool) {
+    pub(crate) fn sync_pinned_state_for_upcoming_input(
+        &self,
+        next_input: String,
+        caret_at_end: bool,
+    ) {
         if let Ok(mut guard) = self.pinned_state.lock() {
             guard.enabled = self.input_mode == "chinese" && self.pinyin_scheme == "quanpin";
             guard.active_input = next_input;
@@ -904,78 +925,208 @@ impl OwlMsimeSession {
         Ok(merged)
     }
 
-    pub(crate) fn rebuild_engine_if_needed(&mut self) -> Result<(), String> {
-        self.rebuild_engine_if_needed_with_force(false)
+    fn host_phrases(&self, packed: &str) -> Result<Vec<QuickPhraseEntry>, String> {
+        let mut seen = HashSet::new();
+        let mut rows = Vec::new();
+        for line in packed.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let parts: Vec<&str> = line.split('\t').collect();
+            if parts.len() < 2 {
+                continue;
+            }
+            let phrase = parts[0].trim();
+            let code = parts[1].trim().to_ascii_lowercase();
+            if phrase.is_empty()
+                || code.is_empty()
+                || !code.chars().all(|c| c.is_ascii_alphabetic())
+            {
+                continue;
+            }
+            if seen.insert((code.clone(), phrase)) {
+                rows.push(QuickPhraseEntry { key: code, text: phrase.to_owned(), position: None });
+            }
+        }
+
+        // Host phrases are merged from EngineOptions at query time. Importing them into
+        // quick_parases loses provenance and can delete or duplicate identical base rows.
+        // Migrate rows written by the earlier implementation, then keep the host table
+        // solely in runtime state.
+        let user_journal =
+            Path::new(&self.options.user_data).join(msime_engine::assets::USER_JOURNAL);
+        reconcile_quick_phrases(
+            &self.source_pinyin_path,
+            &self.staged_pinyin_path,
+            &user_journal,
+            QuickPhraseReconciliation::LegacyOnly,
+        )?;
+
+        Ok(rows)
     }
 
-    pub(crate) fn rebuild_engine_if_needed_with_force(&mut self, force: bool) -> Result<(), String> {
-        let desired_scheme_kind = if self.input_mode == "wubi" {
+    /// Stage all rebuild-sensitive settings before touching the live composition.
+    /// Single-setting clients use the same transaction as schema selection.
+    pub(crate) fn configure(&mut self, mut patch: ActionPayload) -> Result<(), String> {
+        use msime_engine::{fuzzy_rule, host::check_shuangpin_custom_profile, WubiProfileKind};
+        match patch.op.as_str() {
+            "set_option" => {
+                let name = patch.name.take().ok_or("set_option requires name")?;
+                patch.options.insert(name, patch.value.unwrap_or(false));
+            }
+            "set_wubi_candidate_mode" => {
+                patch.candidate_mode = Some(
+                    patch
+                        .mode
+                        .take()
+                        .ok_or("set_wubi_candidate_mode requires mode")?,
+                )
+            }
+            "set_input_mode" if patch.mode.is_none() => {
+                return Err("set_input_mode requires mode".into())
+            }
+            "set_wubi_profile" if patch.profile.is_none() => {
+                return Err("set_wubi_profile requires profile".into())
+            }
+            "set_pinyin_scheme" if patch.scheme.is_none() => {
+                return Err("set_pinyin_scheme requires scheme".into())
+            }
+            "set_page_size" if patch.page_size.is_none() => {
+                return Err("set_page_size requires page_size".into())
+            }
+            "set_host_phrases" => {
+                patch.text.get_or_insert_default();
+            }
+            "set_fuzzy_rules" => {
+                patch.mask.get_or_insert(0);
+            }
+            _ => {}
+        }
+        let select = patch.op == "configure" && patch.mode.is_some();
+        let mode = patch.mode.unwrap_or_else(|| self.input_mode.clone());
+        if !matches!(mode.as_str(), "chinese" | "english" | "wubi") {
+            return Err(format!("UNKNOWN_INPUT_MODE: {mode}"));
+        }
+        let scheme = patch.scheme.unwrap_or_else(|| self.pinyin_scheme.clone());
+        if !is_known_pinyin_scheme(&scheme) {
+            return Err(format!("UNKNOWN_PINYIN_SCHEME: {scheme}"));
+        }
+        let candidate_mode = match patch.candidate_mode.as_deref() {
+            Some("singleFirst" | "single_first") => "single_first",
+            Some("singleOnly" | "single_only") => "single_only",
+            Some(_) => "normal",
+            None => &self.wubi_candidate_mode,
+        }
+        .to_owned();
+        let page = patch
+            .page_size
+            .map(clamp_page_size)
+            .unwrap_or(self.page_size);
+        let flag = |name: &str, current| patch.options.get(name).copied().unwrap_or(current);
+        let learning = flag("wubi_user_dict_learning", self.wubi_user_dict_learning);
+        let mut next = self.options.clone();
+        let wubi = mode == "wubi";
+        let profile = shuangpin_profile_for_name(&scheme);
+        let kind = if wubi {
             SchemeType::Wubi
-        } else if shuangpin_profile_for_name(&self.pinyin_scheme).is_some() {
+        } else if profile.is_some() {
             SchemeType::Shuangpin
         } else {
             SchemeType::Quanpin
         };
-        let desired_scheme = desired_scheme_kind as u8;
-        let desired_enabled = SchemeSet::of(&[desired_scheme_kind]);
-        let desired_profile = shuangpin_profile_for_name(&self.pinyin_scheme)
-            .unwrap_or(ShuangpinProfileKind::Xiaohe) as u8;
-        let desired_wubi_mixed = self.input_mode == "wubi" && self.pinyin_scheme == "wubi_pinyin";
-        let desired_single_only =
-            self.input_mode == "wubi" && self.wubi_candidate_mode == "single_only";
-        let desired_learning = if self.input_mode == "wubi" {
-            self.wubi_user_dict_learning
+        next.scheme = kind as u8;
+        next.enabled_schemes = SchemeSet::of(&[kind]);
+        next.shuangpin_profile = profile.unwrap_or(ShuangpinProfileKind::Xiaohe) as u8;
+        if scheme != "custom" {
+            next.shuangpin_custom_profile = None;
+        } else if select
+            || patch.op == "set_pinyin_scheme"
+            || patch.custom_profile.is_some()
+            || self.pinyin_scheme != scheme
+        {
+            let table = ShuangpinCustomTable::from(
+                patch
+                    .custom_profile
+                    .ok_or("INVALID_CUSTOM_SHUANGPIN_PROFILE: missing table")?,
+            );
+            check_shuangpin_custom_profile(&table)
+                .map_err(|e| format!("INVALID_CUSTOM_SHUANGPIN_PROFILE: {e}"))?;
+            next.shuangpin_custom_profile = Some(table);
+        }
+        if let Some(name) = patch.profile {
+            next.wubi_profile = WubiProfileKind::from_name(&name)
+                .ok_or("set_wubi_profile requires wubi86 or wubi98 profile")?
+                as u8;
+        }
+        next.wubi_mixed_pinyin = wubi && scheme == "wubi_pinyin";
+        next.single_character_only = wubi && candidate_mode == "single_only";
+        next.learning = !wubi || learning;
+        next.wubi_z_wildcard = flag("wubi_z_wildcard", next.wubi_z_wildcard);
+        if let Some(&enabled) = patch.options.get("pinyin_autocorrect") {
+            next.autocorrect_transposition = enabled;
+            next.autocorrect_neighbor = enabled;
+        }
+        if let Some(mask) = patch.mask {
+            next.fuzzy_pinyin_rules = mask & fuzzy_rule::ALL;
+        }
+        if let Some(text) = patch.text {
+            next.quick_phrase_table = self.host_phrases(&text)?;
+        }
+        let merged = (wubi || matches!(scheme.as_str(), "wubi" | "wubi_pinyin"))
+            && self.ensure_wubi_ready()?;
+        let rebuild = merged || next != self.options;
+        next.first_page_rows = usize::from(page);
+        let replacement = if rebuild {
+            next.quick_phrase_candidates =
+                flag("quick_phrase_candidates", self.quick_phrase_candidates);
+            #[cfg(test)]
+            {
+                self.rebuilds += 1;
+            }
+            let mut engine = EngineSession::new(&next).map_err(|e| e.to_string())?;
+            engine.set_wubi_z_pinyin_lookup(flag(
+                "wubi_z_reverse_lookup",
+                self.wubi_z_reverse_lookup,
+            ));
+            Some(engine)
         } else {
-            true
+            None
         };
 
-        if force
-            || self.options.scheme != desired_scheme
-            || self.options.enabled_schemes != desired_enabled
-            || self.options.shuangpin_profile != desired_profile
-            || self.options.wubi_mixed_pinyin != desired_wubi_mixed
-            || self.options.single_character_only != desired_single_only
-            || self.options.learning != desired_learning
-        {
-            let _ = self.runtime.dispatch(Action::Command(Command::Cancel));
-            self.options.scheme = desired_scheme;
-            self.options.enabled_schemes = desired_enabled;
-            self.options.quick_phrase_candidates = self.quick_phrase_candidates;
-            self.options.shuangpin_profile = desired_profile;
-            self.options.wubi_mixed_pinyin = desired_wubi_mixed;
-            self.options.single_character_only = desired_single_only;
-            self.options.learning = desired_learning;
-            self.options.first_page_rows = usize::from(self.page_size);
-            let mut new_engine = EngineSession::new(&self.options).map_err(|e| e.to_string())?;
-            new_engine.set_wubi_z_pinyin_lookup(self.wubi_z_reverse_lookup);
+        if select || rebuild {
             self.runtime
-                .replace_engine(new_engine, self.page_size)
+                .dispatch(Action::Command(Command::Cancel))
                 .map_err(|e| e.to_string())?;
+            self.punctuation_menu = None;
+        }
+        if let Some(engine) = replacement {
+            self.runtime
+                .replace_engine(engine, page)
+                .map_err(|e| e.to_string())?;
+        } else if page != self.page_size {
+            self.runtime
+                .set_page_size(page)
+                .map_err(|e| e.to_string())?;
+        }
+        self.options = next;
+        self.page_size = page;
+        self.wubi_user_dict_learning = learning;
+        self.wubi_candidate_mode = candidate_mode;
+        self.pinyin_scheme = scheme;
+        if rebuild || mode != self.input_mode {
+            self.runtime
+                .set_dedicated_english(mode == "english")
+                .map_err(|e| e.to_string())?;
+        }
+        self.input_mode = mode;
+        for (name, value) in patch.options {
+            self.apply_session_option(&name, value)?;
+        }
+        self.sync_pinned_state_from_view(&self.runtime.view());
+        if rebuild {
             self.rerank.engine_replaced(&mut self.runtime)?;
         }
-        let _ = self
-            .runtime
-            .set_wubi_z_pinyin_lookup(self.wubi_z_reverse_lookup);
-        let dedicated_english = self.input_mode == "english";
-        self.runtime
-            .set_dedicated_english(dedicated_english)
-            .map_err(|e| e.to_string())?;
-        let view = self.runtime.view();
-        self.sync_pinned_state_from_view(&view);
-        Ok(())
-    }
-
-    pub(crate) fn force_rebuild_engine(&mut self) -> Result<(), String> {
-        let _ = self.runtime.dispatch(Action::Command(Command::Cancel));
-        self.options.first_page_rows = usize::from(self.page_size);
-        let mut new_engine = EngineSession::new(&self.options).map_err(|e| e.to_string())?;
-        new_engine.set_wubi_z_pinyin_lookup(self.wubi_z_reverse_lookup);
-        self.runtime
-            .replace_engine(new_engine, self.page_size)
-            .map_err(|e| e.to_string())?;
-        self.rerank.engine_replaced(&mut self.runtime)?;
-        let view = self.runtime.view();
-        self.sync_pinned_state_from_view(&view);
         Ok(())
     }
 
@@ -989,5 +1140,4 @@ impl OwlMsimeSession {
         }
         Ok(())
     }
-
 }

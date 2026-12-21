@@ -19,8 +19,8 @@ pub(crate) fn store_ffi_error(error_out: *mut *mut c_char, message: &str) {
     }
 }
 
-#[no_mangle]
-pub extern "C" fn owl_msime_session_create(
+#[cfg(test)]
+pub(crate) fn owl_msime_session_create(
     pinyin_db_path: *const c_char,
     english_db_path: *const c_char,
     user_data_dir: *const c_char,
@@ -44,10 +44,9 @@ pub extern "C" fn owl_msime_session_create(
 /// # Safety
 /// Each non-null string pointer must be readable through its terminating NUL.
 /// A non-null `error_out` must point to writable storage for one pointer.
-#[no_mangle]
-pub unsafe extern "C" fn owl_msime_session_create_with_roots(
+#[cfg(test)]
+pub(crate) unsafe fn owl_msime_session_create_with_roots(
     pinyin_db_path: *const c_char,
-    english_db_path: *const c_char,
     resources_dir: *const c_char,
     user_data_dir: *const c_char,
     cache_dir: *const c_char,
@@ -65,14 +64,13 @@ pub unsafe extern "C" fn owl_msime_session_create_with_roots(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let created = catch_unwind(AssertUnwindSafe(|| {
         let pinyin = cstr_to_string(pinyin_db_path).unwrap_or_default();
-        let english = cstr_to_string(english_db_path).unwrap_or_default();
         let resources = cstr_to_string(resources_dir).unwrap_or_default();
         let user = cstr_to_string(user_data_dir).unwrap_or_default();
         let cache = cstr_to_string(cache_dir).unwrap_or_default();
         let dictionaries = cstr_to_string(dictionaries_dir).unwrap_or_default();
         OwlMsimeSession::create_with_explicit_roots(
             &pinyin,
-            &english,
+            "",
             &resources,
             &user,
             &cache,
@@ -98,8 +96,8 @@ pub unsafe extern "C" fn owl_msime_session_create_with_roots(
 /// # Safety
 /// Each non-null string pointer must be readable through its terminating NUL.
 /// A non-null `error_out` must point to writable storage for one pointer.
-#[no_mangle]
-pub unsafe extern "C" fn owl_msime_session_create_with_generation(
+#[cfg(test)]
+pub(crate) unsafe fn owl_msime_session_create_with_generation(
     resources_dir: *const c_char,
     user_data_dir: *const c_char,
     cache_dir: *const c_char,
@@ -342,4 +340,16 @@ pub unsafe extern "C" fn owl_msime_string_free(ptr: *mut c_char) {
             }
         }
     }));
+}
+
+#[no_mangle]
+pub extern "C" fn owl_msime_session_key_json(
+    session: *mut OwlMsimeSession,
+    event: crate::OwlMsimeKeyEvent,
+) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        with_session(session, |s| into_c_string_ptr(&s.route_event(event)))
+            .unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }

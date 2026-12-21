@@ -5,7 +5,6 @@ use owl_msime_ffi::*;
 use serde_json::{json, Value};
 use std::ffi::{c_char, CStr, CString};
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 fn response(raw: *mut c_char) -> Value {
     assert!(!raw.is_null());
@@ -29,7 +28,8 @@ impl Session {
         .collect();
         let mut error = std::ptr::null_mut();
         let session = unsafe {
-            owl_msime_session_create_with_generation(
+            owl_msime_session_create_with_auxiliary_resources(
+                strings[0].as_ptr(),
                 strings[0].as_ptr(),
                 strings[1].as_ptr(),
                 strings[2].as_ptr(),
@@ -55,8 +55,7 @@ impl Session {
             action.as_ptr(),
         ))
     }
-    fn configure(&self, model: Option<&Path>, digest: &str, expected: &str) -> Duration {
-        let start = Instant::now();
+    fn configure(&self, model: Option<&Path>, digest: &str, expected: &str) {
         let config = CString::new(
             json!({"keyboard": {"enabled": model.is_some(),
             "path": model.map(|p| p.to_str().unwrap()).unwrap_or(""), "expected_sha256": digest},
@@ -74,10 +73,9 @@ impl Session {
                 assert_eq!(status["keyboard"]["attached"], expected == "ready");
                 break;
             }
-            assert!(start.elapsed() < Duration::from_secs(10), "{status}");
-            std::thread::sleep(Duration::from_millis(1));
+            assert_eq!(status["keyboard"]["state"], "loading", "{status}");
+            std::thread::yield_now();
         }
-        start.elapsed()
     }
     fn type_text(&self, input: &str) -> Vec<String> {
         for ch in input.chars() {
@@ -95,10 +93,8 @@ impl Session {
             .collect()
     }
 
-    fn type_phrase(&self) -> ([Vec<String>; 2], Duration) {
-        let start = Instant::now();
-        let candidates = [self.type_text("tadefangji"), self.type_text("an")];
-        (candidates, start.elapsed())
+    fn type_phrase(&self) -> [Vec<String>; 2] {
+        [self.type_text("tadefangji"), self.type_text("an")]
     }
 }
 impl Drop for Session {
@@ -128,20 +124,19 @@ fn official_keyboard_model_matches_pinned_host_order_and_failure_fallback() {
     let plain_prefix = ["他的方剂", "他的防己", "他的方技", "他的", "她的", "它的"];
     let ranked_prefix = ["他的房基", "他的方剂", "他的防己", "他的", "她的", "它的"];
     let off = Session::new(resources);
-    let (actual, off_typing) = off.type_phrase();
+    let actual = off.type_phrase();
     assert_eq!(actual, [plain_prefix, baseline]);
     let cold = Session::new(resources);
-    let cold_load = cold.configure(Some(&keyboard), digest, "ready");
-    let (actual, cold_typing) = cold.type_phrase();
+    cold.configure(Some(&keyboard), digest, "ready");
+    let actual = cold.type_phrase();
     assert_eq!(actual, [ranked_prefix, baseline]);
     // Keep cold alive so this second session really exercises the shared model cache.
     let hot = Session::new(resources);
-    let hot_load = hot.configure(Some(&keyboard), digest, "ready");
-    let (actual, hot_typing) = hot.type_phrase();
+    hot.configure(Some(&keyboard), digest, "ready");
+    let actual = hot.type_phrase();
     assert_eq!(actual, [ranked_prefix, baseline]);
     let selected = hot.action(json!({"op":"select_visible", "index":1}));
     assert_eq!(selected["committed_text"], "她的房间");
-    eprintln!("keyboard off_phrase={off_typing:?}, cold_load={cold_load:?}, hot_load={hot_load:?}, cold_phrase={cold_typing:?}, hot_phrase={hot_typing:?}");
     // A schema rebuild must retain both scorers. Returning to quanpin uses the same oracle.
     assert_eq!(
         cold.action(json!({"op":"set_pinyin_scheme", "scheme":"xiaohe"}))["ok"],
@@ -151,7 +146,7 @@ fn official_keyboard_model_matches_pinned_host_order_and_failure_fallback() {
         cold.action(json!({"op":"set_pinyin_scheme", "scheme":"quanpin"}))["ok"],
         true
     );
-    assert_eq!(cold.type_phrase().0, [ranked_prefix, baseline]);
+    assert_eq!(cold.type_phrase(), [ranked_prefix, baseline]);
     // Disable during active input: refresh without losing raw input or retaining neural rows.
     cold.configure(None, "", "disabled");
     let disabled = response(owl_msime_session_snapshot_json(cold.0));
@@ -182,7 +177,7 @@ fn official_keyboard_model_matches_pinned_host_order_and_failure_fallback() {
             expected,
         );
         assert_eq!(
-            fallback.type_phrase().0,
+            fallback.type_phrase(),
             [plain_prefix, baseline],
             "{failure} must use the same non-neural engine"
         );

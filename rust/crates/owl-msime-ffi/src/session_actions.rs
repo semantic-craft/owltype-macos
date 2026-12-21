@@ -1,18 +1,14 @@
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
-use msime_engine::host::{check_shuangpin_custom_profile, Command};
-use msime_engine::{fuzzy_rule, QuickPhraseEntry, ShuangpinCustomTable, WubiProfileKind};
+use msime_engine::host::Command;
 use msime_input_runtime::{Action, CandidateId};
 use serde_json::{json, Value};
 
 use crate::pinned_transform::PinnedWord;
 use crate::punctuation_menu::PunctuationMenu;
-use crate::session_roots::{reconcile_quick_phrases, QuickPhraseReconciliation};
 use crate::session_runtime::{
-    candidate_comment, clamp_page_size, error_response, is_known_pinyin_scheme,
-    show_wubi_annotation, wubi_hint_prefix, ActionPayload, CandidateDto, HostGenerationNamespace,
-    OwlMsimeSession, SnapshotResponseDto,
+    candidate_comment, error_response, show_wubi_annotation, wubi_hint_prefix, ActionPayload,
+    CandidateDto, HostGenerationNamespace, OwlMsimeSession, SnapshotResponseDto,
 };
 
 impl OwlMsimeSession {
@@ -21,6 +17,10 @@ impl OwlMsimeSession {
             Ok(p) => p,
             Err(err) => return error_response(format!("invalid action_json: {err}")),
         };
+        self.apply_action(payload)
+    }
+
+    pub(crate) fn apply_action(&mut self, payload: ActionPayload) -> SnapshotResponseDto {
         if let Err(error) = self.apply_quick_phrase_preference_if_idle() {
             return error_response(error);
         }
@@ -623,210 +623,22 @@ impl OwlMsimeSession {
                 }
                 self.build_snapshot(self.runtime.view(), true, None, false)
             }
-            "set_host_phrases" => {
-                let packed = payload.text.unwrap_or_default();
-                let mut seen = HashSet::new();
-                let mut rows: Vec<(String, String, i64)> = Vec::new();
-                for line in packed.lines() {
-                    let trimmed = line.trim();
-                    if trimmed.is_empty() || trimmed.starts_with('#') {
-                        continue;
-                    }
-                    let parts: Vec<&str> = line.split('\t').collect();
-                    if parts.len() < 2 {
-                        continue;
-                    }
-                    let phrase = parts[0].trim();
-                    let code = parts[1].trim().to_ascii_lowercase();
-                    if phrase.is_empty()
-                        || code.is_empty()
-                        || !code.chars().all(|c| c.is_ascii_alphabetic())
-                    {
-                        continue;
-                    }
-                    let weight = parts
-                        .get(2)
-                        .and_then(|w| w.trim().parse::<i64>().ok())
-                        .unwrap_or(1_000_000)
-                        .max(1);
-                    let row = (code, phrase.to_owned(), weight);
-                    if seen.insert((row.0.clone(), row.1.clone())) {
-                        rows.push(row);
-                    }
+            "configure"
+            | "set_host_phrases"
+            | "set_fuzzy_rules"
+            | "set_wubi_candidate_mode"
+            | "set_input_mode"
+            | "set_wubi_profile"
+            | "set_pinyin_scheme"
+            | "set_page_size"
+            | "set_option" => match self.configure(payload) {
+                Ok(()) => {
+                    let mut frame = self.snapshot();
+                    frame.consumed = true;
+                    frame
                 }
-
-                // Host phrases are merged from EngineOptions at query time. Importing them into
-                // quick_parases loses provenance and can delete or duplicate identical base rows.
-                // Migrate rows written by the earlier implementation, then keep the host table
-                // solely in runtime state.
-                let user_journal =
-                    Path::new(&self.options.user_data).join(msime_engine::assets::USER_JOURNAL);
-                if let Err(err) = reconcile_quick_phrases(
-                    &self.source_pinyin_path,
-                    &self.staged_pinyin_path,
-                    &user_journal,
-                    QuickPhraseReconciliation::LegacyOnly,
-                ) {
-                    return error_response(err);
-                }
-                let previous_table = std::mem::replace(
-                    &mut self.options.quick_phrase_table,
-                    rows.iter()
-                        .map(|(code, text, _)| QuickPhraseEntry {
-                            key: code.clone(),
-                            text: text.clone(),
-                            position: None,
-                        })
-                        .collect(),
-                );
-                if let Err(err) = self.force_rebuild_engine() {
-                    self.options.quick_phrase_table = previous_table;
-                    let _ = self.force_rebuild_engine();
-                    return error_response(err);
-                }
-                self.build_snapshot(self.runtime.view(), true, None, false)
-            }
-            "set_fuzzy_rules" => {
-                let mask = payload.mask.unwrap_or(0) & fuzzy_rule::ALL;
-                if self.options.fuzzy_pinyin_rules != mask {
-                    self.options.fuzzy_pinyin_rules = mask;
-                    if let Err(err) = self.force_rebuild_engine() {
-                        return error_response(err);
-                    }
-                }
-                self.build_snapshot(self.runtime.view(), true, None, false)
-            }
-            "set_wubi_candidate_mode" => {
-                let Some(mode) = payload.mode else {
-                    return error_response("set_wubi_candidate_mode requires mode");
-                };
-                self.wubi_candidate_mode = match mode.as_str() {
-                    "singleFirst" | "single_first" => "single_first",
-                    "singleOnly" | "single_only" => "single_only",
-                    _ => "normal",
-                }
-                .to_owned();
-                if let Err(err) = self.rebuild_engine_if_needed() {
-                    return error_response(err);
-                }
-                self.build_snapshot(self.runtime.view(), true, None, false)
-            }
-            "set_input_mode" => {
-                let Some(mode) = payload.mode else {
-                    return error_response("set_input_mode requires mode");
-                };
-                let merged = if mode == "wubi" {
-                    match self.ensure_wubi_ready() {
-                        Ok(merged) => merged,
-                        Err(err) => return error_response(err),
-                    }
-                } else {
-                    false
-                };
-                self.input_mode = mode;
-                if let Err(err) = self.rebuild_engine_if_needed_with_force(merged) {
-                    return error_response(err);
-                }
-                self.build_snapshot(self.runtime.view(), true, None, false)
-            }
-            "set_wubi_profile" => {
-                let Some(profile) = payload
-                    .profile
-                    .as_deref()
-                    .and_then(WubiProfileKind::from_name)
-                else {
-                    return error_response("set_wubi_profile requires wubi86 or wubi98 profile");
-                };
-                let previous = self.options.wubi_profile;
-                self.options.wubi_profile = profile as u8;
-                if self.input_mode == "wubi" {
-                    let merged = match self.ensure_wubi_ready() {
-                        Ok(merged) => merged,
-                        Err(err) => {
-                            self.options.wubi_profile = previous;
-                            return error_response(err);
-                        }
-                    };
-                    if previous != profile as u8 || merged {
-                        if let Err(error) = self.force_rebuild_engine() {
-                            self.options.wubi_profile = previous;
-                            let _ = self.force_rebuild_engine();
-                            return error_response(error);
-                        }
-                    }
-                }
-                self.build_snapshot(self.runtime.view(), true, None, false)
-            }
-            "set_pinyin_scheme" => {
-                let Some(scheme) = payload.scheme else {
-                    return error_response("set_pinyin_scheme requires scheme");
-                };
-                if !is_known_pinyin_scheme(&scheme) {
-                    return error_response(format!("UNKNOWN_PINYIN_SCHEME: {scheme}"));
-                }
-                let merged = if matches!(scheme.as_str(), "wubi" | "wubi_pinyin") {
-                    match self.ensure_wubi_ready() {
-                        Ok(merged) => merged,
-                        Err(err) => return error_response(err),
-                    }
-                } else {
-                    false
-                };
-                let custom_profile = if scheme == "custom" {
-                    let Some(table) = payload.custom_profile else {
-                        return error_response("INVALID_CUSTOM_SHUANGPIN_PROFILE: missing table");
-                    };
-                    let table = ShuangpinCustomTable::from(table);
-                    if let Err(error) = check_shuangpin_custom_profile(&table) {
-                        return error_response(format!(
-                            "INVALID_CUSTOM_SHUANGPIN_PROFILE: {error}"
-                        ));
-                    }
-                    Some(table)
-                } else {
-                    None
-                };
-                let previous_scheme = self.pinyin_scheme.clone();
-                let previous_profile = self.options.shuangpin_profile;
-                let previous_custom = self.options.shuangpin_custom_profile.clone();
-                self.pinyin_scheme = scheme;
-                self.options.shuangpin_custom_profile = custom_profile;
-                let rebuild = self.rebuild_engine_if_needed_with_force(
-                    previous_custom != self.options.shuangpin_custom_profile || merged,
-                );
-                if let Err(err) = rebuild {
-                    self.pinyin_scheme = previous_scheme;
-                    self.options.shuangpin_profile = previous_profile;
-                    self.options.shuangpin_custom_profile = previous_custom;
-                    let _ = self.rebuild_engine_if_needed();
-                    return error_response(err);
-                }
-                self.build_snapshot(self.runtime.view(), true, None, false)
-            }
-            "set_page_size" => {
-                let Some(ps) = payload.page_size else {
-                    return error_response("set_page_size requires page_size");
-                };
-                let clamped = clamp_page_size(ps);
-                self.page_size = clamped;
-                self.options.first_page_rows = usize::from(clamped);
-                let _ = self.runtime.set_page_size(clamped);
-                if self.punctuation_menu.is_some() {
-                    self.build_punctuation_menu_snapshot(true, None, false)
-                } else {
-                    self.build_snapshot(self.runtime.view(), true, None, false)
-                }
-            }
-            "set_option" => {
-                let Some(name) = payload.name.as_deref() else {
-                    return error_response("set_option requires name");
-                };
-                let value = payload.value.unwrap_or(false);
-                if let Err(err) = self.apply_session_option(name, value) {
-                    return error_response(err);
-                }
-                self.build_snapshot(self.runtime.view(), true, None, false)
-            }
+                Err(error) => error_response(error),
+            },
             other => error_response(format!("unsupported op: {other}")),
         }
     }

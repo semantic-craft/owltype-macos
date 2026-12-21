@@ -2,6 +2,7 @@
 
 mod app_rpc;
 mod input_ffi;
+mod key_routing;
 mod pinned_transform;
 mod punctuation_menu;
 mod rerank;
@@ -15,6 +16,7 @@ mod smart_punctuation;
 mod ffi_tests;
 
 pub use app_rpc::*;
+pub use key_routing::OwlMsimeKeyEvent;
 pub use input_ffi::*;
 pub use session_runtime::{CandidateDto, OwlMsimeSession, SnapshotResponseDto};
 
@@ -52,49 +54,13 @@ impl OwlMsimeSession {
             "wubi_fifth_code_top_commit" => {
                 self.runtime.set_wubi_fifth_code_top_commit(value);
             }
-            "wubi_code_hint" => {
-                if self.input_mode == "wubi" && value && self.ensure_wubi_ready()? {
-                    self.force_rebuild_engine()?;
-                }
-                self.wubi_code_hint = value;
-            }
-            "wubi_auto_clear" => {
-                self.wubi_auto_clear = value;
-            }
-            "wubi_z_wildcard" => {
-                let merged = if self.input_mode == "wubi" && value {
-                    self.ensure_wubi_ready()?
-                } else {
-                    false
-                };
-                if self.options.wubi_z_wildcard != value || merged {
-                    self.options.wubi_z_wildcard = value;
-                    self.force_rebuild_engine()?;
-                }
-            }
+            "wubi_code_hint" => self.wubi_code_hint = value,
+            "wubi_auto_clear" => self.wubi_auto_clear = value,
             "wubi_z_reverse_lookup" => {
-                if self.input_mode == "wubi" && value && self.ensure_wubi_ready()? {
-                    self.force_rebuild_engine()?;
-                }
                 self.wubi_z_reverse_lookup = value;
                 let _ = self.runtime.set_wubi_z_pinyin_lookup(value);
-                self.sync_pinned_state_from_view(&self.runtime.view());
             }
-            "wubi_english_channel" => {
-                self.wubi_english_channel = value;
-            }
-            "wubi_user_dict_learning" => {
-                self.wubi_user_dict_learning = value;
-                let _ = self.rebuild_engine_if_needed();
-            }
-            "pinyin_autocorrect"
-                if self.options.autocorrect_transposition != value
-                    || self.options.autocorrect_neighbor != value =>
-            {
-                self.options.autocorrect_transposition = value;
-                self.options.autocorrect_neighbor = value;
-                self.force_rebuild_engine()?;
-            }
+            "wubi_english_channel" => self.wubi_english_channel = value,
             _ => {}
         }
         Ok(())

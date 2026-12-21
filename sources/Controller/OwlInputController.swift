@@ -203,10 +203,7 @@ final class OwlInputController: IMKInputController {
     syncPinnedWords()
     if let handled = handleBeforeClassification(event) { return handled }
 
-    // PURE pipeline (task 06-22): de-platform the NSEvent → classify (pure) → feed the engine.
-    let action = OwlUserActionClassifier.classify(OwlKeyEvent(event: event, lastModifiers: lastModifiers))
-    debugLiveInputTrace("handle classified type=\(event.type.rawValue)")
-    return apply(userAction: action)
+    return apply(event: OwlKeyEvent(event: event, lastModifiers: lastModifiers))
   }
 
   private func handleBeforeClassification(_ event: NSEvent) -> Bool? {
@@ -250,36 +247,40 @@ final class OwlInputController: IMKInputController {
     return false
   }
 
-  /// Feed a classified `OwlUserAction` to the engine (the only stateful step) and refresh IMK.
-  /// This is the controller-side dispatch of the pure classification: it performs the
-  /// `processKey` side effects in the same order the old `handle()` switch did, stores the new
-  /// `lastModifiers`, and runs `engineUpdate()`. Returns the same `handled` value the old code did.
-  private func apply(userAction action: OwlUserAction) -> Bool {
-    switch action {
-    case .flagsUnchanged:
-      return true
-
-    case let .flagsChanged(capsLockRevert, events, updateLastModifiers, handled):
-      // print("[DEBUG] FLAGSCHANGED modifiers: \(updateLastModifiers)")
-      var capsLockHandled = false
-      let shouldFinish = capsLockRevert != nil || (engineSession?.willToggleASCIIModeOnModifierEvents(events) ?? false)
-      OwlAutomaticExpansionControllerEntry.processModifiers(pending: automaticRecognizer.buffer, shouldFinish: shouldFinish,
-        finishSemicolon: { finishAutomaticExpansion(replaySemicolon: true) }, process: {
-        if let revert = capsLockRevert {
-          capsLockHandled = processKey(revert.keycode, modifiers: revert.modifiers)
+  private func applyModifiers(_ event: OwlKeyEvent) -> Bool {
+    guard lastModifiers != event.modifierFlags else { return true }
+    let changes = lastModifiers.symmetricDifference(event.modifierFlags)
+    let shouldFinish = changes.contains(.capsLock) || engineSession?.willToggleASCIIMode(on: event) == true
+    var handled = false
+    OwlAutomaticExpansionControllerEntry.processModifiers(pending: automaticRecognizer.buffer, shouldFinish: shouldFinish,
+      finishSemicolon: { finishAutomaticExpansion(replaySemicolon: true) }, process: {
+        if !changes.isDisjoint(with: event.modifierFlags) || changes.contains(.capsLock) {
+          smartPunctuation.reset()
         }
-        for event in events {
-          _ = processKey(event.keycode, modifiers: event.modifiers)
-        }
+        punctuationKeyInFlight = nil
+        handled = engineSession?.route(.init(event))?.handled ?? false
       })
-      lastModifiers = updateLastModifiers
-      if !refreshAutomaticExpansionAfterModifiers() { engineUpdate() }
-      // `handled` mirrors the original: true only for the couldn't-infer bail; false on the
-      // normal modifier path so the host app still receives the modifier event. Caps Lock may
-      // additionally be consumed by the session when good_old_caps_lock is off.
-      return handled || capsLockHandled
+    lastModifiers = event.modifierFlags
+    if !refreshAutomaticExpansionAfterModifiers() { engineUpdate() }
+    return handled
+  }
 
-    case let .keyDown(engineKeycode, engineModifiers):
+  private func apply(event: OwlKeyEvent) -> Bool {
+    switch event.type {
+    case .flagsChanged:
+      return applyModifiers(event)
+    case .keyDown where event.modifierFlags.contains(.command):
+      invalidateSettledRerankForAction()
+      invalidateAICandidateForAction()
+      _ = engineSession?.route(.init(event))
+      engineUpdate()
+      flushPendingPairedClosing()
+      return false
+    case .keyDown:
+      guard let (engineKeycode, engineModifiers) = event.hostKey else {
+        engineSession?.dollarFragment.reset()
+        return false
+      }
       if handlePanelSelection(engineKeycode, modifiers: engineModifiers) { return true }
       activeJevRerankIndex = nil
       activeJevRerankTicket = nil
@@ -288,7 +289,7 @@ final class OwlInputController: IMKInputController {
       invalidateAICandidateForAction()
       let deleteInsidePair = engineKeycode == UInt32(XK_BackSpace) && pendingPairedClosing != nil
         && engineSession?.dollarFragment.isActive == true
-      let handled = processKey(engineKeycode, modifiers: engineModifiers)
+      let handled = processKey(engineKeycode, modifiers: engineModifiers, event: event)
       if deleteInsidePair && !handled {
         // Let the host delete the preceding literal, not the marked closing.
         show(preedit: "", selRange: NSRange(location: 0, length: 0), caretPos: 0)
@@ -304,15 +305,7 @@ final class OwlInputController: IMKInputController {
       armAICandidateAfterInput()
       return handled
 
-    case .commandPassthrough:
-      invalidateSettledRerankForAction()
-      invalidateAICandidateForAction()
-      engineSession?.finishNativeComposition(onFocusLoss: false)
-      engineUpdate()
-      flushPendingPairedClosing()
-      return false
-
-    case .ignored:
+    case .other:
       engineSession?.dollarFragment.reset()
       return false
     }
@@ -442,7 +435,7 @@ final class OwlInputController: IMKInputController {
     }
   }
 
-  private func deliverLiteralKey(_ key: UInt32, session: OwlRustSession) -> Bool {
+  private func deliverLiteralKey(_ key: UInt32) -> Bool {
     if pendingPairedClosing != nil { consumeCommittedText() }
     pairedClosings.removeAll()
     lastCommittedCharacter = nil
@@ -450,7 +443,8 @@ final class OwlInputController: IMKInputController {
     let character: Character? = switch key {
     case UInt32(XK_space): " "
     case UInt32(XK_KP_Decimal): "."
-    default: session.asciiKeyCharacter(for: key)
+    case UInt32(XK_KP_0)...UInt32(XK_KP_9): Character(String(key - UInt32(XK_KP_0)))
+    default: (33...126).contains(key) ? UnicodeScalar(key).map { Character(String($0)) } : nil
     }
     guard let character else { return false }
     // The closing is IMK marked text. Replace it and let engineUpdate mark it again
@@ -460,59 +454,50 @@ final class OwlInputController: IMKInputController {
     return true
   }
 
-  func processKey(_ engineKeycode: UInt32, modifiers engineModifiers: UInt32) -> Bool {
-    guard let engineSession else { return false }
-    let fragment = engineSession.routeDollarKey(engineKeycode, modifiers: engineModifiers)
-    if let fragment {
-      smartPunctuation.reset()
-      punctuationKeyInFlight = nil
-      if let handled = fragment.handled { return handled || deliverLiteralKey(engineKeycode, session: engineSession) }
-    }
-    trackNativePunctuationKey(engineKeycode, modifiers: engineModifiers)
-    if handleSmartPunctuation(engineKeycode, modifiers: engineModifiers, afterDollar: fragment == .resume) { return true }
-
-    // '/' → English, globally & schema-agnostically (programming convenience), unless the user
-    // explicitly enabled the slash symbol menu. That opt-in lets the event fall through to Rime's
-    // punctuator candidate list without committing the composition or changing ascii_mode.
-    // A bare slash in Chinese mode commits the highlighted candidate (commit_text_preview),
-    // flips to ASCII mode, then FALLS THROUGH to `engineSession.process` below so the slash is emitted
-    // as a literal ASCII '/': in ASCII mode the engine either rejects it (the host types '/') or
-    // commits it (engineUpdate inserts '/') — either path yields exactly one ASCII slash. Sits
-    // above the active schema, so pinyin / wubi / any schema behave identically. The bare-slash
-    // gate is the pure `OwlKeycode.slashSwitchesToEnglish` (unit-tested).
-    if OwlKeycode.slashSwitchesToEnglish(
-      keycode: engineKeycode,
-      modifiers: engineModifiers,
-      asciiMode: engineSession.option(.asciiMode),
-      symbolMenuEnabled: OwlKeyboardPreferences.slashSymbolMenu
-    ) {
-      punctuationKeyInFlight = nil
-      if let preview = engineSession.composition()?.commitTextPreview, !preview.isEmpty {
-        commit(string: preview)
-        engineSession.clearComposition()
-      }
-      flushPendingPairedClosing()
-      engineSession.setOption(.asciiMode, true)
-    }
-
-    // with linear candidate list, arrow keys may behave differently.
+  private func syncKeyNavigationStyle(_ engineSession: OwlRustSession) {
     let styleFlags = engineRuntime.styleFlags
     if styleFlags.linear != engineSession.option(.linear) {
       engineSession.setOption(.linear, styleFlags.linear, notify: false)
     }
-    // with vertical text, arrow keys may behave differently.
     if styleFlags.vertical != engineSession.option(.vertical) {
       engineSession.setOption(.vertical, styleFlags.vertical, notify: false)
     }
+  }
 
+  func processKey(_ engineKeycode: UInt32, modifiers engineModifiers: UInt32, event: OwlKeyEvent? = nil) -> Bool {
+    guard let engineSession else { return false }
+    let fragment = (engineSession.dollarFragment.isActive || engineKeycode == UInt32(XK_dollar))
+      && engineSession.acceptsDollarFragment(modifiers: engineModifiers)
+    if fragment {
+      smartPunctuation.reset()
+      punctuationKeyInFlight = nil
+    } else {
+      trackNativePunctuationKey(engineKeycode, modifiers: engineModifiers)
+      if handleSmartPunctuation(engineKeycode, modifiers: engineModifiers) { return true }
+    }
+
+    syncKeyNavigationStyle(engineSession)
     debugLiveInputTrace("process before schema=\(engineSession.status()?.schemaId ?? "<nil>")")
     let processTrace = OwlLatencyTrace.begin("session.process")
-    let handled = engineSession.processEngineKey(keycode: engineKeycode, modifiers: engineModifiers)
-    OwlLatencyTrace.end("session.process", processTrace)
-    if fragment == .resume, let closing = pendingPairedClosing {
-      flushPendingPairedClosing()
-      consumeCommittedText(skipping: closing)
+    defer { OwlLatencyTrace.end("session.process", processTrace) }
+    guard let event else {
+      return engineSession.processEngineKey(keycode: engineKeycode, modifiers: engineModifiers)
     }
+    guard let result = engineSession.route(.init(event), onSlash: {
+      punctuationKeyInFlight = nil
+      if let preview = engineSession.composition()?.commitTextPreview, !preview.isEmpty { commit(string: preview) }
+      flushPendingPairedClosing()
+    }) else { return false }
+    if result.literal { return deliverLiteralKey(engineKeycode) }
+    if result.resumed {
+      trackNativePunctuationKey(engineKeycode, modifiers: engineModifiers)
+      _ = handleSmartPunctuation(engineKeycode, modifiers: engineModifiers, afterDollar: true)
+      if let closing = pendingPairedClosing {
+        flushPendingPairedClosing()
+        consumeCommittedText(skipping: closing)
+      }
+    }
+    let handled = result.handled
     debugLiveInputTrace("process after handled=\(handled) schema=\(engineSession.status()?.schemaId ?? "<nil>")")
 
     if !handled, engineKeycode >= 32, engineKeycode < 127,

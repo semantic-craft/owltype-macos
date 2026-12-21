@@ -4,7 +4,7 @@ use std::ffi::{c_char, CStr, CString};
 use std::ptr;
 
 use owl_msime_ffi::{
-    owl_msime_engine_finalize, owl_msime_session_create_with_roots, owl_msime_session_destroy,
+    owl_msime_engine_finalize, owl_msime_session_create_with_auxiliary_resources, owl_msime_session_destroy,
     owl_msime_session_handle_action_json, owl_msime_string_free,
 };
 use rusqlite::Connection;
@@ -40,6 +40,7 @@ fn build_resources(root: &std::path::Path) -> std::path::PathBuf {
         )
         .unwrap();
     drop(connection);
+    msime_engine::ensure_english_schema(&resources.join("msime-english.db")).unwrap();
     resources
 }
 
@@ -47,22 +48,18 @@ fn create_session(
     root: &std::path::Path,
     resources: &std::path::Path,
 ) -> *mut owl_msime_ffi::OwlMsimeSession {
-    let pinyin = resources.join("msime-pinyin.db");
-    let empty = CString::new("").unwrap();
+    let generation = CString::new("lifecycle").unwrap();
     let resources_c = c_path(resources);
-    let pinyin_c = c_path(&pinyin);
     let user_c = c_path(&root.join("user"));
     let cache_c = c_path(&root.join("cache"));
-    let dictionaries_c = c_path(&root.join("dictionaries"));
     let mut error: *mut c_char = ptr::null_mut();
     let session = unsafe {
-        owl_msime_session_create_with_roots(
-            pinyin_c.as_ptr(),
-            empty.as_ptr(),
+        owl_msime_session_create_with_auxiliary_resources(
+            resources_c.as_ptr(),
             resources_c.as_ptr(),
             user_c.as_ptr(),
             cache_c.as_ptr(),
-            dictionaries_c.as_ptr(),
+            generation.as_ptr(),
             5,
             &mut error,
         )

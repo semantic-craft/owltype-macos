@@ -4,13 +4,13 @@ const MAX_DEPTH: usize = 32;
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "action", content = "token", rename_all = "snake_case")]
-pub(super) enum Step {
+pub enum Step {
     Literal(String),
     Backspace,
     Resume,
 }
 
-pub(super) fn advance(token: &str, key: u32) -> Step {
+pub fn advance(token: &str, key: u32) -> Step {
     let key = match key {
         0xff08 if !token.is_empty() => return Step::Backspace,
         0xffb0..=0xffb9 => b'0' + (key - 0xffb0) as u8,

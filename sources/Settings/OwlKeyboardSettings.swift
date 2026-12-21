@@ -530,13 +530,6 @@ final class OwlKeyboardSettings: @unchecked Sendable {
     _ = load(toggle)
   }
 
-  @discardableResult
-  func toggle(_ toggle: OwlKeyboardSwitch) -> Bool {
-    let next = !load(toggle)
-    set(toggle, next)
-    return next
-  }
-
   subscript(_ toggle: OwlKeyboardSwitch) -> Bool {
     get { load(toggle) }
     set { set(toggle, newValue) }
