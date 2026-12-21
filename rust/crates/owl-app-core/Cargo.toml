@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+owl-agent-contract = { path = "../owl-agent-contract" }
 libc.workspace = true
 msime-path-trust = { path = "../path-trust" }
 sha2.workspace = true

@@ -1,48 +1,28 @@
-use super::protocol::{ErrorCode, ErrorObject};
 use crate::client_capability;
 use crate::keyboard;
+use owl_agent_contract::{
+    ActAction, CallLogEntry, ErrorCode, ErrorObject, InputMode, InputSchema,
+    KeyboardOptionCategory, KeyboardOptionSpec, KeyboardOptionValueType, PinnedWord,
+    ProviderProfileSummary, QueryDomain, QueryResult, SnapshotAgent, SnapshotDiagnostics,
+    SnapshotKeyboard, SnapshotPins, SnapshotProviders, SnapshotResult, SnapshotSection,
+    SnapshotStatus, SnapshotTemplatesSummary, TisLayer, TisLayerResult, CONTRACT_VERSION,
+    DEFAULT_QUERY_LIMIT, MAX_COMPONENT_NAME_CHARS, MAX_COMPONENT_VERSION_CHARS, MAX_QUERY_CHARS,
+    PROTOCOL_VERSION, QUERY_LIMIT_RANGE,
+};
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 use url::Url;
 
-pub(super) const PROTOCOL_VERSION: u32 = 1;
-pub(super) const CONTRACT_VERSION: u32 = 2;
-const MAX_COMPONENT_NAME_CHARS: usize = 128;
-const MAX_COMPONENT_VERSION_CHARS: usize = 64;
 const MAX_SNAPSHOT_PINS: usize = 100;
-const DEFAULT_QUERY_LIMIT: usize = 20;
-const MIN_QUERY_LIMIT: usize = 1;
-const MAX_QUERY_LIMIT: usize = 50;
-const MAX_QUERY_CHARS: usize = 128;
 const MAX_PIN_CODE_CHARS: usize = 64;
 const MAX_PIN_TEXT_CHARS: usize = 64;
 const MAX_BUNDLE_ID_CHARS: usize = 128;
 
-const SNAPSHOT_SECTIONS: [&str; 7] = [
-    "status",
-    "keyboard",
-    "templates_summary",
-    "pins",
-    "providers",
-    "diagnostics",
-    "agent",
-];
-const DEFAULT_SNAPSHOT_SECTIONS: [&str; 3] = ["status", "keyboard", "agent"];
-const QUERY_DOMAINS: [&str; 6] = [
-    "templates",
-    "pins",
-    "keyboard_catalog",
-    "call_log",
-    "tis_diagnostics",
-    "host_capability",
-];
-const ACT_ACTIONS: [&str; 6] = [
-    "set_input_mode",
-    "set_keyboard_option",
-    "set_app_english",
-    "pin_word",
-    "unpin_word",
-    "redeploy_engine",
+const DEFAULT_SNAPSHOT_SECTIONS: [SnapshotSection; 3] = [
+    SnapshotSection::Status,
+    SnapshotSection::Keyboard,
+    SnapshotSection::Agent,
 ];
 const INPUT_METHODS: [&str; 3] = ["pinyin", "doublePinyin", "wubi"];
 const DOUBLE_PINYIN_SCHEMES: [&str; 8] = [
@@ -61,7 +41,7 @@ enum OptionValueSpec {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct KeyboardOptionEntry {
     key: String,
-    category: &'static str,
+    category: KeyboardOptionCategory,
     value_spec: OptionValueSpec,
     reapplies_configuration: bool,
 }
@@ -71,31 +51,31 @@ fn keyboard_option_entries() -> Vec<KeyboardOptionEntry> {
     let mut entries = vec![
         KeyboardOptionEntry {
             key: "inputMethod".to_string(),
-            category: "selection",
+            category: KeyboardOptionCategory::Selection,
             value_spec: OptionValueSpec::Enum(&INPUT_METHODS),
             reapplies_configuration: true,
         },
         KeyboardOptionEntry {
             key: "doublePinyinScheme".to_string(),
-            category: "selection",
+            category: KeyboardOptionCategory::Selection,
             value_spec: OptionValueSpec::Enum(&DOUBLE_PINYIN_SCHEMES),
             reapplies_configuration: true,
         },
         KeyboardOptionEntry {
             key: "wubiScheme".to_string(),
-            category: "selection",
+            category: KeyboardOptionCategory::Selection,
             value_spec: OptionValueSpec::Enum(&WUBI_SCHEMES),
             reapplies_configuration: true,
         },
         KeyboardOptionEntry {
             key: "wubiCandidateMode".to_string(),
-            category: "selection",
+            category: KeyboardOptionCategory::Selection,
             value_spec: OptionValueSpec::Enum(&WUBI_CANDIDATE_MODES),
             reapplies_configuration: true,
         },
         KeyboardOptionEntry {
             key: "pageSize".to_string(),
-            category: "selection",
+            category: KeyboardOptionCategory::Selection,
             value_spec: OptionValueSpec::Integer { min: 3, max: 9 },
             reapplies_configuration: true,
         },
@@ -106,7 +86,7 @@ fn keyboard_option_entries() -> Vec<KeyboardOptionEntry> {
             if let Some(id) = row.get("id").and_then(Value::as_str) {
                 entries.push(KeyboardOptionEntry {
                     key: id.to_string(),
-                    category: "switch",
+                    category: KeyboardOptionCategory::Switch,
                     value_spec: OptionValueSpec::Boolean,
                     reapplies_configuration: row
                         .get("reappliesConfiguration")
@@ -122,7 +102,7 @@ fn keyboard_option_entries() -> Vec<KeyboardOptionEntry> {
             if let Some(id) = row.get("id").and_then(Value::as_str) {
                 entries.push(KeyboardOptionEntry {
                     key: format!("fuzzy.{id}"),
-                    category: "fuzzy",
+                    category: KeyboardOptionCategory::Fuzzy,
                     value_spec: OptionValueSpec::Boolean,
                     reapplies_configuration: true,
                 });
@@ -132,19 +112,19 @@ fn keyboard_option_entries() -> Vec<KeyboardOptionEntry> {
 
     entries.push(KeyboardOptionEntry {
         key: "keyboardRerankEnabled".to_string(),
-        category: "experimental",
+        category: KeyboardOptionCategory::Experimental,
         value_spec: OptionValueSpec::Boolean,
         reapplies_configuration: false,
     });
     entries.push(KeyboardOptionEntry {
         key: "settledRerankEnabled".to_string(),
-        category: "experimental",
+        category: KeyboardOptionCategory::Experimental,
         value_spec: OptionValueSpec::Boolean,
         reapplies_configuration: false,
     });
     entries.push(KeyboardOptionEntry {
         key: "rememberAppMode".to_string(),
-        category: "habit",
+        category: KeyboardOptionCategory::Habit,
         value_spec: OptionValueSpec::Boolean,
         reapplies_configuration: false,
     });
@@ -152,25 +132,27 @@ fn keyboard_option_entries() -> Vec<KeyboardOptionEntry> {
     entries
 }
 
-fn option_spec_json(entry: &KeyboardOptionEntry) -> Value {
-    let mut obj = Map::new();
-    obj.insert("key".into(), json!(entry.key));
-    obj.insert("category".into(), json!(entry.category));
-    match entry.value_spec {
-        OptionValueSpec::Boolean => {
-            obj.insert("valueType".into(), json!("boolean"));
-        }
+fn option_spec(entry: KeyboardOptionEntry) -> KeyboardOptionSpec {
+    let (value_type, allowed_values, min, max) = match entry.value_spec {
+        OptionValueSpec::Boolean => (KeyboardOptionValueType::Boolean, None, None, None),
         OptionValueSpec::Integer { min, max } => {
-            obj.insert("valueType".into(), json!("integer"));
-            obj.insert("min".into(), json!(min));
-            obj.insert("max".into(), json!(max));
+            (KeyboardOptionValueType::Integer, None, Some(min), Some(max))
         }
-        OptionValueSpec::Enum(values) => {
-            obj.insert("valueType".into(), json!("enum"));
-            obj.insert("allowedValues".into(), json!(values));
-        }
+        OptionValueSpec::Enum(values) => (
+            KeyboardOptionValueType::Enum,
+            Some(values.iter().map(|v| (*v).to_owned()).collect()),
+            None,
+            None,
+        ),
+    };
+    KeyboardOptionSpec {
+        key: entry.key,
+        category: entry.category,
+        value_type,
+        allowed_values,
+        min,
+        max,
     }
-    Value::Object(obj)
 }
 
 pub(super) fn endpoint_host(raw: &str) -> String {
@@ -197,15 +179,27 @@ pub(super) fn endpoint_host(raw: &str) -> String {
 pub(super) fn hello_validate_params(args: Value) -> Result<Value, String> {
     let check_component = |key: &str, value: &Value| -> Result<(), &'static str> {
         let Some(name) = value.get("name").and_then(Value::as_str) else {
-            return Err(if key == "helper" { "helper" } else { "agentClient" });
+            return Err(if key == "helper" {
+                "helper"
+            } else {
+                "agentClient"
+            });
         };
         let Some(version) = value.get("version").and_then(Value::as_str) else {
-            return Err(if key == "helper" { "helper" } else { "agentClient" });
+            return Err(if key == "helper" {
+                "helper"
+            } else {
+                "agentClient"
+            });
         };
         if name.chars().count() > MAX_COMPONENT_NAME_CHARS
             || version.chars().count() > MAX_COMPONENT_VERSION_CHARS
         {
-            return Err(if key == "helper" { "helper" } else { "agentClient" });
+            return Err(if key == "helper" {
+                "helper"
+            } else {
+                "agentClient"
+            });
         }
         Ok(())
     };
@@ -231,7 +225,9 @@ pub(super) fn scrub_home_paths(input: &str) -> String {
             let after_prefix = start + prefix.len();
             let rest = &output[after_prefix..];
             let end_rel = rest
-                .find(|ch: char| ch == '/' || ch.is_whitespace() || matches!(ch, '"' | '\'' | ')' | ']'))
+                .find(|ch: char| {
+                    ch == '/' || ch.is_whitespace() || matches!(ch, '"' | '\'' | ')' | ']')
+                })
                 .unwrap_or(rest.len());
             if end_rel > 0 && rest.as_bytes().get(end_rel) == Some(&b'/') {
                 let replace_end = after_prefix + end_rel + 1;
@@ -249,58 +245,68 @@ pub(super) fn scrub_home_paths(input: &str) -> String {
     output
 }
 
-fn resolve_sections_list(raw: Option<&Value>) -> Result<Vec<String>, &'static str> {
-    let Some(value) = raw else {
-        return Ok(DEFAULT_SNAPSHOT_SECTIONS
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect());
+// Serde also accepts a single-key object for unit variants. Bridge names are strings only.
+fn wire_name<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
+    T::deserialize(serde::de::value::StrDeserializer::<serde::de::value::Error>::new(name)).ok()
+}
+
+fn resolve_sections_list(raw: Option<&Value>) -> Result<Vec<SnapshotSection>, &'static str> {
+    let Some(value) = raw.filter(|v| !v.is_null()) else {
+        return Ok(DEFAULT_SNAPSHOT_SECTIONS.to_vec());
     };
-    if value.is_null() {
-        return Ok(DEFAULT_SNAPSHOT_SECTIONS
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect());
-    }
-    let Some(items) = value.as_array() else {
-        return Err("sections");
-    };
+    let items = value.as_array().ok_or("sections")?;
     if items.is_empty() {
-        return Ok(DEFAULT_SNAPSHOT_SECTIONS
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect());
+        return Ok(DEFAULT_SNAPSHOT_SECTIONS.to_vec());
     }
     let mut seen = BTreeSet::new();
-    let mut resolved = Vec::with_capacity(items.len());
-    for item in items {
-        let Some(name) = item.as_str() else {
-            return Err("sections");
-        };
-        if !SNAPSHOT_SECTIONS.contains(&name) || !seen.insert(name) {
-            return Err("sections");
-        }
-        resolved.push(name.to_string());
+    items
+        .iter()
+        .map(|item| {
+            let section = item.as_str().and_then(wire_name).ok_or("sections")?;
+            seen.insert(section).then_some(section).ok_or("sections")
+        })
+        .collect()
+}
+
+fn nonempty(value: &Value) -> Option<String> {
+    value.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
+}
+
+fn unsigned(value: &Value) -> Result<u32, String> {
+    u32::try_from(value.as_u64().unwrap_or_default()).map_err(|_| "value exceeds u32".to_owned())
+}
+
+fn count(len: usize) -> Result<u32, String> {
+    u32::try_from(len).map_err(|_| "count exceeds u32".to_owned())
+}
+
+fn pinned_word(item: &Value) -> PinnedWord {
+    PinnedWord {
+        code: item["code"].as_str().unwrap_or_default().to_owned(),
+        text: item["text"].as_str().unwrap_or_default().to_owned(),
+        traditional: item["traditional"].as_bool().unwrap_or(false),
     }
-    Ok(resolved)
 }
 
 pub(super) fn snapshot_resolve_sections(args: Value) -> Result<Value, String> {
     match resolve_sections_list(args.get("sections")) {
-        Ok(sections) => Ok(json!({ "valid": true, "sections": sections, "invalid_field": Value::Null })),
+        Ok(sections) => {
+            Ok(json!({ "valid": true, "sections": sections, "invalid_field": Value::Null }))
+        }
         Err(field) => Ok(json!({ "valid": false, "sections": [], "invalid_field": field })),
     }
 }
 
 pub(super) fn snapshot_assemble(args: Value) -> Result<Value, String> {
-    let sections = resolve_sections_list(args.get("sections"))
-        .map_err(|field| format!("invalid_{field}"))?;
-    let mut out = Map::new();
-    out.insert("sections".into(), json!(sections));
-
-    for section in &sections {
-        match section.as_str() {
-            "status" => {
+    let sections =
+        resolve_sections_list(args.get("sections")).map_err(|field| format!("invalid_{field}"))?;
+    let mut out = SnapshotResult {
+        sections,
+        ..Default::default()
+    };
+    for section in &out.sections {
+        match section {
+            SnapshotSection::Status => {
                 let s = &args["status"];
                 let schema_id = s["schema_id"].as_str().unwrap_or("");
                 let schema_name = s["schema_name"]
@@ -308,25 +314,29 @@ pub(super) fn snapshot_assemble(args: Value) -> Result<Value, String> {
                     .filter(|name| !name.is_empty())
                     .map(|name| name.to_string())
                     .unwrap_or_else(|| resolve_schema_name(schema_id));
-                let input_mode = if s["ascii_mode"].as_bool().unwrap_or(false) {
-                    "english"
-                } else {
-                    "chinese"
-                };
-                out.insert(
-                    "status".into(),
-                    json!({
-                        "appVersion": s["app_version"].as_str().unwrap_or(""),
-                        "appBuild": s["app_build"].as_str().unwrap_or(""),
-                        "resourceGeneration": s["resource_generation"].as_str().unwrap_or(""),
-                        "inputSchema": { "id": schema_id, "name": schema_name },
-                        "inputMode": input_mode,
-                        "exposedTemplateCount": s["exposed_template_count"].as_u64().unwrap_or(0),
-                        "isSecureInputEnabled": s["is_secure_input_enabled"].as_bool().unwrap_or(false),
-                    }),
-                );
+                out.status = Some(SnapshotStatus {
+                    app_version: s["app_version"].as_str().unwrap_or_default().to_owned(),
+                    app_build: s["app_build"].as_str().unwrap_or_default().to_owned(),
+                    resource_generation: s["resource_generation"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    input_schema: InputSchema {
+                        id: schema_id.to_owned(),
+                        name: schema_name,
+                    },
+                    input_mode: if s["ascii_mode"].as_bool().unwrap_or(false) {
+                        InputMode::English
+                    } else {
+                        InputMode::Chinese
+                    },
+                    exposed_template_count: unsigned(&s["exposed_template_count"])?,
+                    is_secure_input_enabled: s["is_secure_input_enabled"]
+                        .as_bool()
+                        .unwrap_or(false),
+                });
             }
-            "keyboard" => {
+            SnapshotSection::Keyboard => {
                 let k = &args["keyboard"];
                 let raw_bundles = k["app_english_bundle_ids"]
                     .as_array()
@@ -339,134 +349,102 @@ pub(super) fn snapshot_assemble(args: Value) -> Result<Value, String> {
                     .unwrap_or_default();
                 let mut bundles = keyboard::normalized_bundle_ids(&raw_bundles);
                 bundles.sort();
-                let fuzzy_mask = k["fuzzy_mask"].as_u64().unwrap_or(0);
+                let fuzzy_mask = unsigned(&k["fuzzy_mask"])?;
                 let effective = keyboard::effective(&json!({
                     "inputMethod": k["input_method"],
                     "doublePinyin": k["double_pinyin_scheme"],
                     "wubiScheme": k["wubi_scheme"],
                     "pageSize": k["page_size"],
                 }));
-                out.insert(
-                    "keyboard".into(),
-                    json!({
-                        "inputMethod": effective["inputMethod"],
-                        "doublePinyinScheme": effective["doublePinyin"],
-                        "wubiScheme": effective["wubiScheme"],
-                        "pageSize": effective["pageSize"],
-                        "fuzzyPinyinEnabled": fuzzy_mask != 0,
-                        "fuzzyMask": fuzzy_mask,
-                        "keyboardRerankEnabled": k["keyboard_rerank_enabled"].as_bool().unwrap_or(false),
-                        "settledRerankEnabled": k["settled_rerank_enabled"].as_bool().unwrap_or(false),
-                        "appEnglishBundleIDs": bundles,
-                        "rememberAppMode": k["remember_app_mode"].as_bool().unwrap_or(true),
-                    }),
-                );
+                out.keyboard = Some(SnapshotKeyboard {
+                    input_method: effective["inputMethod"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    double_pinyin_scheme: effective["doublePinyin"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    wubi_scheme: effective["wubiScheme"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    page_size: unsigned(&effective["pageSize"])?,
+                    fuzzy_pinyin_enabled: fuzzy_mask != 0,
+                    fuzzy_mask,
+                    keyboard_rerank_enabled: k["keyboard_rerank_enabled"]
+                        .as_bool()
+                        .unwrap_or(false),
+                    settled_rerank_enabled: k["settled_rerank_enabled"].as_bool().unwrap_or(false),
+                    app_english_bundle_ids: bundles,
+                    remember_app_mode: k["remember_app_mode"].as_bool().unwrap_or(true),
+                });
             }
-            "templates_summary" => {
+            SnapshotSection::TemplatesSummary => {
                 let t = &args["templates_summary"];
-                out.insert(
-                    "templates_summary".into(),
-                    json!({
-                        "exposedCount": t["exposed_count"].as_u64().unwrap_or(0),
-                        "totalCount": t["total_count"].as_u64().unwrap_or(0),
-                        "pendingReviewCount": t["pending_review_count"].as_u64().unwrap_or(0),
-                    }),
-                );
+                out.templates_summary = Some(SnapshotTemplatesSummary {
+                    exposed_count: unsigned(&t["exposed_count"])?,
+                    total_count: unsigned(&t["total_count"])?,
+                    pending_review_count: unsigned(&t["pending_review_count"])?,
+                });
             }
-            "pins" => {
+            SnapshotSection::Pins => {
                 let p = &args["pins"];
-                let raw_items = p["items"].as_array().cloned().unwrap_or_default();
-                let count = raw_items.len();
-                let truncated = count > MAX_SNAPSHOT_PINS;
-                let items: Vec<Value> = raw_items
-                    .into_iter()
-                    .take(MAX_SNAPSHOT_PINS)
-                    .map(|item| {
-                        json!({
-                            "code": item["code"].as_str().unwrap_or(""),
-                            "text": item["text"].as_str().unwrap_or(""),
-                            "traditional": item["traditional"].as_bool().unwrap_or(false),
-                        })
-                    })
-                    .collect();
-                out.insert(
-                    "pins".into(),
-                    json!({
-                        "count": count,
-                        "revision": p["revision"].as_u64().unwrap_or(0),
-                        "truncated": truncated,
-                        "items": items,
-                    }),
-                );
+                let items = p["items"].as_array().map(Vec::as_slice).unwrap_or_default();
+                out.pins = Some(SnapshotPins {
+                    count: count(items.len())?,
+                    revision: p["revision"].as_u64().unwrap_or(0),
+                    truncated: items.len() > MAX_SNAPSHOT_PINS,
+                    items: items
+                        .iter()
+                        .take(MAX_SNAPSHOT_PINS)
+                        .map(pinned_word)
+                        .collect(),
+                });
             }
-            "providers" => {
+            SnapshotSection::Providers => {
                 let pr = &args["providers"];
-                let profiles: Vec<Value> = pr["profiles"]
+                let profiles = pr["profiles"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .map(|row| {
-                        let mut item = Map::new();
-                        item.insert("id".into(), json!(row["id"].as_str().unwrap_or("")));
-                        item.insert("name".into(), json!(row["name"].as_str().unwrap_or("")));
-                        let host = endpoint_host(row["endpoint"].as_str().unwrap_or(""));
-                        item.insert("endpointHost".into(), json!(host));
-                        item.insert("model".into(), json!(row["model"].as_str().unwrap_or("")));
-                        item.insert(
-                            "isDefault".into(),
-                            json!(row["is_default"].as_bool().unwrap_or(false)),
-                        );
-                        if let Some(verified) = row["verified_at"].as_str().filter(|s| !s.is_empty()) {
-                            item.insert("verifiedAt".into(), json!(verified));
-                        }
-                        Value::Object(item)
+                    .map(|row| ProviderProfileSummary {
+                        id: row["id"].as_str().unwrap_or_default().to_owned(),
+                        name: row["name"].as_str().unwrap_or_default().to_owned(),
+                        endpoint_host: endpoint_host(row["endpoint"].as_str().unwrap_or_default()),
+                        model: row["model"].as_str().unwrap_or_default().to_owned(),
+                        is_default: row["is_default"].as_bool().unwrap_or(false),
+                        verified_at: nonempty(&row["verified_at"]),
                     })
                     .collect();
-                out.insert(
-                    "providers".into(),
-                    json!({
-                        "cloudEnabled": pr["cloud_enabled"].as_bool().unwrap_or(false),
-                        "voiceInputEnabled": pr["voice_input_enabled"].as_bool().unwrap_or(false),
-                        "selectionMenuEnabled": pr["selection_menu_enabled"].as_bool().unwrap_or(false),
-                        "profiles": profiles,
-                    }),
-                );
+                out.providers = Some(SnapshotProviders {
+                    cloud_enabled: pr["cloud_enabled"].as_bool().unwrap_or(false),
+                    voice_input_enabled: pr["voice_input_enabled"].as_bool().unwrap_or(false),
+                    selection_menu_enabled: pr["selection_menu_enabled"].as_bool().unwrap_or(false),
+                    profiles,
+                });
             }
-            "diagnostics" => {
+            SnapshotSection::Diagnostics => {
                 let d = &args["diagnostics"];
-                let mut item = Map::new();
-                let tis_status = d["tis_status"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("ok");
-                item.insert("tisStatus".into(), json!(tis_status));
-                if let Some(current) = d["current_input_source_id"].as_str().filter(|s| !s.is_empty()) {
-                    item.insert("currentInputSourceId".into(), json!(current));
-                }
-                item.insert(
-                    "isOwltypeSelected".into(),
-                    json!(d["is_owltype_selected"].as_bool().unwrap_or(false)),
-                );
-                out.insert("diagnostics".into(), Value::Object(item));
+                out.diagnostics = Some(SnapshotDiagnostics {
+                    tis_status: nonempty(&d["tis_status"]).unwrap_or_else(|| "ok".into()),
+                    current_input_source_id: nonempty(&d["current_input_source_id"]),
+                    is_owltype_selected: d["is_owltype_selected"].as_bool().unwrap_or(false),
+                });
             }
-            "agent" => {
+            SnapshotSection::Agent => {
                 let a = &args["agent"];
-                out.insert(
-                    "agent".into(),
-                    json!({
-                        "accessEnabled": a["access_enabled"].as_bool().unwrap_or(false),
-                        "allowConfigWrite": a["allow_config_write"].as_bool().unwrap_or(false),
-                        "protocolVersion": PROTOCOL_VERSION,
-                        "contractVersion": CONTRACT_VERSION,
-                        "callLogCount": a["call_log_count"].as_u64().unwrap_or(0),
-                    }),
-                );
+                out.agent = Some(SnapshotAgent {
+                    access_enabled: a["access_enabled"].as_bool().unwrap_or(false),
+                    allow_config_write: a["allow_config_write"].as_bool().unwrap_or(false),
+                    protocol_version: PROTOCOL_VERSION,
+                    contract_version: CONTRACT_VERSION,
+                    call_log_count: unsigned(&a["call_log_count"])?,
+                });
             }
-            _ => {}
         }
     }
-
-    Ok(Value::Object(out))
+    serde_json::to_value(out).map_err(|e| e.to_string())
 }
 
 fn resolve_schema_name(schema_id: &str) -> String {
@@ -483,24 +461,19 @@ fn resolve_schema_name(schema_id: &str) -> String {
     schema_id.to_string()
 }
 
-fn validate_query_fields(args: &Value) -> Result<(String, usize, Option<String>), &'static str> {
-    let Some(domain) = args.get("domain").and_then(Value::as_str) else {
-        return Err("domain");
-    };
-    if !QUERY_DOMAINS.contains(&domain) {
-        return Err("domain");
-    }
+fn validate_query_fields(
+    args: &Value,
+) -> Result<(QueryDomain, usize, Option<String>), &'static str> {
+    let domain = args["domain"]
+        .as_str()
+        .and_then(wire_name)
+        .ok_or("domain")?;
     let limit = match args.get("limit") {
         None | Some(Value::Null) => DEFAULT_QUERY_LIMIT,
-        Some(value) => {
-            let Some(n) = value.as_i64() else {
-                return Err("limit");
-            };
-            if !(MIN_QUERY_LIMIT as i64..=MAX_QUERY_LIMIT as i64).contains(&n) {
-                return Err("limit");
-            }
-            n as usize
-        }
+        Some(value) => u32::deserialize(value)
+            .ok()
+            .filter(|n| QUERY_LIMIT_RANGE.contains(n))
+            .ok_or("limit")?,
     };
     let query = match args.get("query") {
         None | Some(Value::Null) => None,
@@ -519,13 +492,17 @@ fn validate_query_fields(args: &Value) -> Result<(String, usize, Option<String>)
             }
         }
     };
-    Ok((domain.to_string(), limit, query))
+    Ok((domain, limit as usize, query))
 }
 
 pub(super) fn query_validate_params(args: Value) -> Result<Value, String> {
     match validate_query_fields(&args) {
-        Ok((_, limit, _)) => Ok(json!({ "valid": true, "limit": limit, "invalid_field": Value::Null })),
-        Err(field) => Ok(json!({ "valid": false, "limit": DEFAULT_QUERY_LIMIT, "invalid_field": field })),
+        Ok((_, limit, _)) => {
+            Ok(json!({ "valid": true, "limit": limit, "invalid_field": Value::Null }))
+        }
+        Err(field) => {
+            Ok(json!({ "valid": false, "limit": DEFAULT_QUERY_LIMIT, "invalid_field": field }))
+        }
     }
 }
 
@@ -537,91 +514,68 @@ pub(super) fn query_execute(args: Value) -> Result<Value, String> {
         Some(q) => haystack.to_lowercase().contains(q),
     };
 
-    match domain.as_str() {
-        "templates" => {
-            let items: Vec<Value> = args["templates"]
+    let result = match domain {
+        QueryDomain::Templates => {
+            let items: Vec<_> = args["templates"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .filter(|item| {
-                    let title = item["title"].as_str().unwrap_or("");
-                    let id = item["id"].as_str().unwrap_or("");
-                    matches_needle(title) || matches_needle(id)
+                    matches_needle(item["title"].as_str().unwrap_or_default())
+                        || matches_needle(item["id"].as_str().unwrap_or_default())
                 })
-                .cloned()
                 .collect();
-            let total = items.len();
-            let truncated = total > limit;
-            let sliced: Vec<Value> = items.into_iter().take(limit).collect();
-            Ok(json!({
-                "domain": "templates",
-                "totalCount": total,
-                "truncated": truncated,
-                "templates": sliced,
-            }))
+            QueryResult::Templates {
+                total_count: count(items.len())?,
+                truncated: items.len() > limit,
+                templates: items
+                    .into_iter()
+                    .take(limit)
+                    .map(owl_agent_contract::TemplateSummary::deserialize)
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| "invalid_template_summary")?,
+            }
         }
-        "pins" => {
-            let items: Vec<Value> = args["pins"]
+        QueryDomain::Pins => {
+            let items: Vec<_> = args["pins"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .filter(|item| {
-                    let code = item["code"].as_str().unwrap_or("");
-                    let text = item["text"].as_str().unwrap_or("");
-                    matches_needle(code) || matches_needle(text)
-                })
-                .map(|item| {
-                    json!({
-                        "code": item["code"].as_str().unwrap_or(""),
-                        "text": item["text"].as_str().unwrap_or(""),
-                        "traditional": item["traditional"].as_bool().unwrap_or(false),
-                    })
+                    matches_needle(item["code"].as_str().unwrap_or_default())
+                        || matches_needle(item["text"].as_str().unwrap_or_default())
                 })
                 .collect();
-            let total = items.len();
-            let truncated = total > limit;
-            let sliced: Vec<Value> = items.into_iter().take(limit).collect();
-            Ok(json!({
-                "domain": "pins",
-                "totalCount": total,
-                "truncated": truncated,
-                "revision": args["revision"].as_u64().unwrap_or(0),
-                "pins": sliced,
-            }))
+            QueryResult::Pins {
+                total_count: count(items.len())?,
+                truncated: items.len() > limit,
+                revision: args["revision"].as_u64().unwrap_or(0),
+                pins: items.into_iter().take(limit).map(pinned_word).collect(),
+            }
         }
-        "keyboard_catalog" => {
-            let all_options: Vec<KeyboardOptionEntry> = keyboard_option_entries()
+        QueryDomain::KeyboardCatalog => {
+            let options: Vec<_> = keyboard_option_entries()
                 .into_iter()
-                .filter(|opt| matches_needle(&opt.key) || matches_needle(opt.category))
+                .filter(|opt| matches_needle(&opt.key) || matches_needle(opt.category.as_str()))
                 .collect();
-            let total = all_options.len();
-            let truncated = total > limit;
-            let options: Vec<Value> = all_options
-                .into_iter()
-                .take(limit)
-                .map(|entry| option_spec_json(&entry))
-                .collect();
-            let schemas: Vec<Value> = keyboard::catalog()["schemas"]
+            let schemas = keyboard::catalog()["schemas"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|row| {
-                    json!({
-                        "id": row["id"].as_str().unwrap_or(""),
-                        "name": row["name"].as_str().unwrap_or(""),
-                    })
+                .map(|row| InputSchema {
+                    id: row["id"].as_str().unwrap_or_default().to_owned(),
+                    name: row["name"].as_str().unwrap_or_default().to_owned(),
                 })
                 .collect();
-            Ok(json!({
-                "domain": "keyboard_catalog",
-                "totalCount": total,
-                "truncated": truncated,
-                "options": options,
-                "schemas": schemas,
-            }))
+            QueryResult::KeyboardCatalog {
+                total_count: count(options.len())?,
+                truncated: options.len() > limit,
+                options: options.into_iter().take(limit).map(option_spec).collect(),
+                schemas,
+            }
         }
-        "call_log" => {
-            let entries: Vec<Value> = args["entries"]
+        QueryDomain::CallLog => {
+            let entries: Vec<_> = args["entries"]
                 .as_array()
                 .into_iter()
                 .flatten()
@@ -635,86 +589,65 @@ pub(super) fn query_execute(args: Value) -> Result<Value, String> {
                         || matches_needle(method)
                         || matches_needle(outcome)
                 })
-                .map(|item| {
-                    let mut obj = Map::new();
-                    obj.insert("at".into(), json!(item["at"].as_str().unwrap_or("")));
-                    obj.insert("client".into(), json!(item["client"].as_str().unwrap_or("")));
-                    if let Some(peer) = item["peerProcess"].as_str().filter(|s| !s.is_empty()) {
-                        obj.insert("peerProcess".into(), json!(peer));
-                    }
-                    obj.insert("method".into(), json!(item["method"].as_str().unwrap_or("")));
-                    obj.insert("outcome".into(), json!(item["outcome"].as_str().unwrap_or("")));
-                    Value::Object(obj)
-                })
                 .collect();
-            let total = entries.len();
-            let truncated = total > limit;
-            let sliced: Vec<Value> = entries.into_iter().take(limit).collect();
-            Ok(json!({
-                "domain": "call_log",
-                "totalCount": total,
-                "truncated": truncated,
-                "entries": sliced,
-            }))
+            QueryResult::CallLog {
+                total_count: count(entries.len())?,
+                truncated: entries.len() > limit,
+                entries: entries
+                    .into_iter()
+                    .take(limit)
+                    .map(|item| CallLogEntry {
+                        at: item["at"].as_str().unwrap_or_default().to_owned(),
+                        client: item["client"].as_str().unwrap_or_default().to_owned(),
+                        peer_process: nonempty(&item["peerProcess"]),
+                        method: item["method"].as_str().unwrap_or_default().to_owned(),
+                        outcome: item["outcome"].as_str().unwrap_or_default().to_owned(),
+                    })
+                    .collect(),
+            }
         }
-        "tis_diagnostics" => {
+        QueryDomain::TisDiagnostics => {
             let report = &args["report"];
-            let mut obj = Map::new();
-            obj.insert("domain".into(), json!("tis_diagnostics"));
-            let tis_status = report["summary_code"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("ok");
-            obj.insert("tisStatus".into(), json!(tis_status));
-            if let Some(current) = report["current_source_id"].as_str().filter(|s| !s.is_empty()) {
-                obj.insert("currentInputSourceId".into(), json!(current));
-            }
-            obj.insert(
-                "isOwltypeSelected".into(),
-                json!(report["is_owltype_selected"].as_bool().unwrap_or(false)),
-            );
-            obj.insert(
-                "installed".into(),
-                json!(report["installed"].as_bool().unwrap_or(false)),
-            );
-            obj.insert(
-                "bundleIdMatches".into(),
-                json!(report["bundle_id_matches"].as_bool().unwrap_or(false)),
-            );
-            obj.insert(
-                "dataRootExists".into(),
-                json!(report["data_root_exists"].as_bool().unwrap_or(false)),
-            );
-            if let Some(layer) = report["first_failing_layer"].as_str().filter(|s| !s.is_empty()) {
-                obj.insert("firstFailingLayer".into(), json!(layer));
-            }
-            if let Some(msg) = report["user_message"].as_str().filter(|s| !s.is_empty()) {
-                obj.insert("userMessage".into(), json!(scrub_home_paths(msg)));
-            }
-            let actionable = scrub_home_paths(report["actionable"].as_str().unwrap_or(""));
-            obj.insert("actionable".into(), json!(actionable));
-            let layers: Vec<Value> = report["layers"]
+            let parse_layer = |value: &Value| {
+                value
+                    .as_str()
+                    .and_then(wire_name::<TisLayer>)
+                    .ok_or("invalid_tis_layer")
+            };
+            let layers = report["layers"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .map(|row| {
-                    let mut layer_obj = Map::new();
-                    layer_obj.insert("layer".into(), json!(row["layer"].as_str().unwrap_or("")));
-                    if let Some(ok) = row["ok"].as_bool() {
-                        layer_obj.insert("ok".into(), json!(ok));
-                    }
-                    if let Some(code) = row["code"].as_str().filter(|s| !s.is_empty()) {
-                        layer_obj.insert("code".into(), json!(code));
-                    }
-                    let detail = scrub_home_paths(row["detail"].as_str().unwrap_or(""));
-                    layer_obj.insert("detail".into(), json!(detail));
-                    Value::Object(layer_obj)
+                    Ok(TisLayerResult {
+                        layer: parse_layer(&row["layer"])?,
+                        ok: row["ok"].as_bool(),
+                        code: nonempty(&row["code"]),
+                        detail: scrub_home_paths(row["detail"].as_str().unwrap_or_default()),
+                    })
                 })
-                .collect();
-            obj.insert("layers".into(), Value::Array(layers));
-            Ok(Value::Object(obj))
+                .collect::<Result<_, &str>>()?;
+            QueryResult::TisDiagnostics {
+                tis_status: nonempty(&report["summary_code"]).unwrap_or_else(|| "ok".into()),
+                current_input_source_id: nonempty(&report["current_source_id"]),
+                is_owltype_selected: report["is_owltype_selected"].as_bool().unwrap_or(false),
+                installed: report["installed"].as_bool().unwrap_or(false),
+                bundle_id_matches: report["bundle_id_matches"].as_bool().unwrap_or(false),
+                data_root_exists: report["data_root_exists"].as_bool().unwrap_or(false),
+                first_failing_layer: report
+                    .get("first_failing_layer")
+                    .filter(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+                    .map(parse_layer)
+                    .transpose()?,
+                user_message: report["user_message"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(scrub_home_paths),
+                actionable: scrub_home_paths(report["actionable"].as_str().unwrap_or_default()),
+                layers,
+            }
         }
-        "host_capability" => {
+        QueryDomain::HostCapability => {
             let host = &args["host"];
             let bundle_id = host["bundle_id"].as_str().filter(|s| !s.is_empty());
             let is_secure = host["is_secure_input"].as_bool().unwrap_or(false);
@@ -729,40 +662,26 @@ pub(super) fn query_execute(args: Value) -> Result<Value, String> {
                 }
             });
             let decisions = client_capability::evaluate(&eval_input);
-            let mut obj = Map::new();
-            obj.insert("domain".into(), json!("host_capability"));
-            if let Some(bundle) = bundle_id {
-                obj.insert("bundleId".into(), json!(bundle));
+            let allowed = |key: &str| decisions[key]["allowed"].as_bool().unwrap_or(false);
+            let reason = |key: &str| {
+                decisions[key]["reason"]
+                    .as_str()
+                    .unwrap_or("denied")
+                    .to_owned()
+            };
+            QueryResult::HostCapability {
+                bundle_id: bundle_id.map(str::to_owned),
+                is_secure_input: is_secure,
+                allows_selected_range: allowed("selectedRange"),
+                allows_surrounding_text: allowed("surroundingText"),
+                allows_replacement_range: allowed("replacementRange"),
+                selected_range_reason: reason("selectedRange"),
+                surrounding_text_reason: reason("surroundingText"),
+                replacement_range_reason: reason("replacementRange"),
             }
-            obj.insert("isSecureInput".into(), json!(is_secure));
-            obj.insert(
-                "allowsSelectedRange".into(),
-                json!(decisions["selectedRange"]["allowed"].as_bool().unwrap_or(false)),
-            );
-            obj.insert(
-                "allowsSurroundingText".into(),
-                json!(decisions["surroundingText"]["allowed"].as_bool().unwrap_or(false)),
-            );
-            obj.insert(
-                "allowsReplacementRange".into(),
-                json!(decisions["replacementRange"]["allowed"].as_bool().unwrap_or(false)),
-            );
-            obj.insert(
-                "selectedRangeReason".into(),
-                json!(decisions["selectedRange"]["reason"].as_str().unwrap_or("denied")),
-            );
-            obj.insert(
-                "surroundingTextReason".into(),
-                json!(decisions["surroundingText"]["reason"].as_str().unwrap_or("denied")),
-            );
-            obj.insert(
-                "replacementRangeReason".into(),
-                json!(decisions["replacementRange"]["reason"].as_str().unwrap_or("denied")),
-            );
-            Ok(Value::Object(obj))
         }
-        _ => Err("invalid_domain".to_string()),
-    }
+    };
+    serde_json::to_value(result).map_err(|e| e.to_string())
 }
 
 pub(super) fn check_config_write(args: Value) -> Result<Value, String> {
@@ -777,10 +696,7 @@ pub(super) fn check_config_write(args: Value) -> Result<Value, String> {
         };
         Ok(json!({
             "allowed": false,
-            "error": {
-                "code": err.code.code(),
-                "message": err.message,
-            }
+            "error": err
         }))
     }
 }
@@ -821,12 +737,11 @@ fn validate_pin_fields(map: &Map<String, Value>) -> Result<(String, String, bool
     Ok((code.to_string(), text.to_string(), traditional))
 }
 
-fn build_act_plan(action: &str, params: Option<&Value>) -> Result<Value, &'static str> {
-    if !ACT_ACTIONS.contains(&action) {
-        return Err("action");
-    }
-    match action {
-        "set_input_mode" => {
+fn build_act_plan(args: &Value) -> Result<Value, &'static str> {
+    let action = args["action"].as_str().ok_or("action")?;
+    let params = args.get("params");
+    match wire_name(action).ok_or("action")? {
+        ActAction::SetInputMode => {
             let Some(map) = params.and_then(Value::as_object) else {
                 return Err("params");
             };
@@ -847,7 +762,7 @@ fn build_act_plan(action: &str, params: Option<&Value>) -> Result<Value, &'stati
                 "detail": format!("inputMode={mode}"),
             }))
         }
-        "set_keyboard_option" => {
+        ActAction::SetKeyboardOption => {
             let Some(map) = params.and_then(Value::as_object) else {
                 return Err("params");
             };
@@ -912,7 +827,7 @@ fn build_act_plan(action: &str, params: Option<&Value>) -> Result<Value, &'stati
                 }
             }
         }
-        "set_app_english" => {
+        ActAction::SetAppEnglish => {
             let Some(map) = params.and_then(Value::as_object) else {
                 return Err("params");
             };
@@ -937,7 +852,7 @@ fn build_act_plan(action: &str, params: Option<&Value>) -> Result<Value, &'stati
                 "detail": format!("appEnglish[{bundle_id}]={enabled}"),
             }))
         }
-        "pin_word" | "unpin_word" => {
+        ActAction::PinWord | ActAction::UnpinWord => {
             let Some(map) = params.and_then(Value::as_object) else {
                 return Err("params");
             };
@@ -950,7 +865,7 @@ fn build_act_plan(action: &str, params: Option<&Value>) -> Result<Value, &'stati
                 "detail": format!("{action}:{code}"),
             }))
         }
-        "redeploy_engine" => {
+        ActAction::RedeployEngine => {
             match params {
                 None | Some(Value::Null) => {}
                 Some(Value::Object(map)) if map.is_empty() => {}
@@ -961,21 +876,18 @@ fn build_act_plan(action: &str, params: Option<&Value>) -> Result<Value, &'stati
                 "detail": "redeploy_engine",
             }))
         }
-        _ => Err("action"),
     }
 }
 
 pub(super) fn act_validate_params(args: Value) -> Result<Value, String> {
-    let action = args["action"].as_str().unwrap_or("");
-    match build_act_plan(action, args.get("params")) {
+    match build_act_plan(&args) {
         Ok(_) => Ok(json!({ "valid": true, "invalid_field": Value::Null })),
         Err(field) => Ok(json!({ "valid": false, "invalid_field": field })),
     }
 }
 
 pub(super) fn act_plan(args: Value) -> Result<Value, String> {
-    let action = args["action"].as_str().unwrap_or("");
-    match build_act_plan(action, args.get("params")) {
+    match build_act_plan(&args) {
         Ok(plan) => Ok(json!({ "valid": true, "plan": plan, "invalid_field": Value::Null })),
         Err(field) => Ok(json!({ "valid": false, "plan": Value::Null, "invalid_field": field })),
     }
@@ -1009,10 +921,16 @@ mod tests {
             "api.example.com:8443"
         );
         assert_eq!(endpoint_host("https://api.openai.com/v1"), "api.openai.com");
-        assert_eq!(endpoint_host("http://127.0.0.1:11434/api"), "127.0.0.1:11434");
+        assert_eq!(
+            endpoint_host("http://127.0.0.1:11434/api"),
+            "127.0.0.1:11434"
+        );
         assert_eq!(endpoint_host("https:sk-secret-token"), "");
         assert_eq!(endpoint_host("ftp://api.example.com/v1"), "");
-        assert_eq!(endpoint_host("https://api.deepseek.com\\v1\\secret"), "api.deepseek.com");
+        assert_eq!(
+            endpoint_host("https://api.deepseek.com\\v1\\secret"),
+            "api.deepseek.com"
+        );
         assert!(!endpoint_host("https://api.deepseek.com\\v1\\secret").contains("secret"));
         assert_eq!(endpoint_host(""), "");
     }
@@ -1108,8 +1026,13 @@ mod tests {
         assert_eq!(snap["pins"]["count"], 120);
         assert_eq!(snap["pins"]["truncated"], true);
         assert_eq!(snap["pins"]["items"].as_array().unwrap().len(), 100);
-        assert_eq!(snap["providers"]["profiles"][0]["endpointHost"], "api.deepseek.com");
-        assert!(snap["providers"]["profiles"][0].get("secret_name").is_none());
+        assert_eq!(
+            snap["providers"]["profiles"][0]["endpointHost"],
+            "api.deepseek.com"
+        );
+        assert!(snap["providers"]["profiles"][0]
+            .get("secret_name")
+            .is_none());
         assert_eq!(snap["keyboard"]["fuzzyPinyinEnabled"], true);
         assert_eq!(
             snap["keyboard"]["appEnglishBundleIDs"],
@@ -1158,6 +1081,66 @@ mod tests {
         .unwrap();
         assert!(!tis["actionable"].as_str().unwrap().contains("alice"));
         assert!(tis["actionable"].as_str().unwrap().contains("~/Library"));
+    }
+
+    #[test]
+    fn section_and_domain_names_must_be_strings() {
+        let sections = snapshot_resolve_sections(json!({"sections": [{"status": null}]})).unwrap();
+        assert_eq!(sections["invalid_field"], "sections");
+        let query = query_validate_params(json!({"domain": {"pins": null}})).unwrap();
+        assert_eq!(query["invalid_field"], "domain");
+    }
+
+    #[test]
+    fn app_results_match_bridge_samples() {
+        let expected: Value = serde_json::from_str(include_str!(
+            "../../../../shared/contracts/agent-bridge/samples/owltype_snapshot.response.json"
+        ))
+        .unwrap();
+        let snapshot = snapshot_assemble(json!({
+            "sections": null,
+            "status": {
+                "app_version": "2.5.13", "app_build": "2026121401",
+                "resource_generation": "dict-v2.1.19-6", "schema_id": "rime_ice",
+                "schema_name": "雾凇拼音", "exposed_template_count": 2
+            },
+            "keyboard": {"page_size": 5, "app_english_bundle_ids": ["com.apple.Terminal"]},
+            "agent": {"access_enabled": true, "call_log_count": 3}
+        }))
+        .unwrap();
+        assert_eq!(snapshot, expected["result"]);
+
+        let expected: Value = serde_json::from_str(include_str!(
+            "../../../../shared/contracts/agent-bridge/samples/owltype_query.response.call_log.json"
+        ))
+        .unwrap();
+        let log = query_execute(json!({
+            "domain": "call_log",
+            "entries": [
+                {"at": "2026-12-14T12:00:00Z", "client": "grok 1.0.70 (node)",
+                 "peerProcess": "node", "method": "owltype_snapshot", "outcome": "ok"},
+                {"at": "2026-12-14T11:59:00Z", "client": "owltype-mcp 0.1.0",
+                 "peerProcess": null, "method": "owltype_status", "outcome": "ok"}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(log, expected["result"]);
+    }
+
+    #[test]
+    fn reject_non_contract_result_fields() {
+        assert!(query_execute(json!({
+            "domain": "templates",
+            "templates": [{"id":"t", "title":"Title", "parameters":[], "requirements":[], "body":"private"}]
+        })).is_err());
+        assert!(query_execute(json!({
+            "domain": "tis_diagnostics", "report": {"layers": [{"layer":"unknown"}]}
+        }))
+        .is_err());
+        assert!(snapshot_assemble(json!({
+            "sections": ["keyboard"], "keyboard": {"fuzzy_mask": 4294967296_u64}
+        }))
+        .is_err());
     }
 
     #[test]

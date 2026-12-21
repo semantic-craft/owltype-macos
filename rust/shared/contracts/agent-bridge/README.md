@@ -45,14 +45,15 @@ directory is the contract between those two processes.
   `requestId` is the caller's idempotency key. A repeated `requestId`, also on a new connection,
   returns the stored outcome with `replayed: true` and never writes again. Return is never pressed.
 
-`bridge.schema.json` documents every message. The Rust `bridge` module and Swift
+`bridge.schema.json` documents every message. The Rust `owl-agent-contract` crate (shared by
+`owl-agent-mcp` and `owl-app-core`) and Swift
 `OwlAgentBridgeProtocol` are the enforcement: both reject unknown fields, so no field carrying
 input text or secrets can be added on one side only. `samples/` holds one file per message, named
 `<method>.request[.variant].json`, `<method>.response[.variant].json` or `error.<code>.json`;
 `samples/invalid/` holds messages both sides must reject. Tests on both sides read these files:
 
 ```bash
-cargo test --manifest-path rust/Cargo.toml -p owl-agent-mcp
+cargo test --manifest-path rust/Cargo.toml -p owl-agent-contract -p owl-agent-mcp
 python3 scripts/verify.py swift --test OwlAgentBridgeContractTests
 ```
 
