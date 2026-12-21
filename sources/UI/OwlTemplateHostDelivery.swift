@@ -143,11 +143,6 @@ enum OwlPasteInserter {
 
 /// One invocation owns one result write. AX verifies field identity and cursor placement.
 final class OwlTemplateHostDelivery {
-  // EngineUpdate still names this input. Retired trigger replacement must never append at the caret.
-  struct AutomaticSource {
-    init(originalInput: String, markedRange: NSRange, markedText: String, isValid: () -> Bool) {}
-  }
-
   struct HostApp {
     let processIdentifier: pid_t
     let bundleIdentifier: String?
@@ -197,7 +192,7 @@ final class OwlTemplateHostDelivery {
   private let pasteSettle: (@escaping () -> Void) -> Void
   private static let readLimit = 65_536
 
-  init(controller: OwlInputController, client: IMKTextInput?, automaticSource: AutomaticSource? = nil,
+  init(controller: OwlInputController, client: IMKTextInput?,
        boundField: Field? = nil, boundApplication: NSRunningApplication? = nil,
        environment: Environment = .init()) {
     self.controller = controller
@@ -217,7 +212,7 @@ final class OwlTemplateHostDelivery {
     let app = boundApplication ?? NSWorkspace.shared.frontmostApplication
     application = app?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : app
     hostApp = environment.hostApp ?? application.map(HostApp.init)
-    if automaticSource != nil { invalidate() } else { captureInitialField() }
+    captureInitialField()
   }
 
   private let core: OwlAppSession
@@ -473,19 +468,19 @@ final class OwlTemplateHostDelivery {
       if let completion { finishFieldCapture(completion) }
       return
     }
-    let captureBinding = OwlAutomaticExpansionInvocationValidity(binding: ["event": String(controller.hostEventGeneration),
-      "host": String(controller.templateHostGeneration)], current: { [weak controller] in
-        guard let controller else { return [:] }
-        return ["event": String(controller.hostEventGeneration), "host": String(controller.templateHostGeneration)]
-      })
+    let event = controller.hostEventGeneration
+    let host = controller.templateHostGeneration
+    let isCurrent = { [weak controller] in
+      controller?.hostEventGeneration == event && controller?.templateHostGeneration == host
+    }
     Self.captureOutsideKeyEvent({ [weak self, weak controller] () -> Field? in
       guard let self, let controller, field == nil, !invalid, !controller.isHandlingKeyEvent else { return nil }
-      guard captureBinding.isValid() else { invalidate(); return nil }
+      guard isCurrent() else { invalidate(); return nil }
       return focusedFieldReader(application)
     }, deferRead: controller.isHandlingKeyEvent, completion: completion, store: { [weak self] captured in
       guard let self, field == nil, !invalid,
             preeditAutomaticValidity != nil || !resultReserved else { return }
-      guard captureBinding.isValid() else { invalidate(); return }
+      guard isCurrent() else { invalidate(); return }
       field = captured
     })
   }

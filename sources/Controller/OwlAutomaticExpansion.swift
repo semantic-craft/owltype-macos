@@ -27,21 +27,13 @@ struct OwlAutomaticExpansionIndex {
     }
   }
 
-  fileprivate let core: OwlAppSession
-  let isEmpty: Bool
-  private let prefixes: Set<String>
+  static let empty = Self(prefixes: [])
+  let prefixes: Set<String>
+  var isEmpty: Bool { prefixes.isEmpty }
   func hasPrefix(_ text: String) -> Bool { prefixes.contains(text) }
-  static let empty = try! OwlAutomaticExpansionIndex(entries: [])
-  init(entries: [OwlTemplateEntry]) throws {
-    do {
-      core = try OwlAppSession("index", args: OwlAppCore.payload(entries))
-      isEmpty = core.call("empty")
-      prefixes = isEmpty ? [] : Set(core.call("prefixes") as [String])
-    } catch let error as OwlAppCore.Failure { throw ValidationError(coreCode: error.code) ?? error }
-  }
 }
 
-/// Only the reserved prefix buffer belongs here; Rime continues to own Chinese conversion.
+/// Controller-local identity and display state only. The shared engine owns every trie path.
 final class OwlAutomaticExpansionRecognizer {
   enum Input: Equatable { case text(String), backspace, escape, interrupt }
   enum Step: Equatable {
@@ -49,138 +41,102 @@ final class OwlAutomaticExpansionRecognizer {
     case mark(String)
     case clear
     case restore(String, replaySemicolon: Bool, consumeKey: Bool)
-    case invoke(OwlTemplateEntry, trigger: String, delimiter: String? = nil)
-
-    /// Kept separately from the entry body so preview, delivery and explicit copy share it.
-    /// The original delimiter remains on the step even in drop mode for future cancellation.
-    var trailingText: String {
-      guard case .invoke(let entry, _, let delimiter) = self else { return "" }
-      return OwlAutomaticExpansionScope.rule("trailing", ["mode": entry.expansionMode.rawValue,
-        "delimiter": delimiter as Any? ?? NSNull()])
-    }
+    case invoke(OwlAutomaticExpansionInvocationSource)
   }
 
-  private let core = try! OwlAppSession("recognizer")
+  private let runtime: OwlAutomaticExpansionRuntime
+  private var owner: UInt { UInt(bitPattern: ObjectIdentifier(self)) }
   private(set) var buffer = ""
   var isRecognizing: Bool { !buffer.isEmpty }
+
+  init(runtime: OwlAutomaticExpansionRuntime = .shared) { self.runtime = runtime }
+  deinit { _ = takePending() }
+
   func takePending() -> String? {
-    guard !buffer.isEmpty else { return nil }
-    let text: String = core.call("take")
+    guard isRecognizing else { return nil }
     buffer = ""
+    let text: String = runtime.core.call("take_pending", ["owner": owner])
     return text.isEmpty ? nil : text
   }
+
   private struct WireStep: Decodable {
     let kind: String
     let text: String?
     let replay: Bool?
     let consume: Bool?
     let entry: OwlTemplateEntry?
-    let trigger: String?
-    let delimiter: String?
+    let marked: String?
+    let original: String?
+    let trailing: String?
+    let token: UInt64?
   }
-  func consume(_ input: Input, index: OwlAutomaticExpansionIndex, canStart: Bool = false) -> Step {
-    var args: [String: Any] = ["canStart": canStart]
+
+  func accepts(_ input: Input) -> Bool {
+    if isRecognizing { return true }
+    guard runtime.enabled, case .text(let text) = input else { return false }
+    return runtime.index.hasPrefix(text)
+  }
+
+  func consume(_ input: Input, bundleID: String?, engine: OwlRustSession, schema: String) -> Step {
+    var facts: [String: Any] = ["valid": engine.isValid, "input": engine.input() as Any? ?? NSNull()]
+    if !isRecognizing, let context = engine.composition() {
+      facts["preedit"] = context.preedit
+      facts["candidates"] = context.candidates.count
+      facts["preview"] = context.commitTextPreview ?? ""
+    }
+    var args: [String: Any] = ["owner": owner, "engine": facts, "bundle": bundleID ?? "",
+      "session": engine.sessionID, "ascii": engine.option(.asciiMode), "schema": schema]
     switch input {
     case .text(let text): args["input"] = "text"; args["text"] = text
     case .backspace: args["input"] = "backspace"
     case .escape: args["input"] = "escape"
     case .interrupt: args["input"] = "interrupt"
     }
-    let result: WireStep = core.call("consume", args, index: index.core)
+    let result: WireStep = runtime.core.call("step", args)
+    buffer = result.kind == "mark" ? result.text! : ""
     switch result.kind {
-    case "mark":
-      let marked = result.text!
-      buffer = marked
-      return .mark(marked)
-    case "clear":
-      buffer = ""
-      return .clear
-    case "restore":
-      buffer = ""
-      return .restore(result.text!, replaySemicolon: result.replay!, consumeKey: result.consume!)
+    case "mark": return .mark(buffer)
+    case "clear": return .clear
+    case "restore": return .restore(result.text!, replaySemicolon: result.replay!, consumeKey: result.consume!)
     case "invoke":
-      buffer = ""
-      return .invoke(result.entry!, trigger: result.trigger!, delimiter: result.delimiter)
-    default:
-      return .passThrough
+      return .invoke(.init(core: runtime.core, token: result.token!, entry: result.entry!,
+        originalInput: result.original!, markedText: result.marked!, trailingText: result.trailing!))
+    default: return .passThrough
     }
   }
 }
 
-/// Immutable handoff from the recognizer to the shared invocation/host delivery. This carries
-/// original input, not rendered template text; parsing, context capture and replacement stay there.
-struct OwlAutomaticExpansionInvocationSource {
+/// A match stays bound to its original app, engine mode and entry until delivery finishes.
+final class OwlAutomaticExpansionInvocationSource: Equatable {
+  private let core: OwlAppSession
+  private let token: UInt64
   let entry: OwlTemplateEntry
   let originalInput: String
   let markedText: String
-  let markedRange: NSRange
   let trailingText: String
 
-  init?(step: OwlAutomaticExpansionRecognizer.Step, start: Int, markedText: String) {
-    guard case .invoke(let entry, let trigger, let delimiter) = step else { return nil }
-    struct Source: Decodable { let valid: Bool; let original: String?; let trailing: String? }
-    let source: Source = OwlAutomaticExpansionScope.rule("source", ["pending": entry.isPendingReview, "invocation": entry.invocationMode.rawValue,
-      "entryTrigger": entry.trigger as Any? ?? NSNull(), "mode": entry.expansionMode.rawValue, "trigger": trigger, "delimiter": delimiter as Any? ?? NSNull(), "start": start, "marked": markedText])
-    guard source.valid else { return nil }
+  fileprivate init(core: OwlAppSession, token: UInt64, entry: OwlTemplateEntry,
+                   originalInput: String, markedText: String, trailingText: String) {
+    self.core = core
+    self.token = token
     self.entry = entry
-    originalInput = source.original!
+    self.originalInput = originalInput
     self.markedText = markedText
-    markedRange = NSRange(location: start, length: markedText.utf16.count)
-    trailingText = source.trailing!
-
+    self.trailingText = trailingText
   }
+
+  static func == (lhs: OwlAutomaticExpansionInvocationSource, rhs: OwlAutomaticExpansionInvocationSource) -> Bool { lhs === rhs }
+
+  func isValid(engine: OwlRustSession?, schema: String, bundleID: String?) -> Bool {
+    core.call("check_invocation", ["token": token, "live": engine?.isValid == true,
+      "session": engine?.sessionID ?? 0, "ascii": engine?.option(.asciiMode) ?? false,
+      "schema": schema, "bundle": bundleID as Any? ?? NSNull()])
+  }
+
+  deinit { let _: Bool = core.call("release_invocation", ["token": token]) }
 }
 
-/// Once an invocation observes a changed session/mode/configuration it cannot revive when those
-/// values later change back. The host delivery separately owns field/focus invalidation.
-final class OwlAutomaticExpansionInvocationValidity {
-  private let core: OwlAppSession
-  private let current: () -> [String: String]
-  init(binding: [String: String], current: @escaping () -> [String: String]) {
-    core = try! OwlAppSession("binding", args: binding)
-    self.current = current
-  }
-  func isValid() -> Bool {
-    let needsFacts: Bool = core.call("valid")
-    return needsFacts ? core.call("binding", current()) : false
-  }
-}
-
-/// Readback checks are values so tests can exercise invalid/stale ranges without a real IMK host.
-enum OwlAutomaticExpansionScope {
-  static func rule<T: Decodable>(_ rule: String, _ args: [String: Any]) -> T {
-    OwlAppCore.required(["operation": "template_session_rule", "rule": rule, "args": args])
-  }
-  static func canStart(selection: NSRange, marked: NSRange, preceding: String?) -> Bool {
-    rule("can_start", ["selection": [selection.location, selection.length], "marked": [marked.location, marked.length],
-      "preceding": preceding as Any? ?? NSNull()])
-  }
-  static func owns(start: Int, text: String, marked: NSRange, selection: NSRange, substring: String?) -> Bool {
-    rule("owns", ["start": start, "text": text, "marked": [marked.location, marked.length],
-      "selection": [selection.location, selection.length], "substring": substring as Any? ?? NSNull()])
-  }
-  static func valid(_ range: NSRange) -> Bool {
-    rule("valid_range", ["range": [range.location, range.length]])
-  }
-}
-
-/// Production controller entry seam. Tests drive the same Rime reads and host-opening branch
-/// that handleAutomaticExpansion uses, without constructing an IMK server in the test process.
 enum OwlAutomaticExpansionControllerEntry {
-  static func start(input: OwlAutomaticExpansionRecognizer.Input, bundleID: @autoclosure () -> String?,
-                    runtime: OwlAutomaticExpansionRuntime, engineSession: OwlRustSession?, openHost: () -> Bool) -> Bool {
-    guard case .text(let text) = input, runtime.enabled, !runtime.index.isEmpty,
-          runtime.index.hasPrefix(text),
-          runtime.allows(bundleID: bundleID()),
-          let engineSession, engineSession.isValid, let raw = engineSession.input(),
-          let context = engineSession.composition() else { return false }
-    let idle: Bool = OwlAutomaticExpansionScope.rule("engine_idle", ["valid": engineSession.isValid,
-      "input": raw, "preedit": context.preedit, "candidates": context.candidates.count,
-      "preview": context.commitTextPreview ?? ""])
-    guard idle else { return false }
-    return openHost()
-  }
-
   /// The first prefix char belongs to the OLD punctuation mode, before Shift changes ascii_mode.
   static func processModifiers(pending: String, shouldFinish: Bool, finishSemicolon: () -> Void, process: () -> Void) {
     if pending.count == 1 && shouldFinish { finishSemicolon() }
@@ -196,57 +152,23 @@ enum OwlAutomaticExpansionControllerEntry {
   }
 }
 
-/// Bounded, ephemeral readback around our marked write. No host text is persisted or logged.
-struct OwlAutomaticExpansionObservation: Equatable {
-  let selection: NSRange
-  let marked: NSRange
-  let documentLength: Int
-  let nearbyText: String?
-
-  var isReadable: Bool {
-    OwlAutomaticExpansionScope.valid(selection) && documentLength >= 0 && documentLength != NSNotFound && nearbyText != nil
-  }
-
-  static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.selection == rhs.selection
-      && lhs.marked == rhs.marked
-      && lhs.documentLength == rhs.documentLength
-      && lhs.nearbyText == rhs.nearbyText
-  }
-}
-
-enum OwlAutomaticExpansionMarkDelivery {
-  enum Outcome: Equatable { case accepted, rejectedWithoutChange, sessionEnded, uncertain }
-
-  /// A synchronously ended composition is never replayed. Only a readable, unchanged host
-  /// permits returning the original key to Rime after a rejected setMarkedText call.
-  static func perform(before: OwlAutomaticExpansionObservation?, write: () -> Void,
-                      isCurrent: () -> Bool, owns: () -> Bool,
-                      readAfter: () -> OwlAutomaticExpansionObservation?) -> Outcome {
-    guard isCurrent() else { return .sessionEnded }
-    write()
-    guard isCurrent() else { return .sessionEnded }
-    if owns() { return .accepted }
-    let after = readAfter()
-    guard isCurrent() else { return .sessionEnded }
-    if let before, before.isReadable, let after, after.isReadable, before == after {
-      return .rejectedWithoutChange
-    }
-    return .uncertain
-  }
-}
-
-/// Main input/UI thread only. The owner publishes persisted snapshots off the key path.
-/// Shared-store/startup wiring and settings UI are deliberately owned by the integration task.
+/// The main thread publishes committed snapshots outside the keystroke path.
 final class OwlAutomaticExpansionRuntime {
   static let shared = OwlAutomaticExpansionRuntime()
   static let willChange = Notification.Name("OwlAutomaticExpansionWillChange")
   private(set) var index = OwlAutomaticExpansionIndex.empty
   private(set) var enabled = false
-  private let core = try! OwlAppSession("runtime")
-  var revision: UInt64 { core.call("revision") }
-  var policyRevision: UInt64 { core.call("policy_revision") }
-  var disabledBundleIDs: Set<String> { Set(core.call("disabled") as [String]) }
+  fileprivate let core = try! OwlAppSession("automaticExpansion")
+  private(set) var revision: UInt64 = 0
+  private(set) var disabledBundleIDs: Set<String> = []
+
+  private struct Snapshot: Decodable {
+    let revision: UInt64
+    let enabled: Bool
+    let disabled: Set<String>
+    let prefixes: Set<String>
+  }
+
   func binding(for entry: OwlTemplateEntry) -> [String: String] {
     core.call("entry_binding", ["id": entry.id.uuidString, "entry": OwlAppCore.payload(entry)])
   }
@@ -297,17 +219,23 @@ final class OwlAutomaticExpansionRuntime {
   }
 
   func allows(bundleID: String?) -> Bool {
-    OwlAutomaticExpansionScope.rule("allows", ["enabled": enabled, "empty": index.isEmpty,
-      "bundle": bundleID as Any? ?? NSNull(), "disabled": Array(disabledBundleIDs)])
+    core.call("allows", ["bundle": bundleID ?? ""])
   }
 
-  /// Validation failure leaves both the previous snapshot and any active composition intact.
+  /// Rust validates before swapping the trie. Notify only after both snapshots agree,
+  /// so a reentrant reload cannot be overwritten by the outer publication.
   func publish(entries: [OwlTemplateEntry], enabled: Bool, disabledBundleIDs: Set<String>) throws {
-    let next = try OwlAutomaticExpansionIndex(entries: entries)
+    let next: Snapshot
+    do {
+      next = try core.request("publish", ["entries": OwlAppCore.payload(entries), "enabled": enabled,
+        "disabled": Array(disabledBundleIDs)])
+    } catch let error as OwlAppCore.Failure {
+      throw OwlAutomaticExpansionIndex.ValidationError(coreCode: error.code) ?? error
+    }
+    index = OwlAutomaticExpansionIndex(prefixes: next.prefixes)
+    self.enabled = next.enabled
+    self.disabledBundleIDs = next.disabled
+    revision = next.revision
     NotificationCenter.default.post(name: Self.willChange, object: self)
-    index = next
-    let _: Bool = core.call("publish", ["entries": OwlAppCore.payload(entries), "enabled": enabled,
-      "disabled": Array(disabledBundleIDs)])
-    self.enabled = enabled
   }
 }

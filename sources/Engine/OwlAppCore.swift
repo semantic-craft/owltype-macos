@@ -256,13 +256,12 @@ final class OwlAppSession {
     handle = pointer
   }
   deinit { owl_app_session_free(handle) }
-  func call<T: Decodable>(_ event: String, _ args: [String: Any] = [:], index: OwlAppSession? = nil) -> T {
-    do { return try request(event, args, index: index) }
-    catch { preconditionFailure("Incompatible Owltype session ABI") }
+  func call<T: Decodable>(_ event: String, _ args: [String: Any] = [:]) -> T {
+    do { return try request(event, args) } catch { preconditionFailure("Incompatible Owltype session ABI") }
   }
-  func request<T: Decodable>(_ event: String, _ args: [String: Any] = [:], index: OwlAppSession? = nil) throws -> T {
+  func request<T: Decodable>(_ event: String, _ args: [String: Any] = [:]) throws -> T {
       let bytes = try JSONSerialization.data(withJSONObject: ["event": event, "args": args])
-      let response = bytes.withUnsafeBytes { owl_app_session_call(handle, $0.bindMemory(to: UInt8.self).baseAddress, $0.count, index?.handle) }
+      let response = bytes.withUnsafeBytes { owl_app_session_call(handle, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
       guard let response else { throw OwlAppCore.Failure(code: "missing_response") }
       defer { owl_msime_string_free(response) }
       let decoded = try JSONDecoder().decode(OwlAppCoreResponse<T>.self, from: Data(bytes: response, count: strlen(response)))

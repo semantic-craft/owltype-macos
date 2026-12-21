@@ -56,7 +56,7 @@ fn app_call_rejects_bad_envelopes_and_preserves_escaped_nul() {
 }
 
 #[test]
-fn app_session_rejects_null_handles_and_aliasing_and_keeps_json_nul() {
+fn app_session_rejects_null_handles_and_keeps_json_nul() {
     let version = owl_app_abi_version();
     let request = br#"{"kind":"providerStream","args":{}}"#;
     let mut output = null_mut();
@@ -78,8 +78,7 @@ fn app_session_rejects_null_handles_and_aliasing_and_keeps_json_nul() {
             take_json(owl_app_session_call(
                 null_mut(),
                 request.as_ptr(),
-                request.len(),
-                null()
+                request.len()
             ))["error"],
             "invalid_request"
         );
@@ -89,22 +88,12 @@ fn app_session_rejects_null_handles_and_aliasing_and_keeps_json_nul() {
         assert!(!session.is_null());
         assert_eq!(take_json(output)["ok"], true);
         assert_eq!(
-            take_json(owl_app_session_call(
-                session,
-                request.as_ptr(),
-                request.len(),
-                session
-            ))["error"],
+            take_json(owl_app_session_call(session, null(), 0))["error"],
             "invalid_request"
         );
         let frame = b"data: {\"type\":\"response.output_text.delta\",\"delta\":\"a\\u0000b\"}\n";
         let event = json!({"event":"consume","args":{"bytes":frame.as_slice()}}).to_string();
-        let result = take_json(owl_app_session_call(
-            session,
-            event.as_ptr(),
-            event.len(),
-            null(),
-        ));
+        let result = take_json(owl_app_session_call(session, event.as_ptr(), event.len()));
         owl_app_session_free(session);
         owl_app_session_free(null_mut());
         assert_eq!(result["value"]["deltas"], json!(["a\0b"]));

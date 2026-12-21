@@ -52,11 +52,10 @@ extension OwlInputController {
   func invokeTemplate(_ content: OwlTemplateInvocation.Content,
                       broker: OwlPanelInsertionBroker, capturedClient: IMKTextInput?,
                       trailingText: String = "", intent: OwlTemplateInvocation.Intent = .insert,
-                      target: OwlTemplateHostDelivery? = nil,
-                      automaticSource: OwlTemplateHostDelivery.AutomaticSource? = nil) {
-    let delivery = target ?? OwlTemplateHostDelivery(controller: self, client: capturedClient, automaticSource: automaticSource)
+                      target: OwlTemplateHostDelivery? = nil) {
+    let delivery = target ?? OwlTemplateHostDelivery(controller: self, client: capturedClient)
     let invocation = OwlTemplateInvocation(content: content, broker: broker, delivery: delivery,
-      trailingText: trailingText, intent: intent, prepareAutomaticSource: automaticSource != nil)
+      trailingText: trailingText, intent: intent)
     let begin = {
       MainActor.assumeIsolated { OwlPromptFillSheet.shared.begin(invocation: invocation) }
       delivery.endImmediateDelivery()

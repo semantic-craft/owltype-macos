@@ -1222,17 +1222,17 @@ func appCallOK(_ abi: UInt32, _ reqBytes: Data) -> Bool {
 
 func measureHostTaxMs() -> Double {
   let abi = owl_app_abi_version()
-  let indexInit = Data("{\"kind\":\"index\",\"args\":[]}".utf8)
+  let expansionInit = Data("{\"kind\":\"automaticExpansion\",\"args\":{}}".utf8)
   var initResp: UnsafeMutablePointer<CChar>?
-  let indexHandle = indexInit.withUnsafeBytes { buf in
+  let expansionHandle = expansionInit.withUnsafeBytes { buf in
     owl_app_session_new(abi, buf.bindMemory(to: UInt8.self).baseAddress, buf.count, &initResp)
   }
   if let initResp { owl_msime_string_free(initResp) }
-  guard let indexHandle else {
-    recordError("owl_app_session_new(index) returned nil")
+  guard let expansionHandle else {
+    recordError("owl_app_session_new(automaticExpansion) returned nil")
     return 0.0
   }
-  defer { owl_app_session_free(indexHandle) }
+  defer { owl_app_session_free(expansionHandle) }
 
   let classifyReq = Data(
     "{\"operation\":\"pure_rule\",\"rule\":\"user_action_classify\",\"args\":{\"event\":{\"event_type\":\"key_down\",\"key_code\":0,\"characters\":\"a\",\"characters_ignoring_modifiers\":\"a\",\"modifier_flags\":0,\"last_modifiers\":0}}}".utf8
@@ -1258,10 +1258,10 @@ func measureHostTaxMs() -> Double {
     }
     for _ in 0..<2 {
       let r = emptyReq.withUnsafeBytes { buf in
-        owl_app_session_call(indexHandle, buf.bindMemory(to: UInt8.self).baseAddress, buf.count, nil)
+        owl_app_session_call(expansionHandle, buf.bindMemory(to: UInt8.self).baseAddress, buf.count)
       }
       if let r { owl_msime_string_free(r) } else if iter == 0 {
-        recordError("host_tax index empty failed")
+        recordError("host_tax automaticExpansion empty failed")
       }
     }
     for _ in 0..<9 {

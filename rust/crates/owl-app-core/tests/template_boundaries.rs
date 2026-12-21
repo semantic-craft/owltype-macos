@@ -5,7 +5,7 @@ use owl_app_core::template::library::{
 };
 use owl_app_core::template::parser::{parse, render, Kind};
 use owl_app_core::template::rule as template_rule;
-use owl_app_core::template::session::{rule as session_rule, Session};
+use owl_app_core::template::session::Session;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
@@ -111,18 +111,86 @@ fn temp_data_dir(label: &str) -> PathBuf {
     dir
 }
 
-fn feed_text(recognizer: &mut Session, index: &Session, text: &str, can_start: bool) -> Value {
+fn step_args(input: &str, text: Option<&str>) -> Value {
+    json!({
+        "owner": 1,
+        "input": input,
+        "text": text,
+        "bundle": "test.host",
+        "session": 1,
+        "ascii": false,
+        "schema": "rime_ice",
+        "engine": {
+            "valid": true,
+            "input": "",
+            "preedit": "",
+            "candidates": 0,
+            "preview": ""
+        }
+    })
+}
+
+fn new_auto_engine(entries: &[Entry]) -> Session {
+    let mut engine = Session::create("automaticExpansion", Value::Null).unwrap();
+    engine
+        .event(
+            "publish",
+            json!({"entries": entries, "enabled": true, "disabled": []}),
+        )
+        .unwrap();
+    engine
+}
+
+fn feed_text(engine: &mut Session, text: &str) -> Value {
     let mut last = json!({"kind": "pass"});
     for ch in text.chars() {
-        last = recognizer
-            .event(
-                "consume",
-                json!({"input": "text", "text": ch.to_string(), "canStart": can_start}),
-                Some(index),
-            )
+        last = engine
+            .event("step", step_args("text", Some(&ch.to_string())))
             .unwrap();
     }
     last
+}
+
+#[test]
+fn recognition_is_scoped_to_owner_app_engine_and_publication() {
+    let entry = auto_entry(
+        "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA",
+        ";a",
+        Expansion::Immediate,
+    );
+    let mut engine = new_auto_engine(std::slice::from_ref(&entry));
+    for change in ["bundle", "session", "schema", "input", "revision"] {
+        assert_eq!(feed_text(&mut engine, ";")["kind"], "mark");
+        let mut next = step_args("text", Some("a"));
+        match change {
+            "bundle" => next["bundle"] = json!("other.host"),
+            "session" => next["session"] = json!(2),
+            "schema" => next["schema"] = json!("wubi86"),
+            "input" => next["engine"]["input"] = Value::Null,
+            _ => {
+                engine
+                    .event(
+                        "publish",
+                        json!({"entries":[entry],"enabled":true,"disabled":[]}),
+                    )
+                    .unwrap();
+            }
+        }
+        let restored = engine.event("step", next).unwrap();
+        assert_eq!(restored["kind"], "restore", "{change}");
+        assert_eq!(restored["text"], ";");
+        assert_eq!(restored["replay"], false);
+        assert_eq!(restored["consume"], false);
+        assert_eq!(
+            engine.event("take_pending", json!({"owner":1})).unwrap(),
+            ""
+        );
+    }
+    feed_text(&mut engine, ";");
+    let mut other = step_args("text", Some("a"));
+    other["owner"] = json!(2);
+    assert_eq!(engine.event("step", other).unwrap()["kind"], "pass");
+    assert_eq!(feed_text(&mut engine, "a")["kind"], "invoke");
 }
 
 #[test]
@@ -196,12 +264,8 @@ fn legacy_long_automatic_trigger_loads_indexes_and_saves() {
         .expect("legacy trigger must load");
     let mut library: Library = serde_json::from_value(loaded).unwrap();
     validate(&library).unwrap();
-    let index = Session::create("index", json!(library.entries)).unwrap();
-    let mut recognizer = Session::create("recognizer", Value::Null).unwrap();
-    assert_eq!(
-        feed_text(&mut recognizer, &index, trigger, true)["kind"],
-        "invoke"
-    );
+    let mut engine = new_auto_engine(&library.entries);
+    assert_eq!(feed_text(&mut engine, trigger)["kind"], "invoke");
 
     library.entries[0].title = "Renamed".into();
     let saved = dispatch_storage(data_dir, "library_save", json!({"library": library}), None);
@@ -245,162 +309,136 @@ fn recognizer_supports_generalized_prefixes_and_replays_single_prefix_on_miss() 
             Expansion::DelimiterKeep,
         ),
     ];
-    let index = Session::create("index", json!(entries)).unwrap();
-    let mut index_mut = Session::create("index", json!(entries)).unwrap();
+    let mut engine = Session::create("automaticExpansion", Value::Null).unwrap();
+    let published = engine
+        .event(
+            "publish",
+            json!({"entries": entries, "enabled": true, "disabled": ["TEST.DISABLED"]}),
+        )
+        .unwrap();
+    assert_eq!(published["prefixes"], json!(["/", ":", ";", "\\"]));
+    assert_eq!(published["empty"], json!(false));
     assert_eq!(
-        index_mut
-            .event("has_prefix", json!({"text": ";"}), None)
+        engine
+            .event("allows", json!({"bundle": "test.host"}))
             .unwrap(),
         json!(true)
     );
     assert_eq!(
-        index_mut
-            .event("has_prefix", json!({"text": "/"}), None)
-            .unwrap(),
-        json!(true)
-    );
-    assert_eq!(
-        index_mut
-            .event("has_prefix", json!({"text": "a"}), None)
+        engine
+            .event("allows", json!({"bundle": "test.disabled"}))
             .unwrap(),
         json!(false)
     );
-    assert_eq!(
-        index_mut.event("prefixes", Value::Null, None).unwrap(),
-        json!(["/", ":", ";", "\\"])
-    );
 
-    let mut recognizer = Session::create("recognizer", Value::Null).unwrap();
     for trigger in [";system1", ";;idea", "/eli5", ":shrug", "::wave"] {
-        let step = feed_text(&mut recognizer, &index, trigger, true);
+        let step = feed_text(&mut engine, trigger);
         assert_eq!(step["kind"], "invoke", "trigger {trigger}");
-        assert_eq!(step["trigger"], trigger);
-        assert!(step["delimiter"].is_null());
+        assert_eq!(step["trailing"], "");
+        assert_eq!(step["original"], trigger);
+        assert!(step["token"].as_u64().is_some());
     }
 
     // Delimiter mode accepts ':' as a delimiter even when ':' is also a registered prefix.
     assert_eq!(
-        feed_text(&mut recognizer, &index, "\\tex", true),
+        feed_text(&mut engine, "\\tex"),
         json!({"kind": "mark", "text": "\\tex"})
     );
-    let delim_step = recognizer
-        .event(
-            "consume",
-            json!({"input": "text", "text": ":", "canStart": true}),
-            Some(&index),
-        )
-        .unwrap();
+    let delim_step = engine.event("step", step_args("text", Some(":"))).unwrap();
     assert_eq!(delim_step["kind"], "invoke");
-    assert_eq!(delim_step["trigger"], "\\tex");
-    assert_eq!(delim_step["delimiter"], ":");
+    assert_eq!(delim_step["trailing"], ":");
+    assert_eq!(delim_step["original"], "\\tex:");
+    assert_eq!(delim_step["marked"], "\\tex");
+
+    // IMK can temporarily detach the client while a parameter sheet has focus.
+    let mut check = json!({"token":delim_step["token"], "session":1, "ascii":false,
+        "schema":"rime_ice", "live":true, "bundle":null});
+    assert_eq!(engine.event("check_invocation", check.clone()).unwrap(), true);
+    check["bundle"] = json!("test.host");
+    assert_eq!(engine.event("check_invocation", check.clone()).unwrap(), true);
+    check["ascii"] = json!(true);
+    assert_eq!(engine.event("check_invocation", check.clone()).unwrap(), false);
+    check["ascii"] = json!(false);
+    assert_eq!(engine.event("check_invocation", check).unwrap(), false, "a mode switch cannot revive");
 
     // Single ';' followed by a non-matching letter replays ';' and does not consume 'n' (Chinese typing).
     assert_eq!(
-        feed_text(&mut recognizer, &index, ";", true),
+        feed_text(&mut engine, ";"),
         json!({"kind": "mark", "text": ";"})
     );
     assert_eq!(
-        recognizer
-            .event(
-                "consume",
-                json!({"input": "text", "text": "n", "canStart": true}),
-                Some(&index),
-            )
-            .unwrap(),
+        engine.event("step", step_args("text", Some("n"))).unwrap(),
         json!({"kind": "restore", "replay": true, "text": ";", "consume": false})
     );
 
     // Single '/' followed by a non-matching letter replays '/' without consuming 'h'.
     assert_eq!(
-        feed_text(&mut recognizer, &index, "/", true),
+        feed_text(&mut engine, "/"),
         json!({"kind": "mark", "text": "/"})
     );
     assert_eq!(
-        recognizer
-            .event(
-                "consume",
-                json!({"input": "text", "text": "h", "canStart": true}),
-                Some(&index),
-            )
-            .unwrap(),
+        engine.event("step", step_args("text", Some("h"))).unwrap(),
         json!({"kind": "restore", "replay": true, "text": "/", "consume": false})
     );
 
     // Multi-char miss consumes the failing ASCII key and flushes literally without replay.
     assert_eq!(
-        feed_text(&mut recognizer, &index, ";sy", true),
+        feed_text(&mut engine, ";sy"),
         json!({"kind": "mark", "text": ";sy"})
     );
     assert_eq!(
-        recognizer
-            .event(
-                "consume",
-                json!({"input": "text", "text": "z", "canStart": true}),
-                Some(&index),
-            )
-            .unwrap(),
+        engine.event("step", step_args("text", Some("z"))).unwrap(),
         json!({"kind": "restore", "replay": false, "text": ";syz", "consume": true})
     );
 
     // Backspace to empty clears; escape restores and consumes escape.
     assert_eq!(
-        feed_text(&mut recognizer, &index, ";s", true),
+        feed_text(&mut engine, ";s"),
         json!({"kind": "mark", "text": ";s"})
     );
     assert_eq!(
-        recognizer
-            .event("consume", json!({"input": "backspace"}), Some(&index))
-            .unwrap(),
+        engine.event("step", step_args("backspace", None)).unwrap(),
         json!({"kind": "mark", "text": ";"})
     );
     assert_eq!(
-        recognizer
-            .event("consume", json!({"input": "backspace"}), Some(&index))
-            .unwrap(),
-        json!({"kind": "clear", "text": ""})
+        engine.event("step", step_args("backspace", None)).unwrap(),
+        json!({"kind": "clear"})
     );
     assert_eq!(
-        feed_text(&mut recognizer, &index, "/e", true),
+        feed_text(&mut engine, "/e"),
         json!({"kind": "mark", "text": "/e"})
     );
     assert_eq!(
-        recognizer
-            .event("consume", json!({"input": "escape"}), Some(&index))
-            .unwrap(),
+        engine.event("step", step_args("escape", None)).unwrap(),
         json!({"kind": "restore", "replay": false, "text": "/e", "consume": true})
     );
 
     // Unregistered prefix passes straight through with zero interception.
-    let semi_only = Session::create(
-        "index",
-        json!([auto_entry(
-            "11111111-1111-1111-1111-111111111111",
-            ";system1",
-            Expansion::Immediate,
-        )]),
-    )
-    .unwrap();
-    assert_eq!(
-        feed_text(&mut recognizer, &semi_only, "/", true),
-        json!({"kind": "pass"})
-    );
+    let mut semi_only = new_auto_engine(&[auto_entry(
+        "11111111-1111-1111-1111-111111111111",
+        ";system1",
+        Expansion::Immediate,
+    )]);
+    assert_eq!(feed_text(&mut semi_only, "/"), json!({"kind": "pass"}));
 
-    // Source validation accepts new single-prefix triggers.
-    let source = session_rule(
-        "source",
-        json!({
-            "pending": false,
-            "invocation": "automatic",
-            "entryTrigger": ";system1",
-            "mode": "immediate",
-            "trigger": ";system1",
-            "delimiter": Value::Null,
-            "start": 0,
-            "marked": ";system",
-        }),
+    // Immediate match reports marked prefix without terminal char and full original trigger.
+    let imm_step = feed_text(&mut semi_only, ";system1");
+    assert_eq!(imm_step["kind"], "invoke");
+    assert_eq!(imm_step["original"], ";system1");
+    assert_eq!(imm_step["marked"], ";system");
+    assert_eq!(imm_step["trailing"], "");
+
+    // Target change mid-recognition restores pending text as stale without consuming the key.
+    assert_eq!(
+        feed_text(&mut semi_only, ";sys"),
+        json!({"kind": "mark", "text": ";sys"})
     );
-    assert_eq!(source["valid"], json!(true));
-    assert_eq!(source["original"], json!(";system1"));
+    let mut flipped = step_args("text", Some("t"));
+    flipped["ascii"] = json!(true);
+    assert_eq!(
+        semi_only.event("step", flipped).unwrap(),
+        json!({"kind": "restore", "replay": false, "text": ";sys", "consume": false})
+    );
 }
 
 #[test]
