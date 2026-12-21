@@ -195,10 +195,11 @@ struct OwlTemplatePage: View {
   @State private var editingParameter: OwlTemplateEngine.Parameter?; @State private var showSyntaxChange = false
   @State private var showAdvanced = false; @State private var previewValues: [String: String] = [:]; @State private var diagnosticSelection: NSRange?
   init(palette: OwlCandidatePalette, theme: OwlCandidateTheme = OwlCandidatePanelSettings.live.currentSkin().theme,
-       reduceTransparency: Bool = false, promptOnly: Bool = false, dataDir: URL = OwlApp.userDir, onTemplatesChanged: (() -> Void)? = nil) {
+       reduceTransparency: Bool = false, promptOnly: Bool = false, dataDir: URL = OwlApp.userDir,
+       defaults: UserDefaults = OwlDefaults.standard, onTemplatesChanged: (() -> Void)? = nil) {
     self.palette = palette; self.theme = theme; self.reduceTransparency = reduceTransparency
     _promptOnly = State(initialValue: promptOnly); self.onTemplatesChanged = onTemplatesChanged
-    _model = StateObject(wrappedValue: OwlTemplateEditorModel(dataDir: dataDir, category: promptOnly ? .prompt : .general))
+    _model = StateObject(wrappedValue: OwlTemplateEditorModel(dataDir: dataDir, defaults: defaults, category: promptOnly ? .prompt : .general))
   }
   init(palette: OwlCandidatePalette, theme: OwlCandidateTheme = OwlCandidatePanelSettings.live.currentSkin().theme,
        reduceTransparency: Bool = false, promptOnly: Bool = false, model: OwlTemplateEditorModel,

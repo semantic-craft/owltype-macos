@@ -76,19 +76,14 @@ final class OwlAutoPairTests: XCTestCase {
     // (mirrors testCJKAlnumSpacingToggleIsLiveAndDoesNotTriggerAnyDeploy).
     OwlDefaults.standard.removeObject(forKey: key)
     XCTAssertFalse(OwlKeyboardPreferences.autoPairBrackets)
-    let state = OwlSettingsState()
-    XCTAssertFalse(state.keyboardAutoPairBrackets)
-    OwlSettingsActions.toggle(state: state, keyPath: \.keyboardAutoPairBrackets) {
-      OwlKeyboardPreferences.autoPairBrackets = $0
-    }
-    XCTAssertTrue(state.keyboardAutoPairBrackets)
+    XCTAssertFalse(OwlKeyboardSettings.live.autoPairBrackets)
+    OwlKeyboardSettings.live.autoPairBrackets.toggle()
+    XCTAssertTrue(OwlKeyboardSettings.live.autoPairBrackets)
     XCTAssertTrue(OwlKeyboardPreferences.autoPairBrackets)
     XCTAssertTrue(OwlDefaults.standard.bool(forKey: key))
 
-    OwlSettingsActions.toggle(state: state, keyPath: \.keyboardAutoPairBrackets) {
-      OwlKeyboardPreferences.autoPairBrackets = $0
-    }
-    XCTAssertFalse(state.keyboardAutoPairBrackets)
+    OwlKeyboardSettings.live.autoPairBrackets.toggle()
+    XCTAssertFalse(OwlKeyboardSettings.live.autoPairBrackets)
     XCTAssertFalse(OwlKeyboardPreferences.autoPairBrackets)
   }
 }

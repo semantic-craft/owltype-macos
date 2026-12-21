@@ -8,48 +8,16 @@ import XCTest
 @testable import Owltype
 
 final class OwlSettingsActionTests: XCTestCase {
-  private var savedDefaults: [String: Any?] = [:]
   private var tempDirs: [URL] = []
-  private let keys = [
-    "OwlKeyboardInputMethod", "OwlKeyboardDoublePinyin", "OwlKeyboardWubiScheme", "OwlKeyboardWubiCandidateMode",
-    "OwlKeyboardPageSize",
-    "OwlKeyboardWubiCodeHint", "OwlKeyboardWubiAutoClear", "OwlKeyboardShiftSwitchCJK",
-    "OwlKeyboardFullShapeToggle", "OwlKeyboardCJKPunctToggle",
-    "OwlKeyboardDefaultAsciiMode", "OwlKeyboardDefaultFullShape", "OwlKeyboardPageMinusEquals",
-    "OwlKeyboardPageBrackets", "OwlKeyboardPageCommaPeriod", "OwlKeyboardSelect23Semicolon",
-    "OwlKeyboardSelect23Command", "OwlKeyboardSlashSymbolMenu", "OwlKeyboardAngleSymbolMenu",
-    "OwlKeyboardCJKEnglishSpacing", "OwlKeyboardCJKNumberSpacing",
-    "OwlKeyboardAppEnglishBundleIDs",
-    "OwlFuzzyZhZ", "OwlFuzzyChC", "OwlFuzzyShS", "OwlFuzzyNL", "OwlFuzzyRL",
-    "OwlFuzzyFH", "OwlFuzzyAnAng", "OwlFuzzyEnEng", "OwlFuzzyInIng",
-    "OwlPanelAppearance", "OwlPanelFontSize", "OwlPanelOrientation", "OwlPanelFontDesign",
-    "OwlPanelAnimations", "OwlPanelPreviewRows",
-    "OwlSkin", "OwlEmojiInCandidates",
-    "OwlCloudLaneEnabled", "OwlDeepSeekModel",
-    "OwlSelectionMenuEnabled", "OwlSkillSourceVerificationEnabled", "OwlSkillResearchAssistEnabled",
-    "OwlSkillAskAnythingEnabled",
-    "OwlAskWebSearchEnabled", "OwlAskSearchProvider",
-  ]
+  private var keyboard: OwlKeyboardSettings!
 
   override func setUp() {
     super.setUp()
-    savedDefaults = Dictionary(uniqueKeysWithValues: keys.map { ($0, OwlDefaults.standard.object(forKey: $0)) })
+    keyboard = OwlKeyboardSettings(defaults: makeIsolatedDefaults(prefix: "KeyboardActions"))
   }
 
   override func tearDown() {
-    for key in keys {
-      if let value = savedDefaults[key] ?? nil {
-        OwlDefaults.standard.set(value, forKey: key)
-      } else {
-        OwlDefaults.standard.removeObject(forKey: key)
-      }
-    }
-    if let value = savedDefaults["OwlKeyboardSlashSymbolMenu"] ?? nil {
-      OwlKeyboardPreferences.slashSymbolMenu = (value as? NSNumber)?.boolValue ?? false
-    } else {
-      OwlKeyboardPreferences.slashSymbolMenu = false
-      OwlDefaults.standard.removeObject(forKey: "OwlKeyboardSlashSymbolMenu")
-    }
+    keyboard = nil
     for dir in tempDirs {
       try? FileManager.default.removeItem(at: dir)
     }
@@ -83,86 +51,65 @@ final class OwlSettingsActionTests: XCTestCase {
   }
 
   func testClickablePreferenceActionsUpdateStateAndPreferenceHomes() {
-    let state = OwlSettingsState()
     var selectedSchemas: [String] = []
 
-    OwlSettingsActions.selectInputMethod(.doublePinyin, state: state) { selectedSchemas.append($0) }
-    OwlSettingsActions.selectDoublePinyin(.mspy, state: state) { selectedSchemas.append($0) }
+    keyboard.selectInputMethod(.doublePinyin, onSelectSchema: { selectedSchemas.append($0) })
+    keyboard.selectDoublePinyin(.mspy, onSelectSchema: { selectedSchemas.append($0) })
     // 选混输子方案（此时方案非五笔，不上屏）后再切到五笔输入 → schemaId 解析成混输。
-    OwlSettingsActions.selectWubiScheme(.pinyinMix, state: state) { selectedSchemas.append($0) }
-    OwlSettingsActions.selectInputMethod(.wubi, state: state) { selectedSchemas.append($0) }
+    keyboard.selectWubiScheme(.pinyinMix, onSelectSchema: { selectedSchemas.append($0) })
+    keyboard.selectInputMethod(.wubi, onSelectSchema: { selectedSchemas.append($0) })
     XCTAssertEqual(selectedSchemas, ["double_pinyin_flypy", "double_pinyin_mspy", "wubi86_jidian_pinyin"])
-    XCTAssertEqual(OwlKeyboardPreferences.inputMethod, .wubi)
-    XCTAssertEqual(OwlKeyboardPreferences.wubiScheme, .pinyinMix)
-    XCTAssertEqual(OwlKeyboardPreferences.doublePinyin, .mspy)
+    XCTAssertEqual(keyboard.inputMethod, .wubi)
+    XCTAssertEqual(keyboard.wubiScheme, .pinyinMix)
+    XCTAssertEqual(keyboard.doublePinyin, .mspy)
 
-    assertSet(.singleFirst, \.keyboardWubiCandidateMode, state, { OwlKeyboardPreferences.wubiCandidateMode }) { OwlKeyboardPreferences.wubiCandidateMode = $0 }
-    let panelSettings = OwlCandidatePanelSettings.live
-    panelSettings.edit(.appearance(.dark), state: state, onChange: {})
+    keyboard.wubiCandidateMode = .singleFirst
+    XCTAssertEqual(keyboard.wubiCandidateMode, .singleFirst)
+    let panelSettings = OwlCandidatePanelSettings(defaults: makeIsolatedDefaults(prefix: "PanelActions"))
+    panelSettings.edit(.appearance(.dark))
     XCTAssertEqual(panelSettings.snapshot().appearance, .dark)
-    panelSettings.edit(.size(.large), state: state, onChange: {})
-    panelSettings.edit(.orientation(.vertical), state: state, onChange: {})
+    panelSettings.edit(.size(.large))
+    panelSettings.edit(.orientation(.vertical))
     XCTAssertEqual(panelSettings.snapshot().size, .large)
     XCTAssertEqual(panelSettings.snapshot().orientation, .vertical)
-    panelSettings.edit(.font(.mapleMono), state: state, onChange: {})
-    XCTAssertEqual(state.candidateFont.selection, .mapleMono)
+    panelSettings.edit(.font(.mapleMono))
+    XCTAssertEqual(panelSettings.candidateFont.selection, .mapleMono)
     XCTAssertEqual(panelSettings.snapshot().font.selection, .mapleMono)
-    assertSet(6, \.candidatePageSize, state, { OwlKeyboardPreferences.pageSize }) { OwlKeyboardPreferences.pageSize = $0 }
-    panelSettings.edit(.skin(.wuda), state: state, onChange: {})
+    keyboard.pageSize = 6
+    XCTAssertEqual(keyboard.pageSize, 6)
+    panelSettings.edit(.skin(.wuda))
     XCTAssertEqual(panelSettings.snapshot().skin, .wuda)
-    assertSet("deepseek-v4-pro", \.cloudModel, state, { OwlCloudPreferences.deepSeekModel }) { OwlCloudPreferences.deepSeekModel = $0 }
-    // 默认状态·中英文 / 全半角 下拉（同 `OwlSettingsActions.set` 写穿；简繁体复用 traditionalOutput）。
-    assertSet(true, \.keyboardDefaultAsciiMode, state, { OwlKeyboardPreferences.defaultAsciiMode }) { OwlKeyboardPreferences.defaultAsciiMode = $0 }
-    assertSet(true, \.keyboardDefaultFullShape, state, { OwlKeyboardPreferences.defaultFullShape }) { OwlKeyboardPreferences.defaultFullShape = $0 }
-
-    assertToggle(\.keyboardWubiCodeHint, state, { OwlKeyboardSettingsCatalog.live.load(.wubiCodeHint) }) { OwlKeyboardSettingsCatalog.live.set(.wubiCodeHint, $0) }
-    assertToggle(\.keyboardWubiAutoClear, state, { OwlKeyboardSettingsCatalog.live.load(.wubiAutoClear) }) { OwlKeyboardSettingsCatalog.live.set(.wubiAutoClear, $0) }
-    assertToggle(\.keyboardWubiUserDictLearning, state, { OwlKeyboardSettingsCatalog.live.load(.wubiUserDictLearning) }) { OwlKeyboardSettingsCatalog.live.set(.wubiUserDictLearning, $0) }
-    assertToggle(\.keyboardShiftSwitchCJK, state, { OwlKeyboardPreferences.shiftSwitchCJK }) { OwlKeyboardPreferences.shiftSwitchCJK = $0 }
-    assertToggle(\.keyboardCJKPunctToggle, state, { OwlKeyboardPreferences.cjkPunctToggle }) { OwlKeyboardPreferences.cjkPunctToggle = $0 }
-    assertToggle(\.keyboardPageMinusEquals, state, { OwlKeyboardPreferences.pageMinusEquals }) { OwlKeyboardPreferences.pageMinusEquals = $0 }
-    assertToggle(\.keyboardPageBrackets, state, { OwlKeyboardPreferences.pageBrackets }) { OwlKeyboardPreferences.pageBrackets = $0 }
-    assertToggle(\.keyboardPageCommaPeriod, state, { OwlKeyboardPreferences.pageCommaPeriod }) { OwlKeyboardPreferences.pageCommaPeriod = $0 }
-    assertToggle(\.keyboardSelect23Semicolon, state, { OwlKeyboardPreferences.select23Semicolon }) { OwlKeyboardPreferences.select23Semicolon = $0 }
-    assertToggle(\.keyboardSlashSymbolMenu, state, { OwlKeyboardPreferences.slashSymbolMenu }) { OwlKeyboardPreferences.slashSymbolMenu = $0 }
-    assertToggle(\.keyboardAngleSymbolMenu, state, { OwlKeyboardPreferences.angleSymbolMenu }) { OwlKeyboardPreferences.angleSymbolMenu = $0 }
-    assertToggle(\.keyboardCJKAlnumSpacing, state, { OwlKeyboardPreferences.cjkAlnumSpacing }) { OwlKeyboardPreferences.cjkAlnumSpacing = $0 }
-    panelSettings.edit(.animationsEnabled(false), state: state, onChange: {})
+    panelSettings.edit(.animationsEnabled(false))
     XCTAssertFalse(panelSettings.snapshot().animationsEnabled)
-    panelSettings.edit(.scrollRows(1), state: state, onChange: {})
+    panelSettings.edit(.scrollRows(1))
     XCTAssertEqual(panelSettings.snapshot().scrollRows, 1)
-    assertToggle(\.candidateEmojiEnabled, state, { OwlEmojiPreferences.candidateEmojiEnabled }) { OwlEmojiPreferences.candidateEmojiEnabled = $0 }
-    assertToggle(\.cloudEnabled, state, { OwlCloudPreferences.isEnabled }) { OwlCloudPreferences.isEnabled = $0 }
-    assertToggle(\.askWebSearchEnabled, state, { OwlAskWebSearchSettings.isEnabled }) { OwlAskWebSearchSettings.isEnabled = $0 }
-    assertToggle(\.selectionMenuEnabled, state, { OwlSelectionMenuPreferences.isEnabled }) { OwlSelectionMenuPreferences.isEnabled = $0 }
-    // 任意提问的技能开关（2026-07-26 技能精简：兜底功能置顶、真开关默认开）。
-    assertToggle(\.askAnythingSkillEnabled, state, { OwlSelectionMenuPreferences.askEnabled }) { OwlSelectionMenuPreferences.askEnabled = $0 }
-    assertToggle(\.sourceVerificationSkillEnabled, state, { OwlSelectionMenuPreferences.sourceVerificationEnabled }) { OwlSelectionMenuPreferences.sourceVerificationEnabled = $0 }
-    assertToggle(\.researchAssistSkillEnabled, state, { OwlSelectionMenuPreferences.researchAssistEnabled }) { OwlSelectionMenuPreferences.researchAssistEnabled = $0 }
-    assertToggle(\.publishFormattingSkillEnabled, state, { OwlSelectionMenuPreferences.publishFormattingEnabled }) { OwlSelectionMenuPreferences.publishFormattingEnabled = $0 }
-    assertToggle(\.translationSkillEnabled, state, { OwlSelectionMenuPreferences.translationEnabled }) { OwlSelectionMenuPreferences.translationEnabled = $0 }
-    assertToggle(\.goalBriefSkillEnabled, state, { OwlSelectionMenuPreferences.goalBriefEnabled }) { OwlSelectionMenuPreferences.goalBriefEnabled = $0 }
-
-    assertFuzzyToggleActions()
-
-    OwlSettingsActions.setAppEnglishBundleIDsText("com.apple.Terminal bad:key com.apple.Terminal", state: state)
-    XCTAssertEqual(OwlKeyboardPreferences.appEnglishBundleIDs, ["com.apple.Terminal"])
+    for pair in OwlFuzzyPair.allCases {
+      XCTAssertTrue(keyboard.toggleFuzzy(pair))
+      XCTAssertTrue(keyboard.fuzzySnapshot[pair])
+    }
+    keyboard.setAppEnglishBundleIDs(rawText: "com.apple.Terminal bad:key com.apple.Terminal")
+    XCTAssertEqual(keyboard.appEnglishBundleIDs, ["com.apple.Terminal"])
   }
 
   func testSelectionMenuSkillPreferencesDefaultToOptInSkillsOnly() {
-    OwlSelectionMenuPreferences.resetForTesting()
-    XCTAssertFalse(OwlSelectionMenuPreferences.isEnabled)
-    XCTAssertTrue(OwlSelectionMenuPreferences.askEnabled)
-    XCTAssertTrue(OwlSelectionMenuPreferences.sourceVerificationEnabled)
-    XCTAssertTrue(OwlSelectionMenuPreferences.researchAssistEnabled)
-    XCTAssertTrue(OwlSelectionMenuPreferences.publishFormattingEnabled)
-    XCTAssertTrue(OwlSelectionMenuPreferences.translationEnabled)
-    XCTAssertTrue(OwlSelectionMenuPreferences.promptOptimizeEnabled)
-    XCTAssertTrue(OwlSelectionMenuPreferences.goalBriefEnabled)
+    let skills = OwlSkillsSettingsStore(defaults: makeIsolatedDefaults(prefix: "SkillsDefaults"))
+    XCTAssertFalse(skills.isEnabled)
+    XCTAssertTrue(skills.polishEnabled)
+    XCTAssertTrue(skills.askEnabled)
+    XCTAssertTrue(skills.sourceVerificationEnabled)
+    XCTAssertTrue(skills.researchAssistEnabled)
+    XCTAssertTrue(skills.publishFormattingEnabled)
+    XCTAssertTrue(skills.translationEnabled)
+    XCTAssertTrue(skills.promptOptimizeEnabled)
+    XCTAssertTrue(skills.goalBriefEnabled)
   }
 
   func testSelectionMenuActionsFollowEnabledSkillPreferences() {
-    OwlSelectionMenuPreferences.resetForTesting()
+    let keys = ["AskAnything", "Polish", "SourceVerification", "ResearchAssist", "PublishFormatting",
+                "Translation", "PromptOptimize", "GoalBrief"].map { "OwlSkill\($0)Enabled" }
+    let saved = keys.map { ($0, OwlDefaults.standard.object(forKey: $0)) }
+    defer { for (key, value) in saved { OwlDefaults.standard.set(value, forKey: key) } }
+    for key in keys { OwlDefaults.standard.removeObject(forKey: key) }
 
     // 云端 AI 是全部技能的总闸：关掉则菜单为空（含任意提问），不管各技能开关是什么。
     XCTAssertEqual(OwlSelectionMenuAction.enabledActions(cloudEnabled: false), [])
@@ -197,7 +144,6 @@ final class OwlSettingsActionTests: XCTestCase {
     OwlSelectionMenuPreferences.researchAssistEnabled = false
     XCTAssertEqual(OwlSelectionMenuAction.enabledActions(cloudEnabled: true), [])
 
-    OwlSelectionMenuPreferences.resetForTesting()
   }
 
   @MainActor
@@ -232,21 +178,18 @@ final class OwlSettingsActionTests: XCTestCase {
   }
 
   func testInputMethodSelectionCanTriggerConfigApplyAfterSchemaSelection() {
-    let state = OwlSettingsState()
     var trace: [String] = []
 
-    OwlSettingsActions.selectInputMethod(
+    keyboard.selectInputMethod(
       .wubi,
-      state: state,
       applyConfig: { trace.append("apply") },
       onSelectSchema: { trace.append("schema:\($0)") }
     )
     XCTAssertEqual(trace, ["schema:wubi86_jidian", "apply"])
 
     trace = []
-    OwlSettingsActions.selectWubiScheme(
+    keyboard.selectWubiScheme(
       .pinyinMix,
-      state: state,
       applyConfig: { trace.append("apply") },
       onSelectSchema: { trace.append("schema:\($0)") }
     )
@@ -254,13 +197,13 @@ final class OwlSettingsActionTests: XCTestCase {
   }
 
   func testPreferredSchemaIDFollowsWubiPinyinMixPreference() {
-    OwlKeyboardPreferences.inputMethod = .wubi
-    OwlKeyboardPreferences.wubiScheme = .pinyinMix
+    keyboard.inputMethod = .wubi
+    keyboard.wubiScheme = .pinyinMix
 
-    XCTAssertEqual(OwlKeyboardPreferences.preferredSchemaID, "wubi86_jidian_pinyin")
+    XCTAssertEqual(keyboard.preferredSchemaID, "wubi86_jidian_pinyin")
 
-    OwlKeyboardPreferences.wubiScheme = .jidian86
-    XCTAssertEqual(OwlKeyboardPreferences.preferredSchemaID, "wubi86_jidian")
+    keyboard.wubiScheme = .jidian86
+    XCTAssertEqual(keyboard.preferredSchemaID, "wubi86_jidian")
   }
 
   func testStoreBackedButtonActionsReachStoresAndStatuses() throws {
@@ -313,41 +256,27 @@ final class OwlSettingsActionTests: XCTestCase {
   /// `OwlCommitTransform`. Toggling it must (a) take effect on the very next commit transform
   /// (no deploy), and (b) never route through a Rime apply/redeploy closure.
   func testCJKAlnumSpacingToggleIsLiveAndDoesNotTriggerAnyDeploy() {
-    let state = OwlSettingsState()
-    var applyCalls = 0
-    let applySpy: () -> Bool = { applyCalls += 1; return true }
-
     // Baseline: all off → transform is identity for the cross-boundary spacing.
-    OwlKeyboardPreferences.cjkEnglishSpacing = false
-    OwlKeyboardPreferences.cjkNumberSpacing = false
-    state.keyboardCJKEnglishSpacing = false
-    state.keyboardCJKNumberSpacing = false
-    state.keyboardCJKAlnumSpacing = false
-    XCTAssertEqual(OwlCommitTransform.apply(to: "法墨AI第3条"), "法墨AI第3条")
+    keyboard.cjkEnglishSpacing = false
+    keyboard.cjkNumberSpacing = false
+    XCTAssertEqual(OwlCommitTransform.apply(to: "法墨AI第3条", settings: keyboard), "法墨AI第3条")
 
     // Legacy migration: either old spacing key makes the new single runtime switch ON.
-    OwlKeyboardPreferences.cjkEnglishSpacing = true
-    OwlKeyboardPreferences.cjkNumberSpacing = false
-    XCTAssertTrue(OwlKeyboardPreferences.cjkAlnumSpacing)
-    XCTAssertEqual(OwlCommitTransform.apply(to: "第3条"), "第 3 条")
-    OwlKeyboardPreferences.cjkAlnumSpacing = false
+    keyboard.cjkEnglishSpacing = true
+    keyboard.cjkNumberSpacing = false
+    XCTAssertTrue(keyboard.cjkAlnumSpacing)
+    XCTAssertEqual(OwlCommitTransform.apply(to: "第3条", settings: keyboard), "第 3 条")
+    keyboard.cjkAlnumSpacing = false
 
     // Toggle 中文与英文间加入空格 ON via the exact action the page uses — NO apply closure involved.
-    OwlSettingsActions.toggle(state: state, keyPath: \.keyboardCJKAlnumSpacing) {
-      OwlKeyboardPreferences.cjkAlnumSpacing = $0
-      state.keyboardCJKEnglishSpacing = $0
-      state.keyboardCJKNumberSpacing = $0
-    }
-    XCTAssertTrue(state.keyboardCJKAlnumSpacing)
-    XCTAssertTrue(state.keyboardCJKEnglishSpacing)
-    XCTAssertTrue(state.keyboardCJKNumberSpacing)
+    keyboard.cjkAlnumSpacing.toggle()
+    XCTAssertTrue(keyboard.cjkAlnumSpacing)
+    XCTAssertTrue(keyboard.cjkEnglishSpacing)
+    XCTAssertTrue(keyboard.cjkNumberSpacing)
     // Live: the cached flag is read immediately by the next commit transform — no deploy.
-    XCTAssertEqual(OwlCommitTransform.apply(to: "法墨AI"), "法墨 AI")
-    XCTAssertEqual(OwlCommitTransform.apply(to: "第3条"), "第 3 条")
+    XCTAssertEqual(OwlCommitTransform.apply(to: "法墨AI", settings: keyboard), "法墨 AI")
+    XCTAssertEqual(OwlCommitTransform.apply(to: "第3条", settings: keyboard), "第 3 条")
 
-    // The apply/redeploy spy was NEVER invoked by any Owltype-side toggle above.
-    XCTAssertEqual(applyCalls, 0, "Owltype-side Track-1 toggles must not invoke a Rime apply/redeploy")
-    _ = applySpy // silence unused warning while documenting the spy contract
   }
 
   /// PR3 Track 2: the fast keyboard apply status helper reports "已生效" on success and an
@@ -355,32 +284,22 @@ final class OwlSettingsActionTests: XCTestCase {
   /// 候选窗外观 候选个数 control. Pure status function — no IO.
   func testFastApplyStatusMessagesUseImmediateNotDeployWording() {
     XCTAssertEqual(
-      OwlKeyboardPage.autoApplyStatusMessage(written: ["default.custom.yaml"], deploySucceeded: true),
-      "已生效：default.custom.yaml。"
-    )
-    XCTAssertEqual(
       OwlKeyboardPage.autoApplyStatusMessage(
-        written: [],
         deploySucceeded: true
       ),
       "配置已生效。"
     )
-    let kbFail = OwlKeyboardPage.autoApplyStatusMessage(written: ["default.custom.yaml"], deploySucceeded: false)
+    let kbFail = OwlKeyboardPage.autoApplyStatusMessage(deploySucceeded: false)
     XCTAssertTrue(kbFail.contains("应用失败"))
     XCTAssertFalse(kbFail.contains("重新部署"))
 
     XCTAssertEqual(
-      OwlSettingsView.candidatePageSizeApplyStatusMessage(written: ["default.custom.yaml"], deploySucceeded: true),
-      "候选个数已生效：default.custom.yaml。"
-    )
-    XCTAssertEqual(
       OwlSettingsView.candidatePageSizeApplyStatusMessage(
-        written: [],
         deploySucceeded: true
       ),
       "候选个数已生效。"
     )
-    let pageFail = OwlSettingsView.candidatePageSizeApplyStatusMessage(written: [], deploySucceeded: false)
+    let pageFail = OwlSettingsView.candidatePageSizeApplyStatusMessage(deploySucceeded: false)
     XCTAssertTrue(pageFail.contains("候选个数未生效"))
     XCTAssertFalse(pageFail.contains("重新部署"))
   }
@@ -396,7 +315,7 @@ final class OwlSettingsActionTests: XCTestCase {
     let engine = FakeInputEngine(startMaintenanceResult: true)
     delegate.runtime.engine = engine
 
-    XCTAssertTrue(try delegate.runtime.applyKeyboardSettings(.fuzzy, directory: applicationDirectory()).succeeded)
+    XCTAssertTrue(try delegate.runtime.applyKeyboardSettings(.fuzzy).succeeded)
 
     XCTAssertEqual(engine.joinMaintenanceCount, 1, "fuzzy fast-apply must join the maintenance thread")
     XCTAssertEqual(
@@ -412,7 +331,7 @@ final class OwlSettingsActionTests: XCTestCase {
     let engine = FakeInputEngine(startMaintenanceResult: false)
     delegate.runtime.engine = engine
 
-    XCTAssertFalse(try delegate.runtime.applyKeyboardSettings(.fuzzy, directory: applicationDirectory()).succeeded)
+    XCTAssertFalse(try delegate.runtime.applyKeyboardSettings(.fuzzy).succeeded)
     XCTAssertEqual(engine.joinMaintenanceCount, 0)
     XCTAssertEqual(engine.lifecycleTrace, ["startMaintenance"])
   }
@@ -425,7 +344,7 @@ final class OwlSettingsActionTests: XCTestCase {
     let engine = FakeInputEngine(currentSchema: "rime_ice", deployConfigFileResult: true)
     delegate.runtime.engine = engine
 
-    XCTAssertTrue(try delegate.runtime.applyKeyboardSettings(.config, directory: applicationDirectory()).succeeded)
+    XCTAssertTrue(try delegate.runtime.applyKeyboardSettings(.config).succeeded)
     XCTAssertEqual(engine.joinMaintenanceCount, 0, "config-only fast-apply must not run/join maintenance")
     XCTAssertFalse(engine.lifecycleTrace.contains("startMaintenance"))
   }
@@ -444,56 +363,6 @@ final class OwlSettingsActionTests: XCTestCase {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     tempDirs.append(directory)
     return directory
-  }
-
-  private func assertSet<T: Equatable>(
-    _ value: T,
-    _ keyPath: ReferenceWritableKeyPath<OwlSettingsState, T>,
-    _ state: OwlSettingsState,
-    _ read: () -> T,
-    _ write: @escaping (T) -> Void,
-    file: StaticString = #filePath,
-    line: UInt = #line
-  ) {
-    OwlSettingsActions.set(value, state: state, keyPath: keyPath, write: write)
-    XCTAssertEqual(state[keyPath: keyPath], value, file: file, line: line)
-    XCTAssertEqual(read(), value, file: file, line: line)
-  }
-
-  private func assertToggle(
-    _ keyPath: ReferenceWritableKeyPath<OwlSettingsState, Bool>,
-    _ state: OwlSettingsState,
-    _ read: () -> Bool,
-    _ write: @escaping (Bool) -> Void,
-    file: StaticString = #filePath,
-    line: UInt = #line
-  ) {
-    state[keyPath: keyPath] = false
-    write(false)
-    OwlSettingsActions.toggle(state: state, keyPath: keyPath, write: write)
-    XCTAssertTrue(state[keyPath: keyPath], file: file, line: line)
-    XCTAssertTrue(read(), file: file, line: line)
-  }
-
-  private func assertFuzzyToggleActions(file: StaticString = #filePath, line: UInt = #line) {
-    let cases: [(String, () -> Bool, (Bool) -> Void)] = [
-      ("zhz", { OwlFuzzyPreferences.zhz }, { OwlFuzzyPreferences.zhz = $0 }),
-      ("chc", { OwlFuzzyPreferences.chc }, { OwlFuzzyPreferences.chc = $0 }),
-      ("shs", { OwlFuzzyPreferences.shs }, { OwlFuzzyPreferences.shs = $0 }),
-      ("nl", { OwlFuzzyPreferences.nl }, { OwlFuzzyPreferences.nl = $0 }),
-      ("rl", { OwlFuzzyPreferences.rl }, { OwlFuzzyPreferences.rl = $0 }),
-      ("fh", { OwlFuzzyPreferences.fh }, { OwlFuzzyPreferences.fh = $0 }),
-      ("anang", { OwlFuzzyPreferences.anang }, { OwlFuzzyPreferences.anang = $0 }),
-      ("eneng", { OwlFuzzyPreferences.eneng }, { OwlFuzzyPreferences.eneng = $0 }),
-      ("ining", { OwlFuzzyPreferences.ining }, { OwlFuzzyPreferences.ining = $0 }),
-    ]
-    for (name, read, write) in cases {
-      write(false)
-      let next = OwlSettingsActions.toggleLocalBool(false, write: write)
-      XCTAssertTrue(next, name, file: file, line: line)
-      XCTAssertTrue(read(), name, file: file, line: line)
-    }
-    XCTAssertEqual(OwlFuzzySnapshot.current().enabledCount, cases.count, file: file, line: line)
   }
 
   private func makeTempDir() throws -> URL {

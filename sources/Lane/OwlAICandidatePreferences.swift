@@ -9,26 +9,22 @@
 import Foundation
 
 enum OwlAICandidatePreferences: Sendable {
-  static let aiAssociationEnabledKey = "OwlAIAssociationEnabled"
-  static let aiEnglishCandidateEnabledKey = "OwlAIEnglishCandidateEnabled"
-  static let jevDiscriminativeRerankEnabledKey = "OwlJevDiscriminativeRerankEnabled"
+  static let aiAssociationEnabledKey = OwlAISettingsStore.aiAssociationEnabledKey
+  static let aiEnglishCandidateEnabledKey = OwlAISettingsStore.aiEnglishCandidateEnabledKey
+  static let jevDiscriminativeRerankEnabledKey = OwlAISettingsStore.jevDiscriminativeRerankEnabledKey
 
-  /// Default false: user must explicitly enable cloud AI associations.
   static var aiAssociationEnabled: Bool {
-    get { OwlDefaults.standard.object(forKey: aiAssociationEnabledKey) as? Bool ?? false }
-    set { OwlDefaults.standard.set(newValue, forKey: aiAssociationEnabledKey) }
+    get { OwlAISettingsStore.live.aiAssociationEnabled }
+    set { OwlAISettingsStore.live.aiAssociationEnabled = newValue }
   }
 
-  /// Default false: user must explicitly enable AI candidates in English input mode.
   static var aiEnglishCandidateEnabled: Bool {
-    get { OwlDefaults.standard.object(forKey: aiEnglishCandidateEnabledKey) as? Bool ?? false }
-    set { OwlDefaults.standard.set(newValue, forKey: aiEnglishCandidateEnabledKey) }
+    get { OwlAISettingsStore.live.aiEnglishCandidateEnabled }
+    set { OwlAISettingsStore.live.aiEnglishCandidateEnabled = newValue }
   }
 
-  /// Default false: user must explicitly enable discriminative Jev candidate reranking.
   static var jevDiscriminativeRerankEnabled: Bool {
-    get { OwlDefaults.standard.object(forKey: jevDiscriminativeRerankEnabledKey) as? Bool ?? false }
-    set { OwlDefaults.standard.set(newValue, forKey: jevDiscriminativeRerankEnabledKey) }
+    get { OwlAISettingsStore.live.jevDiscriminativeRerankEnabled }
+    set { OwlAISettingsStore.live.jevDiscriminativeRerankEnabled = newValue }
   }
-
 }

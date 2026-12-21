@@ -25,7 +25,6 @@ final class OwlCandidatePanelDisplayLifecycleTests: XCTestCase {
       defaults: defaults,
       fontCatalog: DisplayLifecycleFontCatalog()
     )
-    let editingState = OwlSettingsState()
     let panelState = CandidatePanelState()
     var applyCount = 0
 
@@ -40,26 +39,26 @@ final class OwlCandidatePanelDisplayLifecycleTests: XCTestCase {
       applyCount += 1
     }
 
-    settings.edit(.size(.extraLarge), state: editingState, onChange: applyRuntimeSnapshot)
+    settings.edit(.size(.extraLarge), onChange: applyRuntimeSnapshot)
     XCTAssertEqual(panelState.fontSize, OwlPanelFontSize.extraLarge.base)
-    settings.edit(.orientation(.scroll), state: editingState, onChange: applyRuntimeSnapshot)
+    settings.edit(.orientation(.scroll), onChange: applyRuntimeSnapshot)
     XCTAssertFalse(panelState.isVertical, "scroll remains horizontal even when Rime requests vertical")
     XCTAssertTrue(panelState.isScroll)
-    settings.edit(.showPreedit(false), state: editingState, onChange: applyRuntimeSnapshot)
+    settings.edit(.showPreedit(false), onChange: applyRuntimeSnapshot)
     XCTAssertFalse(panelState.showPreedit)
-    settings.edit(.showPaging(false), state: editingState, onChange: applyRuntimeSnapshot)
+    settings.edit(.showPaging(false), onChange: applyRuntimeSnapshot)
     XCTAssertFalse(panelState.showPaging)
-    settings.edit(.candidateFormat(.candidateOnly), state: editingState, onChange: applyRuntimeSnapshot)
+    settings.edit(.candidateFormat(.candidateOnly), onChange: applyRuntimeSnapshot)
     XCTAssertEqual(panelState.candidateFormat, .candidateOnly)
-    settings.edit(.scrollRows(2), state: editingState, onChange: applyRuntimeSnapshot)
+    settings.edit(.scrollRows(2), onChange: applyRuntimeSnapshot)
     XCTAssertEqual(panelState.scrollRowLimit, 2)
 
-    XCTAssertEqual(editingState.panelFontSize, .extraLarge)
-    XCTAssertEqual(editingState.panelOrientation, .scroll)
-    XCTAssertFalse(editingState.panelShowPreedit)
-    XCTAssertFalse(editingState.panelShowPaging)
-    XCTAssertEqual(editingState.panelCandidateFormat, .candidateOnly)
-    XCTAssertEqual(editingState.panelScrollRows, 2)
+    XCTAssertEqual(settings.size, .extraLarge)
+    XCTAssertEqual(settings.orientation, .scroll)
+    XCTAssertFalse(settings.showPreedit)
+    XCTAssertFalse(settings.showPaging)
+    XCTAssertEqual(settings.candidateFormat, .candidateOnly)
+    XCTAssertEqual(settings.scrollRows, 2)
 
     XCTAssertEqual(defaults.string(forKey: "OwlPanelFontSize"), OwlPanelFontSize.extraLarge.rawValue)
     XCTAssertEqual(defaults.string(forKey: "OwlPanelOrientation"), OwlPanelOrientation.scroll.rawValue)
@@ -77,14 +76,14 @@ final class OwlCandidatePanelDisplayLifecycleTests: XCTestCase {
     XCTAssertEqual(panelState.scrollRowLimit, 2)
     XCTAssertEqual(applyCount, 6, "every display edit must immediately apply one runtime snapshot")
 
-    let reopenedState = OwlSettingsState()
-    settings.seed(reopenedState)
-    XCTAssertEqual(reopenedState.panelFontSize, .extraLarge)
-    XCTAssertEqual(reopenedState.panelOrientation, .scroll)
-    XCTAssertFalse(reopenedState.panelShowPreedit)
-    XCTAssertFalse(reopenedState.panelShowPaging)
-    XCTAssertEqual(reopenedState.panelCandidateFormat, .candidateOnly)
-    XCTAssertEqual(reopenedState.panelScrollRows, 2)
+    settings.refresh()
+    let reopenedState = settings
+    XCTAssertEqual(reopenedState.size, .extraLarge)
+    XCTAssertEqual(reopenedState.orientation, .scroll)
+    XCTAssertFalse(reopenedState.showPreedit)
+    XCTAssertFalse(reopenedState.showPaging)
+    XCTAssertEqual(reopenedState.candidateFormat, .candidateOnly)
+    XCTAssertEqual(reopenedState.scrollRows, 2)
 
     let restartedSettings = OwlCandidatePanelSettings(
       defaults: defaults,
@@ -134,24 +133,23 @@ final class OwlCandidatePanelDisplayLifecycleTests: XCTestCase {
     XCTAssertEqual(snapshot.candidateFormat, .full)
     XCTAssertEqual(snapshot.scrollRows, 4)
 
-    let editingState = OwlSettingsState()
     let panelState = CandidatePanelState()
     panelState.page = 1
     panelState.scrollRows = [0, 2, 3, 4, 5].map { OwlScrollRow(id: $0, candidates: []) }
-    settings.edit(.scrollRows(0), state: editingState) {
+    settings.edit(.scrollRows(0)) {
       settings.apply(settings.snapshot(), to: panelState)
     }
     snapshot = settings.snapshot()
-    XCTAssertEqual(editingState.panelScrollRows, 1)
+    XCTAssertEqual(settings.scrollRows, 1)
     XCTAssertEqual(defaults.object(forKey: "OwlPanelPreviewRows") as? Int, 1)
     XCTAssertEqual(snapshot.scrollRows, 1)
     XCTAssertEqual(panelState.visibleScrollRows.map(\.id), [0, 2])
 
-    settings.edit(.scrollRows(9), state: editingState) {
+    settings.edit(.scrollRows(9)) {
       settings.apply(settings.snapshot(), to: panelState)
     }
     snapshot = settings.snapshot()
-    XCTAssertEqual(editingState.panelScrollRows, 4)
+    XCTAssertEqual(settings.scrollRows, 4)
     XCTAssertEqual(defaults.object(forKey: "OwlPanelPreviewRows") as? Int, 4)
     XCTAssertEqual(snapshot.scrollRows, 4)
     XCTAssertEqual(

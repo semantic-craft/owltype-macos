@@ -1705,17 +1705,15 @@ final class OwlRustEngineTests: XCTestCase {
     typeText("sebv", into: session)
     XCTAssertEqual(session.takeCommit(), "极限")
     let choice = try XCTUnwrap(OwlWubiScheme(rawValue: "jidian98"))
-    let state = OwlSettingsState()
-    state.keyboardInputMethod = .wubi
     OwlKeyboardPreferences.inputMethod = .wubi
-    OwlSettingsActions.selectWubiScheme(.pinyinMix, state: state) { schema in
+    OwlKeyboardSettings.live.selectWubiScheme(.pinyinMix, onSelectSchema: { schema in
       XCTAssertEqual(schema, "wubi86_jidian_pinyin")
-    }
+    })
     XCTAssertEqual(OwlKeyboardPreferences.preferredSchemaID, "wubi86_jidian_pinyin")
-    OwlSettingsActions.selectWubiScheme(choice, state: state) { schema in
+    OwlKeyboardSettings.live.selectWubiScheme(choice, onSelectSchema: { schema in
       XCTAssertTrue(session.selectSchema(schema))
-    }
-    XCTAssertEqual(state.keyboardWubiScheme, choice)
+    })
+    XCTAssertEqual(OwlKeyboardSettings.live.wubiScheme, choice)
     let choiceSchemaID = OwlKeyboardPreferences.preferredSchemaID
     XCTAssertEqual(choiceSchemaID, "wubi98")
     XCTAssertTrue(engine.selectSchema(choiceSchemaID))
@@ -3014,10 +3012,7 @@ final class OwlRustEngineTests: XCTestCase {
     let plain = try XCTUnwrap(session.composition())
     XCTAssertEqual(plain.candidates.map(\.text), ["奥迪当然", "爱的当然", "安迪当然", "addr", "按当地", "按到底"])
     let generation = session.generation
-    let state = OwlSettingsState()
-    OwlSettingsActions.toggle(state: state, keyPath: \.quickPhraseCandidates) {
-      OwlKeyboardPreferences.quickPhraseCandidates = $0
-    }
+    OwlKeyboardSettings.live.quickPhraseCandidates.toggle()
     XCTAssertTrue(session.syncRuntimePreferences(includeHostPhrases: false))
     XCTAssertEqual(session.input(), "addr")
     XCTAssertEqual(session.generation, generation, "native settings queue until composition is idle")
@@ -3027,9 +3022,7 @@ final class OwlRustEngineTests: XCTestCase {
     let enabled = try XCTUnwrap(session.composition())
     XCTAssertEqual(enabled.candidates.map(\.text),
       ["奥迪当然", "爱的当然", "安迪当然", "addr", "示例大学示例校区1栋101", "示例省示例市示例区示例路1号"])
-    OwlSettingsActions.toggle(state: state, keyPath: \.quickPhraseCandidates) {
-      OwlKeyboardPreferences.quickPhraseCandidates = $0
-    }
+    OwlKeyboardSettings.live.quickPhraseCandidates.toggle()
     XCTAssertTrue(session.syncRuntimePreferences(includeHostPhrases: false))
     XCTAssertEqual(session.input(), "addr")
     XCTAssertEqual(session.composition()?.candidates.map(\.text), enabled.candidates.map(\.text))

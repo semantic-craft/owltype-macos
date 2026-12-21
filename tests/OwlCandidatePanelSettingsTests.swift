@@ -25,7 +25,6 @@ final class OwlCandidatePanelSettingsTests: XCTestCase {
   func testEveryCandidateSettingUsesOneEditPersistReseedSnapshotAndApplyContract() {
     let catalog = StubCandidateFontCatalog(["Noto Serif CJK SC"])
     let settings = OwlCandidatePanelSettings(defaults: defaults, fontCatalog: catalog)
-    let editingState = OwlSettingsState()
     let panelState = CandidatePanelState()
     var latestRuntime: OwlCandidatePanelSettings.Snapshot?
     var applyCount = 0
@@ -52,25 +51,25 @@ final class OwlCandidatePanelSettingsTests: XCTestCase {
       .scrollRows(2)
     ]
     for edit in edits {
-      settings.edit(edit, state: editingState, onChange: applyRuntimeSnapshot)
+      settings.edit(edit, onChange: applyRuntimeSnapshot)
     }
 
     let expectedFont = OwlCandidateFont(
       selection: .notoSerifSC,
       resolution: .installedFamily("Noto Serif CJK SC")
     )
-    XCTAssertEqual(editingState.panelAppearance, .dark)
-    XCTAssertEqual(editingState.skin, .wuda)
-    XCTAssertEqual(editingState.candidateFont, expectedFont)
-    XCTAssertFalse(editingState.panelAnimationsEnabled)
-    XCTAssertEqual(editingState.panelFontSize, .extraLarge)
-    XCTAssertEqual(editingState.panelOrientation, .scroll)
-    XCTAssertFalse(editingState.panelShowPreedit)
-    XCTAssertTrue(editingState.panelInlineCandidate)
-    XCTAssertFalse(editingState.panelShowPaging)
-    XCTAssertEqual(editingState.panelShowNotificationsWhen, .never)
-    XCTAssertEqual(editingState.panelCandidateFormat, .candidateOnly)
-    XCTAssertEqual(editingState.panelScrollRows, 2)
+    XCTAssertEqual(settings.appearance, .dark)
+    XCTAssertEqual(settings.skin, .wuda)
+    XCTAssertEqual(settings.candidateFont, expectedFont)
+    XCTAssertFalse(settings.animationsEnabled)
+    XCTAssertEqual(settings.size, .extraLarge)
+    XCTAssertEqual(settings.orientation, .scroll)
+    XCTAssertFalse(settings.showPreedit)
+    XCTAssertTrue(settings.inlineCandidate)
+    XCTAssertFalse(settings.showPaging)
+    XCTAssertEqual(settings.showNotificationsWhen, .never)
+    XCTAssertEqual(settings.candidateFormat, .candidateOnly)
+    XCTAssertEqual(settings.scrollRows, 2)
 
     XCTAssertEqual(defaults.string(forKey: "OwlPanelAppearance"), OwlPanelAppearance.dark.rawValue)
     XCTAssertEqual(defaults.string(forKey: "OwlSkin"), OwlSkin.wuda.rawValue)
@@ -113,20 +112,20 @@ final class OwlCandidatePanelSettingsTests: XCTestCase {
     XCTAssertEqual(panelState.candidateFormat, .candidateOnly)
     XCTAssertEqual(panelState.scrollRowLimit, 2)
 
-    let reopenedState = OwlSettingsState()
-    settings.seed(reopenedState)
-    XCTAssertEqual(reopenedState.panelAppearance, .dark)
+    settings.refresh()
+    let reopenedState = settings
+    XCTAssertEqual(reopenedState.appearance, .dark)
     XCTAssertEqual(reopenedState.skin, .wuda)
     XCTAssertEqual(reopenedState.candidateFont, expectedFont)
-    XCTAssertFalse(reopenedState.panelAnimationsEnabled)
-    XCTAssertEqual(reopenedState.panelFontSize, .extraLarge)
-    XCTAssertEqual(reopenedState.panelOrientation, .scroll)
-    XCTAssertFalse(reopenedState.panelShowPreedit)
-    XCTAssertTrue(reopenedState.panelInlineCandidate)
-    XCTAssertFalse(reopenedState.panelShowPaging)
-    XCTAssertEqual(reopenedState.panelShowNotificationsWhen, .never)
-    XCTAssertEqual(reopenedState.panelCandidateFormat, .candidateOnly)
-    XCTAssertEqual(reopenedState.panelScrollRows, 2)
+    XCTAssertFalse(reopenedState.animationsEnabled)
+    XCTAssertEqual(reopenedState.size, .extraLarge)
+    XCTAssertEqual(reopenedState.orientation, .scroll)
+    XCTAssertFalse(reopenedState.showPreedit)
+    XCTAssertTrue(reopenedState.inlineCandidate)
+    XCTAssertFalse(reopenedState.showPaging)
+    XCTAssertEqual(reopenedState.showNotificationsWhen, .never)
+    XCTAssertEqual(reopenedState.candidateFormat, .candidateOnly)
+    XCTAssertEqual(reopenedState.scrollRows, 2)
 
     let restartedSettings = OwlCandidatePanelSettings(defaults: defaults, fontCatalog: catalog)
     XCTAssertEqual(restartedSettings.snapshot(), latestRuntime)
@@ -156,10 +155,9 @@ final class OwlCandidatePanelSettingsTests: XCTestCase {
       defaults: defaults,
       fontCatalog: catalog
     )
-    let editingState = OwlSettingsState()
     var style = OwlStyleFlags()
 
-    settings.edit(.inlineCandidate(true), state: editingState) {
+    settings.edit(.inlineCandidate(true)) {
       settings.applyLayoutPreferences(to: &style)
     }
 
@@ -176,7 +174,7 @@ final class OwlCandidatePanelSettingsTests: XCTestCase {
       (.auto, true, false)
     ]
     for (orientation, expectedLinear, expectedVertical) in orientations {
-      settings.edit(.orientation(orientation), state: editingState) {
+      settings.edit(.orientation(orientation)) {
         settings.applyLayoutPreferences(to: &style)
       }
       XCTAssertEqual(settings.currentOrientation(), orientation)
@@ -191,7 +189,6 @@ final class OwlCandidatePanelSettingsTests: XCTestCase {
   func testNotificationEditControlsOptionAndSchemaPolicyIncludingOffMainRead() {
     let catalog = StubCandidateFontCatalog([])
     let settings = OwlCandidatePanelSettings(defaults: defaults, fontCatalog: catalog)
-    let editingState = OwlSettingsState()
 
     let cases: [(OwlNotificationWhen, Bool, Bool)] = [
       (.always, true, true),
@@ -199,7 +196,7 @@ final class OwlCandidatePanelSettingsTests: XCTestCase {
       (.never, false, false)
     ]
     for (value, showsOption, showsSchema) in cases {
-      settings.edit(.showNotificationsWhen(value), state: editingState, onChange: {})
+      settings.edit(.showNotificationsWhen(value))
       let observed = DispatchQueue.global(qos: .userInitiated).sync {
         (
           settings.shouldShowNotification(for: .option),
@@ -218,7 +215,6 @@ final class OwlCandidatePanelSettingsTests: XCTestCase {
       "Maple Mono CN"
     ])
     let settings = OwlCandidatePanelSettings(defaults: defaults, fontCatalog: catalog)
-    let editingState = OwlSettingsState()
     let panelState = CandidatePanelState()
     var applyCount = 0
 
@@ -229,18 +225,18 @@ final class OwlCandidatePanelSettingsTests: XCTestCase {
     ]
 
     for (selection, resolution) in cases {
-      settings.edit(.font(selection), state: editingState) {
+      settings.edit(.font(selection)) {
         settings.apply(settings.snapshot(), to: panelState)
         applyCount += 1
       }
 
       let expected = OwlCandidateFont(selection: selection, resolution: resolution)
-      XCTAssertEqual(editingState.candidateFont, expected)
+      XCTAssertEqual(settings.candidateFont, expected)
       XCTAssertEqual(defaults.string(forKey: "OwlPanelFontDesign"), selection.rawValue)
       XCTAssertEqual(panelState.candidateFont, expected, "visible panel must refresh in the edit callback")
 
-      let reopenedState = OwlSettingsState()
-      settings.seed(reopenedState)
+      settings.refresh()
+      let reopenedState = settings
       XCTAssertEqual(reopenedState.candidateFont, expected, "reopening settings must read the persisted selection")
 
       let restartedSettings = OwlCandidatePanelSettings(defaults: defaults, fontCatalog: catalog)

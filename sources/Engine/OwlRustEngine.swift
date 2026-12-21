@@ -136,9 +136,9 @@ class OwlRustSession {
   private var lastAppliedASCIIPunct: Bool?
   private var lastAppliedFuzzyMask: UInt32 = 0
   private var lastAppliedWubiCandidateMode: String = ""
-  /// One slot per `OwlKeyboardSettingsCatalog.engineOptions` entry, in the same order.
+  /// One slot per `OwlKeyboardSwitch.engineOptions` entry, in the same order.
   private var lastAppliedEngineOptions = [Bool?](
-    repeating: nil, count: OwlKeyboardSettingsCatalog.engineOptions.count
+    repeating: nil, count: OwlKeyboardSwitch.engineOptions.count
   )
   private var lastAppliedHostPhrases: String = ""
   private var lastAppliedRerankConfiguration: OwlRerankConfiguration?
@@ -246,8 +246,8 @@ class OwlRustSession {
 
     // Mirror ascii_composer's post-Caps handling. With good_old_caps_lock off, letters under a
     // physical Caps Lock are inverted and committed by the IME; everything else passes through.
-    if OwlKeyboardPreferences.shiftSwitchCJK, (modifiers & kLockMask.rawValue) != 0 {
-      if !OwlKeyboardPreferences.goodOldCapsLock,
+    if OwlKeyboardSettings.live.shiftSwitchCJK, (modifiers & kLockMask.rawValue) != 0 {
+      if !OwlKeyboardSettings.live.goodOldCapsLock,
          (modifiers & (kControlMask.rawValue | kAltMask.rawValue | kSuperMask.rawValue)) == 0,
          let replacement = invertedASCIILetter(for: keycode) {
         pendingCommitText = convertToTraditionalIfNeeded(replacement)
@@ -263,7 +263,7 @@ class OwlRustSession {
     if hasControl && hasShift && !hasAltOrSuper
        && (keycode == UInt32(XK_3) || keycode == UInt32(XK_numbersign)) {
       let nextPunct = !(optionFlags[.asciiPunct] ?? false)
-      OwlKeyboardPreferences.cjkPunctToggle = nextPunct
+      OwlKeyboardSettings.live.cjkPunctToggle = nextPunct
       lastAppliedASCIIPunct = nextPunct
       setOption(.asciiPunct, nextPunct)
       return true
@@ -309,7 +309,7 @@ class OwlRustSession {
     if !hasActiveInput {
       if keycode == UInt32(XK_grave)
          && activeSchemaId.hasPrefix("wubi")
-         && OwlKeyboardPreferences.wubiEnglishChannel {
+         && OwlKeyboardSettings.live.wubiEnglishChannel {
         return applyActionResponse(sendAction(["op": "insert", "ch": "`"]))
       }
       if keycode >= UInt32(XK_a) && keycode <= UInt32(XK_z),
@@ -332,7 +332,7 @@ class OwlRustSession {
 
   private func processShiftKey(isRelease: Bool) {
     if !isRelease {
-      shiftKeyArmed = OwlKeyboardPreferences.shiftSwitchCJK
+      shiftKeyArmed = OwlKeyboardSettings.live.shiftSwitchCJK
     } else if shiftKeyArmed {
       shiftKeyArmed = false
       if dollarFragment.isActive {
@@ -346,7 +346,7 @@ class OwlRustSession {
 
   private func processCapsLockKey(modifiers: UInt32, isRelease: Bool) -> Bool {
     shiftKeyArmed = false
-    guard OwlKeyboardPreferences.shiftSwitchCJK else {
+    guard OwlKeyboardSettings.live.shiftSwitchCJK else {
       capsLockKeyState.resetForOtherASCIIModeSwitch()
       return false
     }
@@ -354,7 +354,7 @@ class OwlRustSession {
     let transition = capsLockKeyState.processPress(
       preFlipCapsLocked: (modifiers & kLockMask.rawValue) != 0,
       asciiMode: optionFlags[.asciiMode] ?? false,
-      goodOldCapsLock: OwlKeyboardPreferences.goodOldCapsLock
+      goodOldCapsLock: OwlKeyboardSettings.live.goodOldCapsLock
     )
     switch transition {
     case .passThrough:
@@ -432,10 +432,10 @@ class OwlRustSession {
 
   private func punctuationMenuTrigger(for keycode: UInt32) -> String? {
     guard !(optionFlags[.asciiPunct] ?? false) else { return nil }
-    if keycode == UInt32(XK_slash), OwlKeyboardPreferences.slashSymbolMenu {
+    if keycode == UInt32(XK_slash), OwlKeyboardSettings.live.slashSymbolMenu {
       return "/"
     }
-    if keycode == UInt32(XK_less), OwlKeyboardPreferences.angleSymbolMenu {
+    if keycode == UInt32(XK_less), OwlKeyboardSettings.live.angleSymbolMenu {
       return "<"
     }
     return nil
@@ -465,7 +465,7 @@ class OwlRustSession {
     if let character = asciiKeyCharacter(for: keycode), character.isLetter {
       return ["op": "insert", "ch": String(character)]
     }
-    if keycode == UInt32(XK_apostrophe) && !OwlKeyboardPreferences.select23Semicolon {
+    if keycode == UInt32(XK_apostrophe) && !OwlKeyboardSettings.live.select23Semicolon {
       return ["op": "insert", "ch": "'"]
     }
     if keycode == UInt32(XK_BackSpace) {
@@ -679,7 +679,7 @@ class OwlRustSession {
     }
     let mode = OwlRustSchemaMap.inputMode(forSchema: id)
     let scheme = OwlRustSchemaMap.pinyinScheme(forSchema: id)
-    let pageSize = OwlKeyboardPreferences.pageSize
+    let pageSize = OwlKeyboardSettings.live.pageSize
     guard sendAction(["op": "set_input_mode", "mode": mode])?.isOK == true else {
       return false
     }
@@ -722,9 +722,9 @@ class OwlRustSession {
   }
 
   private func applyRuntimePreferences(includeHostPhrases: Bool) -> Bool {
-    let pageSize = OwlKeyboardPreferences.pageSize
-    let fuzzyMask = OwlRustSchemaMap.fuzzyBitmask(from: OwlFuzzySnapshot.current())
-    let candMode = OwlKeyboardPreferences.wubiCandidateMode.rawValue
+    let pageSize = OwlKeyboardSettings.live.pageSize
+    let fuzzyMask = OwlKeyboardSettings.live.fuzzyMask
+    let candMode = OwlKeyboardSettings.live.wubiCandidateMode.rawValue
     guard
       applyChanged(pageSize, at: \.lastAppliedPageSize,
                    action: { ["op": "set_page_size", "page_size": pageSize] }),
@@ -743,8 +743,8 @@ class OwlRustSession {
 
   /// Push each catalog engine option whose stored value differs from the last one sent.
   private func applyEngineOptions() -> Bool {
-    let catalog = OwlKeyboardSettingsCatalog.live
-    for (index, option) in OwlKeyboardSettingsCatalog.engineOptions.enumerated() {
+    let catalog = OwlKeyboardSettings.live
+    for (index, option) in OwlKeyboardSwitch.engineOptions.enumerated() {
       let value = catalog.load(option.toggle)
       guard value != lastAppliedEngineOptions[index], canApplyPreference(requiresIdle: option.requiresIdle) else { continue }
       guard let response = sendAction(["op": "set_option", "name": option.name, "value": value]),
@@ -761,7 +761,7 @@ class OwlRustSession {
   }
 
   private func applyASCIIPunctIfNeeded() -> Bool {
-    let value = OwlKeyboardPreferences.cjkPunctToggle
+    let value = OwlKeyboardSettings.live.cjkPunctToggle
     guard applyChanged(value, at: \.lastAppliedASCIIPunct, action: {
       ["op": "set_option", "name": EngineOption.asciiPunct.rawValue, "value": value]
     }) else { return false }
@@ -1121,7 +1121,7 @@ class OwlRustEngine {
     let userRoot = userDataURL ?? OwlApp.userDir
     let userDir = userRoot.appendingPathComponent("msime-user", isDirectory: true).path
     let cacheDir = userRoot.appendingPathComponent("msime-cache", isDirectory: true).path
-    let pageSize = UInt32(OwlKeyboardPreferences.pageSize)
+    let pageSize = UInt32(OwlKeyboardSettings.live.pageSize)
     let generation = resolvedSessionGeneration()
 
     var creationError: UnsafeMutablePointer<CChar>?

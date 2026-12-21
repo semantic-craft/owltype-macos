@@ -267,7 +267,7 @@ final class OwlApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandard
       controller.showOwltypeQuickSend()
     }
     hotKeyTap.onAIWriting = { [weak self] in
-      guard OwlAIWritingSettings.isEnabled else { return }
+      guard OwlAISettingsStore.live.aiWritingPanelEnabled else { return }
       self?.summonAIWritingPanel()
     }
     hotKeyTap.onSelectionSummon = { [weak self] in
@@ -307,8 +307,8 @@ final class OwlApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandard
 
   // MARK: - v0.2 settings window
 
-  /// Build (or reuse) the settings window, populate its state, and show it.
-  /// Mirrors the `ensureOwltypePanel()` lazy-create pattern.
+  /// Build (or reuse) the settings window, populate its session state, and show it.
+  /// Preferences live directly in their domain `@Observable` stores with zero manual seeding.
   func showSettings(selectedPage: OwlSettingsPage? = nil) {
     if owlSettingsWindow?.restoreIfOpen(selectedPage: selectedPage) == true { return }
     if OwlApp.isShowingSettingsForUITests {
@@ -317,98 +317,81 @@ final class OwlApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandard
     }
     let trace = OwlLatencyTrace.begin("window.open.settings")
     defer { OwlLatencyTrace.end("window.open.settings", trace) }
-    let state = OwlSettingsState()
-    state.selectedPage = selectedPage ?? .keyboard
-    state.schemas = loadSchemaList()
-    state.currentSchemaId = currentSchemaId()
-    state.currentInputSourceDisplayName = OwlInstaller.currentInputSourceDisplayName()
-    // Seed the complete candidate-panel lifecycle from its single module boundary.
-    OwlCandidatePanelSettings.live.seed(state)
-    state.candidatePageSize = OwlKeyboardPreferences.pageSize
-    // Seed the 键盘输入 option groups: every on/off switch from its catalog, the rest from
-    // their single home (OwlKeyboardPreferences).
-    OwlKeyboardSettingsCatalog.live.seed(into: state)
-    state.keyboardInputMethod = OwlKeyboardPreferences.inputMethod
-    state.keyboardDoublePinyin = OwlKeyboardPreferences.doublePinyin
-    state.keyboardWubiCandidateMode = OwlKeyboardPreferences.wubiCandidateMode
-    state.keyboardWubiScheme = OwlKeyboardPreferences.wubiScheme
-    state.keyboardRerankEnabled = OwlExperimentalPreferences.keyboardRerankEnabled
-    state.settledRerankEnabled = OwlExperimentalPreferences.settledRerankEnabled
-    state.keyboardAppEnglishBundleIDsText = OwlKeyboardPreferences.appEnglishBundleIDs.joined(separator: ", ")
-    // Seed Cloud lane preferences. These remain default-off and explicit-trigger only.
-    state.cloudEnabled = OwlCloudPreferences.isEnabled
-    state.cloudModel = OwlCloudPreferences.deepSeekModel
-    // Seed selection-menu skill platform preferences.
-    state.selectionMenuEnabled = OwlSelectionMenuPreferences.isEnabled
-    state.askAnythingSkillEnabled = OwlSelectionMenuPreferences.askEnabled
-    state.sourceVerificationSkillEnabled = OwlSelectionMenuPreferences.sourceVerificationEnabled
-    state.researchAssistSkillEnabled = OwlSelectionMenuPreferences.researchAssistEnabled
-    state.publishFormattingSkillEnabled = OwlSelectionMenuPreferences.publishFormattingEnabled
-    state.translationSkillEnabled = OwlSelectionMenuPreferences.translationEnabled
-    // Seed the engine version for the 关于 page (best-effort; empty when absent).
-    state.engineVersion = engineVersion() ?? ""
+    let session = OwlSettingsSession(
+      selectedPage: selectedPage ?? .keyboard,
+      engineVersion: engineVersion() ?? "",
+      schemas: loadSchemaList(),
+      currentSchemaId: currentSchemaId(),
+      currentInputSourceDisplayName: OwlInstaller.currentInputSourceDisplayName()
+    )
+    OwlCandidatePanelSettings.live.refresh()
     OwlLatencyTrace.event("window.settings.dataLoaded")
 
     let window = owlSettingsWindow ?? OwlSettingsWindow()
     owlSettingsWindow = window
     OwlLatencyTrace.event("window.settings.controllerSelected")
 
-    window.show(
-      state: state,
-      onSelectSchema: { [weak self] schemaID in
+    window.show(session: session, host: makeSettingsHost(session: session))
+    OwlLatencyTrace.event("window.settings.firstVisible")
+  }
+
+  private func makeSettingsHost(session: OwlSettingsSession) -> OwlSettingsHost {
+    OwlSettingsHost(
+      defaults: OwlDefaults.standard,
+      inputMemory: .shared,
+      keyboard: .live,
+      panel: .live,
+      ai: .live,
+      skills: .live,
+      selectSchema: { [weak self] schemaID in
         guard let self else { return }
         let deferred = self.selectSettingsSchema(schemaID) { selected in
           // Never highlight or announce the requested schema when the engine rejected it. On a clean
           // install this is the exact interval in which the dict-pack consent/download UI takes over.
           let actualSchemaID = self.currentSchemaId()
-          if !actualSchemaID.isEmpty { state.currentSchemaId = actualSchemaID }
-          state.statusMessage = selected
+          if !actualSchemaID.isEmpty { session.currentSchemaId = actualSchemaID }
+          session.statusMessage = selected
             ? NSLocalizedString("已切换方案并应用配置改动。", comment: "schema switched")
             : NSLocalizedString("方案尚不可用；请先下载完整词库或按提示重试。", comment: "schema unavailable")
         }
-        if deferred { state.statusMessage = "当前输入完成后切换方案。" }
+        if deferred { session.statusMessage = "当前输入完成后切换方案。" }
       },
-      onRedeploy: { [weak self] in
-        let ok = self?.runtime.redeploy() ?? false
-        state.statusMessage = ok
-          ? NSLocalizedString("已应用配置改动。", comment: "redeployed")
-          : NSLocalizedString("应用配置失败，请查看诊断日志。", comment: "redeploy failed")
-        return ok
+      applyKeyboardSettings: { [weak self] mode in
+        try self?.runtime.applyKeyboardSettings(mode).succeeded ?? false
       },
-      onTemplatesChanged: { [weak self] in
-        MainActor.assumeIsolated {
-          _ = self?.runtime.refreshTemplateHostPhrases()
-        }
+      applyLiveOption: { [weak self] option, value in
+        self?.applyLiveOption(option, value: value)
       },
-      onApplyKeyboardConfigFast: { [weak self] in
-        try self?.runtime.applyKeyboardSettings(.config) ?? .init(written: [], succeeded: false)
+      canCheckForUpdates: { [weak self] in
+        self?.updateController.updater.canCheckForUpdates ?? false
       },
-      onApplyFuzzyConfigFast: { [weak self] in
-        try self?.runtime.applyKeyboardSettings(.fuzzy) ?? .init(written: [], succeeded: false)
-      },
-      userDataActions: .init(
-        resetUserDict: { [weak self] in
-          guard let self, OwlUserDictResetPrompt.confirm() else { return }
-          state.statusMessage = self.runtime.resetUserDict()
-        }
-      ),
-      onOpenDataFolder: { [weak self] in
-        self?.openDataFolder()
-      },
-      onOpenLog: { [weak self] in
-        self?.openLogFolder()
-      },
-      onShowOnboarding: { [weak self] in
-        self?.showOnboarding()
-      },
-      onPanelPreferencesChanged: { [weak self] in
-        guard let self else { return }
-        self.runtime.applyPanelPreferences()
-        self.owlPanel?.refreshPreferences()
-        OwlInputStatusPanel.shared.refreshPreferences()
+      perform: { [weak self] action in
+        self?.performSettingsAction(action, session: session)
       }
     )
-    OwlLatencyTrace.event("window.settings.firstVisible")
+  }
+
+  private func performSettingsAction(_ action: OwlSettingsHost.Action, session: OwlSettingsSession) {
+    switch action {
+    case .requestAccessibility: OwlAccessibilitySettings.request()
+    case .panelPreferencesChanged:
+      runtime.applyPanelPreferences()
+      owlPanel?.refreshPreferences()
+      MainActor.assumeIsolated { _ = OwlInputStatusPanel.shared.refreshPreferences() }
+    case .templatesChanged:
+      MainActor.assumeIsolated { _ = runtime.refreshTemplateHostPhrases() }
+    case .redeploy:
+      session.statusMessage = runtime.redeploy()
+        ? NSLocalizedString("已应用配置改动。", comment: "redeployed")
+        : NSLocalizedString("应用配置失败，请查看诊断日志。", comment: "redeploy failed")
+    case .resetUserDict:
+      guard OwlUserDictResetPrompt.confirm() else { return }
+      session.statusMessage = runtime.resetUserDict()
+    case .openDataFolder: openDataFolder()
+    case .openLogFolder: openLogFolder()
+    case .showOnboarding: showOnboarding()
+    case .checkForUpdates: checkForUpdates()
+    }
   }
 
   @objc func openSettingsFromApplicationMenu(_ sender: Any?) {
@@ -416,29 +399,18 @@ final class OwlApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandard
   }
 
   private func showSettingsForUITest() {
-    let state = OwlSettingsState()
-    state.schemas = [SchemaItem(id: "rime_ice", name: "雾凇拼音")]
-    state.currentSchemaId = "rime_ice"
-    state.currentInputSourceDisplayName = "Owltype UI Test"
-    state.engineVersion = "ui-test"
-
+    let session = OwlSettingsSession(
+      engineVersion: "ui-test",
+      schemas: [SchemaItem(id: "rime_ice", name: "雾凇拼音")],
+      currentSchemaId: "rime_ice",
+      currentInputSourceDisplayName: "Owltype UI Test"
+    )
+    let host = OwlSettingsHost.stub(
+      selectSchema: { session.currentSchemaId = $0 }
+    )
     let window = owlSettingsWindow ?? OwlSettingsWindow()
     owlSettingsWindow = window
-    window.show(
-      state: state,
-      onSelectSchema: { state.currentSchemaId = $0 },
-      onRedeploy: { true },
-      onTemplatesChanged: {},
-      onApplyKeyboardConfigFast: { .init(written: [], succeeded: true) },
-      onApplyFuzzyConfigFast: { .init(written: [], succeeded: true) },
-      userDataActions: .init(
-        resetUserDict: {}
-      ),
-      onOpenDataFolder: {},
-      onOpenLog: {},
-      onShowOnboarding: {},
-      onPanelPreferencesChanged: {}
-    )
+    window.show(session: session, host: host)
   }
 
   // MARK: - v0.3.3 onboarding window
@@ -464,7 +436,7 @@ final class OwlApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandard
         // 应用配置: route through the same pref-write + patch + fast-apply pipeline the
         // 键盘输入 settings page uses (see `applyOnboardingScheme`) — a raw `selectSchema`
         // alone doesn't stick, because every new session re-reads and re-enforces
-        // `OwlKeyboardPreferences.preferredSchemaID`, which this never touched.
+        // `OwlKeyboardSettings.live.preferredSchemaID`, which this never touched.
         self?.applyOnboardingScheme(schemaID)
       },
       onOpenInputSettings: { [weak self] in
@@ -560,13 +532,12 @@ final class OwlApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandard
 
   /// Onboarding's 选方案 step entry point. A raw `selectSchema(_:)` alone doesn't stick for a
   /// schema outside the bundled `default.yaml` `schema_list` (e.g. 五笔 `wubi86_jidian`):
-  /// every new session reads `OwlKeyboardPreferences.preferredSchemaID` and re-enforces it on
+  /// every new session reads `OwlKeyboardSettings.live.preferredSchemaID` and re-enforces it on
   /// every idle keystroke, so an unset preference silently overwrites the pick back to pinyin.
   /// Rust supplies the existing onboarding preference writes. Scheme selection and settings
   /// activation share the keyboard page's idle boundary, preserving the current composition.
   func applyOnboardingScheme(_ schemaID: String) {
-    let writes: [String: String] = OwlAppCore.required(["operation": "keyboard_onboarding", "schema": schemaID])
-    for (key, value) in writes { OwlDefaults.standard.set(value, forKey: key) }
+    OwlKeyboardSettings.live.applyOnboardingScheme(schemaID)
     selectSettingsSchema(schemaID)
     do {
       _ = try runtime.applyKeyboardSettings(.config)
@@ -659,6 +630,19 @@ final class OwlApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandard
     if let active {
       apply(active, true)
       active.engineUpdate()
+    }
+  }
+
+  func applyLiveOption(_ option: OwlSettingsLiveOption, value: Bool) {
+    switch option {
+    case .defaultAsciiMode:
+      applyDefaultAsciiModeToLiveSession(value)
+    case .traditionalOutput:
+      applyTraditionalOutputToLiveSession(value)
+    case .defaultFullShape:
+      applyDefaultFullShapeToLiveSession(value)
+    case .emojiSuggestion:
+      applyEmojiSuggestionToLiveSession(value)
     }
   }
 

@@ -228,11 +228,12 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     let registerValue = diagNodes[OwlAccessibilityID.Diagnostics.layerRow("register")]?.value
     XCTAssertTrue(["ok", "failed", "unknown"].contains(registerValue ?? ""), "Unexpected register layer value: \(String(describing: registerValue))")
 
-    let aboutState = OwlSettingsState()
+    let aboutState = OwlSettingsSession()
     aboutState.engineVersion = "0.9.0"
     let aboutNodes = renderAXByID(
       OwlAboutPage(
         state: aboutState,
+        host: .stub(),
         palette: palette,
         theme: .shenda,
         reduceTransparency: false,
@@ -396,20 +397,20 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
       XCTAssertEqual(verticalSelectedID, 0)
     }
 
-    let originalSkin = OwlCandidatePanelSettings.live.currentSkin()
-    let skinState = OwlSettingsState()
+    var skinChangedCount = 0
+    let settingsHost = OwlSettingsHost.stub(defaults: makeIsolatedDefaults(prefix: "SkinAX"), perform: { action in
+      if case .panelPreferencesChanged = action { skinChangedCount += 1 }
+    })
+    let skinState = settingsHost.panel
     let firstSkin = OwlSkin.allCases[0]
     let secondSkin = OwlSkin.allCases[1]
-    skinState.skin = firstSkin
-    defer { OwlCandidatePanelSettings.live.edit(.skin(originalSkin), state: skinState, onChange: {}) }
-    var skinChangedCount = 0
+    skinState.edit(.skin(firstSkin))
     try withHostedAXWindow(
       OwlSkinPage(
-        state: skinState,
+        host: settingsHost,
         palette: palette,
         theme: .shenda,
-        reduceTransparency: false,
-        onPanelPreferencesChanged: { skinChangedCount += 1 }
+        reduceTransparency: false
       )
     ) { host in
       let nodes = collectAXByID(from: host)
@@ -455,27 +456,30 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
   }
 
   @MainActor
+  func testSelectionMenuRequestsAccessibilityOnlyWhenTurningOn() throws {
+    let defaults = makeIsolatedDefaults(prefix: "SelectionMenuAX")
+    var actions: [OwlSettingsHost.Action] = []
+    let settings = OwlSettingsHost.stub(defaults: defaults, perform: { actions.append($0) })
+    let page = OwlSkillsPage(host: settings, palette: OwlCandidateTheme.shenda.palette(for: .light),
+                             theme: .shenda, reduceTransparency: false)
+    try withHostedAXWindow(page, size: NSSize(width: 720, height: 860)) { host in
+      let toggle = OwlAccessibilityID.Skills.selectionMenuEnabled
+      XCTAssertTrue(actions.isEmpty)
+      pressAXNode(try XCTUnwrap(collectAXByID(from: host)[toggle]), in: host)
+      XCTAssertTrue(settings.skills.isEnabled)
+      XCTAssertEqual(actions, [.requestAccessibility])
+      pressAXNode(try XCTUnwrap(collectAXByID(from: host)[toggle]), in: host)
+      XCTAssertFalse(settings.skills.isEnabled)
+      XCTAssertEqual(actions, [.requestAccessibility])
+    }
+  }
+
+  @MainActor
   func testRenderedAgentPageExposesCapabilityBridgeStatusAndCLIControls() throws {
     let palette = OwlCandidateTheme.shenda.palette(for: .light)
-    let isolated = OwlDefaults.standard
-    let previousEnabled = isolated.object(forKey: OwlAgentAccessPreferences.enabledKey)
-    let previousWrite = isolated.object(forKey: OwlAgentAccessPreferences.allowConfigWriteKey)
-    defer {
-      if let previousEnabled {
-        isolated.set(previousEnabled, forKey: OwlAgentAccessPreferences.enabledKey)
-      } else {
-        isolated.removeObject(forKey: OwlAgentAccessPreferences.enabledKey)
-      }
-      if let previousWrite {
-        isolated.set(previousWrite, forKey: OwlAgentAccessPreferences.allowConfigWriteKey)
-      } else {
-        isolated.removeObject(forKey: OwlAgentAccessPreferences.allowConfigWriteKey)
-      }
-    }
-    OwlAgentAccessPreferences.setEnabled(false)
-    OwlAgentAccessPreferences.setConfigWriteAllowed(false)
-
+    let isolated = makeIsolatedDefaults(prefix: "AgentAX")
     let page = OwlAgentPage(palette: palette, theme: .shenda, reduceTransparency: false)
+      .defaultAppStorage(isolated)
       .frame(width: 720, height: 860)
     try withHostedAXWindow(page, size: NSSize(width: 720, height: 860)) { host in
       var nodes = collectAXByID(from: host)
@@ -497,8 +501,8 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
       XCTAssertEqual(nodes[OwlAccessibilityID.Agent.enabledToggle]?.value, "on")
       XCTAssertEqual(nodes[OwlAccessibilityID.Agent.bridgeStatus]?.value, "listening")
       XCTAssertEqual(nodes[OwlAccessibilityID.Agent.allowConfigWriteToggle]?.value, "on")
-      XCTAssertTrue(OwlAgentAccessPreferences.isEnabled())
-      XCTAssertTrue(OwlAgentAccessPreferences.isConfigWriteAllowed())
+      XCTAssertTrue(OwlAgentAccessPreferences.isEnabled(isolated))
+      XCTAssertTrue(OwlAgentAccessPreferences.isConfigWriteAllowed(isolated))
 
       pressAXNode(try XCTUnwrap(nodes[OwlAccessibilityID.Agent.enabledToggle]), in: host)
       pressAXNode(try XCTUnwrap(nodes[OwlAccessibilityID.Agent.allowConfigWriteToggle]), in: host)
@@ -507,8 +511,8 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
       XCTAssertEqual(nodes[OwlAccessibilityID.Agent.bridgeStatus]?.value, "disabled")
       XCTAssertEqual(nodes[OwlAccessibilityID.Agent.allowConfigWriteToggle]?.value, "off")
 
-      OwlAgentAccessPreferences.setEnabled(true)
-      OwlAgentAccessPreferences.setConfigWriteAllowed(true)
+      OwlAgentAccessPreferences.setEnabled(true, isolated)
+      OwlAgentAccessPreferences.setConfigWriteAllowed(true, isolated)
       let syncDeadline = Date().addingTimeInterval(2)
       while Date() < syncDeadline {
         let synced = collectAXByID(from: host)

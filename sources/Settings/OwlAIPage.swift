@@ -19,7 +19,7 @@ import SwiftUI
 /// This page is just 供应商（配一个就行）— Responsay-style LLM-only presets + a generic
 /// OpenAI-compatible add form. Keys live in the per-provider `OwlProviderKeychain`.
 struct OwlAIPage: View {
-  @Bindable var state: OwlSettingsState
+  let host: OwlSettingsHost
   let palette: OwlCandidatePalette
   let theme: OwlCandidateTheme
   let reduceTransparency: Bool
@@ -119,68 +119,58 @@ struct OwlAIPage: View {
         SettingsToggleRow(
           title: "AI 联想",
           subtitle: "打字停顿 120ms 后触发云端生成式「AI 联想」，首条 AI 候选固定在候选窗首页末位展示且带 AI 徽标，前排本地候选不跳变。",
-          isOn: state.aiAssociationEnabled,
+          isOn: host.ai.aiAssociationEnabled,
           palette: palette,
           accessibilityID: OwlAccessibilityID.AI.aiAssociation,
           onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.aiAssociationEnabled) {
-              OwlAICandidatePreferences.aiAssociationEnabled = $0
-            }
+            host.ai.aiAssociationEnabled.toggle()
           }
         )
         SettingsCardDivider(palette: palette)
         SettingsToggleRow(
           title: "英文模式 AI 候选",
           subtitle: "在英文输入模式下停顿同样提供云端 AI 候选补全与联想。",
-          isOn: state.aiEnglishCandidateEnabled,
+          isOn: host.ai.aiEnglishCandidateEnabled,
           palette: palette,
           accessibilityID: OwlAccessibilityID.AI.aiEnglishCandidate,
           onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.aiEnglishCandidateEnabled) {
-              OwlAICandidatePreferences.aiEnglishCandidateEnabled = $0
-            }
+            host.ai.aiEnglishCandidateEnabled.toggle()
           }
         )
         SettingsCardDivider(palette: palette)
         SettingsToggleRow(
           title: "Jev 选词",
           subtitle: "打字停顿后基于上文语义从本地候选列表中智能提权最匹配词条至首位，零词表外幻觉。",
-          isOn: state.jevDiscriminativeRerankEnabled,
+          isOn: host.ai.jevDiscriminativeRerankEnabled,
           palette: palette,
           accessibilityID: OwlAccessibilityID.AI.jevRerank,
           onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.jevDiscriminativeRerankEnabled) {
-              OwlAICandidatePreferences.jevDiscriminativeRerankEnabled = $0
-            }
+            host.ai.jevDiscriminativeRerankEnabled.toggle()
           }
         )
         SettingsCardDivider(palette: palette)
         SettingsToggleRow(
           title: "AI 对话面板",
           subtitle: "按快捷键（默认 ⌃⇧K）呼出非激活 AI 对话面板，支持一键上屏与替换选区。",
-          isOn: state.aiWritingPanelEnabled,
+          isOn: host.ai.aiWritingPanelEnabled,
           palette: palette,
           accessibilityID: OwlAccessibilityID.AI.aiWritingPanel,
           onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.aiWritingPanelEnabled) {
-              OwlAIWritingSettings.isEnabled = $0
-            }
+            host.ai.aiWritingPanelEnabled.toggle()
           }
         )
         OwlHotKeyRecorderRow(slot: .aiWritingPanel, palette: palette)
-          .disabled(!state.aiWritingPanelEnabled)
-          .opacity(state.aiWritingPanelEnabled ? 1 : 0.45)
+          .disabled(!host.ai.aiWritingPanelEnabled)
+          .opacity(host.ai.aiWritingPanelEnabled ? 1 : 0.45)
         SettingsCardDivider(palette: palette)
         SettingsToggleRow(
           title: "联网搜索",
           subtitle: "供「任意提问」和「来源核验」使用，需配置 \(Self.searchName) 密钥。\(Self.searchModel) 作答并附来源；无可用档案时，任意提问退回普通问答。",
-          isOn: state.askWebSearchEnabled,
+          isOn: host.ai.askWebSearchEnabled,
           palette: palette,
           accessibilityID: OwlAccessibilityID.AI.askWebSearch,
           onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.askWebSearchEnabled) {
-              OwlAskWebSearchSettings.isEnabled = $0
-            }
+            host.ai.askWebSearchEnabled.toggle()
           }
         )
 

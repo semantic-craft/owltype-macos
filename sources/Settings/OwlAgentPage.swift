@@ -204,8 +204,8 @@ struct OwlAgentPage: View {
     }
   }
 
-  @State private var enabled = OwlAgentAccessPreferences.isEnabled()
-  @State private var allowConfigWrite = OwlAgentAccessPreferences.isConfigWriteAllowed()
+  @AppStorage(OwlAgentAccessPreferences.enabledKey) private var enabled = false
+  @AppStorage(OwlAgentAccessPreferences.allowConfigWriteKey) private var allowConfigWrite = false
   @State private var isLiveBridgeRunning = !OwlTestStorage.isEnabled && OwlAgentAccess.shared.bridge != nil
   @State private var cliStatus = CLIStatus.initial()
   @State private var library: OwlTemplateLibrary?
@@ -229,7 +229,7 @@ struct OwlAgentPage: View {
       }
       .padding(20)
     }
-    .onAppear { syncPreferences() }
+    .onAppear { refreshBridgeStatus() }
     .task(id: libraryRevision) { await reloadLibrary() }
     .task(id: logRevision) {
       let revision = logRevision
@@ -239,7 +239,7 @@ struct OwlAgentPage: View {
     }
     .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
       .receive(on: DispatchQueue.main)) { _ in
-      syncPreferences()
+      refreshBridgeStatus()
     }
     .onReceive(NotificationCenter.default.publisher(for: OwlAgentCallLog.didChange)) { _ in
       logRevision = UUID()
@@ -268,7 +268,6 @@ struct OwlAgentPage: View {
           accessibilityID: OwlAccessibilityID.Agent.enabledToggle
         ) {
           enabled.toggle()
-          OwlAgentAccessPreferences.setEnabled(enabled)
           refreshBridgeStatus()
         }
         HStack(spacing: 8) {
@@ -292,7 +291,6 @@ struct OwlAgentPage: View {
           accessibilityID: OwlAccessibilityID.Agent.allowConfigWriteToggle
         ) {
           allowConfigWrite.toggle()
-          OwlAgentAccessPreferences.setConfigWriteAllowed(allowConfigWrite)
         }
         SettingsCardDivider(palette: palette)
         note("只接受本机同一用户、由法墨自带的 owltype-mcp 发起的连接。Agent 看不到你正在输入的内容，"
@@ -404,14 +402,6 @@ struct OwlAgentPage: View {
       .font(.system(size: 12))
       .foregroundStyle(palette.ink3)
       .frame(maxWidth: .infinity, alignment: .leading)
-  }
-
-  private func syncPreferences() {
-    let nextEnabled = OwlAgentAccessPreferences.isEnabled()
-    let nextAllowWrite = OwlAgentAccessPreferences.isConfigWriteAllowed()
-    if enabled != nextEnabled { enabled = nextEnabled }
-    if allowConfigWrite != nextAllowWrite { allowConfigWrite = nextAllowWrite }
-    refreshBridgeStatus()
   }
 
   private func refreshBridgeStatus() {
