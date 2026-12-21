@@ -1,0 +1,14 @@
+[package]
+name = "owl-agent-contract"
+description = "Shared JSON-RPC wire contract for the Owl Agent Bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

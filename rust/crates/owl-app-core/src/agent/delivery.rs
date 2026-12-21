@@ -1,12 +1,10 @@
 //! Invocation-scoped delivery transitions and replay of completed outcomes.
 use super::protocol::{DeliverResult, DeliverStatus, ErrorCode, ErrorObject, TargetChangedReason};
+use owl_agent_contract::{DEFAULT_DELIVER_TIMEOUT_MS, DELIVER_TIMEOUT_RANGE_MS, MAX_DELIVER_CHARS};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-const MAX_DELIVER_CHARS: usize = 20_000;
-const DEFAULT_DELIVER_TIMEOUT_MS: u64 = 120_000;
-const DELIVER_TIMEOUT_RANGE_MS: std::ops::RangeInclusive<u64> = 5_000..=600_000;
 const OUTCOME_LIFETIME_SECS: u64 = 600;
 const STORED_OUTCOME_LIMIT: usize = 256;
 const BIND_POLLS: u32 = 10;

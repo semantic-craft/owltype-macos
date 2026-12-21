@@ -187,12 +187,12 @@ swift_lint() {
 
 rust_checks() {
   python3 scripts/msime_pin.py check
-  stage "cargo test (Owltype App business core and ABI)"
-  cargo test --locked --manifest-path rust/Cargo.toml --package owl-app-core --package owl-msime-ffi
+  stage "cargo test (Agent contract, Owltype App business core and ABI)"
+  cargo test --locked --manifest-path rust/Cargo.toml --package owl-agent-contract --package owl-app-core --package owl-msime-ffi
   if [[ "${OWL_GATE_DESLOP:-0}" == 1 ]]; then
     stage "rust architecture boundary (deslop-please)"
     if command -v deslop-please >/dev/null 2>&1; then
-      (cd rust && deslop-please owl-app-core && deslop-please owl-agent-mcp && deslop-please owl-msime-ffi --allow .deslop-please.allow)
+      (cd rust && deslop-please owl-agent-contract && deslop-please owl-app-core && deslop-please owl-agent-mcp && deslop-please owl-msime-ffi --allow .deslop-please.allow)
     else
       echo "deslop-please is not installed (cargo install deslop-please); rust architecture boundary check skipped." >&2
       exit 1
@@ -200,7 +200,7 @@ rust_checks() {
   fi
   stage "cargo clippy (Owltype-owned Rust crates)"
   cargo clippy --locked --no-deps --manifest-path rust/Cargo.toml \
-    --package owl-app-core --package owl-msime-ffi --package owl-agent-mcp \
+    --package owl-agent-contract --package owl-app-core --package owl-msime-ffi --package owl-agent-mcp \
     --all-targets -- -D warnings
   stage "cargo test (owl-agent-mcp) and helper crate licenses"
   python3 scripts/owl-agent-mcp-licenses.py --check
