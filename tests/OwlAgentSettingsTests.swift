@@ -118,6 +118,11 @@ final class OwlAgentSettingsTests: XCTestCase {
     wait(for: [persisted], timeout: 5)
   }
 
+  func testOutcomeTitlesPreserveUnknownCodes() {
+    XCTAssertEqual(OwlAgentSettings.outcomeTitle("delivered"), "已写入")
+    XCTAssertEqual(OwlAgentSettings.outcomeTitle("custom"), "custom")
+  }
+
   func testCallLogKeepsOnlyWhoWhatAndHowItEnded() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("owl-agent-log-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -155,6 +160,8 @@ final class OwlAgentSettingsTests: XCTestCase {
       }
     }
     XCTAssertEqual(log.records.count, OwlAgentCallLog.limit)
+    XCTAssertEqual(log.records.last?.at, Date(timeIntervalSince1970: 15))
+    XCTAssertEqual(OwlAgentCallLog(fileURL: file).records, log.records)
     waitForPersist(on: log, expectedCount: 1) {
       log.clear()
     }
@@ -240,7 +247,6 @@ final class OwlAgentSettingsTests: XCTestCase {
     }
     XCTAssertEqual(log.records.count, 2)
     XCTAssertEqual(log.records[0].client, "spoofed client 2.0 (Terminal)")
-    XCTAssertEqual(log.records[0].client, spoofed.displayName)
     XCTAssertEqual(log.records[0].peerProcess, "Terminal")
     XCTAssertEqual(log.records[0].outcome, "capability_disabled")
     XCTAssertNil(log.records[1].peerProcess)

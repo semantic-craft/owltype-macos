@@ -313,7 +313,7 @@ pub(super) fn snapshot_assemble(args: Value) -> Result<Value, String> {
                     .as_str()
                     .filter(|name| !name.is_empty())
                     .map(|name| name.to_string())
-                    .unwrap_or_else(|| resolve_schema_name(schema_id));
+                    .unwrap_or_else(|| super::config::resolve_schema_name(schema_id));
                 out.status = Some(SnapshotStatus {
                     app_version: s["app_version"].as_str().unwrap_or_default().to_owned(),
                     app_build: s["app_build"].as_str().unwrap_or_default().to_owned(),
@@ -447,20 +447,6 @@ pub(super) fn snapshot_assemble(args: Value) -> Result<Value, String> {
     serde_json::to_value(out).map_err(|e| e.to_string())
 }
 
-fn resolve_schema_name(schema_id: &str) -> String {
-    let cat = keyboard::catalog();
-    if let Some(schemas) = cat.get("schemas").and_then(Value::as_array) {
-        for s in schemas {
-            if s.get("id").and_then(Value::as_str) == Some(schema_id) {
-                if let Some(name) = s.get("name").and_then(Value::as_str) {
-                    return name.to_string();
-                }
-            }
-        }
-    }
-    schema_id.to_string()
-}
-
 fn validate_query_fields(
     args: &Value,
 ) -> Result<(QueryDomain, usize, Option<String>), &'static str> {
@@ -506,7 +492,7 @@ pub(super) fn query_validate_params(args: Value) -> Result<Value, String> {
     }
 }
 
-pub(super) fn query_execute(args: Value) -> Result<Value, String> {
+pub(super) fn query_execute(mut args: Value) -> Result<Value, String> {
     let (domain, limit, needle) =
         validate_query_fields(&args).map_err(|field| format!("invalid_{field}"))?;
     let matches_needle = |haystack: &str| match needle.as_deref() {
@@ -516,24 +502,23 @@ pub(super) fn query_execute(args: Value) -> Result<Value, String> {
 
     let result = match domain {
         QueryDomain::Templates => {
-            let items: Vec<_> = args["templates"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|item| {
-                    matches_needle(item["title"].as_str().unwrap_or_default())
-                        || matches_needle(item["id"].as_str().unwrap_or_default())
-                })
-                .collect();
+            let matches = |title: &str, id: &str| matches_needle(title) || matches_needle(id);
+            let items = if args.get("entries").is_some() {
+                super::templates::summaries(args["entries"].take(), |entry| {
+                    matches(&entry.title, &entry.id)
+                })?
+            } else {
+                // Oversized libraries arrive as already filtered batches of contract summaries.
+                let mut summaries: Vec<owl_agent_contract::TemplateSummary> =
+                    serde_json::from_value(args["templates"].take())
+                        .map_err(|_| "invalid_template_summary")?;
+                summaries.retain(|item| matches(&item.title, &item.id));
+                summaries
+            };
             QueryResult::Templates {
                 total_count: count(items.len())?,
                 truncated: items.len() > limit,
-                templates: items
-                    .into_iter()
-                    .take(limit)
-                    .map(owl_agent_contract::TemplateSummary::deserialize)
-                    .collect::<Result<_, _>>()
-                    .map_err(|_| "invalid_template_summary")?,
+                templates: items.into_iter().take(limit).collect(),
             }
         }
         QueryDomain::Pins => {
@@ -682,23 +667,6 @@ pub(super) fn query_execute(args: Value) -> Result<Value, String> {
         }
     };
     serde_json::to_value(result).map_err(|e| e.to_string())
-}
-
-pub(super) fn check_config_write(args: Value) -> Result<Value, String> {
-    let allowed = args["allow_config_write"].as_bool().unwrap_or(false);
-    if allowed {
-        Ok(json!({ "allowed": true, "error": Value::Null }))
-    } else {
-        let err = ErrorObject {
-            code: ErrorCode::CapabilityDisabled,
-            message: "Agent config writes are turned off in Owltype settings".to_string(),
-            data: None,
-        };
-        Ok(json!({
-            "allowed": false,
-            "error": err
-        }))
-    }
 }
 
 fn check_allowed_keys(map: &Map<String, Value>, allowed: &[&str]) -> bool {
@@ -887,6 +855,14 @@ pub(super) fn act_validate_params(args: Value) -> Result<Value, String> {
 }
 
 pub(super) fn act_plan(args: Value) -> Result<Value, String> {
+    if args["allow_config_write"] != true {
+        let error = ErrorObject {
+            code: ErrorCode::CapabilityDisabled,
+            message: "Agent config writes are turned off in Owltype settings".to_string(),
+            data: None,
+        };
+        return Ok(json!({ "valid": false, "error": error }));
+    }
     match build_act_plan(&args) {
         Ok(plan) => Ok(json!({ "valid": true, "plan": plan, "invalid_field": Value::Null })),
         Err(field) => Ok(json!({ "valid": false, "plan": Value::Null, "invalid_field": field })),
@@ -1145,12 +1121,14 @@ mod tests {
 
     #[test]
     fn act_gating_and_whitelist_validation() {
-        let off = check_config_write(json!({"allow_config_write": false})).unwrap();
-        assert_eq!(off["allowed"], false);
-        assert_eq!(off["error"]["code"], -32006);
-
-        let on = check_config_write(json!({"allow_config_write": true})).unwrap();
-        assert_eq!(on["allowed"], true);
+        for request in [
+            json!({"action":"redeploy_engine"}),
+            json!({"action":"redeploy_engine", "allow_config_write":false}),
+        ] {
+            let denied = act_plan(request).unwrap();
+            assert_eq!(denied["error"]["code"], -32006);
+            assert!(denied["plan"].is_null());
+        }
 
         for forbidden in [
             "reset_user_dict",
@@ -1181,6 +1159,7 @@ mod tests {
         assert_eq!(bad_page["invalid_field"], "value");
 
         let ok_fuzzy = act_plan(json!({
+            "allow_config_write": true,
             "action": "set_keyboard_option",
             "params": {"key": "fuzzy.zhz", "value": true}
         }))
@@ -1196,7 +1175,7 @@ mod tests {
         assert_eq!(bad_pin["valid"], false);
         assert_eq!(bad_pin["invalid_field"], "code");
 
-        let ok_redeploy = act_plan(json!({"action": "redeploy_engine"})).unwrap();
+        let ok_redeploy = act_plan(json!({"allow_config_write":true, "action":"redeploy_engine"})).unwrap();
         assert_eq!(ok_redeploy["valid"], true);
         assert_eq!(ok_redeploy["plan"]["effect"], "redeploy_engine");
     }

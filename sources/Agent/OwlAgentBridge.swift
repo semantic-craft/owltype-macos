@@ -69,44 +69,6 @@ struct OwlAgentBridgeClient: Equatable, Sendable {
     self.processID = processID
     self.peerProcess = peerProcess
   }
-
-  var displayName: String {
-    let component = agentClient ?? helper
-    let name = Self.sanitizedLabel(component.name, maxLength: 128)
-    let version = Self.sanitizedLabel(component.version, maxLength: 64)
-    let reported: String
-    if name.isEmpty {
-      reported = ""
-    } else if version.isEmpty {
-      reported = name
-    } else {
-      reported = "\(name) \(version)"
-    }
-    guard let peer = peerProcess.map({ Self.sanitizedLabel($0, maxLength: 128) }), !peer.isEmpty else {
-      return reported
-    }
-    if reported.isEmpty { return peer }
-    if name.caseInsensitiveCompare(peer) == .orderedSame { return reported }
-    return "\(reported) (\(peer))"
-  }
-
-  static func sanitizedLabel(_ raw: String, maxLength: Int) -> String {
-    var result = ""
-    var previousSpace = false
-    for scalar in raw.unicodeScalars {
-      let isControl = scalar.value < 0x20 || scalar.value == 0x7F || CharacterSet.controlCharacters.contains(scalar)
-      if isControl || scalar == " " {
-        if !result.isEmpty && !previousSpace {
-          result.append(" ")
-          previousSpace = true
-        }
-      } else {
-        result.unicodeScalars.append(scalar)
-        previousSpace = false
-      }
-    }
-    return String(result.trimmingCharacters(in: .whitespaces).prefix(maxLength))
-  }
 }
 
 /// The App behind the bridge. A live request answers once through `reply`, on any thread.

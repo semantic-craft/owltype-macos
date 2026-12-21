@@ -16,18 +16,15 @@ fn check_access(enabled: bool) -> Result<(), ErrorObject> {
     }
 }
 
-fn resolve_schema_name(schema_id: &str) -> String {
-    let cat = crate::keyboard::catalog();
-    if let Some(schemas) = cat.get("schemas").and_then(|s| s.as_array()) {
-        for s in schemas {
-            if s.get("id").and_then(|id| id.as_str()) == Some(schema_id) {
-                if let Some(name) = s.get("name").and_then(|n| n.as_str()) {
-                    return name.to_string();
-                }
-            }
-        }
-    }
-    schema_id.to_string()
+pub(super) fn resolve_schema_name(schema_id: &str) -> String {
+    crate::keyboard::catalog()["schemas"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|schema| schema["id"] == schema_id)
+        .and_then(|schema| schema["name"].as_str())
+        .unwrap_or(schema_id)
+        .to_owned()
 }
 
 fn assemble_status(
@@ -84,7 +81,10 @@ fn cli_install_user_command(helper_path: &str) -> String {
 }
 
 fn cli_install_system_command(helper_path: &str) -> String {
-    format!("sudo ln -sf {} /usr/local/bin/owltype", shell_quoted(helper_path))
+    format!(
+        "sudo ln -sf {} /usr/local/bin/owltype",
+        shell_quoted(helper_path)
+    )
 }
 
 pub(super) fn status(args: Value) -> Result<Value, String> {

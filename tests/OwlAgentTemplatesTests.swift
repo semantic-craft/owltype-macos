@@ -112,11 +112,54 @@ final class OwlAgentTemplatesTests: XCTestCase {
 
   func testClipboardFieldsPreviewEmptyWithAWarning() throws {
     let shared = entry("引用", "引用：{clipboard}")
-    let result = OwlAgentTemplates.render(shared, arguments: [:])
-    guard case .success(let render) = result else { return XCTFail("unexpected reply") }
+    let access = access([shared])
+    guard case .success(let value) = answer(access, .templateRender(.init(id: shared.id.uuidString, arguments: nil))),
+          case .success(let list) = answer(access, .templatesList) else { return XCTFail("unexpected reply") }
+    let render = try Wire.decodeStrict(Wire.Render.self, from: value)
     XCTAssertEqual(render.previewText, "引用：")
     XCTAssertTrue(render.diagnostics.contains { $0.severity == .warning && $0.message.contains("剪贴板") })
-    XCTAssertEqual(OwlAgentTemplates.summary(shared).requirements, [.clipboard])
+    XCTAssertEqual(try Wire.decodeStrict(Wire.TemplateList.self, from: list).templates.first?.requirements, [.clipboard])
+  }
+
+  func testQueryFiltersBeforeLimitingAndPreservesPlainText() throws {
+    var literal = entry("Alpha", "{argument name=name}")
+    literal.bodyType = .plainText
+    let access = access([entry("alpha", "secret", exposed: false), entry("b", "other"), literal, entry("alpha2", "x")])
+    guard case .success(let value) = answer(access, .owltypeQuery(.init(domain: .templates, limit: 1, query: "alpha"))),
+          case .templates(let total, let truncated, let summaries) = try Wire.decodeStrict(Wire.QueryResult.self, from: value)
+    else { return XCTFail("expected template results") }
+    XCTAssertEqual(summaries.map(\.id), [literal.id.uuidString])
+    XCTAssertTrue(summaries[0].parameters.isEmpty)
+    XCTAssertEqual(total, 2)
+    XCTAssertTrue(truncated)
+  }
+
+  func testOversizedLibraryPreservesExposureOrderAndQueryLimit() throws {
+    let text = String(repeating: "x", count: 9 * 1024 * 1024)
+    let entries = (0..<5).map { index in
+      var item = OwlTemplateEntry(title: "Match \(index)", body: text)
+      item.isExposedToAgents = index != 1
+      return item
+    }
+    let service = access(entries)
+    guard case .success(let list) = answer(service, .templatesList),
+          case .success(let page) = answer(service, .owltypeQuery(.init(domain: .templates, limit: 2, query: "match"))),
+          case .templates(let total, let truncated, let summaries) = try Wire.decodeStrict(Wire.QueryResult.self, from: page)
+    else { return XCTFail("large libraries must remain accessible") }
+    XCTAssertEqual(try Wire.decodeStrict(Wire.TemplateList.self, from: list).templates.map(\.title), ["Match 0", "Match 2", "Match 3", "Match 4"])
+    XCTAssertEqual(total, 4)
+    XCTAssertTrue(truncated)
+    XCTAssertEqual(summaries.map(\.title), ["Match 0", "Match 2"])
+  }
+
+  func testDatePreviewUsesNativeContext() throws {
+    let shared = entry("Date", "{date}")
+    guard case .success(let value) = answer(access([shared]), .templateRender(.init(id: shared.id.uuidString, arguments: nil)))
+    else { return XCTFail("expected date preview") }
+    let render = try Wire.decodeStrict(Wire.Render.self, from: value)
+    XCTAssertFalse(render.previewText.isEmpty)
+    XCTAssertNotEqual(render.previewText, shared.body)
+    XCTAssertTrue(render.diagnostics.isEmpty)
   }
 
   func testStatusCountsExposedTemplates() throws {

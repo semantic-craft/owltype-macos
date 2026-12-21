@@ -210,11 +210,64 @@ fn test_delivery_coordinator_state_machine() {
         text: "Text to write".to_string(),
     }));
 
+    let completion = |code: &str, terminated: bool| {
+        json!({
+            "event": {"event":"host_write_completed", "invocation_id":1,
+                      "outcome_code":code, "target_terminated":terminated},
+            "now_secs":112
+        })
+    };
+    let mut legacy = completion("confirmed", false);
+    legacy["event"]
+        .as_object_mut()
+        .unwrap()
+        .remove("outcome_code");
+    legacy["event"]["outcome"] = json!({"outcome":"confirmed"});
+    assert!(coord.event("transition", legacy).is_err());
+
+    use TargetChangedReason::*;
+    let changed = |reason| DeliverStatus::TargetChanged { reason };
+    for (code, terminated, status) in [
+        (
+            "confirmed",
+            false,
+            DeliverStatus::Delivered { verified: true },
+        ),
+        (
+            "unverified",
+            false,
+            DeliverStatus::Delivered { verified: false },
+        ),
+        ("secure_input", false, changed(SecureInput)),
+        ("unverifiable_target", false, changed(UnverifiableTarget)),
+        ("missing_host", false, changed(NoTarget)),
+        ("missing_host", true, changed(TargetQuit)),
+        ("focus_changed", false, changed(FocusChanged)),
+        ("expired", false, DeliverStatus::Expired),
+        ("unknown", false, DeliverStatus::Cancelled),
+    ] {
+        let mut writing = coord.clone();
+        let actions = writing
+            .event("transition", completion(code, terminated))
+            .unwrap();
+        let result = DeliverResult::from_status("req-1".into(), status.clone(), false);
+        assert!(
+            actions
+                .as_array()
+                .unwrap()
+                .contains(&json!(DeliveryAction::CompleteWaiter {
+                    waiter_id: 1,
+                    result
+                })),
+            "{code}"
+        );
+        assert_eq!(writing.outcomes.get("req-1", 115), Some(status));
+    }
+
     let complete_actions = coord.handle_event(
         DeliveryEvent::HostWriteCompleted {
             invocation_id: 1,
-            outcome: Some(TemplateHostDeliveryOutcome::Confirmed),
-            outcome_code: None,
+            outcome_code: "confirmed".into(),
             target_terminated: false,
         },
         112,
@@ -342,8 +395,7 @@ fn test_delivery_coordinator_replayed_waiters() {
     let complete = coord.handle_event(
         DeliveryEvent::HostWriteCompleted {
             invocation_id: 1,
-            outcome: Some(TemplateHostDeliveryOutcome::Confirmed),
-            outcome_code: None,
+            outcome_code: "confirmed".into(),
             target_terminated: false,
         },
         112,
@@ -542,8 +594,7 @@ fn test_delivery_coordinator_rejects_stale_invocation_callbacks() {
         .handle_event(
             DeliveryEvent::HostWriteCompleted {
                 invocation_id: 1,
-                outcome: Some(TemplateHostDeliveryOutcome::Confirmed),
-                outcome_code: None,
+                outcome_code: "confirmed".into(),
                 target_terminated: false,
             },
             expired_now + 4
@@ -553,8 +604,7 @@ fn test_delivery_coordinator_rejects_stale_invocation_callbacks() {
         .handle_event(
             DeliveryEvent::HostWriteCompleted {
                 invocation_id: 2,
-                outcome: Some(TemplateHostDeliveryOutcome::Confirmed),
-                outcome_code: None,
+                outcome_code: "confirmed".into(),
                 target_terminated: false,
             },
             expired_now + 4
@@ -603,8 +653,7 @@ fn test_delivery_coordinator_rejects_stale_invocation_callbacks() {
         .handle_event(
             DeliveryEvent::HostWriteCompleted {
                 invocation_id: 1,
-                outcome: Some(TemplateHostDeliveryOutcome::Confirmed),
-                outcome_code: None,
+                outcome_code: "confirmed".into(),
                 target_terminated: false,
             },
             expired_now + 7
@@ -615,8 +664,7 @@ fn test_delivery_coordinator_rejects_stale_invocation_callbacks() {
     let completed = coord.handle_event(
         DeliveryEvent::HostWriteCompleted {
             invocation_id: 2,
-            outcome: Some(TemplateHostDeliveryOutcome::Confirmed),
-            outcome_code: None,
+            outcome_code: "confirmed".into(),
             target_terminated: false,
         },
         expired_now + 8,
