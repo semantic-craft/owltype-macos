@@ -1,3 +1,15 @@
+<a name="2.5.16"></a>
+## 2.5.16 (2026-12-21)
+
+- 统一宿主文本投递策略与焦点调度：在 `owl-app-core::host_delivery` 收口插入与选区替换的宿主能力评估与焦点恢复状态机，要求重绑 IMK 客户端前核验实时同输入框状态，并在选区改写粘贴前校验目标焦点与进程 PID（目标失效时退回仅复制）。（#483）
+- 修复 AI 网关与写作能力底层：修复 Responses API 丢弃 `responseFormat` 结构化输出配置的问题，引入统一防重定向 `OwlLLMTransport` 保护豆包与 DeepSeek 联网检索、流式请求与来源核验；收拢 `OwlLLMGateway` / `OwlSourceVerification` / `OwlWebSearch`，合并重复写作技能为 `OwlStructuredDrafting` 与 `OwlSelectionPolish`，移除失效 `legacyKeyProvider` 及冗余影子 E2E 测试。（#482, #487）
+- 抽取零新增依赖共享契约 `owl-agent-contract` 并优化 Agent 执行面：去重 MCP 与核心协议定义并统一 `ErrorData` 驼峰字段；将模板查询/执行批处理化（支持超大模板隔离分块）、调用日志升级为 O(1) 追加、静态缓存结果标题，并收口 `delivery.rs` 规范 `outcome_code` 测试路径。（#481, #484）
+- 深化打字核心、设置状态与测试基础设施：自动展开合并为单一 Rust `AutomaticExpansion` 引擎并移除 FFI 第 4 参数 `index`（#485）；统一 `@Observable` 领域设置存储，退役 71 字段 `OwlSettingsState` 镜像并引入 `OwlSettingsHost` 收拢闭包传递（#486）；原生键事件直通 Rust 路由并支持会话配置原子生效（#488）；模板编辑、Raycast 导入与选择器投影迁入 Rust `AppSession::Template`（#489）；拆分 `OwlInputController` 候选增强与宿主标点协作者（#490）；测试窗口路由至 Virtual Stage 并抑制单测激活抢焦点（#491）；全量收口强类型 `OwlAppCore` FFI RPC 与共享传输层（#492）。
+- Unify host text-delivery capability policy, focus scheduling, and target-verified rewrite paste in `owl-app-core::host_delivery`, requiring live same-field proof before writing to rebound IMK clients and verifying target focus/PID on selection-rewrite paste with copy-only fallback when invalid. (#483)
+- Fix Responses API `responseFormat` handling and Doubao/DeepSeek web-search redirect protection via unified `OwlLLMTransport`, consolidate `OwlLLMGateway` / `OwlSourceVerification` / `OwlWebSearch`, collapse duplicate writing skills into `OwlStructuredDrafting` and `OwlSelectionPolish`, and remove dead `legacyKeyProvider` and shadow E2E test debt. (#482, #487)
+- Extract the zero-new-dependency `owl-agent-contract` crate shared across `owl-agent-mcp` and `owl-app-core` (fixing `ErrorData` camelCase serialization), batch Agent template operations with oversize isolation, move call-log appends to O(1) and cache outcome titles statically, and unify canonical `delivery.rs` `outcome_code` testing. (#481, #484)
+- Deepen typing, settings, and test internals: unify automatic expansion into one Rust `AutomaticExpansion` engine and drop the 4th FFI `index` parameter (#485); replace the 71-field `OwlSettingsState` mirror with unified `@Observable` domain settings stores (#486); route native keys in Rust with atomic session configuration (#488); move template editor, import, and picker projections into Rust `AppSession::Template` sessions (#489); decouple `OwlInputController` candidate-enrichment and punctuation collaborators (#490); route test windows to Virtual Stage without stealing desktop focus (#491); and type `owl-app-core` RPCs over a shared `OwlAppCore` FFI transport (#492).
+
 <a name="2.5.15"></a>
 ## 2.5.15 (2026-12-15)
 
