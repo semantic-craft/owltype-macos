@@ -256,6 +256,21 @@ enum OwlLLMCallPurpose: String {
   }
 }
 
+typealias OwlStreamingReadiness = OwlProviderAuthOutcome
+
+enum OwlStreamingError: Error, Equatable {
+  case badHTTPStatus(Int, detail: OwlServerErrorDetail? = nil)
+  case nonHTTPResponse
+  case invalidEndpoint
+  case emptyResponse
+  case upstreamFailure(String)
+}
+
+struct OwlStreamingBytesSource {
+  let response: HTTPURLResponse?
+  let dataChunks: AsyncThrowingStream<Data, Error>
+}
+
 protocol OwlLLMTransport: Sendable {
   func send(_ request: URLRequest) async throws -> (Data, URLResponse)
   func openStream(_ request: URLRequest) async throws -> OwlStreamingBytesSource
@@ -322,17 +337,23 @@ struct OwlURLSessionTransport: OwlLLMTransport {
 
 struct OwlLLMGateway: Sendable {
   let transport: OwlLLMTransport
-  private let chatStreamer: OwlChatStreaming
-  private let responsesStreamer: OwlResponsesStreaming
 
-  init(
-    transport: OwlLLMTransport = OwlURLSessionTransport(),
-    chatStreamer: OwlChatStreaming? = nil,
-    responsesStreamer: OwlResponsesStreaming? = nil
-  ) {
+  init(transport: OwlLLMTransport = OwlURLSessionTransport()) {
     self.transport = transport
-    self.chatStreamer = chatStreamer ?? OwlStreamingChatClient(transport: transport)
-    self.responsesStreamer = responsesStreamer ?? OwlResponsesStreamingClient(transport: transport)
+  }
+
+  /// Resolve the active provider for plain generation. No search or failover.
+  @MainActor
+  func stream(
+    messages: [OwlDeepSeekMessage], gate: OwlProviderAuthGate? = nil
+  ) -> Result<AsyncThrowingStream<String, Error>, OwlStreamingReadiness> {
+    let gate = gate ?? OwlProviderAuthGate(
+      profileProvider: { OwlProviderProfileStore.shared.defaultProfile },
+      profileSecretProvider: { try OwlProviderKeychain().secret(named: $0) },
+      legacyKeyProvider: { nil })
+    let authorization = gate.resolve()
+    guard case let .ready(routing, apiKey) = authorization else { return .failure(authorization) }
+    return .success(stream(messages: messages, routing: routing, apiKey: apiKey))
   }
 
   func stream(
@@ -340,11 +361,70 @@ struct OwlLLMGateway: Sendable {
     routing: OwlCloudRouting,
     apiKey: String
   ) -> AsyncThrowingStream<String, Error> {
-    if let dialect = OwlProviderCapabilities(routing: routing).dialect {
-      return responsesStreamer.stream(
-        messages: messages, routing: routing, apiKey: apiKey, dialect: dialect, webSearch: false)
+    let dialect = OwlProviderCapabilities(routing: routing).dialect
+    return stream(responses: dialect != nil) {
+      guard let dialect else {
+        return try chatStreamRequest(messages: messages, routing: routing, apiKey: apiKey)
+      }
+      return try OwlResponsesWire.request(
+        endpoint: routing.endpoint, model: routing.model, messages: messages, apiKey: apiKey,
+        authHeaderStyle: routing.authHeaderStyle, dialect: dialect, stream: true,
+        temperature: 0.2, timeout: 90)
     }
-    return chatStreamer.stream(messages: messages, routing: routing, apiKey: apiKey)
+  }
+
+  func stream(
+    responses: Bool, request: @escaping @Sendable () throws -> URLRequest
+  ) -> AsyncThrowingStream<String, Error> {
+    AsyncThrowingStream { continuation in
+      let task = Task {
+        do {
+          try Task.checkCancellation()
+          let source = try await transport.openStream(request())
+          if let http = source.response, !OwlProviderCore.httpAccepted(http.statusCode) {
+            let detail = await OwlServerErrorDetail.read(source.dataChunks)
+            throw OwlStreamingError.badHTTPStatus(http.statusCode, detail: detail)
+          }
+          let parser = OwlProviderStream(responses: responses)
+          defer { parser.cancel() }
+          for try await chunk in source.dataChunks {
+            try Task.checkCancellation()
+            for delta in parser.consume(chunk) { continuation.yield(delta) }
+            if parser.isFinished { break }
+          }
+          try Task.checkCancellation()
+          if !parser.isFinished {
+            for delta in parser.finish() { continuation.yield(delta) }
+          }
+          if let failure = parser.failure { throw OwlStreamingError.upstreamFailure(failure) }
+          continuation.finish()
+        } catch {
+          continuation.finish(throwing: error)
+        }
+      }
+      continuation.onTermination = { _ in task.cancel() }
+    }
+  }
+
+  private func chatStreamRequest(
+    messages: [OwlDeepSeekMessage],
+    routing: OwlCloudRouting,
+    apiKey: String
+  ) throws -> URLRequest {
+    var request = URLRequest(url: routing.endpoint)
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+    routing.authHeaderStyle.apply(to: &request, apiKey: apiKey)
+    request.timeoutInterval = 30
+    struct BodyPlan: Decodable { let body: OwlJSONValue; let foundationEncoding: Bool }
+    let plan: BodyPlan = OwlProviderCore.call("chatStreamPlan", ["providerID": routing.providerID,
+      "model": routing.model, "messages": OwlAppCore.payload(messages)])
+    let encoded = try JSONEncoder().encode(plan.body)
+    request.httpBody = plan.foundationEncoding
+      ? try JSONSerialization.data(withJSONObject: JSONSerialization.jsonObject(with: encoded))
+      : encoded
+    return request
   }
 
   func complete(
@@ -387,8 +467,7 @@ struct OwlLLMGateway: Sendable {
         authHeaderStyle: routing.authHeaderStyle,
         dialect: dialect,
         stream: false,
-        webSearch: false,
-        jsonObject: true,
+        jsonObject: payload.responseFormat?.type == "json_object",
         temperature: payload.temperature,
         timeout: purpose.timeout)
     } else {

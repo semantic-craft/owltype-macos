@@ -9,7 +9,30 @@ import Foundation
 import XCTest
 @testable import Owltype
 
-final class OwlDoubaoSearchWireTests: XCTestCase {
+@MainActor
+final class OwlSourceVerificationTests: XCTestCase {
+
+  func testSearchRedirectsAreRejectedByTheSharedTransport() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [SearchRedirectProtocol.self]
+    let session = URLSession(configuration: config)
+    defer { session.invalidateAndCancel() }
+    let transport = OwlURLSessionTransport(session: session)
+    let search = OwlWebSearch(transport: transport)
+    do {
+      _ = try await search.search(query: "q", apiKey: "sk-search", limit: 3)
+      XCTFail("Doubao must not follow a redirect")
+    } catch {
+      XCTAssertEqual(error as? OwlDoubaoSearchError, .badHTTPStatus(307))
+    }
+    do {
+      _ = try await search.search(query: "q", endpoint: URL(string: "https://api.deepseek.com/v1/tools/search")!,
+        apiKey: "sk-deepseek", limit: 3)
+      XCTFail("DeepSeek must not follow a redirect")
+    } catch {
+      XCTAssertEqual(error as? OwlDeepSeekSearchError, .badHTTPStatus(307))
+    }
+  }
 
   func testBodyTrimsAndCapsQueryAndClampsDocCount() {
     let long = String(repeating: "民", count: 150)
@@ -80,10 +103,7 @@ final class OwlDoubaoSearchWireTests: XCTestCase {
       OwlDoubaoSearchKeyStore.apiKey(secrets: secrets), "sk-search",
       "沿用旧独立搜索层的 account，存过 Key 的用户不用重填")
   }
-}
 
-@MainActor
-final class OwlSourceVerificationServiceTests: XCTestCase {
 
   override func setUp() async throws {
     try await super.setUp()
@@ -106,6 +126,37 @@ final class OwlSourceVerificationServiceTests: XCTestCase {
       title: "中华人民共和国民法典", url: "https://www.npc.gov.cn/a",
       snippet: "本法自2021年1月1日起施行", publishedAt: "2020-06-01", hostname: "中国人大网"),
   ]
+
+  func testBothSearchesAndJudgmentUseTheInjectedGatewayTransport() async throws {
+    let transport = OwlRecordingTransport { request in
+      let url = try XCTUnwrap(request.url)
+      let reply: String
+      switch url.path {
+      case "/search_api/global_search":
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sk-search")
+        XCTAssertEqual(request.timeoutInterval, 10)
+        reply = #"{"Result":{"Documents":[{"Title":"甲","Url":"https://example.org/a"}]}}"#
+      case "/v1/tools/search":
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sk-ds-0")
+        XCTAssertEqual(request.timeoutInterval, 10)
+        reply = #"{"results":[{"title":"乙","url":"https://example.org/b"}]}"#
+      case "/v1/responses":
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sk-ds-0")
+        reply = #"data: {"type":"response.output_text.delta","delta":"依据 [1]"}"# + "\n\n"
+      default:
+        throw URLError(.unsupportedURL)
+      }
+      return (Data(reply.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
+    let service = OwlSourceVerificationService(
+      searchKeyProvider: { "sk-search" }, deepSeekRoutesProvider: { Self.deepSeekRoutes(count: 1) },
+      profileProvider: { nil }, gateway: OwlLLMGateway(transport: transport))
+    let outcome = try await service.verifyStructured(Self.claim)
+    XCTAssertEqual(outcome.content, "依据 [1]")
+    XCTAssertEqual(outcome.sources.map(\.title), ["乙", "甲"])
+    XCTAssertEqual(transport.requests.count, 3)
+    XCTAssertEqual(transport.requests.last?.url?.path, "/v1/responses")
+  }
 
   func testSearchesWithTheSelectionAndJudgesOnTheDefaultProvider() async throws {
     let search = StubSearch(results: Self.results)
@@ -344,7 +395,10 @@ final class OwlSourceVerificationServiceTests: XCTestCase {
       profileProvider: { profile },
       profileSecretProvider: { _ in "sk-model" },
       legacyKeyProvider: { nil },
-      transport: transport)
+      gateway: OwlLLMGateway(bytesProvider: { request in
+        let body = try RecordedGeneration(request)
+        return await body.reply(transport.stream(body))
+      }))
   }
 
   private static func deepSeekRoutes(count: Int) -> [OwlAskSearchRoute] {
@@ -415,7 +469,7 @@ private final class StubSearch: OwlDoubaoSearching, @unchecked Sendable {
 }
 
 @MainActor
-private final class StubTransport: OwlAskAnythingTransporting {
+private final class StubTransport {
   private let deltas: [String]
   private let failure: Error?
   private var failFirst: Error?
@@ -429,14 +483,10 @@ private final class StubTransport: OwlAskAnythingTransporting {
     self.failFirst = failFirst
   }
 
-  func streamPlain(
-    messages: [OwlDeepSeekMessage],
-    routing: OwlCloudRouting,
-    apiKey: String
-  ) -> AsyncThrowingStream<String, Error> {
-    calls.append(messages)
-    apiKeys.append(apiKey)
-    models.append(routing.model)
+  func stream(_ body: RecordedGeneration) -> AsyncThrowingStream<String, Error> {
+    calls.append(body.messages)
+    apiKeys.append(body.apiKey)
+    models.append(body.model)
     if let first = failFirst {
       failFirst = nil
       return AsyncThrowingStream { $0.finish(throwing: first) }
@@ -448,13 +498,52 @@ private final class StubTransport: OwlAskAnythingTransporting {
       continuation.finish(throwing: failure)
     }
   }
+}
 
-  func streamWebSearch(
-    messages: [OwlDeepSeekMessage],
-    routing: OwlCloudRouting,
-    apiKey: String
-  ) -> AsyncThrowingStream<String, Error>? {
-    XCTFail("来源核验自己检索，不走任意提问的联网流")
-    return nil
+// OwlSkillsLiveTests captures the plain chat prompt before its evaluation call.
+extension OwlSourceVerificationService {
+  convenience init(
+    searchClient: OwlDoubaoSearching, searchKeyProvider: @escaping () -> String?,
+    deepSeekRoutesProvider: @escaping @MainActor () -> [OwlAskSearchRoute],
+    profileProvider: @escaping @Sendable () -> OwlProviderProfile?,
+    profileSecretProvider: @escaping (String) throws -> String?,
+    legacyKeyProvider: @escaping () throws -> String?,
+    transport: OwlAskAnythingTransporting & Sendable
+  ) {
+    self.init(searchClient: searchClient, searchKeyProvider: searchKeyProvider,
+      deepSeekRoutesProvider: deepSeekRoutesProvider, profileProvider: profileProvider,
+      profileSecretProvider: profileSecretProvider, legacyKeyProvider: legacyKeyProvider,
+      gateway: OwlLLMGateway(bytesProvider: { request in
+        let body = try RecordedGeneration(request)
+        return await MainActor.run {
+          body.reply(transport.streamPlain(messages: body.messages,
+            routing: OwlCloudRouting.resolve(profile: profileProvider()), apiKey: body.apiKey))
+        }
+      }))
   }
+}
+
+/// No sockets. Any attempt to follow Location hits this protocol again and fails the test.
+private final class SearchRedirectProtocol: URLProtocol {
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+  override func startLoading() {
+    let target = URL(string: "https://redirect.invalid/search")!
+    guard let url = request.url, url != target else {
+      XCTFail("Search followed a redirect")
+      client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+      return
+    }
+    let response = HTTPURLResponse(url: url, statusCode: 307, httpVersion: "HTTP/1.1",
+      headerFields: ["Location": target.absoluteString])!
+    var redirected = request
+    redirected.url = target
+    client?.urlProtocol(self, wasRedirectedTo: redirected, redirectResponse: response)
+    // Deliver the original response to tasks whose delegate declines Location.
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocolDidFinishLoading(self)
+  }
+
+  override func stopLoading() {}
 }

@@ -335,13 +335,14 @@ enum OwlProviderModelList {
   static func fetch(
     endpoint: URL,
     apiKey: String,
-    authStyle: OwlProviderAuthHeaderStyle
+    authStyle: OwlProviderAuthHeaderStyle,
+    transport: OwlLLMTransport = OwlURLSessionTransport()
   ) async throws -> [String] {
     guard let url = modelsURL(from: endpoint) else { throw URLError(.badURL) }
     var req = URLRequest(url: url)
     req.httpMethod = "GET"
     authStyle.apply(to: &req, apiKey: apiKey)
-    let (data, resp) = try await URLSession.shared.data(for: req, delegate: OwlURLSessionTransport.noRedirectDelegate)
+    let (data, resp) = try await transport.send(req)
     guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
     return parseModelIDs(data)
   }

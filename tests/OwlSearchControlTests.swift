@@ -108,9 +108,7 @@ final class OwlSearchControlTests: XCTestCase {
   }
 
   func testClientMapsHTTPFailureToItsStatus() async {
-    let client = OwlDeepSeekSearchClient { request in
-      (Data(), HTTPURLResponse(url: request.url!, statusCode: 402, httpVersion: nil, headerFields: nil)!)
-    }
+    let client = OwlWebSearch(transport: OwlRecordingTransport.replying(Data(), status: 402))
     do {
       _ = try await client.search(
         query: "q", endpoint: URL(string: "https://api.deepseek.com/v1/tools/search")!,
@@ -145,4 +143,11 @@ final class OwlSearchControlTests: XCTestCase {
     XCTAssertEqual(OwlWebSearchGrounding.sourcesFooter([], answer: "[1]"), "")
     XCTAssertTrue(OwlWebSearchGrounding.askSystemPrompt([]).contains("未检索到相关网页"))
   }
+}
+
+
+// Used by the standalone live search evaluation.
+typealias OwlDeepSeekSearchClient = OwlWebSearch
+extension OwlWebSearch {
+  init() { self.init(transport: OwlURLSessionTransport()) }
 }
