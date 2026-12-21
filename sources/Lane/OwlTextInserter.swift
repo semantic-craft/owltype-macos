@@ -84,7 +84,7 @@ extension OwlTemplateHostDelivery {
     frontmostApp: NSRunningApplication? = nil,
     bundleID: String? = nil,
     targetPID: pid_t? = nil,
-    canWrite: () -> Bool = { true },
+    canWrite: (OwlInsertStrategy) -> Bool = { _ in true },
     imkInsert: ((String) -> Bool)? = nil,
     paste: ((String) -> Bool)? = nil,
     copyOnly: (String) -> Bool = { OwlPasteInserter.copyOnly($0) }
@@ -94,7 +94,7 @@ extension OwlTemplateHostDelivery {
     let allowed = policyAllowsRanges(bundleID: bundle, privacy: privacy,
       linksElectron: bundle.map { electronHostLookup($0, frontmostApp) } ?? false)
     let plan = OwlTextInserter.strategies(.caretInsertion, hasIMK: client != nil || imkInsert != nil, preferPaste: !allowed)
-    guard !privacy.isSecureInputEnabled, !privacy.isPasswordLike, canWrite() else {
+    guard !privacy.isSecureInputEnabled, !privacy.isPasswordLike, let first = plan.first, canWrite(first) else {
       return copyOnly(text) ? .copiedToClipboard : .failed("插入失败。")
     }
     return OwlTextInserter.execute(plan, text: text, imkInsert: { value in
