@@ -21,8 +21,7 @@ enum OwlResponsesWireError: Error {
 }
 
 enum OwlResponsesWire {
-  /// The Responses dialect carrying this routing's WHOLE Owltype surface (plain generation and
-  /// search alike), or nil when the provider stays on chat completions. Qwen / 豆包 / DeepSeek are
+  /// The Responses dialect for generation, or nil for chat completions. Qwen / 豆包 / DeepSeek are
   /// the full-surface Responses providers; every non-streaming skill client and the plain stream
   /// ask this one question instead of re-deriving provider checks.
   static func dialect(providerID: String, model: String, endpoint: URL?) -> OwlResponsesDialect? {
@@ -40,25 +39,16 @@ enum OwlResponsesWire {
     return components.url
   }
 
-  /// Qwen's current Responses documentation recommends `reasoning.effort` over the legacy
-  /// `enable_thinking`, so interactive Owltype requests use `none`. 方舟's own switch is
-  /// `thinking.type: disabled` — its Responses default burns hidden reasoning tokens before the
-  /// first output character (官方示例即带 211 reasoning tokens), so it is forced OFF on every
-  /// request, not just search. Owltype sends complete message history and never retrieves Responses
-  /// by id, so `store: false` opts out of both providers' documented default server-side
-  /// persistence (方舟 `store` 默认 true). When the UI promises a searched answer, `tool_choice:
-  /// required` prevents the model from silently answering from training data.
   static func body(
     model: String,
     messages: [OwlDeepSeekMessage],
     stream: Bool,
     dialect: OwlResponsesDialect,
-    webSearch: Bool,
     jsonObject: Bool = false,
     temperature: Double? = nil
   ) -> [String: Any] {
     OwlProviderCore.object("responsesBody", ["model": model, "messages": OwlAppCore.payload(messages),
-      "stream": stream, "dialect": dialect.rawValue, "webSearch": webSearch,
+      "stream": stream, "dialect": dialect.rawValue,
       "jsonObject": jsonObject, "temperature": temperature as Any? ?? NSNull()])
   }
 
@@ -72,12 +62,12 @@ enum OwlResponsesWire {
     authHeaderStyle: OwlProviderAuthHeaderStyle,
     dialect: OwlResponsesDialect,
     stream: Bool,
-    webSearch: Bool,
     jsonObject: Bool = false,
     temperature: Double? = nil,
     timeout: TimeInterval
   ) throws -> URLRequest {
     guard let responsesURL = url(from: endpoint) else {
+      if stream { throw OwlStreamingError.invalidEndpoint }
       throw OwlResponsesWireError.malformedResponse
     }
     var request = URLRequest(url: responsesURL)
@@ -91,7 +81,6 @@ enum OwlResponsesWire {
       messages: messages,
       stream: stream,
       dialect: dialect,
-      webSearch: webSearch,
       jsonObject: jsonObject,
       temperature: temperature))
     return request

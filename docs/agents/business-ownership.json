@@ -486,20 +486,6 @@
       "reason": "Raw profile/preference/key reads and route DTOs; Rust chooses candidate order, model and refusal policy"
     },
     {
-      "path": "sources/Lane/OwlDeepSeekSearch.swift",
-      "role": "adapter",
-      "target": "Swift",
-      "issue": null,
-      "reason": "Native DTOs, UI and URLSession/Keychain/preferences/filesystem effects; provider_store/provider_wire/provider_search and owned Rust sessions own provider rules, protocol and transactions"
-    },
-    {
-      "path": "sources/Lane/OwlDoubaoSearch.swift",
-      "role": "adapter",
-      "target": "Swift",
-      "issue": null,
-      "reason": "Native DTOs, UI and URLSession/Keychain/preferences/filesystem effects; provider_store/provider_wire/provider_search and owned Rust sessions own provider rules, protocol and transactions"
-    },
-    {
       "path": "sources/Lane/OwlDualPolishParser.swift",
       "role": "native",
       "target": "Swift",
@@ -570,13 +556,6 @@
       "reason": "Native enum, perspective metadata, and prompt catalogs for 5 quick reply templates"
     },
     {
-      "path": "sources/Lane/OwlResponsesStreamingClient.swift",
-      "role": "adapter",
-      "target": "Swift",
-      "issue": null,
-      "reason": "Native DTOs, UI and URLSession/Keychain/preferences/filesystem effects; provider_store/provider_wire/provider_search and owned Rust sessions own provider rules, protocol and transactions"
-    },
-    {
       "path": "sources/Lane/OwlResponsesWire.swift",
       "role": "adapter",
       "target": "Swift",
@@ -595,21 +574,14 @@
       "role": "adapter",
       "target": "Swift",
       "issue": null,
-      "reason": "Native gateway/search effects and error DTO mapping; Rust owns admission, request, verification job, source ordering and limits"
+      "reason": "Native selection polish gateway and error mapping. Rust owns admission, request and limits."
     },
     {
-      "path": "sources/Lane/OwlSelectionVerifyMenu.swift",
+      "path": "sources/Lane/OwlSourceVerification.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
-      "reason": "Menu DTO projection from Rust anchor/query/source planning"
-    },
-    {
-      "path": "sources/Lane/OwlStreamingChatClient.swift",
-      "role": "adapter",
-      "target": "Swift",
-      "issue": null,
-      "reason": "Native DTOs, UI and URLSession/Keychain/preferences/filesystem effects; provider_store/provider_wire/provider_search and owned Rust sessions own provider rules, protocol and transactions"
+      "reason": "Native verification effects, anchor, route and menu DTOs. Rust owns verification sessions, routing and ordering."
     },
     {
       "path": "sources/Lane/OwlStructuredDrafting.swift",
@@ -626,18 +598,11 @@
       "reason": "Native AX/paste/clipboard effects; Rust owns the existing selection-specific strategy sequence and per-App cache"
     },
     {
-      "path": "sources/Lane/OwlVerificationAnchors.swift",
+      "path": "sources/Lane/OwlWebSearch.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
-      "reason": "Native anchor/case DTOs and badge copy; Rust owns extraction, normalization and case admission"
-    },
-    {
-      "path": "sources/Lane/OwlVerificationRouting.swift",
-      "role": "adapter",
-      "target": "Swift",
-      "issue": null,
-      "reason": "URL and route DTO projection; Rust owns query normalization, source routing, clipboard and safe-link policy"
+      "reason": "Native search requests over OwlLLMTransport and keychain access. Rust owns provider search wire and grounding."
     },
     {
       "path": "sources/Main.swift",

@@ -1,18 +1,4 @@
-//
-//  OwlStreamingChatClientTests.swift
-//  OwltypeTests — OpenAI-compatible STREAMING chat transport (roadmap B9, streaming half)
-//
-//  Locks the streaming transport contracts with NO socket and NO real Keychain/store:
-//    1. `OwlSSEChatParser` (the pure core): single delta; multiple ordered; `[DONE]` ends;
-//       a delta split across two chunks reassembles; comment / blank / role-only / empty-delta
-//       lines are ignored without error; a malformed-JSON `data:` line is skipped (not fatal).
-//    2. `OwlStreamingChatClient` driven by an INJECTED scripted byte source: emits the expected
-//       ordered deltas and finishes; a non-2xx status finishes with `OwlStreamingError.badHTTPStatus`.
-//    3. `OwlStreamingChatService.readiness()`: no-default-profile + no-key → `.unconfigured`;
-//       a profile with no stored key → `.missingKey`; a resolvable key → `.ready` (no network).
-//
-//  No network, no engine.
-//
+// Chat SSE, authorization and Ask dispatch through the gateway.
 
 import Foundation
 import XCTest
@@ -23,14 +9,14 @@ final class OwlStreamingChatClientTests: XCTestCase {
   // MARK: - Pure SSE parser
 
   func testParserSingleDeltaYieldsContent() {
-    var parser = OwlSSEChatParser()
+    let parser = OwlProviderStream(responses: false)
     let deltas = parser.consume(Data((#"data: {"choices":[{"delta":{"content":"本"}}]}"# + "\n\n").utf8))
     XCTAssertEqual(deltas, ["本"])
     XCTAssertFalse(parser.isFinished)
   }
 
   func testParserMultipleEventsYieldInOrder() {
-    var parser = OwlSSEChatParser()
+    let parser = OwlProviderStream(responses: false)
     let body = [
       #"data: {"choices":[{"delta":{"content":"本"}}]}"#,
       "",
@@ -44,7 +30,7 @@ final class OwlStreamingChatClientTests: XCTestCase {
   }
 
   func testParserDoneEndsTheStream() {
-    var parser = OwlSSEChatParser()
+    let parser = OwlProviderStream(responses: false)
     _ = parser.consume(Data((#"data: {"choices":[{"delta":{"content":"甲"}}]}"# + "\n").utf8))
     let tail = parser.consume(Data("data: [DONE]\n\n".utf8))
     XCTAssertTrue(tail.isEmpty)
@@ -55,7 +41,7 @@ final class OwlStreamingChatClientTests: XCTestCase {
   }
 
   func testParserReassemblesDeltaSplitAcrossTwoChunks() {
-    var parser = OwlSSEChatParser()
+    let parser = OwlProviderStream(responses: false)
     // First chunk cuts the data line mid-JSON; nothing is complete yet.
     let first = parser.consume(Data(#"data: {"choices":[{"delta":{"con"#.utf8))
     XCTAssertTrue(first.isEmpty, "an incomplete line must not emit or error")
@@ -65,7 +51,7 @@ final class OwlStreamingChatClientTests: XCTestCase {
   }
 
   func testParserReassemblesEventSplitAtLineBoundary() {
-    var parser = OwlSSEChatParser()
+    let parser = OwlProviderStream(responses: false)
     // Split exactly at the newline between the data line and its blank separator.
     let first = parser.consume(Data(#"data: {"choices":[{"delta":{"content":"管辖"}}]}"#.utf8))
     XCTAssertTrue(first.isEmpty, "no trailing newline yet → still buffered")
@@ -74,7 +60,7 @@ final class OwlStreamingChatClientTests: XCTestCase {
   }
 
   func testParserIgnoresCommentBlankAndRoleOnlyAndEmptyDeltaLines() {
-    var parser = OwlSSEChatParser()
+    let parser = OwlProviderStream(responses: false)
     let body = [
       ": this is an SSE keepalive comment",
       "",
@@ -93,7 +79,7 @@ final class OwlStreamingChatClientTests: XCTestCase {
   }
 
   func testParserSkipsMalformedJSONLineWithoutCrashing() {
-    var parser = OwlSSEChatParser()
+    let parser = OwlProviderStream(responses: false)
     let body = [
       #"data: {"choices":[{"delta":{"content":"上诉"#,   // truncated / malformed JSON (line complete)
       "",
@@ -105,13 +91,13 @@ final class OwlStreamingChatClientTests: XCTestCase {
   }
 
   func testParserHandlesCRLFFraming() {
-    var parser = OwlSSEChatParser()
+    let parser = OwlProviderStream(responses: false)
     let body = #"data: {"choices":[{"delta":{"content":"诉讼"}}]}"# + "\r\n\r\n"
     XCTAssertEqual(parser.consume(Data(body.utf8)), ["诉讼"])
   }
 
   func testParserFinishFlushesTrailingLineWithoutNewline() {
-    var parser = OwlSSEChatParser()
+    let parser = OwlProviderStream(responses: false)
     // Endpoint omits the final newline; consume buffers it, finish() flushes it.
     let mid = parser.consume(Data(#"data: {"choices":[{"delta":{"content":"终审"}}]}"#.utf8))
     XCTAssertTrue(mid.isEmpty)
@@ -120,10 +106,10 @@ final class OwlStreamingChatClientTests: XCTestCase {
 
   // MARK: - Streaming client (injected scripted byte source — no socket)
 
-  /// Build a `OwlStreamingChatClient` whose byte source replays scripted text chunks + a chosen
+  /// Build a gateway whose byte source replays scripted text chunks + a chosen
   /// HTTP status, instead of opening a real `URLSession.bytes`.
-  private func makeClient(status: Int, chunks: [String]) -> OwlStreamingChatClient {
-    OwlStreamingChatClient(bytesProvider: { _ in
+  private func makeClient(status: Int, chunks: [String]) -> OwlLLMGateway {
+    OwlLLMGateway(bytesProvider: { _ in
       let http = HTTPURLResponse(
         url: URL(string: "https://api.openai.com/v1/chat/completions")!,
         statusCode: status,
@@ -196,7 +182,7 @@ final class OwlStreamingChatClientTests: XCTestCase {
     routing: OwlCloudRouting
   ) async throws -> [String: Any] {
     let box = RequestBox()
-    let client = OwlStreamingChatClient(bytesProvider: { request in
+    let client = OwlLLMGateway(bytesProvider: { request in
       await box.set(request)
       return OwlStreamingBytesSource(
         response: HTTPURLResponse(
@@ -253,7 +239,7 @@ final class OwlStreamingChatClientTests: XCTestCase {
     }
 
     for (id, model, host) in [
-      ("deepseek", "deepseek-v4-flash", "api.deepseek.com"),
+      ("deepseek", "deepseek-chat", "api.deepseek.com"),
       ("doubao", "doubao-seed-2-1-turbo-260628", "ark.cn-beijing.volces.com"),
     ] {
       let object = try await captureRequestBody(routing: routing(id, model, host))
@@ -278,7 +264,7 @@ final class OwlStreamingChatClientTests: XCTestCase {
     XCTAssertEqual(body["reasoning_effort"] as? String, "low")
     XCTAssertEqual(body["reasoning_split"] as? Bool, true)
     XCTAssertNil(body["thinking"])
-    var parser = OwlSSEChatParser()
+    let parser = OwlProviderStream(responses: false)
     let deltas = parser.consume(Data("""
       data: {"choices":[{"delta":{"reasoning_content":"private reasoning"}}]}
       data: {"choices":[{"delta":{"content":"最终答案"}}]}
@@ -300,13 +286,12 @@ final class OwlStreamingChatClientTests: XCTestCase {
       secretName: "owltype.provider.unit.apiKey",
       isDefault: true
     )
-    let service = OwlStreamingChatService(
-      client: NeverStreamingClient(),
+    let service = OwlProviderAuthGate(
       profileProvider: { profile },
       profileSecretProvider: { _ in "sk-profile-key" },
       legacyKeyProvider: { XCTFail("active profile must not read the legacy key"); return nil }
     )
-    guard case let .ready(routing, apiKey) = service.readiness() else {
+    guard case let .ready(routing, apiKey) = service.resolve() else {
       return XCTFail("a profile with a stored key must be .ready")
     }
     XCTAssertEqual(routing.model, "gpt-4o")
@@ -315,15 +300,14 @@ final class OwlStreamingChatClientTests: XCTestCase {
 
   @MainActor
   func testServiceUnconfiguredWhenNoProfileAndNoLegacyKey() {
-    let service = OwlStreamingChatService(
-      client: NeverStreamingClient(),
+    let service = OwlProviderAuthGate(
       profileProvider: { nil },
       profileSecretProvider: { _ in XCTFail("no profile → per-profile secret reader unused"); return nil },
       legacyKeyProvider: { nil }
     )
-    XCTAssertEqual(service.readiness(), .unconfigured)
+    XCTAssertEqual(service.resolve(), .unconfigured)
     // And stream(...) returns the typed failure rather than opening anything.
-    if case .success = service.stream(messages: []) {
+    if case .success = OwlLLMGateway().stream(messages: [], gate: service) {
       XCTFail("unconfigured must not produce a stream")
     }
   }
@@ -338,249 +322,86 @@ final class OwlStreamingChatClientTests: XCTestCase {
       secretName: "owltype.provider.unit.apiKey",
       isDefault: true
     )
-    let service = OwlStreamingChatService(
-      client: NeverStreamingClient(),
+    let service = OwlProviderAuthGate(
       profileProvider: { profile },
       profileSecretProvider: { _ in nil },   // profile active but no key stored yet
       legacyKeyProvider: { XCTFail("active profile must not read the legacy key"); return nil }
     )
-    XCTAssertEqual(service.readiness(), .missingKey)
+    XCTAssertEqual(service.resolve(), .missingKey)
   }
 
   // MARK: - 任意提问 module transport dispatch (no network)
 
-  /// A module whose 联网搜索 resolves to `providerID` at `host`, with both transports' clients
-  /// recording which one was actually asked to stream.
   @MainActor
-  private func makeDispatchModule(
-    providerID: String,
-    host: String,
-    chat: RecordingChatClient,
-    responses: RecordingResponsesClient,
-    searchEnabled: Bool = true
-  ) -> OwlAskAnythingModule {
-    let model: String
-    switch providerID {
-    case "qwen": model = "qwen3.7-plus"
-    // 豆包的 plain 传输按「providerID/模型前缀 + host」判方言（OwlResponsesWire.dialect），
-    // 得用真实型号名才能覆盖到那条判定。
-    case "doubao": model = "doubao-seed-2-1-pro-260628"
-    // DeepSeek 的方言判定卡型号（`/responses` 目前只收 deepseek-v4-flash），同样得用真实型号名。
-    case "deepseek": model = "deepseek-v4-flash"
-    default: model = "m"
-    }
+  private func checkDispatch(
+    _ id: String, _ model: String, _ host: String, searchEnabled: Bool = true,
+    file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
     let profile = OwlProviderProfile(
-      id: providerID,
-      displayName: providerID,
-      endpoint: URL(string: "https://\(host)/v1/chat/completions")!,
-      model: model,
-      providerID: providerID,
-      secretName: "owltype.provider.\(providerID).apiKey",
-      isDefault: true
-    )
-    return OwlAskAnythingModule(
-      client: chat,
-      responsesClient: responses,
-      profileProvider: { profile },
-      profileSecretProvider: { _ in "sk-key" },
-      legacyKeyProvider: { nil },
+      id: id, displayName: id, endpoint: URL(string: "https://\(host)/v1/chat/completions")!,
+      model: model, providerID: id, secretName: "owltype.provider.\(id).apiKey", isDefault: true)
+    let transport = OwlRecordingTransport { request in
+      let reply: String
+      switch request.url?.lastPathComponent {
+      case "search": reply = #"{"results":[]}"#
+      case "responses": reply = #"data: {"type":"response.output_text.delta","delta":"答"}"# + "\n\n"
+      default: reply = #"data: {"choices":[{"delta":{"content":"答"}}]}"# + "\n\n"
+      }
+      return (Data(reply.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
+    let module = OwlAskAnythingModule(
+      gateway: OwlLLMGateway(transport: transport),
+      profileProvider: { profile }, profileSecretProvider: { _ in "sk-key" },
       searchResolver: OwlAskSearchResolver(
-        isEnabled: { searchEnabled },
-        profilesProvider: { [profile] },
-        defaultProfileProvider: { profile },
-        secretProvider: { _ in "sk-key" }
-      ),
-      searchClient: EmptySearchClient()
-    )
-  }
-
-  @MainActor
-  func testQwenNeverSearchesEvenWhenAskSearchIsOn() {
-    // 任意提问联网只走 DeepSeek：千问是默认供应商时，开着联网也只做它的普通 Responses 生成。
-    let chat = RecordingChatClient()
-    let responses = RecordingResponsesClient()
-    let service = makeDispatchModule(
-      providerID: "qwen", host: "dashscope.aliyuncs.com", chat: chat, responses: responses)
-    guard case let .success(open) = service.open(messages: []) else {
-      return XCTFail("expected an opened stream")
+        isEnabled: { searchEnabled }, profilesProvider: { [profile] },
+        defaultProfileProvider: { profile }, secretProvider: { _ in "sk-key" }))
+    let open = try module.open(messages: [.init(role: "user", content: "你好")]).get()
+    let answer = try await collect(open.stream)
+    XCTAssertEqual(answer, ["答"], file: file, line: line)
+    let searched = id == "deepseek" && searchEnabled
+    XCTAssertEqual(open.searchProviderID, searched ? "deepseek" : nil, file: file, line: line)
+    let path = ["openai", "custom"].contains(id) ? "/v1/chat/completions" : "/v1/responses"
+    XCTAssertEqual(transport.requests.compactMap { $0.url?.path },
+      searched ? ["/v1/tools/search", path] : [path], file: file, line: line)
+    let data = try XCTUnwrap(transport.requests.last?.httpBody)
+    let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    XCTAssertNil(body["tools"], file: file, line: line)
+    switch id {
+    case "qwen", "deepseek":
+      XCTAssertEqual(body["reasoning"] as? [String: String], ["effort": "none"], file: file, line: line)
+    case "doubao":
+      XCTAssertEqual(body["thinking"] as? [String: String], ["type": "disabled"], file: file, line: line)
+    default:
+      XCTAssertNotNil(body["messages"], file: file, line: line)
     }
-    XCTAssertNil(open.searchProviderID)
-    XCTAssertEqual(responses.callCount, 1)
-    XCTAssertEqual(responses.lastDialect, .qwen)
-    XCTAssertEqual(responses.lastWebSearch, false)
-    XCTAssertEqual(chat.callCount, 0)
   }
 
-  @MainActor
-  func testPlainQwenGenerationAlsoUsesResponsesWithoutSearch() {
-    let chat = RecordingChatClient()
-    let responses = RecordingResponsesClient()
-    let service = makeDispatchModule(
-      providerID: "qwen", host: "dashscope.aliyuncs.com", chat: chat, responses: responses,
-      searchEnabled: false)
-    guard case .success = service.open(
-      messages: [OwlDeepSeekMessage(role: "user", content: "你好")]) else {
-      return XCTFail("expected an opened stream")
-    }
-    XCTAssertEqual(responses.callCount, 1)
-    XCTAssertEqual(responses.lastDialect, .qwen)
-    XCTAssertEqual(responses.lastWebSearch, false)
-    XCTAssertEqual(chat.callCount, 0)
+  func testQwenNeverSearchesEvenWhenAskSearchIsOn() async throws {
+    try await checkDispatch("qwen", "qwen3.7-plus", "dashscope.aliyuncs.com")
   }
 
-  @MainActor
-  func testPlainDoubaoGenerationAlsoUsesResponsesWithoutSearch() {
-    // 2026-07-31 起 豆包 与 Qwen 一样全面走 Responses：普通生成也不许退回 chat/completions，
-    // 否则 store=false 与 thinking:{disabled} 全部丢失（方舟 Responses 默认存响应且开思考）。
-    let chat = RecordingChatClient()
-    let responses = RecordingResponsesClient()
-    let service = makeDispatchModule(
-      providerID: "doubao", host: "ark.cn-beijing.volces.com", chat: chat, responses: responses,
-      searchEnabled: false)
-    guard case .success = service.open(
-      messages: [OwlDeepSeekMessage(role: "user", content: "你好")]) else {
-      return XCTFail("expected an opened stream")
-    }
-    XCTAssertEqual(responses.callCount, 1)
-    XCTAssertEqual(responses.lastDialect, .ark)
-    XCTAssertEqual(responses.lastWebSearch, false)
-    XCTAssertEqual(chat.callCount, 0)
+  func testPlainQwenGenerationAlsoUsesResponsesWithoutSearch() async throws {
+    try await checkDispatch("qwen", "qwen3.7-plus", "dashscope.aliyuncs.com", searchEnabled: false)
   }
 
-  @MainActor
-  func testDoubaoNeverSearchesEvenWhenAskSearchIsOn() {
-    let chat = RecordingChatClient()
-    let responses = RecordingResponsesClient()
-    let service = makeDispatchModule(
-      providerID: "doubao", host: "ark.cn-beijing.volces.com", chat: chat, responses: responses)
-    guard case let .success(open) = service.open(messages: []) else {
-      return XCTFail("expected an opened stream")
-    }
-    XCTAssertNil(open.searchProviderID)
-    XCTAssertEqual(responses.callCount, 1)
-    XCTAssertEqual(responses.lastDialect, .ark)
-    XCTAssertEqual(responses.lastWebSearch, false)
-    XCTAssertEqual(chat.callCount, 0, "/responses 那家绝不能退回 chat/completions —— 那样搜不到")
+  func testPlainDoubaoGenerationAlsoUsesResponsesWithoutSearch() async throws {
+    try await checkDispatch("doubao", "doubao-seed-2-1-pro-260628", "ark.cn-beijing.volces.com", searchEnabled: false)
   }
 
-  @MainActor
-  func testOpenAIAnswersPlainWithoutSearch() {
-    // OpenAI 不承担任意提问的联网：普通问答照旧走 chat/completions，不挂联网署名。
-    let chat = RecordingChatClient()
-    let responses = RecordingResponsesClient()
-    let service = makeDispatchModule(
-      providerID: "openai", host: "api.openai.com", chat: chat, responses: responses)
-    guard case let .success(open) = service.open(messages: []) else {
-      return XCTFail("expected an opened stream")
-    }
-    XCTAssertNil(open.searchProviderID)
-    XCTAssertEqual(responses.callCount, 0)
-    XCTAssertEqual(chat.callCount, 1)
+  func testDoubaoNeverSearchesEvenWhenAskSearchIsOn() async throws {
+    try await checkDispatch("doubao", "doubao-seed-2-1-pro-260628", "ark.cn-beijing.volces.com")
   }
 
-  /// DeepSeek 迁 `/responses` 后的传输判定，也是任意提问唯一的联网通道。
-  /// 联网先走搜索接口，作答请求在检索返回后才发，所以要把流读完再看方言。
-  @MainActor
-  func testDeepSeekDispatchesToResponsesAndSignsItsSearch() async {
-    let chat = RecordingChatClient()
-    let responses = RecordingResponsesClient()
-    let service = makeDispatchModule(
-      providerID: "deepseek", host: "api.deepseek.com", chat: chat, responses: responses)
-    guard case let .success(open) = service.open(messages: []) else {
-      return XCTFail("expected an opened stream")
-    }
-    XCTAssertEqual(open.searchProviderID, "deepseek", "联网署名要挂上")
-    // 记录用的客户端不出内容，流会以 emptyResponse 结束；这里只看发出的请求。
-    do { for try await _ in open.stream {} } catch {}
-    XCTAssertEqual(responses.lastDialect, .deepseek)
-    XCTAssertEqual(responses.lastWebSearch, false, "检索由搜索接口完成，作答请求不挂内置 web_search")
-    XCTAssertEqual(chat.callCount, 0, "还在打 chat/completions = 迁移漏了这条链路")
+  func testOpenAIAnswersPlainWithoutSearch() async throws {
+    try await checkDispatch("openai", "gpt-4o", "api.openai.com")
   }
 
-  @MainActor
-  func testOpenAskWithoutASearchRouteFallsBackToPlainChat() {
-    let chat = RecordingChatClient()
-    let responses = RecordingResponsesClient()
-    // 同 `chatOnlyProfile`：这条钉的是「没有搜索通道 → 退回普通问答」，作答方得是个 chat 供应商。
-    let profile = Self.chatOnlyProfile
-    let service = OwlAskAnythingModule(
-      client: chat,
-      responsesClient: responses,
-      profileProvider: { profile },
-      profileSecretProvider: { _ in "sk-key" },
-      legacyKeyProvider: { nil },
-      searchResolver: OwlAskSearchResolver(
-        isEnabled: { true },
-        profilesProvider: { [profile] },
-        defaultProfileProvider: { profile },
-        secretProvider: { _ in "sk-key" }
-      )
-    )
-    guard case let .success(open) = service.open(messages: []) else {
-      return XCTFail("expected a plain-chat stream")
-    }
-    XCTAssertNil(open.searchProviderID, "没联网就不能署名联网")
-    XCTAssertEqual(chat.callCount, 1)
-    XCTAssertEqual(responses.callCount, 0)
+  func testDeepSeekDispatchesToResponsesAndSignsItsSearch() async throws {
+    try await checkDispatch("deepseek", "deepseek-v4-flash", "api.deepseek.com")
   }
 
-  /// 一个**仍然走 `/chat/completions`** 的默认供应商：没有搜索通道时退回普通问答的那个角色。
-  ///
-  /// 曾经这里用的是 DeepSeek——它 2026-07-31 迁到 `/responses` 之后就不再是「chat 供应商」了，
-  /// 断言会变成在验证 fixture 的传输方式而不是搜索层的行为。所以换成一个不属于任何 Responses
-  /// 家族、也没有搜索通道的自定义档案；DeepSeek 的 Responses 路由由
-  /// `testDeepSeekDispatchesToResponsesAndSignsItsSearch` 单独覆盖。
-  @MainActor private static var chatOnlyProfile: OwlProviderProfile {
-    OwlProviderProfile(
-      id: "unit",
-      displayName: "unit",
-      endpoint: URL(string: "https://api.example.com/v1/chat/completions")!,
-      model: "unit-chat-v1",
-      providerID: "custom",
-      secretName: "owltype.provider.unit.apiKey",
-      isDefault: true
-    )
-  }
-}
-
-/// Records which transport the 任意提问 module picked. Driven synchronously
-/// from the `@MainActor` tests (the stream is never consumed), so plain mutable state is enough.
-private final class RecordingChatClient: OwlChatStreaming, @unchecked Sendable {
-  private(set) var callCount = 0
-
-  func stream(
-    messages: [OwlDeepSeekMessage],
-    routing: OwlCloudRouting,
-    apiKey: String
-  ) -> AsyncThrowingStream<String, Error> {
-    callCount += 1
-    return AsyncThrowingStream { $0.finish() }
-  }
-}
-
-/// 单元测试不碰真实搜索接口。
-private struct EmptySearchClient: OwlDeepSeekSearching {
-  func search(
-    query: String, endpoint: URL, apiKey: String, limit: Int
-  ) async throws -> [OwlWebSearchResult] { [] }
-}
-
-private final class RecordingResponsesClient: OwlResponsesStreaming, @unchecked Sendable {
-  private(set) var callCount = 0
-  private(set) var lastDialect: OwlResponsesDialect?
-  private(set) var lastWebSearch: Bool?
-
-  func stream(
-    messages: [OwlDeepSeekMessage],
-    routing: OwlCloudRouting,
-    apiKey: String,
-    dialect: OwlResponsesDialect,
-    webSearch: Bool
-  ) -> AsyncThrowingStream<String, Error> {
-    callCount += 1
-    lastDialect = dialect
-    lastWebSearch = webSearch
-    return AsyncThrowingStream { $0.finish() }
+  func testOpenAskWithoutASearchRouteFallsBackToPlainChat() async throws {
+    try await checkDispatch("custom", "unit-chat-v1", "api.example.com")
   }
 }
 
@@ -591,13 +412,33 @@ private actor RequestBox {
   func get() -> URLRequest? { request }
 }
 
-/// A `OwlChatStreaming` that must never actually be asked to stream in the readiness tests.
-private struct NeverStreamingClient: OwlChatStreaming {
-  func stream(
-    messages: [OwlDeepSeekMessage],
-    routing: OwlCloudRouting,
-    apiKey: String
-  ) -> AsyncThrowingStream<String, Error> {
-    AsyncThrowingStream { $0.finish() }
+
+struct ScriptedStreamTransport: OwlLLMTransport {
+  let bytes: @Sendable (URLRequest) async throws -> OwlStreamingBytesSource
+
+  func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+    throw URLError(.unsupportedURL)
+  }
+
+  func openStream(_ request: URLRequest) async throws -> OwlStreamingBytesSource {
+    try await bytes(request)
+  }
+}
+
+extension OwlLLMGateway {
+  init(bytesProvider: @escaping @Sendable (URLRequest) async throws -> OwlStreamingBytesSource) {
+    self.init(transport: ScriptedStreamTransport(bytes: bytesProvider))
+  }
+}
+
+// The selection menu tests use a scripted stream without a provider profile.
+@MainActor
+protocol OwlPlainStreaming {
+  func stream(messages: [OwlDeepSeekMessage]) -> Result<AsyncThrowingStream<String, Error>, OwlStreamingReadiness>
+}
+
+extension OwlSelectionPublishFormatter {
+  init(streamer: OwlPlainStreaming) {
+    self.init(stream: streamer.stream)
   }
 }

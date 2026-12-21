@@ -10,6 +10,47 @@
 
 import Foundation
 
+/// WHO answered this question — a **mutable** carrier, deliberately not a plain value.
+///
+/// 归属在开流那一刻还不算数：请求发出之后才知道方舟没开通内容插件（404 `ToolNotOpen`）、Key 已失效
+/// （401）、搜索服务的 Key 是错的（`invalid_api_key`）。运行期顺位会换一家，全败还会退回普通
+/// 问答，两种情况都改写归属。所以任意提问 module 交出的是这个盒子而不是一个定值 —— AI 窗在拿到第一段内容
+/// 与流结束时读回它，署名 chip 写的于是是**最终真的答了这一问的那家**，而不是「本来打算用谁」。
+@MainActor
+final class OwlAskAttribution {
+  /// 联网供应商 / 搜索后端 id；nil = 这一问没走联网（普通问答）。
+  private(set) var searchProviderID: String?
+
+  init(searchProviderID: String? = nil) {
+    self.searchProviderID = searchProviderID
+  }
+
+  func update(searchProviderID: String?) {
+    self.searchProviderID = searchProviderID
+  }
+}
+
+/// A successfully opened 任意提问 stream plus WHO answered it. The AI window renders the attribution
+/// as the 署名 chip so the user can see this answer came from a live search — and, because the
+/// attribution is re-read as content arrives, so that a runtime failover is visible rather than hidden.
+@MainActor
+struct OwlAskStreamOpen {
+  let stream: AsyncThrowingStream<String, Error>
+  let attribution: OwlAskAttribution
+
+  var searchProviderID: String? { attribution.searchProviderID }
+
+  init(stream: AsyncThrowingStream<String, Error>, attribution: OwlAskAttribution) {
+    self.stream = stream
+    self.attribution = attribution
+  }
+
+  init(stream: AsyncThrowingStream<String, Error>, searchProviderID: String?) {
+    self.init(
+      stream: stream, attribution: OwlAskAttribution(searchProviderID: searchProviderID))
+  }
+}
+
 // MARK: - Caller seam
 
 /// 任意提问的完整用例接口：报告是否可用、流式回答，并持续给出真实联网署名。
@@ -65,8 +106,7 @@ struct OwlAskAnythingTransportAdapter: OwlAskAnythingTransporting {
   ) {
     self.gateway = gateway
     self.now = now
-    let transport = gateway.transport
-    self.searchClient = searchClient ?? OwlDeepSeekSearchClient(fetch: { try await transport.send($0) })
+    self.searchClient = searchClient ?? OwlWebSearch(transport: gateway.transport)
   }
 
   func streamPlain(
@@ -137,8 +177,7 @@ final class OwlAskAnythingModule: OwlAskAnythingOpening {
   /// Live composition root for 任意提问. Callers receive only `OwlAskAnythingOpening`; all
   /// provider, search, and wire dependencies are assembled here and never cross that boundary.
   convenience init(
-    client: OwlChatStreaming? = nil,
-    responsesClient: OwlResponsesStreaming? = nil,
+    gateway: OwlLLMGateway = OwlLLMGateway(),
     profileProvider: @escaping () -> OwlProviderProfile? = {
       OwlProviderProfileStore.shared.defaultProfile
     },
@@ -155,7 +194,7 @@ final class OwlAskAnythingModule: OwlAskAnythingOpening {
       profileSecretProvider: profileSecretProvider,
       legacyKeyProvider: legacyKeyProvider)
     let transport = OwlAskAnythingTransportAdapter(
-      gateway: OwlLLMGateway(chatStreamer: client, responsesStreamer: responsesClient),
+      gateway: gateway,
       searchClient: searchClient, now: now)
     self.init(
       gate: gate,

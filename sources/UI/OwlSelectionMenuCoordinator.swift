@@ -451,7 +451,6 @@ enum OwlSelectionSkillPrompts {
     OwlAIBusinessCore.call("clarificationScaffold", ["questions": questions, "goal": true])
   }
 
-  static let missingSourceSearchKeyMessage: String = OwlAIBusinessCore.call("prompt", ["id": "missingSourceSearchKeyMessage"])
 }
 
 // MARK: - 规范排版（中文出版规范化）
@@ -474,10 +473,11 @@ enum OwlSelectionPublishFormattingError: Error {
 /// prompt injection（模型若照做而改内容，指纹护栏即拦下）。
 @MainActor
 struct OwlSelectionPublishFormatter {
-  private let streamer: OwlPlainStreaming
+  typealias Stream = @MainActor ([OwlDeepSeekMessage]) -> Result<AsyncThrowingStream<String, Error>, OwlStreamingReadiness>
+  private let stream: Stream
 
-  init(streamer: OwlPlainStreaming? = nil) {
-    self.streamer = streamer ?? OwlStreamingChatService.shared
+  init(stream: @escaping Stream = { OwlLLMGateway().stream(messages: $0) }) {
+    self.stream = stream
   }
 
   func generateReplacement(for selectedText: String) async throws -> String {
@@ -496,7 +496,7 @@ struct OwlSelectionPublishFormatter {
       OwlDeepSeekMessage(role: "system", content: OwlSelectionSkillPrompts.publishReflowSystemPrompt),
       OwlDeepSeekMessage(role: "user", content: text),
     ]
-    switch streamer.stream(messages: messages) {
+    switch stream(messages) {
     case .failure:
       throw OwlSelectionPublishFormattingError.providerUnavailable
     case .success(let stream):

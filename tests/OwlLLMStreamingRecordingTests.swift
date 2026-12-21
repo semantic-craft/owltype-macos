@@ -218,20 +218,19 @@ final class OwlLLMStreamingRecordingTests: XCTestCase {
     let session = URLSession(configuration: configuration)
     defer { session.invalidateAndCancel() }
     let transport = OwlURLSessionTransport(session: session)
-    let chat = OwlStreamingChatClient(transport: transport)
-    let responses = OwlResponsesStreamingClient(transport: transport)
-    let search = OwlDeepSeekSearchClient(fetch: { try await transport.send($0) })
+    let gateway = OwlLLMGateway(transport: transport)
+    let responses = OwlResponsesStreamingClient(gateway: gateway)
+    let search = OwlWebSearch(transport: transport)
     var lines: [String] = []
     for (providerID, endpoint, model) in Self.matrix {
       let profile = Self.profile(providerID, endpoint, model)
       let suffix = "\(providerID)|\(URL(string: endpoint)!.host!)|\(model)"
 
-      // Plain streaming (划词技能 / 普通生成): the service resolves the profile and streams.
-      let plain = OwlStreamingChatService(
-        client: chat, responsesClient: responses,
+      // Plain streaming (划词技能 / 普通生成): the gate resolves the profile and streams.
+      let gate = OwlProviderAuthGate(
         profileProvider: { profile }, profileSecretProvider: { _ in "sk-test" },
         legacyKeyProvider: { nil })
-      guard case let .success(plainStream) = plain.stream(messages: Self.messages) else {
+      guard case let .success(plainStream) = gateway.stream(messages: Self.messages, gate: gate) else {
         return XCTFail("plain not ready: \(suffix)")
       }
       _ = try await drain(plainStream)
@@ -240,7 +239,7 @@ final class OwlLLMStreamingRecordingTests: XCTestCase {
       // 任意提问 with 联网 on and this profile as the only one: DeepSeek searches then answers;
       // every other provider falls back to the plain answer.
       let ask = OwlAskAnythingModule(
-        client: chat, responsesClient: responses,
+        gateway: gateway,
         profileProvider: { profile }, profileSecretProvider: { _ in "sk-test" },
         legacyKeyProvider: { nil },
         searchResolver: OwlAskSearchResolver(

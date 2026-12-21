@@ -1672,8 +1672,21 @@ private enum Actions {
   static func isHTTPSEndpoint(_ url: URL) -> Bool { OwlProviderRegistry.isHTTPS(url) }
 }
 
-/// Pure model-list helpers behind the AI-config 「拉取最新」 button (network `fetch` is not unit-tested).
+/// Model-list requests and parsing behind the AI-config 「拉取最新」 button.
 final class OwlProviderModelListTests: XCTestCase {
+  func testFetchUsesGatewayTransportForAuthenticatedModelList() async throws {
+    let transport = OwlRecordingTransport.replying(Data(#"{"data":[{"id":"m"}]}"#.utf8))
+    let models = try await OwlProviderModelList.fetch(
+      endpoint: URL(string: "https://api.example.com/v1/responses")!,
+      apiKey: "sk-test", authStyle: .bearer, transport: transport)
+    XCTAssertEqual(models, ["m"])
+    XCTAssertEqual(transport.requests.count, 1)
+    let request = try XCTUnwrap(transport.requests.first)
+    XCTAssertEqual(request.url?.absoluteString, "https://api.example.com/v1/models")
+    XCTAssertEqual(request.httpMethod, "GET")
+    XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sk-test")
+  }
+
   func testModelsURLSwapsChatCompletionsSuffix() {
     XCTAssertEqual(
       OwlProviderModelList.modelsURL(from: URL(string: "https://api.deepseek.com/v1/chat/completions")!)?.absoluteString,

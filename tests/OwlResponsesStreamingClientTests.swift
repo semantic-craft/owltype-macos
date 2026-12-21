@@ -1,20 +1,4 @@
-//
-//  OwlResponsesStreamingClientTests.swift
-//  OwltypeTests — 普通问答 / 联网搜索的 `/responses` 流式传输（Qwen / 豆包 / OpenAI）
-//
-//  The headline test here is `testResponsesFramesActuallyProduceDeltas` + its twin
-//  `testChatCompletionsParserSilentlyProducesNothingForResponsesFrames`. Pointing the existing
-//  `/chat/completions` parser at Responses frames is NOT an error — it finishes cleanly with zero
-//  content, i.e. a blank answer with no crash and no log. Both halves are pinned so that silent
-//  failure can never ship: one proves the new parser reads the frames, the other proves the old
-//  one doesn't (so nobody "simplifies" the two back into one).
-//
-//  Everything else asserts what actually went ON THE WIRE — the decoded `URLRequest.httpBody`,
-//  not the dictionary we handed in: rewritten `/responses` URL, `stream: true`, Qwen's
-//  Chat-compatible input messages, and the 方舟/OpenAI `input_text` dialect.
-//
-//  No network, no Keychain, no engine.
-//
+// Responses SSE and request contracts, including live evaluation tools.
 
 import Foundation
 import XCTest
@@ -26,12 +10,12 @@ final class OwlResponsesStreamingClientTests: XCTestCase {
     let bytes = Data((#"data: {"type":"response.output_text.delta","delta":"中😀é"}"# + "\r\n"
       + #"data: {"type":"response.failed","response":{"error":{"message":"synthetic"}}}"#).utf8)
     for split in 0...bytes.count {
-      var parser = OwlResponsesStreamParser()
+      let parser = OwlProviderStream(responses: true)
       let text = parser.consume(Data(bytes.prefix(split))) + parser.consume(Data(bytes.dropFirst(split))) + parser.finish()
       XCTAssertEqual(text, ["中😀é"])
       XCTAssertEqual(parser.failure, "synthetic")
     }
-    var cancelled = OwlResponsesStreamParser()
+    let cancelled = OwlProviderStream(responses: true)
     XCTAssertEqual(cancelled.consume(Data(bytes.prefix(17))), [])
     cancelled.cancel()
     XCTAssertEqual(cancelled.consume(Data(bytes.dropFirst(17))) + cancelled.finish(), [])
@@ -42,7 +26,7 @@ final class OwlResponsesStreamingClientTests: XCTestCase {
 
   func testResponsesFramesActuallyProduceDeltas() {
     // The reason this whole file exists: a Responses `output_text.delta` must become content.
-    var parser = OwlResponsesStreamParser()
+    let parser = OwlProviderStream(responses: true)
     let deltas = parser.consume(Data(
       (#"data: {"type":"response.output_text.delta","delta":"本院"}"# + "\n\n").utf8))
     XCTAssertEqual(deltas, ["本院"], "/responses 帧必须真的产出 delta，否则用户看到空白答案")
@@ -53,7 +37,7 @@ final class OwlResponsesStreamingClientTests: XCTestCase {
   func testChatCompletionsParserSilentlyProducesNothingForResponsesFrames() {
     // The trap, pinned from the other side: the chat parser does not throw on Responses frames —
     // it returns nothing at all. That is why `/responses` needs its own parser, not a tweak.
-    var chatParser = OwlSSEChatParser()
+    let chatParser = OwlProviderStream(responses: false)
     let deltas = chatParser.consume(Data(
       (#"data: {"type":"response.output_text.delta","delta":"本院"}"# + "\n\n"
         + "data: [DONE]\n\n").utf8))
@@ -62,7 +46,7 @@ final class OwlResponsesStreamingClientTests: XCTestCase {
   }
 
   func testParserMultipleDeltasYieldInOrderAndCompletedEndsTheStream() {
-    var parser = OwlResponsesStreamParser()
+    let parser = OwlProviderStream(responses: true)
     let body = [
       #"data: {"type":"response.created","response":{"id":"resp_1"}}"#,
       "",
@@ -81,14 +65,14 @@ final class OwlResponsesStreamingClientTests: XCTestCase {
   }
 
   func testParserDoneAlsoEndsTheStream() {
-    var parser = OwlResponsesStreamParser()
+    let parser = OwlProviderStream(responses: true)
     _ = parser.consume(Data((#"data: {"type":"response.output_text.delta","delta":"甲"}"# + "\n").utf8))
     XCTAssertEqual(parser.consume(Data("data: [DONE]\n\n".utf8)), [])
     XCTAssertTrue(parser.isFinished)
   }
 
   func testParserRecordsUpstreamFailureMessage() {
-    var parser = OwlResponsesStreamParser()
+    let parser = OwlProviderStream(responses: true)
     let deltas = parser.consume(Data(
       (#"data: {"type":"response.failed","response":{"error":{"message":"search quota exhausted"}}}"#
         + "\n\n").utf8))
@@ -98,14 +82,14 @@ final class OwlResponsesStreamingClientTests: XCTestCase {
   }
 
   func testParserRecordsBareErrorFrame() {
-    var parser = OwlResponsesStreamParser()
+    let parser = OwlProviderStream(responses: true)
     _ = parser.consume(Data((#"data: {"type":"error","error":{"message":"bad request"}}"# + "\n\n").utf8))
     XCTAssertEqual(parser.failure, "bad request")
   }
 
   func testParserIgnoresScaffoldingCommentsAndEventLines() {
     // Reasoning / output-item / content-part events and SSE framing carry no answer text.
-    var parser = OwlResponsesStreamParser()
+    let parser = OwlProviderStream(responses: true)
     let body = [
       ": keepalive",
       "event: response.output_item.added",
@@ -128,21 +112,21 @@ final class OwlResponsesStreamingClientTests: XCTestCase {
   }
 
   func testParserReassemblesDeltaSplitAcrossChunks() {
-    var parser = OwlResponsesStreamParser()
+    let parser = OwlProviderStream(responses: true)
     XCTAssertEqual(parser.consume(Data(#"data: {"type":"response.output_text.de"#.utf8)), [])
     XCTAssertEqual(parser.consume(Data((#"lta","delta":"裁定"}"# + "\n\n").utf8)), ["裁定"])
   }
 
   func testParserFinishFlushesATrailingLineWithoutNewline() {
-    var parser = OwlResponsesStreamParser()
+    let parser = OwlProviderStream(responses: true)
     XCTAssertEqual(parser.consume(Data(#"data: {"type":"response.output_text.delta","delta":"末"}"#.utf8)), [])
     XCTAssertEqual(parser.finish(), ["末"])
   }
 
   // MARK: - Client (injected scripted byte source — no socket)
 
-  private func makeClient(status: Int, chunks: [String]) -> OwlResponsesStreamingClient {
-    OwlResponsesStreamingClient(bytesProvider: { _ in
+  private func makeClient(status: Int, chunks: [String]) -> OwlLLMGateway {
+    OwlLLMGateway(bytesProvider: { _ in
       let http = HTTPURLResponse(
         url: URL(string: "https://ark.cn-beijing.volces.com/api/v3/responses")!,
         statusCode: status,
@@ -202,7 +186,7 @@ final class OwlResponsesStreamingClientTests: XCTestCase {
     ])
     let deltas = try await collect(
       client.stream(
-        messages: [], routing: arkRouting(), apiKey: "sk-test", dialect: .ark, webSearch: true))
+        messages: [], routing: arkRouting(), apiKey: "sk-test"))
     XCTAssertEqual(deltas, ["根据", "最新检索"])
   }
 
@@ -214,7 +198,7 @@ final class OwlResponsesStreamingClientTests: XCTestCase {
     do {
       _ = try await collect(
         client.stream(
-          messages: [], routing: arkRouting(), apiKey: "sk-test", dialect: .ark, webSearch: true))
+          messages: [], routing: arkRouting(), apiKey: "sk-test"))
       XCTFail("a response.failed frame must surface as an error, not a truncated success")
     } catch let error as OwlStreamingError {
       XCTAssertEqual(error, .upstreamFailure("tool call failed"))
@@ -228,7 +212,7 @@ final class OwlResponsesStreamingClientTests: XCTestCase {
     do {
       _ = try await collect(
         client.stream(
-          messages: [], routing: arkRouting(), apiKey: "sk-test", dialect: .ark, webSearch: true))
+          messages: [], routing: arkRouting(), apiKey: "sk-test"))
       XCTFail("a non-2xx status must finish the stream with an error")
     } catch let error as OwlStreamingError {
       XCTAssertEqual(error, .badHTTPStatus(401))
@@ -247,17 +231,19 @@ final class OwlResponsesStreamingClientTests: XCTestCase {
     messages: [OwlDeepSeekMessage] = []
   ) async throws -> (url: URL?, body: [String: Any]) {
     let box = ResponsesRequestBox()
-    let client = OwlResponsesStreamingClient(bytesProvider: { request in
+    let client = OwlLLMGateway(bytesProvider: { request in
       await box.set(request)
       return OwlStreamingBytesSource(
         response: HTTPURLResponse(
           url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil),
         dataChunks: AsyncThrowingStream { $0.finish() })
     })
-    _ = try await collect(
-      client.stream(
-        messages: messages, routing: routing, apiKey: "sk-test",
-        dialect: dialect, webSearch: webSearch))
+    if webSearch {
+      _ = try await collect(OwlResponsesStreamingClient(gateway: client).stream(
+        messages: messages, routing: routing, apiKey: "sk-test", dialect: dialect, webSearch: true))
+    } else {
+      _ = try await collect(client.stream(messages: messages, routing: routing, apiKey: "sk-test"))
+    }
     guard let request = await box.get(),
           let data = request.httpBody,
           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -661,7 +647,7 @@ final class OwlResponsesStreamingClientTests: XCTestCase {
   ///   关思考 → **0/5 出正文**（搜 11~17 轮、output 里一个 message 都没有、输入 78k~105k token）
   ///   开思考 → **5/5 出正文**（搜索中位 3 次、时长中位 16.6s、输入 15.8k）
   /// 机制是 agentic 循环的盘算得有去处：关思考时它挤进可见 `output_text`（5/5 带过程旁白）
-  /// 且循环收敛不了，开思考后走 `reasoning_text` 事件——`OwlResponsesStreamParser` 本来就忽略。
+  /// 且循环收敛不了，开思考后走 `reasoning_text` 事件——`OwlProviderStream` 本来就忽略。
   ///
   /// 谁想「顺手对齐」给它补上 `reasoning.effort:none`，等于把这条链路改回 0/5 出正文。
   func testDeepSeekSearchDeliberatelyLeavesThinkingOn() {
@@ -751,4 +737,59 @@ private actor ResponsesRequestBox {
   private var request: URLRequest?
   func set(_ request: URLRequest) { self.request = request }
   func get() -> URLRequest? { request }
+}
+
+// Built-in tools are exercised only by the live evaluation suite and wire recordings.
+// Production Ask performs a separate search and always streams a plain answer.
+extension OwlResponsesWire {
+  static func body(
+    model: String, messages: [OwlDeepSeekMessage], stream: Bool, dialect: OwlResponsesDialect,
+    webSearch: Bool, jsonObject: Bool = false, temperature: Double? = nil
+  ) -> [String: Any] {
+    guard webSearch else {
+      return body(model: model, messages: messages, stream: stream, dialect: dialect,
+        jsonObject: jsonObject, temperature: temperature)
+    }
+    return OwlProviderCore.object("responsesBody", ["model": model, "messages": OwlAppCore.payload(messages),
+      "stream": stream, "dialect": dialect.rawValue, "webSearch": true,
+      "jsonObject": jsonObject, "temperature": temperature as Any? ?? NSNull()])
+  }
+
+  static func request(
+    endpoint: URL, model: String, messages: [OwlDeepSeekMessage], apiKey: String,
+    authHeaderStyle: OwlProviderAuthHeaderStyle, dialect: OwlResponsesDialect,
+    stream: Bool, webSearch: Bool, jsonObject: Bool = false, temperature: Double? = nil, timeout: TimeInterval
+  ) throws -> URLRequest {
+    var request = try request(endpoint: endpoint, model: model, messages: messages, apiKey: apiKey,
+      authHeaderStyle: authHeaderStyle, dialect: dialect, stream: stream,
+      jsonObject: jsonObject, temperature: temperature, timeout: timeout)
+    if webSearch {
+      request.httpBody = try JSONSerialization.data(withJSONObject: body(
+        model: model, messages: messages, stream: stream, dialect: dialect,
+        webSearch: true, jsonObject: jsonObject, temperature: temperature))
+    }
+    return request
+  }
+}
+
+struct OwlResponsesStreamingClient {
+  let gateway: OwlLLMGateway
+  let timeout: TimeInterval
+
+  init(gateway: OwlLLMGateway = OwlLLMGateway(), timeout: TimeInterval = 90) {
+    self.gateway = gateway
+    self.timeout = timeout
+  }
+
+  func stream(
+    messages: [OwlDeepSeekMessage], routing: OwlCloudRouting, apiKey: String,
+    dialect: OwlResponsesDialect, webSearch: Bool
+  ) -> AsyncThrowingStream<String, Error> {
+    gateway.stream(responses: true) {
+      try OwlResponsesWire.request(
+        endpoint: routing.endpoint, model: routing.model, messages: messages, apiKey: apiKey,
+        authHeaderStyle: routing.authHeaderStyle, dialect: dialect, stream: true,
+        webSearch: webSearch, temperature: 0.2, timeout: timeout)
+    }
+  }
 }

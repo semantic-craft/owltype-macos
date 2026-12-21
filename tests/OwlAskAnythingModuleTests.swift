@@ -2,7 +2,7 @@
 //  OwlAskAnythingModuleTests.swift
 //  OwltypeTests — 任意提问统一尝试矩阵与首 delta 前 failover（issue #113）
 //
-//  The module is driven through in-memory chat / Responses adapters. The tests exercise the public
+//  The module is driven through scripted byte streams. The tests exercise the public
 //  ask seam while recording the full attempt matrix: key filtering, DeepSeek profile order,
 //  transport, first-delta boundary, plain fallback, cancellation, and final attribution.
 //  任意提问联网只走 DeepSeek，所以候选都是 DeepSeek 档案；别家档案只出现在普通问答里。
@@ -121,8 +121,8 @@ final class OwlAskAnythingModuleTests: XCTestCase {
     // 默认供应商是通义千问，豆包也配了 Key —— 都不承担联网，这一问直接走默认档案的普通问答。
     let qwen = Self.qwenProfile
     let doubao = Self.doubaoProfile
-    let responses = ScriptedResponsesClient(streams: [Self.stream(deltas: ["普通回答"])])
-    let chat = ScriptedChatClient()
+    let responses = GenerationScript(streams: [Self.stream(deltas: ["普通回答"])])
+    let chat = GenerationScript()
     let module = makeMatrixModule(
       gateProfile: qwen,
       builtInProfiles: [qwen, doubao],
@@ -136,18 +136,18 @@ final class OwlAskAnythingModuleTests: XCTestCase {
     let deltas = try await collect(open.stream)
     XCTAssertEqual(deltas, ["普通回答"])
     XCTAssertEqual(
-      responses.calls, [.init(providerID: "qwen", dialect: .qwen, webSearch: false)])
+      responses.calls, ["qwen3.7-plus"])
     XCTAssertTrue(chat.calls.isEmpty)
   }
 
   func testFailsOverBetweenDeepSeekProfilesBeforeFirstDelta() async throws {
     let first = Self.deepSeekProfile(id: "ds-a")
     let second = Self.deepSeekProfile(id: "ds-b")
-    let responses = ScriptedResponsesClient(streams: [
+    let responses = GenerationScript(streams: [
       Self.failingStream(OwlStreamingError.badHTTPStatus(401)),
       Self.stream(deltas: ["DeepSeek 回答"]),
     ])
-    let chat = ScriptedChatClient(streams: [Self.stream(deltas: ["不应出现"])])
+    let chat = GenerationScript(streams: [Self.stream(deltas: ["不应出现"])])
     let module = makeMatrixModule(
       gateProfile: Self.chatOnlyProfile,
       builtInProfiles: [first, second],
@@ -164,8 +164,8 @@ final class OwlAskAnythingModuleTests: XCTestCase {
     XCTAssertEqual(
       responses.calls,
       [
-        .init(providerID: "deepseek", dialect: .deepseek, webSearch: false),
-        .init(providerID: "deepseek", dialect: .deepseek, webSearch: false),
+        "deepseek-flash",
+        "deepseek-flash",
       ])
     XCTAssertTrue(chat.calls.isEmpty, "deepseek-flash answers on /responses, without the built-in tool")
     XCTAssertEqual(open.searchProviderID, "deepseek", "attribution follows the route that yielded")
@@ -174,10 +174,10 @@ final class OwlAskAnythingModuleTests: XCTestCase {
   func testGenericHTTP400IsReportedWithoutOpeningAnotherProfile() async {
     let first = Self.deepSeekProfile(id: "ds-a")
     let second = Self.deepSeekProfile(id: "ds-b")
-    let responses = ScriptedResponsesClient(streams: [
+    let responses = GenerationScript(streams: [
       Self.failingStream(OwlStreamingError.badHTTPStatus(400)),
     ])
-    let chat = ScriptedChatClient(streams: [Self.stream(deltas: ["不应出现"])])
+    let chat = GenerationScript(streams: [Self.stream(deltas: ["不应出现"])])
     let module: OwlAskAnythingOpening = makeMatrixModule(
       gateProfile: first,
       builtInProfiles: [first, second],
@@ -195,7 +195,7 @@ final class OwlAskAnythingModuleTests: XCTestCase {
     }
 
     XCTAssertEqual(
-      responses.calls, [.init(providerID: "deepseek", dialect: .deepseek, webSearch: false)])
+      responses.calls, ["deepseek-flash"])
     XCTAssertTrue(chat.calls.isEmpty, "generic HTTP 400 must not reach plain fallback")
     XCTAssertEqual(open.searchProviderID, "deepseek")
   }
@@ -203,8 +203,8 @@ final class OwlAskAnythingModuleTests: XCTestCase {
   func testEmptyStreamIsReportedWithoutOpeningAnotherProfile() async {
     let first = Self.deepSeekProfile(id: "ds-a")
     let second = Self.deepSeekProfile(id: "ds-b")
-    let responses = ScriptedResponsesClient(streams: [Self.stream(deltas: [])])
-    let chat = ScriptedChatClient(streams: [Self.stream(deltas: ["不应出现"])])
+    let responses = GenerationScript(streams: [Self.stream(deltas: [])])
+    let chat = GenerationScript(streams: [Self.stream(deltas: ["不应出现"])])
     let module = makeMatrixModule(
       gateProfile: first,
       builtInProfiles: [first, second],
@@ -228,10 +228,10 @@ final class OwlAskAnythingModuleTests: XCTestCase {
   func testConfigurationRefusalAfterFirstDeltaIsReportedWithoutOpeningNextAttempt() async {
     let first = Self.deepSeekProfile(id: "ds-a")
     let second = Self.deepSeekProfile(id: "ds-b")
-    let responses = ScriptedResponsesClient(streams: [
+    let responses = GenerationScript(streams: [
       Self.stream(deltas: ["半句"], failure: OwlStreamingError.badHTTPStatus(401)),
     ])
-    let chat = ScriptedChatClient(streams: [Self.stream(deltas: ["不应出现"])])
+    let chat = GenerationScript(streams: [Self.stream(deltas: ["不应出现"])])
     let module = makeMatrixModule(
       gateProfile: first,
       builtInProfiles: [first, second],
@@ -255,11 +255,11 @@ final class OwlAskAnythingModuleTests: XCTestCase {
   func testEveryOnlineRefusalFallsBackToPlainAndClearsAttribution() async throws {
     let first = Self.deepSeekProfile(id: "ds-a")
     let second = Self.deepSeekProfile(id: "ds-b")
-    let responses = ScriptedResponsesClient(streams: [
+    let responses = GenerationScript(streams: [
       Self.failingStream(OwlStreamingError.badHTTPStatus(401)),
       Self.failingStream(OwlStreamingError.badHTTPStatus(403)),
     ])
-    let chat = ScriptedChatClient(streams: [
+    let chat = GenerationScript(streams: [
       Self.stream(deltas: ["普通回答"]),
     ])
     let module = makeMatrixModule(
@@ -275,17 +275,17 @@ final class OwlAskAnythingModuleTests: XCTestCase {
     XCTAssertEqual(deltas, ["普通回答"])
     XCTAssertNil(open.searchProviderID, "plain fallback must remove every online attribution")
     XCTAssertEqual(responses.calls.count, 2)
-    XCTAssertEqual(chat.calls, [.init(providerID: "custom")])
+    XCTAssertEqual(chat.calls, ["plain-v1"])
   }
 
   func testEveryOnlineAttemptAndPlainAnswerFailThroughTheInterface() async {
     let first = Self.deepSeekProfile(id: "ds-a")
     let second = Self.deepSeekProfile(id: "ds-b")
-    let responses = ScriptedResponsesClient(streams: [
+    let responses = GenerationScript(streams: [
       Self.failingStream(OwlStreamingError.badHTTPStatus(401)),
       Self.failingStream(OwlStreamingError.badHTTPStatus(403)),
     ])
-    let chat = ScriptedChatClient(streams: [
+    let chat = GenerationScript(streams: [
       Self.failingStream(OwlStreamingError.badHTTPStatus(503)),
     ])
     let module: OwlAskAnythingOpening = makeMatrixModule(
@@ -306,16 +306,19 @@ final class OwlAskAnythingModuleTests: XCTestCase {
 
     XCTAssertNil(open.searchProviderID, "plain fallback clears every online attribution")
     XCTAssertEqual(responses.calls.count, 2)
-    XCTAssertEqual(chat.calls, [.init(providerID: "custom")])
+    XCTAssertEqual(chat.calls, ["plain-v1"])
   }
 
   private static func adapter(
-    _ chat: ScriptedChatClient,
-    _ responses: ScriptedResponsesClient,
+    _ chat: GenerationScript,
+    _ responses: GenerationScript,
     search: ScriptedSearchClient = ScriptedSearchClient()
   ) -> OwlAskAnythingTransportAdapter {
     OwlAskAnythingTransportAdapter(
-      gateway: OwlLLMGateway(chatStreamer: chat, responsesStreamer: responses),
+      gateway: OwlLLMGateway(bytesProvider: { request in
+        let responsesWire = request.url?.lastPathComponent == "responses"
+        return try await (responsesWire ? responses : chat).reply(to: request)
+      }),
       searchClient: search)
   }
 
@@ -332,8 +335,8 @@ final class OwlAskAnythingModuleTests: XCTestCase {
     let search = ScriptedSearchClient([
       .failure(OwlDeepSeekSearchError.badHTTPStatus(402)), .success(results),
     ])
-    let responses = ScriptedResponsesClient(streams: [Self.stream(deltas: ["2021 年起施行 [1]。"])])
-    let chat = ScriptedChatClient()
+    let responses = GenerationScript(streams: [Self.stream(deltas: ["2021 年起施行 [1]。"])])
+    let chat = GenerationScript()
     let module = makeMatrixModule(
       gateProfile: Self.chatOnlyProfile,
       builtInProfiles: [first, second],
@@ -349,7 +352,7 @@ final class OwlAskAnythingModuleTests: XCTestCase {
     XCTAssertEqual(search.endpoints.map(\.absoluteString), Array(
       repeating: "https://api.deepseek.com/v1/tools/search", count: 2))
     XCTAssertEqual(
-      responses.calls, [.init(providerID: "deepseek", dialect: .deepseek, webSearch: false)],
+      responses.calls, ["deepseek-flash"],
       "被拒的那家不发作答请求")
     XCTAssertEqual(responses.lastMessages.first?.role, "system")
     XCTAssertTrue(responses.lastMessages.first?.content.contains("[1] 人大") == true)
@@ -362,12 +365,12 @@ final class OwlAskAnythingModuleTests: XCTestCase {
   func testSearchedAnswerNeverCarriesModelInventedSources() async throws {
     let profile = Self.deepSeekProfile(id: "ds-a")
     let search = ScriptedSearchClient([.success([])])
-    let responses = ScriptedResponsesClient(streams: [Self.stream(deltas: ["没搜到。"])])
+    let responses = GenerationScript(streams: [Self.stream(deltas: ["没搜到。"])])
     let module = makeMatrixModule(
       gateProfile: profile,
       builtInProfiles: [profile],
       builtInKeys: [profile.secretName: "sk-a"],
-      transport: Self.adapter(ScriptedChatClient(), responses, search: search))
+      transport: Self.adapter(GenerationScript(), responses, search: search))
     guard case let .success(open) = module.open(messages: Self.question) else {
       return XCTFail("should open")
     }
@@ -521,59 +524,21 @@ private final class InMemoryAskTransport: OwlAskAnythingTransporting {
   }
 }
 
-private final class ScriptedChatClient: OwlChatStreaming, @unchecked Sendable {
-  struct Call: Equatable {
-    let providerID: String
-  }
-
+@MainActor
+private final class GenerationScript {
   private var streams: [AsyncThrowingStream<String, Error>]
-  private(set) var calls: [Call] = []
-
-  init(streams: [AsyncThrowingStream<String, Error>] = []) {
-    self.streams = streams
-  }
-
-  func stream(
-    messages: [OwlDeepSeekMessage],
-    routing: OwlCloudRouting,
-    apiKey: String
-  ) -> AsyncThrowingStream<String, Error> {
-    calls.append(.init(providerID: routing.providerID))
-    guard !streams.isEmpty else {
-      return AsyncThrowingStream { $0.finish() }
-    }
-    return streams.removeFirst()
-  }
-}
-
-private final class ScriptedResponsesClient: OwlResponsesStreaming, @unchecked Sendable {
-  struct Call: Equatable {
-    let providerID: String
-    let dialect: OwlResponsesDialect
-    let webSearch: Bool
-  }
-
-  private var streams: [AsyncThrowingStream<String, Error>]
-  private(set) var calls: [Call] = []
+  private(set) var calls: [String] = []
   private(set) var lastMessages: [OwlDeepSeekMessage] = []
 
   init(streams: [AsyncThrowingStream<String, Error>] = []) {
     self.streams = streams
   }
 
-  func stream(
-    messages: [OwlDeepSeekMessage],
-    routing: OwlCloudRouting,
-    apiKey: String,
-    dialect: OwlResponsesDialect,
-    webSearch: Bool
-  ) -> AsyncThrowingStream<String, Error> {
-    calls.append(.init(providerID: routing.providerID, dialect: dialect, webSearch: webSearch))
-    lastMessages = messages
-    guard !streams.isEmpty else {
-      return AsyncThrowingStream { $0.finish() }
-    }
-    return streams.removeFirst()
+  func reply(to request: URLRequest) throws -> OwlStreamingBytesSource {
+    let body = try RecordedGeneration(request)
+    calls.append(body.model)
+    lastMessages = body.messages
+    return body.reply(try XCTUnwrap(streams.isEmpty ? nil : streams.removeFirst()))
   }
 }
 

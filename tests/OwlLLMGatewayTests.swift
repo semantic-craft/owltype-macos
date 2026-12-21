@@ -47,7 +47,7 @@ final class OwlRecordingTransport: OwlLLMTransport, @unchecked Sendable {
   }
 
   func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
-    lock.lock(); recorded.append(request); lock.unlock()
+    lock.withLock { recorded.append(request) }
     return try await handler(request)
   }
 }
@@ -183,6 +183,31 @@ final class OwlLLMGatewayTests: XCTestCase {
     }
   }
 
+  private func responsesBody(format: OwlDeepSeekResponseFormat?) async throws -> [String: Any] {
+    let routing = Self.routing("deepseek", "https://api.deepseek.com/chat/completions", "deepseek-flash")
+    let request = OwlDeepSeekChatRequest(
+      model: routing.model, messages: [.init(role: "user", content: "问")],
+      temperature: nil, stream: false, responseFormat: format, thinking: nil,
+      enableThinking: nil, reasoningEffort: nil, reasoningSplit: nil)
+    let transport = OwlRecordingTransport.replying(Self.bothShells)
+    _ = try await OwlLLMGateway(transport: transport).complete(
+      request, routing: routing, apiKey: "sk-test", purpose: .interactiveRewrite)
+    XCTAssertEqual(transport.requests.map { $0.url?.path }, ["/responses"])
+    let body = try XCTUnwrap(transport.requests.first?.httpBody)
+    return try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+  }
+
+  func testResponsesOmitsFormatForPlainText() async throws {
+    let body = try await responsesBody(format: nil)
+    XCTAssertNil((body["text"] as? [String: Any])?["format"])
+  }
+
+  func testResponsesHonorsExplicitJSONObject() async throws {
+    let body = try await responsesBody(format: .init(type: "json_object"))
+    let text = try XCTUnwrap(body["text"] as? [String: Any])
+    XCTAssertEqual(text["format"] as? [String: String], ["type": "json_object"])
+  }
+
   func testPurposeFixesTimeout() {
     XCTAssertEqual(OwlLLMCallPurpose.interactiveRewrite.timeout, 8)
     XCTAssertEqual(OwlLLMCallPurpose.drafting.timeout, 60)
@@ -265,6 +290,36 @@ final class OwlLLMGatewayTests: XCTestCase {
     }
   }
 
+  func testCancellingStreamStopsTheByteSourceOnBothWires() async throws {
+    for (id, endpoint, model) in Self.matrix.prefix(2) {
+      let stopped = expectation(description: model)
+      let gateway = OwlLLMGateway(bytesProvider: { request in
+        let data = AsyncThrowingStream<Data, Error> { continuation in
+          continuation.onTermination = { _ in stopped.fulfill() }
+          let frame = request.url?.lastPathComponent == "responses"
+            ? #"data: {"type":"response.output_text.delta","delta":"答"}"#
+            : #"data: {"choices":[{"delta":{"content":"答"}}]}"#
+          continuation.yield(Data((frame + "\n\n").utf8))
+        }
+        return OwlStreamingBytesSource(
+          response: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil),
+          dataChunks: data)
+      })
+      let stream = gateway.stream(messages: [], routing: Self.routing(id, endpoint, model), apiKey: "sk-test")
+      let started = expectation(description: "first delta")
+      let task = Task {
+        for try await delta in stream {
+          XCTAssertEqual(delta, "答")
+          started.fulfill()
+        }
+      }
+      await fulfillment(of: [started], timeout: 2)
+      task.cancel()
+      _ = await task.result
+      await fulfillment(of: [stopped], timeout: 2)
+    }
+  }
+
   func testStreamFinishesWithTheHTTPStatusOnRefusal() async throws {
     let routing = Self.routing("openai", "https://api.openai.com/v1/chat/completions", "gpt-4o")
     let transport = OwlRecordingTransport.replying(Data(), status: 401)
@@ -275,5 +330,48 @@ final class OwlLLMGatewayTests: XCTestCase {
     } catch let error as OwlStreamingError {
       XCTAssertEqual(error, .badHTTPStatus(401))
     }
+  }
+}
+
+/// Decode the actual chat or Responses request and feed scripted deltas back through Rust.
+struct RecordedGeneration {
+  let messages: [OwlDeepSeekMessage]
+  let apiKey: String
+  let model: String
+  let url: URL
+
+  init(_ request: URLRequest) throws {
+    url = try XCTUnwrap(request.url)
+    apiKey = String(try XCTUnwrap(request.value(forHTTPHeaderField: "Authorization")).dropFirst("Bearer ".count))
+    let data = try XCTUnwrap(request.httpBody)
+    let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    model = try XCTUnwrap(body["model"] as? String)
+    XCTAssertNil(body["tools"])
+    let rows = try XCTUnwrap((body["input"] ?? body["messages"]) as? [[String: Any]])
+    messages = try rows.map { row in
+      let parts = row["content"] as? [[String: String]]
+      return OwlDeepSeekMessage(role: try XCTUnwrap(row["role"] as? String),
+        content: try XCTUnwrap(row["content"] as? String ?? parts?.first?["text"]))
+    }
+  }
+
+  func reply(_ deltas: AsyncThrowingStream<String, Error>) -> OwlStreamingBytesSource {
+    let http = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+    let responses = url.lastPathComponent == "responses"
+    return OwlStreamingBytesSource(response: http, dataChunks: AsyncThrowingStream { continuation in
+      let task = Task {
+        do {
+          for try await delta in deltas {
+            let event: [String: Any] = responses
+              ? ["type": "response.output_text.delta", "delta": delta]
+              : ["choices": [["delta": ["content": delta]]]]
+            let json = try JSONSerialization.data(withJSONObject: event)
+            continuation.yield(Data("data: ".utf8) + json + Data("\n\n".utf8))
+          }
+          continuation.finish()
+        } catch { continuation.finish(throwing: error) }
+      }
+      continuation.onTermination = { _ in task.cancel() }
+    })
   }
 }
