@@ -227,14 +227,10 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
 
   func handle(_ call: Wire.Call, from client: OwlAgentBridgeClient, cancellation: OwlAgentBridgeCancellation,
               reply: @escaping (OwlAgentBridgeReply) -> Void) {
-    answer(call, from: client, cancellation: cancellation) { [callLog] result in
+    let finish: (OwlAgentBridgeReply) -> Void = { [callLog] result in
       callLog.record(call, from: client, reply: result)
       reply(result)
     }
-  }
-
-  private func answer(_ call: Wire.Call, from client: OwlAgentBridgeClient, cancellation: OwlAgentBridgeCancellation,
-                      reply: @escaping (OwlAgentBridgeReply) -> Void) {
     struct AccessCheckResult: Decodable {
       let allowed: Bool
       let error: Wire.ErrorObject?
@@ -244,13 +240,19 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
       "args": ["enabled": OwlAgentAccessPreferences.isEnabled(defaults)]
     ])
     guard check.allowed else {
-      return reply(.failure(check.error ?? .init(code: .agentAccessDisabled, message: "Agent access is turned off in Owltype settings")))
+      return finish(.failure(check.error ?? .init(code: .agentAccessDisabled, message: "Agent access is turned off in Owltype settings")))
     }
+    answer(call, from: client, cancellation: cancellation, reply: finish)
+  }
+
+  private func answer(_ call: Wire.Call, from client: OwlAgentBridgeClient, cancellation: OwlAgentBridgeCancellation,
+                      reply: @escaping (OwlAgentBridgeReply) -> Void) {
     switch call {
     case .owltypeStatus:
       answerStatus(cancellation: cancellation, reply: reply)
-    case .templatesList, .templateGet, .templateRender:
-      reply(answerTemplates(call))
+    case .templatesList: reply(answerTemplateCollection())
+    case .templateGet(let ref): reply(answerTemplates(call.method, id: ref.id))
+    case .templateRender(let params): reply(answerTemplates(call.method, id: params.id, arguments: params.arguments))
     case .deliverText(let params):
       DispatchQueue.main.async {
         guard !cancellation.isCancelled else { return }
@@ -269,17 +271,16 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
 
   private func answerStatus(cancellation: OwlAgentBridgeCancellation, reply: @escaping (OwlAgentBridgeReply) -> Void) {
     let generation = resourceGeneration()
-    let exposedCount = (try? OwlAgentTemplates.exposed(loadLibrary()).count) ?? 0
+    let exposedCount = (try? self.exposedCount(in: loadLibrary())) ?? 0
     let build = appBuild
     DispatchQueue.main.async {
       guard !cancellation.isCancelled else { return }
       let snapshot = self.inputSnapshot()
-      let name = OwlRustSchemaMap.supportedSchemas.first { $0.id == snapshot.schemaID }?.name ?? snapshot.schemaID
       let status: Wire.Status = OwlAppCore.required([
         "operation": "agent_rule", "rule": "status",
         "args": [
           "app_version": build.version, "app_build": build.build, "resource_generation": generation,
-          "schema_id": snapshot.schemaID, "schema_name": name, "ascii_mode": snapshot.asciiMode,
+          "schema_id": snapshot.schemaID, "ascii_mode": snapshot.asciiMode,
           "exposed_template_count": exposedCount
         ]
       ])
@@ -287,25 +288,87 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
     }
   }
 
-  private func answerTemplates(_ call: Wire.Call) -> OwlAgentBridgeReply {
-    let library: OwlTemplateLibrary
-    do { library = try loadLibrary() } catch {
-      return .failure(.init(code: .internalError, message: "The template library could not be read"))
-    }
-    let notFound = Wire.ErrorObject(code: .templateNotFound, message: "Template not found")
-    switch call {
-    case .templatesList:
-      return .success(OwlJSONValue(encoding: Wire.TemplateList(templates: OwlAgentTemplates.exposed(library).map(OwlAgentTemplates.summary))))
-    case .templateGet(let ref):
-      guard let entry = OwlAgentTemplates.find(ref.id, in: library) else { return .failure(notFound) }
-      return .success(OwlJSONValue(encoding: Wire.TemplateDetail(template: OwlAgentTemplates.detail(entry))))
-    case .templateRender(let params):
-      guard let entry = OwlAgentTemplates.find(params.id, in: library) else { return .failure(notFound) }
-      return OwlAgentTemplates.render(entry, arguments: params.arguments ?? [:]).map { OwlJSONValue(encoding: $0) }
-    default:
-      return .failure(.init(code: .methodNotFound, message: "Method not found"))
+  private func exposedCount(in library: OwlTemplateLibrary) -> Int {
+    (try? templateBatch(library.agentCandidates, args: ["action": "count"], empty: 0, combine: +)) ?? 0
+  }
+
+  // Storage accepts libraries larger than the ordinary App ABI. Split on transport rejection,
+  // skipping any single entry that still exceeds it so healthy entries remain accessible.
+  private func templateBatch<T: Decodable>(_ entries: [OwlTemplateEntry], rule: String = "templates", args: [String: Any],
+                                           empty: T, combine: (T, T) -> T) throws -> T {
+    do {
+      var batchArgs = args
+      batchArgs["entries"] = OwlAppCore.payload(entries)
+      return try OwlAppCore.call(["operation": "agent_rule", "rule": rule, "args": batchArgs])
+    } catch let failure as OwlAppCore.Failure where failure.code == "invalid_request" && !entries.isEmpty {
+      guard entries.count > 1 else { return empty }
+      let middle = entries.count / 2
+      return try combine(templateBatch(Array(entries.prefix(middle)), rule: rule, args: args, empty: empty, combine: combine),
+                         templateBatch(Array(entries.dropFirst(middle)), rule: rule, args: args, empty: empty, combine: combine))
     }
   }
+
+  private func answerTemplateCollection(query: [String: Any]? = nil) -> OwlAgentBridgeReply {
+    do {
+      let entries = try loadLibrary().agentCandidates
+      if let args = query {
+        var cachedLimit: Int?
+        let empty: Wire.QueryResult = .templates(totalCount: 0, truncated: false, templates: [])
+        let result = try templateBatch(entries, rule: "query_execute", args: args, empty: empty) { left, right in
+          guard case .templates(let leftTotal, _, let leftItems) = left,
+                case .templates(let rightTotal, _, let rightItems) = right else { return left }
+          let limit = cachedLimit ?? {
+            struct Validation: Decodable { let limit: Int }
+            let resolved = (args["limit"] as? Int).flatMap { $0 > 0 ? $0 : nil }
+              ?? (OwlAppCore.required(["operation": "agent_rule", "rule": "query_validate_params", "args": args]) as Validation).limit
+            cachedLimit = resolved
+            return resolved
+          }()
+          let total = leftTotal + rightTotal
+          return .templates(totalCount: total, truncated: total > limit, templates: Array((leftItems + rightItems).prefix(limit)))
+        }
+        return .success(OwlJSONValue(encoding: result))
+      }
+      return .success(OwlJSONValue(encoding: Wire.TemplateList(templates: try templateSummaries(entries))))
+    } catch {
+      return .failure(.init(code: .internalError, message: "The template library could not be read"))
+    }
+  }
+
+  private func templateSummaries(_ entries: [OwlTemplateEntry]) throws -> [Wire.TemplateSummary] {
+    try templateBatch(entries, args: ["action": Wire.Method.templatesList.rawValue], empty: [], combine: +)
+  }
+
+  private func answerTemplates(_ method: Wire.Method, id: String, arguments: [String: String]? = nil) -> OwlAgentBridgeReply {
+    struct Response: Decodable {
+      let result: OwlJSONValue?
+      let error: Wire.ErrorObject?
+      let needsTemporal: OwlTemplateEngine.Parsed?
+    }
+    do {
+      let uuid = UUID(uuidString: id)
+      let entries = try loadLibrary().agentCandidates.filter { $0.id == uuid }
+      var args: [String: Any] = ["action": method.rawValue, "id": id, "entries": OwlAppCore.payload(entries), "arguments": arguments ?? [:]]
+      func execute() throws -> Response {
+        try OwlAppCore.call(["operation": "agent_rule", "rule": "templates", "args": args])
+      }
+      var response = try execute()
+      if let parsed = response.needsTemporal {
+        let context = OwlTemplateContextCapture.capture([.temporal], readClipboard: { "" })
+        args["temporal"] = OwlTemplateEngine.contextFacts(parsed, context: context)["temporal"]
+        response = try execute()
+      }
+      if let error = response.error { return .failure(error) }
+      return response.result.map(OwlAgentBridgeReply.success) ?? .failure(.init(code: .internalError, message: "Invalid template response"))
+    } catch {
+      return .failure(.init(code: .internalError, message: "The template library could not be read"))
+    }
+  }
+}
+
+private extension OwlTemplateLibrary {
+  // Keep private bodies out of the batch. Rust still checks exposure, review and parse diagnostics.
+  var agentCandidates: [OwlTemplateEntry] { entries.filter { $0.isExposedToAgents && !$0.isPendingReview } }
 }
 
 private struct OwlAgentSectionsResolution: Decodable {
@@ -313,11 +376,6 @@ private struct OwlAgentSectionsResolution: Decodable {
   let sections: [String]
   let invalidField: String?
   enum CodingKeys: String, CodingKey { case valid, sections; case invalidField = "invalid_field" }
-}
-
-private struct OwlAgentConfigWriteCheck: Decodable {
-  let allowed: Bool
-  let error: OwlAgentBridgeProtocol.ErrorObject?
 }
 
 private struct OwlAgentActPlanPayload: Decodable {
@@ -338,8 +396,9 @@ private struct OwlAgentActPlanPayload: Decodable {
 private struct OwlAgentActPlanResponse: Decodable {
   let valid: Bool
   let plan: OwlAgentActPlanPayload?
+  let error: OwlAgentBridgeProtocol.ErrorObject?
   let invalidField: String?
-  enum CodingKeys: String, CodingKey { case valid, plan; case invalidField = "invalid_field" }
+  enum CodingKeys: String, CodingKey { case valid, plan, error; case invalidField = "invalid_field" }
 }
 
 extension OwlAgentAccess {
@@ -357,7 +416,7 @@ extension OwlAgentAccess {
 
     let needLibrary = sectionSet.contains("status") || sectionSet.contains("templates_summary")
     let library = needLibrary ? (try? loadLibrary()) : nil
-    let exposedCount = library.map { OwlAgentTemplates.exposed($0).count } ?? 0
+    let exposedCount = library.map { self.exposedCount(in: $0) } ?? 0
     let generation = sectionSet.contains("status") ? resourceGeneration() : ""
     let build = appBuild
 
@@ -416,10 +475,9 @@ extension OwlAgentAccess {
                                                exposedCount: Int, into args: inout [String: Any]) {
     if sectionSet.contains("status") {
       let input = inputSnapshot()
-      let name = OwlRustSchemaMap.supportedSchemas.first { $0.id == input.schemaID }?.name ?? input.schemaID
       args["status"] = [
         "app_version": build.version, "app_build": build.build, "resource_generation": generation,
-        "schema_id": input.schemaID, "schema_name": name, "ascii_mode": input.asciiMode,
+        "schema_id": input.schemaID, "ascii_mode": input.asciiMode,
         "exposed_template_count": exposedCount, "is_secure_input_enabled": isSecureInputEnabled()
       ]
     }
@@ -459,12 +517,7 @@ extension OwlAgentAccess {
     ]
     switch params.domain {
     case .templates:
-      let library: OwlTemplateLibrary
-      do { library = try loadLibrary() } catch {
-        return reply(.failure(.init(code: .internalError, message: "The template library could not be read")))
-      }
-      baseArgs["templates"] = OwlAgentTemplates.exposed(library).map { OwlAppCore.payload(OwlAgentTemplates.summary($0)) }
-      replyQueryExecute(baseArgs, reply: reply)
+      reply(answerTemplateCollection(query: baseArgs))
     case .keyboardCatalog:
       replyQueryExecute(baseArgs, reply: reply)
     case .callLog:
@@ -527,24 +580,25 @@ extension OwlAgentAccess {
     }
   }
 
+  private func executeQuery(_ args: [String: Any]) throws -> OwlJSONValue {
+    let result: Wire.QueryResult = try OwlAppCore.call(["operation": "agent_rule", "rule": "query_execute", "args": args])
+    return OwlJSONValue(encoding: result)
+  }
+
   private func replyQueryExecute(_ args: [String: Any], reply: @escaping (OwlAgentBridgeReply) -> Void) {
-    let result: Wire.QueryResult = OwlAppCore.required(["operation": "agent_rule", "rule": "query_execute", "args": args])
-    reply(.success(OwlJSONValue(encoding: result)))
+    do { reply(.success(try executeQuery(args))) } catch {
+      reply(.failure(.init(code: .internalError, message: "The query could not be completed")))
+    }
   }
 
   func answerAct(_ params: Wire.ActParams, cancellation: OwlAgentBridgeCancellation,
                  reply: @escaping (OwlAgentBridgeReply) -> Void) {
-    let gate: OwlAgentConfigWriteCheck = OwlAppCore.required([
-      "operation": "agent_rule", "rule": "check_config_write",
-      "args": ["allow_config_write": OwlAgentAccessPreferences.isConfigWriteAllowed(defaults)]
-    ])
-    guard gate.allowed else {
-      return reply(.failure(gate.error ?? .init(code: .capabilityDisabled, message: "Agent config writes are turned off in Owltype settings")))
-    }
     let planned: OwlAgentActPlanResponse = OwlAppCore.required([
       "operation": "agent_rule", "rule": "act_plan",
-      "args": ["action": params.action.rawValue, "params": params.params?.mapValues(\.foundationValue) as Any? ?? NSNull()]
+      "args": ["allow_config_write": OwlAgentAccessPreferences.isConfigWriteAllowed(defaults),
+               "action": params.action.rawValue, "params": params.params?.mapValues(\.foundationValue) as Any? ?? NSNull()]
     ])
+    if let error = planned.error { return reply(.failure(error)) }
     guard planned.valid, let plan = planned.plan else {
       return reply(.failure(.init(code: .invalidParams, message: "Invalid params", data: .init(field: planned.invalidField))))
     }

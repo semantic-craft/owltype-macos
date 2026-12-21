@@ -32,81 +32,6 @@ fn validate_deliver_params(
     Ok(())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "outcome", rename_all = "snake_case")]
-enum TemplateHostDeliveryOutcome {
-    Confirmed,
-    ConfirmedWithCursor(CursorPositionOutcome),
-    AttemptedUnverified,
-    OriginalPreservationUnverified,
-    NotAttempted(DeliveryRejectionReason),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum CursorPositionOutcome {
-    Positioned,
-    LeftAtEnd,
-    PositionUnverified,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum DeliveryRejectionReason {
-    MissingHost,
-    FocusNotRestored,
-    TargetChanged,
-    UnverifiableTarget,
-    SecureInput,
-    OriginalNotPreserved,
-    SelectionNotPrepared,
-}
-
-fn map_host_delivery_outcome(
-    outcome: &TemplateHostDeliveryOutcome,
-    target_quit: bool,
-) -> DeliverStatus {
-    match outcome {
-        TemplateHostDeliveryOutcome::Confirmed
-        | TemplateHostDeliveryOutcome::ConfirmedWithCursor(_) => {
-            DeliverStatus::Delivered { verified: true }
-        }
-        TemplateHostDeliveryOutcome::AttemptedUnverified
-        | TemplateHostDeliveryOutcome::OriginalPreservationUnverified => {
-            DeliverStatus::Delivered { verified: false }
-        }
-        TemplateHostDeliveryOutcome::NotAttempted(DeliveryRejectionReason::SecureInput) => {
-            DeliverStatus::TargetChanged {
-                reason: TargetChangedReason::SecureInput,
-            }
-        }
-        TemplateHostDeliveryOutcome::NotAttempted(DeliveryRejectionReason::UnverifiableTarget) => {
-            DeliverStatus::TargetChanged {
-                reason: TargetChangedReason::UnverifiableTarget,
-            }
-        }
-        TemplateHostDeliveryOutcome::NotAttempted(DeliveryRejectionReason::MissingHost) => {
-            DeliverStatus::TargetChanged {
-                reason: if target_quit {
-                    TargetChangedReason::TargetQuit
-                } else {
-                    TargetChangedReason::NoTarget
-                },
-            }
-        }
-        TemplateHostDeliveryOutcome::NotAttempted(DeliveryRejectionReason::FocusNotRestored)
-        | TemplateHostDeliveryOutcome::NotAttempted(DeliveryRejectionReason::TargetChanged)
-        | TemplateHostDeliveryOutcome::NotAttempted(
-            DeliveryRejectionReason::OriginalNotPreserved,
-        )
-        | TemplateHostDeliveryOutcome::NotAttempted(
-            DeliveryRejectionReason::SelectionNotPrepared,
-        ) => DeliverStatus::TargetChanged {
-            reason: TargetChangedReason::FocusChanged,
-        },
-    }
-}
-
 fn map_outcome_code(outcome_code: &str, target_quit: bool) -> DeliverStatus {
     match outcome_code {
         "confirmed" | "confirmed_with_cursor" => DeliverStatus::Delivered { verified: true },
@@ -295,10 +220,7 @@ enum DeliveryEvent {
     },
     HostWriteCompleted {
         invocation_id: u64,
-        #[serde(default)]
-        outcome: Option<TemplateHostDeliveryOutcome>,
-        #[serde(default)]
-        outcome_code: Option<String>,
+        outcome_code: String,
         target_terminated: bool,
     },
 }
@@ -775,7 +697,6 @@ impl DeliveryCoordinatorCore {
 
             DeliveryEvent::HostWriteCompleted {
                 invocation_id,
-                outcome,
                 outcome_code,
                 target_terminated,
             } => {
@@ -783,13 +704,7 @@ impl DeliveryCoordinatorCore {
                     if !matches!(pending.phase, DeliveryPhase::Writing { .. }) {
                         return actions;
                     }
-                    let status = if let Some(code) = outcome_code.as_deref() {
-                        map_outcome_code(code, target_terminated)
-                    } else if let Some(out) = outcome {
-                        map_host_delivery_outcome(&out, target_terminated)
-                    } else {
-                        DeliverStatus::Cancelled
-                    };
+                    let status = map_outcome_code(&outcome_code, target_terminated);
                     self.finish(&mut actions, &pending, status, now_secs);
                 }
             }

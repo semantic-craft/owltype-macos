@@ -179,16 +179,12 @@ enum OwlAgentSettings {
     return next
   }
 
+  private static let outcomeTitles: [String: String] = OwlAppCore.required([
+    "operation": "agent_rule", "rule": "outcome_titles", "args": [:]
+  ])
+
   static func outcomeTitle(_ outcome: String) -> String {
-    struct OutcomeTitleResult: Decodable {
-      let title: String
-    }
-    let res: OutcomeTitleResult = OwlAppCore.required([
-      "operation": "agent_rule",
-      "rule": "outcome_title",
-      "args": ["outcome": outcome]
-    ])
-    return res.title
+    outcomeTitles[outcome] ?? outcome
   }
 }
 

@@ -253,16 +253,21 @@ final class OwlAgentBridgeTests: XCTestCase {
     XCTAssertNil(OwlAgentBridge.resolveParentProcessName(of: 0))
     XCTAssertNil(OwlAgentBridge.resolveParentProcessName(of: 1))
 
+    let log = OwlAgentCallLog(fileURL: nil)
+    func recordedLabel(_ client: OwlAgentBridgeClient) -> String? {
+      log.record(.owltypeStatus, from: client, reply: .success(.object([:])))
+      return log.records.first?.client
+    }
     let helper = OwlAgentBridgeProtocol.Component(name: "owltype-mcp", version: "0.1.0")
     let reported = OwlAgentBridgeProtocol.Component(name: "grok", version: "1.0.70")
-    XCTAssertEqual(OwlAgentBridgeClient(helper: helper, agentClient: reported, processID: 1, peerProcess: nil).displayName, "grok 1.0.70")
-    XCTAssertEqual(OwlAgentBridgeClient(helper: helper, agentClient: reported, processID: 1, peerProcess: "Grok").displayName, "grok 1.0.70")
-    XCTAssertEqual(OwlAgentBridgeClient(helper: helper, agentClient: reported, processID: 1, peerProcess: "Terminal").displayName, "grok 1.0.70 (Terminal)")
-    XCTAssertEqual(OwlAgentBridgeClient(helper: helper, agentClient: nil, processID: 1, peerProcess: "node").displayName, "owltype-mcp 0.1.0 (node)")
+    XCTAssertEqual(recordedLabel(OwlAgentBridgeClient(helper: helper, agentClient: reported, processID: 1, peerProcess: nil)), "grok 1.0.70")
+    XCTAssertEqual(recordedLabel(OwlAgentBridgeClient(helper: helper, agentClient: reported, processID: 1, peerProcess: "Grok")), "grok 1.0.70")
+    XCTAssertEqual(recordedLabel(OwlAgentBridgeClient(helper: helper, agentClient: reported, processID: 1, peerProcess: "Terminal")), "grok 1.0.70 (Terminal)")
+    XCTAssertEqual(recordedLabel(OwlAgentBridgeClient(helper: helper, agentClient: nil, processID: 1, peerProcess: "node")), "owltype-mcp 0.1.0 (node)")
     let emptyName = OwlAgentBridgeProtocol.Component(name: "", version: "1.0")
-    XCTAssertEqual(OwlAgentBridgeClient(helper: helper, agentClient: emptyName, processID: 1, peerProcess: "node").displayName, "node")
+    XCTAssertEqual(recordedLabel(OwlAgentBridgeClient(helper: helper, agentClient: emptyName, processID: 1, peerProcess: "node")), "node")
     let dirty = OwlAgentBridgeProtocol.Component(name: "evil\r\nfake\t", version: "1.0\u{1B}\u{7F}")
-    XCTAssertEqual(OwlAgentBridgeClient(helper: helper, agentClient: dirty, processID: 1, peerProcess: "Terminal\n").displayName, "evil fake 1.0 (Terminal)")
+    XCTAssertEqual(recordedLabel(OwlAgentBridgeClient(helper: helper, agentClient: dirty, processID: 1, peerProcess: "Terminal\n")), "evil fake 1.0 (Terminal)")
   }
 
   func testFloatNullAndOversizedHelloParamsReturnInvalidParamsWithRequestID() throws {

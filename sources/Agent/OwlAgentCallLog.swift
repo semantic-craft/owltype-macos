@@ -55,28 +55,21 @@ final class OwlAgentCallLog: @unchecked Sendable {
       replyErrorCode = error.code.name
     }
     lock.withLock {
-      let current = loadedLocked()
-      struct AppendResult: Decodable {
-        let records: [OwlAgentCallRecord]
-        let entry: OwlAgentCallRecord
-      }
-      let result: AppendResult = OwlAppCore.required([
-        "operation": "agent_rule",
-        "rule": "agent_call_log_append",
+      let entry: OwlAgentCallRecord = OwlAppCore.required([
+        "operation": "agent_rule", "rule": "call_record",
         "args": [
-          "records": OwlAppCore.payload(current),
           "client_name": component.name,
           "client_version": component.version,
           "peer_process": client.peerProcess as Any? ?? NSNull(),
           "method": call.method.rawValue,
           "reply_status": replyStatus as Any? ?? NSNull(),
           "reply_error_code": replyErrorCode as Any? ?? NSNull(),
-          "at_iso8601": ISO8601DateFormatter().string(from: at),
-          "limit": Self.limit
+          "at_iso8601": ISO8601DateFormatter().string(from: at)
         ]
       ])
-      cached = result.records
-      persist(result.records)
+      let records = [entry] + loadedLocked().prefix(Self.limit - 1)
+      cached = records
+      persist(records)
     }
   }
 
@@ -93,8 +86,9 @@ final class OwlAgentCallLog: @unchecked Sendable {
     decoder.dateDecodingStrategy = .iso8601
     let data = fileURL.flatMap { try? Data(contentsOf: $0) }
     let loaded = data.flatMap { try? decoder.decode([OwlAgentCallRecord].self, from: $0) } ?? []
-    cached = loaded
-    return loaded
+    let records = Array(loaded.prefix(Self.limit))
+    cached = records
+    return records
   }
 
   /// Called with `lock` held; the serial writer keeps that order.
