@@ -79,7 +79,7 @@ final class OwlSettingsUITests: XCTestCase {
       "减号等号翻页",
       "左右中括号翻页",
       "逗号句号翻页",
-      "分号引号选 2/3 位",
+      "分号引号选 2/3 位"
     ], in: app)
 
     openPage("appearance", in: app)
@@ -213,13 +213,13 @@ final class OwlSettingsUITests: XCTestCase {
     XCTAssertTrue(axStatus == "trusted" || axStatus == "untrusted")
 
     openPage("agent", in: app)
-    let agentMaster = app.buttons[OwlAccessibilityID.Agent.enabledToggle]
-    XCTAssertTrue(agentMaster.waitForExistence(timeout: 3))
-    let agentBefore = agentMaster.value as? String
+    let agentToggle = app.buttons[OwlAccessibilityID.Agent.enabledToggle]
+    XCTAssertTrue(agentToggle.waitForExistence(timeout: 3))
+    let agentBefore = agentToggle.value as? String
     XCTAssertTrue(agentBefore == "on" || agentBefore == "off")
     tap(OwlAccessibilityID.Agent.enabledToggle, in: app)
     let agentAfter = agentBefore == "on" ? "off" : "on"
-    XCTAssertEqual(agentMaster.value as? String, agentAfter)
+    XCTAssertEqual(agentToggle.value as? String, agentAfter)
     let bridgeStatus = app.staticTexts[OwlAccessibilityID.Agent.bridgeStatus]
     XCTAssertTrue(bridgeStatus.waitForExistence(timeout: 3))
     XCTAssertEqual(bridgeStatus.value as? String, agentAfter == "on" ? "listening" : "disabled")
@@ -312,6 +312,8 @@ final class OwlSettingsUITests: XCTestCase {
     let app = XCUIApplication()
     addTeardownBlock { app.terminate() }
     app.launchArguments = ["--ui-test-show-settings"]
+    app.launchEnvironment["OWL_TEST_DISPLAY_NAME"] =
+      ProcessInfo.processInfo.environment["OWL_TEST_DISPLAY_NAME"] ?? "Kumiki Virtual Stage"
     app.launchEnvironment["OWL_TEST_USER_DIR"] = root.path
     app.launchEnvironment["OWL_TEST_LOG_DIR"] = root.appendingPathComponent("logs", isDirectory: true).path
     app.launch()
@@ -419,7 +421,7 @@ final class OwlSettingsUITests: XCTestCase {
       app.switches[label],
       app.textFields[label],
       app.secureTextFields[label],
-      app.textViews[label],
+      app.textViews[label]
     ])
   }
 
