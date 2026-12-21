@@ -153,32 +153,21 @@ pub(crate) fn poll_settled_rerank(session: *mut OwlMsimeSession, token: u64, acc
 }
 
 pub(crate) fn wait_for_rerank_state(session: *mut OwlMsimeSession, model: &str, expected: &str) -> Value {
-    for _ in 0..500 {
-        let status = rerank_status(session);
-        if status[model]["state"] == expected {
-            return status;
-        }
-        assert_eq!(
-            status[model]["state"], "loading",
-            "rerank model did not reach {expected}: {status}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    panic!(
-        "rerank model did not reach {expected}: {}",
-        rerank_status(session)
-    );
+    with_session(session, |s| s.rerank.wait_for_load(model)).unwrap();
+    let status = rerank_status(session);
+    assert_eq!(status[model]["state"], expected, "{status}");
+    status
 }
 
 pub(crate) fn wait_for_settled_job(session: *mut OwlMsimeSession, token: u64, accept: bool) -> Value {
-    for _ in 0..500 {
-        let response = poll_settled_rerank(session, token, accept);
-        if response["status"] == "done" {
-            return response;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+    let response = poll_settled_rerank(session, token, accept);
+    if response["status"] == "done" {
+        return response;
     }
-    panic!("settled rerank job {token} did not finish");
+    with_session(session, |s| s.rerank.wait_for_job(token)).unwrap();
+    let response = poll_settled_rerank(session, token, accept);
+    assert_eq!(response["status"], "done", "{response}");
+    response
 }
 
 pub(crate) fn select_visible_text(session: *mut OwlMsimeSession, expected: &str) -> SnapshotResponseDto {
@@ -258,7 +247,6 @@ pub(crate) fn create_with_explicit_roots(
     dictionaries: &Path,
 ) -> (*mut OwlMsimeSession, Option<String>) {
     let c_pinyin = CString::new(pinyin.to_string_lossy().as_bytes()).unwrap();
-    let c_empty = CString::new("").unwrap();
     let c_resources = CString::new(resources.to_string_lossy().as_bytes()).unwrap();
     let c_user = CString::new(user.to_string_lossy().as_bytes()).unwrap();
     let c_cache = CString::new(cache.to_string_lossy().as_bytes()).unwrap();
@@ -267,7 +255,6 @@ pub(crate) fn create_with_explicit_roots(
     let session = unsafe {
         owl_msime_session_create_with_roots(
             c_pinyin.as_ptr(),
-            c_empty.as_ptr(),
             c_resources.as_ptr(),
             c_user.as_ptr(),
             c_cache.as_ptr(),

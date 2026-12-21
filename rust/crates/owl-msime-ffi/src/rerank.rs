@@ -95,12 +95,16 @@ impl ModelFailure {
 }
 
 struct LoadSlot {
+    #[cfg(test)]
+    completed: std::sync::Condvar,
     result: Mutex<Option<Result<Arc<LoadedModel>, ModelFailure>>>,
 }
 
 impl LoadSlot {
     fn new() -> Self {
         Self {
+            #[cfg(test)]
+            completed: std::sync::Condvar::new(),
             result: Mutex::new(None),
         }
     }
@@ -117,6 +121,8 @@ impl LoadSlot {
             .result
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = Some(result);
+        #[cfg(test)]
+        self.completed.notify_all();
     }
 }
 
@@ -152,6 +158,8 @@ struct ModelStatus {
 }
 
 struct SettledJob {
+    #[cfg(test)]
+    completed: std::sync::Condvar,
     token: u64,
     presentation_epoch: u64,
     cancelled: Arc<AtomicBool>,
@@ -168,6 +176,8 @@ enum SettledPhase {
 impl SettledJob {
     fn new(token: u64, presentation_epoch: u64) -> Self {
         Self {
+            #[cfg(test)]
+            completed: std::sync::Condvar::new(),
             token,
             presentation_epoch,
             cancelled: Arc::new(AtomicBool::new(false)),
@@ -195,11 +205,28 @@ impl SettledJob {
         self.finish(result);
     }
 
-    fn take(&self) -> SettledPhase {
-        std::mem::replace(
-            &mut *self.inner.lock().unwrap_or_else(|error| error.into_inner()),
-            SettledPhase::Done,
+    fn can_retire(&self) -> bool {
+        matches!(
+            *self.inner.lock().unwrap_or_else(|error| error.into_inner()),
+            SettledPhase::Done | SettledPhase::Failed(_)
         )
+    }
+
+    #[cfg(test)]
+    fn wait_for_completion(&self) {
+        let _guard = self.completed.wait_while(self.inner.lock().unwrap(), |phase| {
+            matches!(phase, SettledPhase::Running)
+        }).unwrap();
+    }
+
+    fn take(&self) -> SettledPhase {
+        let mut phase = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        // Only completed scores transfer ownership back from the worker.
+        if matches!(*phase, SettledPhase::Running) {
+            SettledPhase::Running
+        } else {
+            std::mem::replace(&mut *phase, SettledPhase::Done)
+        }
     }
 
     fn finish(&self, result: Result<SettledRerankScore, String>) {
@@ -208,6 +235,8 @@ impl SettledJob {
             Err(reason) => SettledPhase::Failed(reason),
         };
         *self.inner.lock().unwrap_or_else(|error| error.into_inner()) = next;
+        #[cfg(test)]
+        self.completed.notify_all();
     }
 }
 
@@ -255,6 +284,25 @@ impl Drop for RerankState {
 }
 
 impl RerankState {
+    #[cfg(test)]
+    pub(super) fn wait_for_load(&self, model: &str) {
+        let preference = match model {
+            "keyboard" => &self.keyboard,
+            "settled" => &self.settled,
+            _ => panic!("unknown model {model}"),
+        };
+        if let Some(slot) = &preference.loading {
+            let _guard = slot.completed.wait_while(slot.result.lock().unwrap(), |v| v.is_none()).unwrap();
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn wait_for_job(&self, token: u64) {
+        if let Some(job) = self.job.as_ref().filter(|job| job.token == token) {
+            job.wait_for_completion();
+        }
+    }
+
     pub(super) fn configure(
         &mut self,
         runtime: &mut OwlRuntime,
@@ -299,21 +347,12 @@ impl RerankState {
             return;
         };
         job.cancel();
-        let mut phase = job.inner.lock().unwrap_or_else(|error| error.into_inner());
-        match &*phase {
-            SettledPhase::Running => {
-                // The worker owns the model until it finishes. Leave the job intact so a
-                // subsequent poll can return that model to the runtime.
-            }
-            SettledPhase::Ready(_) | SettledPhase::Done | SettledPhase::Failed(_) => {
-                let finished = std::mem::replace(&mut *phase, SettledPhase::Done);
-                drop(phase);
-                if let SettledPhase::Ready(score) = finished {
-                    runtime.discard_settled_rerank(*score);
-                }
-                self.job = None;
-            }
+        match job.take() {
+            SettledPhase::Running => return,
+            SettledPhase::Ready(score) => runtime.discard_settled_rerank(*score),
+            SettledPhase::Done | SettledPhase::Failed(_) => {}
         }
+        self.job = None;
     }
 
     pub(super) fn start_settled(&mut self, runtime: &mut OwlRuntime) -> Value {
@@ -380,10 +419,6 @@ impl RerankState {
         }
         match job.take() {
             SettledPhase::Running => {
-                let mut guard = job.inner.lock().unwrap_or_else(|error| error.into_inner());
-                if matches!(*guard, SettledPhase::Done) {
-                    *guard = SettledPhase::Running;
-                }
                 json!({"status": "pending", "token": token})
             }
             SettledPhase::Ready(score) => {
@@ -412,13 +447,7 @@ impl RerankState {
     }
 
     fn invalidate_done(&mut self) {
-        let finished = self.job.as_ref().is_some_and(|job| {
-            matches!(
-                *job.inner.lock().unwrap_or_else(|error| error.into_inner()),
-                SettledPhase::Done | SettledPhase::Failed(_)
-            )
-        });
-        if finished {
+        if self.job.as_deref().is_some_and(SettledJob::can_retire) {
             self.job = None;
         }
     }

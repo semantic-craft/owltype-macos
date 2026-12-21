@@ -18,12 +18,7 @@ enum OwlRustSchemaMap {
     OwlAppCore.initialASCIIMode(bundleID: bundleID, englishBundleIDs: englishBundleIDs,
                               defaultASCIIMode: defaultASCIIMode)
   }
-  static func inputMode(forSchema id: String) -> String { configuration(id).inputMode }
-  static func pinyinScheme(forSchema id: String) -> String { configuration(id).pinyinScheme }
   static func isTraditionalSchema(_ id: String) -> Bool { configuration(id).traditional }
-  static func fuzzyBitmask(from snapshot: OwlFuzzySnapshot) -> UInt32 {
-    OwlAppCore.fuzzyMask(snapshot)
-  }
   static let supportedSchemas = OwlAppCore.keyboardCatalog.schemas.map { (id: $0.id, name: $0.name) }
   private static let configurations = Dictionary(uniqueKeysWithValues:
     OwlAppCore.keyboardCatalog.schemas.map { ($0.id, $0) })
@@ -115,7 +110,6 @@ extension OwlSnapshotEmitter: SnapshotEmitting {}
 // MARK: - OwlRustSession
 
 class OwlRustSession {
-  private static let localModeEntryLetters = Set("UTKEMJYRVCS")
   var sessionID: UInt64
   private var handle: OpaquePointer?
   private weak var ownerEngine: OwlRustEngine?
@@ -147,7 +141,6 @@ class OwlRustSession {
   private var properties: [String: String] = [:]
   var dollarFragment = OwlDollarFragment()
   private var shiftKeyArmed = false
-  private var capsLockKeyState = OwlCapsLockKeyState()
 
   var generation: UInt64 {
     latestGeneration
@@ -201,8 +194,8 @@ class OwlRustSession {
 
   func disarmShiftTap() { shiftKeyArmed = false }
 
-  func willToggleASCIIModeOnModifierEvents(_ events: [(keycode: UInt32, modifiers: UInt32)]) -> Bool {
-    shiftKeyArmed && events.contains { Self.isShiftKey($0.keycode) && ($0.modifiers & kReleaseMask.rawValue) != 0 }
+  func willToggleASCIIMode(on event: OwlKeyEvent) -> Bool {
+    shiftKeyArmed && event.lastModifiers.contains(.shift) && !event.modifierFlags.contains(.shift)
   }
 
   func replayPreservingShiftTap(_ replay: () -> Bool) -> Bool {
@@ -211,172 +204,45 @@ class OwlRustSession {
     return replay()
   }
 
-  static func isShiftKey(_ keycode: UInt32) -> Bool {
-    keycode == UInt32(XK_Shift_L) || keycode == UInt32(XK_Shift_R)
-  }
-
+  // Programmatic input (pin replay, session restoration) already has a resolved key.
   func process(keycode: UInt32, modifiers: UInt32) -> Bool {
     let resolved = keycode == UInt32(XK_4) && modifiers == kShiftMask.rawValue ? UInt32(XK_dollar) : keycode
-    return routeDollarKey(resolved, modifiers: modifiers)?.handled
-      ?? processEngineKey(keycode: resolved, modifiers: modifiers)
+    return processEngineKey(keycode: resolved, modifiers: modifiers)
   }
 
   func processEngineKey(keycode: UInt32, modifiers: UInt32) -> Bool {
-    guard handle != nil else { return false }
-    let isRelease = (modifiers & kReleaseMask.rawValue) != 0
-    if Self.isShiftKey(keycode) {
-      processShiftKey(isRelease: isRelease)
-      return false
-    }
-    if keycode == UInt32(XK_Caps_Lock) {
-      return processCapsLockKey(modifiers: modifiers, isRelease: isRelease)
-    }
-
-    if !isRelease {
-      shiftKeyArmed = false
-    } else {
-      return false
-    }
-
-    // Mirror ascii_composer's post-Caps handling. With good_old_caps_lock off, letters under a
-    // physical Caps Lock are inverted and committed by the IME; everything else passes through.
-    if OwlKeyboardSettings.live.shiftSwitchCJK, (modifiers & kLockMask.rawValue) != 0 {
-      if !OwlKeyboardSettings.live.goodOldCapsLock,
-         (modifiers & (kControlMask.rawValue | kAltMask.rawValue | kSuperMask.rawValue)) == 0,
-         let replacement = invertedASCIILetter(for: keycode) {
-        pendingCommitText = convertToTraditionalIfNeeded(replacement)
-        return true
-      }
-      return false
-    }
-
-    // Control+Shift+3 / Control+Shift+# toggles Chinese/ASCII punctuation (when: always).
-    let hasControl = (modifiers & kControlMask.rawValue) != 0
-    let hasShift = (modifiers & kShiftMask.rawValue) != 0
-    let hasAltOrSuper = (modifiers & (kAltMask.rawValue | kSuperMask.rawValue)) != 0
-    if hasControl && hasShift && !hasAltOrSuper
-       && (keycode == UInt32(XK_3) || keycode == UInt32(XK_numbersign)) {
-      let nextPunct = !(optionFlags[.asciiPunct] ?? false)
-      OwlKeyboardSettings.live.cjkPunctToggle = nextPunct
-      lastAppliedASCIIPunct = nextPunct
-      setOption(.asciiPunct, nextPunct)
-      return true
-    }
-
-    if let handled = processSegmentEditingChord(keycode: keycode, modifiers: modifiers) {
-      return handled
-    }
-
-    let disallowedModifiers = kControlMask.rawValue | kAltMask.rawValue | kSuperMask.rawValue
-    if (modifiers & disallowedModifiers) != 0 {
-      finishNativeComposition()
-      return false
-    }
-
-    let isASCII = optionFlags[.asciiMode] ?? false
-    if isASCII {
-      return false
-    }
-
-    return processChineseKey(keycode, hasShift: hasShift)
+    route(.init(replay: keycode, modifiers: modifiers))?.handled ?? false
   }
 
-  private func processChineseKey(_ keycode: UInt32, hasShift: Bool) -> Bool {
-    let hasActiveInput = !(latestSnapshot?.rawInput.isEmpty ?? true)
-    syncRuntimePreferences(includeHostPhrases: false)
-
-    if keycode == UInt32(XK_semicolon), latestSnapshot?.spellingSymbols.contains(";") == true {
-      return applyActionResponse(sendAction(["op": "insert", "ch": ";"]))
+  func route(_ input: OwlMsimeKeyEvent, onSlash: () -> Void = {}) -> OwlKeyResult? {
+    guard let handle else { return nil }
+    var event = input
+    if event.event_type != 12 && !option(.asciiMode) {
+      syncRuntimePreferences(includeHostPhrases: false)
     }
-
-    if let action = localModeInsertionAction(for: keycode) {
-      return applyActionResponse(sendAction(action))
+    event.loadPreferences()
+    event.ascii = option(.asciiMode)
+    event.full_shape = option(.fullShape)
+    event.linear = option(.linear)
+    event.shuangpin = activeSchemaId.hasPrefix("double_pinyin")
+    event.armed = shiftKeyArmed
+    event.fragment = dollarFragment.isActive
+    guard let raw = owl_msime_session_key_json(handle, event) else { return nil }
+    defer { owl_msime_string_free(raw) }
+    guard let result = try? JSONDecoder().decode(
+      OwlKeyResult.self, from: Data(bytes: raw, count: strlen(raw))
+    ) else { return nil }
+    shiftKeyArmed = result.armed
+    dollarFragment.isActive = result.fragment
+    if result.slash { onSlash() }
+    if let frame = result.frame { _ = applyActionResponse(frame) }
+    if let ascii = result.ascii { recordOption(.asciiMode, ascii, notify: true) }
+    if let punct = result.punct {
+      OwlKeyboardSettings.live.cjkPunctToggle = punct
+      lastAppliedASCIIPunct = punct
+      recordOption(.asciiPunct, punct, notify: true)
     }
-
-    if let trigger = punctuationMenuTrigger(for: keycode) {
-      return applyActionResponse(sendAction([
-        "op": "punctuation_menu",
-        "ch": trigger
-      ]))
-    }
-
-    if !hasActiveInput {
-      if keycode == UInt32(XK_grave)
-         && activeSchemaId.hasPrefix("wubi")
-         && OwlKeyboardSettings.live.wubiEnglishChannel {
-        return applyActionResponse(sendAction(["op": "insert", "ch": "`"]))
-      }
-      if keycode >= UInt32(XK_a) && keycode <= UInt32(XK_z),
-         let scalar = UnicodeScalar(keycode) {
-        return applyActionResponse(sendAction(["op": "insert", "ch": String(scalar)]))
-      }
-      if hasShift, let character = asciiKeyCharacter(for: keycode),
-         Self.localModeEntryLetters.contains(character) {
-        return applyActionResponse(sendAction(["op": "insert", "ch": String(character)]))
-      }
-      if !(optionFlags[.asciiPunct] ?? false),
-         let punct = asciiPunctuationString(for: keycode) {
-        return applyActionResponse(sendAction(["op": "punctuation", "ch": punct, "ascii": false]))
-      }
-      return false
-    }
-
-    return processActiveCompositionKey(keycode: keycode)
-  }
-
-  private func processShiftKey(isRelease: Bool) {
-    if !isRelease {
-      shiftKeyArmed = OwlKeyboardSettings.live.shiftSwitchCJK
-    } else if shiftKeyArmed {
-      shiftKeyArmed = false
-      if dollarFragment.isActive {
-        dollarFragment.reset()
-        return
-      }
-      setASCIIModeCommittingRawInput(!(optionFlags[.asciiMode] ?? false))
-      capsLockKeyState.resetForOtherASCIIModeSwitch()
-    }
-  }
-
-  private func processCapsLockKey(modifiers: UInt32, isRelease: Bool) -> Bool {
-    shiftKeyArmed = false
-    guard OwlKeyboardSettings.live.shiftSwitchCJK else {
-      capsLockKeyState.resetForOtherASCIIModeSwitch()
-      return false
-    }
-    guard !isRelease else { return false }
-    let transition = capsLockKeyState.processPress(
-      preFlipCapsLocked: (modifiers & kLockMask.rawValue) != 0,
-      asciiMode: optionFlags[.asciiMode] ?? false,
-      goodOldCapsLock: OwlKeyboardSettings.live.goodOldCapsLock
-    )
-    switch transition {
-    case .passThrough:
-      return false
-    case let .setASCIIMode(asciiMode, consumed):
-      setASCIIModeCommittingRawInput(asciiMode)
-      return consumed
-    }
-  }
-
-  private func processSegmentEditingChord(keycode: UInt32, modifiers: UInt32) -> Bool? {
-    // Native segment-editing chords belong to an active composition, before the
-    // usual Control passthrough. The runtime owns boundaries for every scheme.
-    let segmentModifiers = modifiers & (kControlMask.rawValue | kShiftMask.rawValue
-      | kAltMask.rawValue | kSuperMask.rawValue)
-    if !(optionFlags[.asciiMode] ?? false), !(latestSnapshot?.rawInput.isEmpty ?? true),
-       segmentModifiers == kControlMask.rawValue || segmentModifiers == kShiftMask.rawValue {
-      if keycode == UInt32(XK_Left) || keycode == UInt32(XK_Right) {
-        return applyActionResponse(sendAction([
-          "op": "segment", "target": keycode == UInt32(XK_Left) ? "left" : "right"
-        ]))
-      }
-      if keycode == UInt32(XK_BackSpace), segmentModifiers == kControlMask.rawValue {
-        return applyActionResponse(sendAction(["op": "segment", "target": "backspace"]))
-      }
-    }
-
-    return nil
+    return result
   }
 
   /// Native application chords finish the highlighted conversion before passthrough.
@@ -405,124 +271,6 @@ class OwlRustSession {
 
   func processHostASCIIPunctuation(_ character: String) -> Bool {
     applyActionResponse(sendAction(["op": "punctuation", "ch": character, "ascii": true]))
-  }
-
-  private func localModeInsertionAction(for keycode: UInt32) -> [String: Any]? {
-    guard let snapshot = latestSnapshot,
-          snapshot.localMode != "none",
-          let character = asciiKeyCharacter(for: keycode) else { return nil }
-    switch snapshot.localMode {
-    case "unicode":
-      guard character.isHexDigit || (snapshot.rawInput == "U" && character == "+") else {
-        return nil
-      }
-    case "expression", "url":
-      guard snapshot.spellingSymbols.contains(character) else { return nil }
-    default:
-      return nil
-    }
-    return ["op": "insert", "ch": String(character)]
-  }
-
-  private func punctuationMenuTrigger(for keycode: UInt32) -> String? {
-    guard !(optionFlags[.asciiPunct] ?? false) else { return nil }
-    if keycode == UInt32(XK_slash), OwlKeyboardSettings.live.slashSymbolMenu {
-      return "/"
-    }
-    if keycode == UInt32(XK_less), OwlKeyboardSettings.live.angleSymbolMenu {
-      return "<"
-    }
-    return nil
-  }
-
-  private func processActiveCompositionKey(keycode: UInt32) -> Bool {
-    if let action = directCompositionAction(for: keycode) {
-      return applyActionResponse(sendAction(action))
-    }
-    if isPageUpKey(keycode) {
-      return changePage(up: true)
-    }
-    if isPageDownKey(keycode) {
-      return changePage(up: false)
-    }
-    if let candidateIndex = candidateSelectionIndex(for: keycode) {
-      return selectCandidate(candidateIndex)
-    }
-    if let punct = asciiPunctuationString(for: keycode) {
-      let ascii = optionFlags[.asciiPunct] ?? false
-      return applyActionResponse(sendAction(["op": "punctuation", "ch": punct, "ascii": ascii]))
-    }
-    return false
-  }
-
-  private func directCompositionAction(for keycode: UInt32) -> [String: Any]? {
-    if let character = asciiKeyCharacter(for: keycode), character.isLetter {
-      return ["op": "insert", "ch": String(character)]
-    }
-    if keycode == UInt32(XK_apostrophe) && !OwlKeyboardSettings.live.select23Semicolon {
-      return ["op": "insert", "ch": "'"]
-    }
-    if keycode == UInt32(XK_BackSpace) {
-      return ["op": "backspace"]
-    }
-    if keycode == UInt32(XK_Delete) {
-      return ["op": "delete"]
-    }
-    if keycode == UInt32(XK_space) {
-      return ["op": "space"]
-    }
-    if keycode == UInt32(XK_Return) || keycode == UInt32(XK_KP_Enter) {
-      return ["op": "commit_raw"]
-    }
-    if keycode == UInt32(XK_Escape) {
-      return ["op": "clear"]
-    }
-    if keycode == UInt32(XK_Home) {
-      return ["op": "move_caret", "target": "home"]
-    }
-    if keycode == UInt32(XK_End) {
-      return ["op": "move_caret", "target": "end"]
-    }
-    let linear = optionFlags[.linear] ?? true
-    // Native macOS shuangpin edits syllables when Left/Right do not navigate
-    // candidates (InputController.mm:7711). Keep the candidate-navigation preference.
-    if !linear && activeSchemaId.hasPrefix("double_pinyin") {
-      if keycode == UInt32(XK_Left) {
-        return ["op": "segment", "target": "left"]
-      }
-      if keycode == UInt32(XK_Right) {
-        return ["op": "segment", "target": "right"]
-      }
-    }
-    let firstCandidate = latestSnapshot?.page == 0 && latestSnapshot?.highlightedIndex == 0
-    if firstCandidate && keycode == UInt32(XK_Left) {
-      return ["op": "move_caret", "target": "left"]
-    }
-    if firstCandidate && keycode == UInt32(XK_Right)
-       && caretByteOffset < (latestSnapshot?.rawInput.utf8.count ?? 0) {
-      return ["op": "move_caret", "target": "right"]
-    }
-    if keycode == UInt32(XK_Down) || (linear && keycode == UInt32(XK_Right)) {
-      return ["op": "move_highlight", "delta": 1]
-    }
-    if keycode == UInt32(XK_Up) || (linear && keycode == UInt32(XK_Left)) {
-      return ["op": "move_highlight", "delta": -1]
-    }
-    if !linear && keycode == UInt32(XK_Left) {
-      return ["op": "move_caret", "target": "left"]
-    }
-    if !linear && keycode == UInt32(XK_Right) {
-      return ["op": "move_caret", "target": "right"]
-    }
-    return nil
-  }
-
-  private func setASCIIModeCommittingRawInput(_ asciiMode: Bool) {
-    let raw = latestSnapshot?.rawInput ?? ""
-    if !raw.isEmpty {
-      _ = applyActionResponse(sendAction(["op": "commit_raw"]))
-    }
-    setOption(.asciiMode, asciiMode)
   }
 
   func takeCommit() -> String? {
@@ -671,36 +419,15 @@ class OwlRustSession {
           OwlRustSchemaMap.supportedSchemas.contains(where: { $0.id == id }) else {
       return false
     }
-    let mode = OwlRustSchemaMap.inputMode(forSchema: id)
-    let scheme = OwlRustSchemaMap.pinyinScheme(forSchema: id)
-    let pageSize = OwlKeyboardSettings.live.pageSize
-    guard sendAction(["op": "set_input_mode", "mode": mode])?.isOK == true else {
-      return false
+    let schema = OwlRustSchemaMap.configuration(id)
+    var selection: [String: Any] = ["mode": schema.inputMode, "scheme": schema.pinyinScheme]
+    if schema.inputMode == "wubi" { selection["profile"] = schema.wubiProfile }
+    if schema.pinyinScheme == "custom" {
+      guard let table = schema.customProfile else { return false }
+      selection["custom_profile"] = table
     }
-    if mode == "wubi" {
-      let profile = OwlRustSchemaMap.configuration(id).wubiProfile
-      guard sendAction(["op": "set_wubi_profile", "profile": profile])?.isOK == true else { return false }
-    }
-    var schemeAction: [String: Any] = ["op": "set_pinyin_scheme", "scheme": scheme]
-    if scheme == "custom" {
-      guard let table = OwlRustSchemaMap.configuration(id).customProfile else {
-        return false
-      }
-      schemeAction["custom_profile"] = table
-    }
-    guard sendAction(schemeAction)?.isOK == true,
-          sendAction(["op": "set_page_size", "page_size": pageSize])?.isOK == true else {
-      return false
-    }
-    lastAppliedPageSize = pageSize
-    guard let cleared = sendAction(["op": "clear"]),
-          cleared.isOK else {
-      return false
-    }
-    _ = applyActionResponse(cleared)
-    guard syncRuntimePreferences(includeHostPhrases: true) else {
-      return false
-    }
+    guard applyRuntimePreferences(includeHostPhrases: true, selection: selection) else { return false }
+    syncRerankConfiguration()
     activeSchemaId = id
     ownerEngine?.recordSelectedSchema(id)
     return true
@@ -715,72 +442,47 @@ class OwlRustSession {
     return true
   }
 
-  private func applyRuntimePreferences(includeHostPhrases: Bool) -> Bool {
-    let pageSize = OwlKeyboardSettings.live.pageSize
-    let fuzzyMask = OwlKeyboardSettings.live.fuzzyMask
-    let candMode = OwlKeyboardSettings.live.wubiCandidateMode.rawValue
-    guard
-      applyChanged(pageSize, at: \.lastAppliedPageSize,
-                   action: { ["op": "set_page_size", "page_size": pageSize] }),
-      applyChanged(fuzzyMask, at: \.lastAppliedFuzzyMask, requiresIdle: OwlAppCore.keyboardCatalog.idleSettings.contains("fuzzyRules"),
-                   action: { ["op": "set_fuzzy_rules", "mask": fuzzyMask] }),
-      applyChanged(candMode, at: \.lastAppliedWubiCandidateMode, requiresIdle: OwlAppCore.keyboardCatalog.idleSettings.contains("wubiCandidateMode"),
-                   action: { ["op": "set_wubi_candidate_mode", "mode": candMode] })
-    else { return false }
-    guard applyEngineOptions(), applyASCIIPunctIfNeeded() else { return false }
-    guard includeHostPhrases, let ownerEngine else { return true }
-    let packed = ownerEngine.loadPackedHostPhrases()
-    return applyChanged(packed, at: \.lastAppliedHostPhrases, requiresIdle: true) {
-      ["op": "set_host_phrases", "text": packed]
-    }
-  }
-
-  /// Push each catalog engine option whose stored value differs from the last one sent.
-  private func applyEngineOptions() -> Bool {
-    let catalog = OwlKeyboardSettings.live
-    for (index, option) in OwlKeyboardSwitch.engineOptions.enumerated() {
-      let value = catalog.load(option.toggle)
-      guard value != lastAppliedEngineOptions[index], canApplyPreference(requiresIdle: option.requiresIdle) else { continue }
-      guard let response = sendAction(["op": "set_option", "name": option.name, "value": value]),
-            response.isOK else { return false }
-      lastAppliedEngineOptions[index] = value
-      // Quick phrases queue until the composition is idle, so their snapshot is safe to take.
-      // Other options keep the snapshot they had: `wubi_z_wildcard` rebuilds the engine and
-      // cancels the composition, and the host must not see that mid-keystroke.
-      if option.toggle == .quickPhraseCandidates {
-        _ = applyActionResponse(response)
+  // Publish the new preference cache only after Rust accepts the entire update.
+  private func applyRuntimePreferences(
+    includeHostPhrases: Bool, selection: [String: Any]? = nil
+  ) -> Bool {
+    let settings = OwlKeyboardSettings.live
+    let idle = selection != nil || (latestSnapshot?.rawInput.isEmpty != false && latestSnapshot?.preedit.isEmpty != false)
+    let deferred = OwlAppCore.keyboardCatalog.idleSettings
+    let page = idle ? settings.pageSize : lastAppliedPageSize
+    let mask = idle || !deferred.contains("fuzzyRules") ? settings.fuzzyMask : lastAppliedFuzzyMask
+    let mode = idle || !deferred.contains("wubiCandidateMode")
+      ? settings.wubiCandidateMode.rawValue : lastAppliedWubiCandidateMode
+    let punct = settings.cjkPunctToggle
+    let phrases = includeHostPhrases && idle ? ownerEngine?.loadPackedHostPhrases() ?? lastAppliedHostPhrases : lastAppliedHostPhrases
+    var patch = selection ?? [:]
+    if page != lastAppliedPageSize { patch["page_size"] = page }
+    if mask != lastAppliedFuzzyMask { patch["mask"] = mask }
+    if mode != lastAppliedWubiCandidateMode { patch["candidate_mode"] = mode }
+    if phrases != lastAppliedHostPhrases { patch["text"] = phrases }
+    var options: [String: Bool] = [:]
+    var applied = lastAppliedEngineOptions
+    for (index, option) in OwlKeyboardSwitch.engineOptions.enumerated() where idle || !option.requiresIdle {
+      let value = settings.load(option.toggle)
+      if value != applied[index] {
+        options[option.name] = value
+        applied[index] = value
       }
     }
+    if punct != lastAppliedASCIIPunct { options[EngineOption.asciiPunct.rawValue] = punct }
+    if !options.isEmpty { patch["options"] = options }
+    guard !patch.isEmpty else { return true }
+    patch["op"] = "configure"
+    guard let frame = sendAction(patch), frame.isOK else { return false }
+    lastAppliedPageSize = page
+    lastAppliedFuzzyMask = mask
+    lastAppliedWubiCandidateMode = mode
+    lastAppliedEngineOptions = applied
+    lastAppliedASCIIPunct = punct
+    optionFlags[.asciiPunct] = punct
+    lastAppliedHostPhrases = phrases
+    _ = applyActionResponse(frame)
     return true
-  }
-
-  private func applyASCIIPunctIfNeeded() -> Bool {
-    let value = OwlKeyboardSettings.live.cjkPunctToggle
-    guard applyChanged(value, at: \.lastAppliedASCIIPunct, action: {
-      ["op": "set_option", "name": EngineOption.asciiPunct.rawValue, "value": value]
-    }) else { return false }
-    optionFlags[.asciiPunct] = value
-    return true
-  }
-
-  private func applyChanged<Value: Equatable>(
-    _ value: Value,
-    at keyPath: ReferenceWritableKeyPath<OwlRustSession, Value>,
-    requiresIdle: Bool = false,
-    action: () -> [String: Any]
-  ) -> Bool {
-    guard value != self[keyPath: keyPath], canApplyPreference(requiresIdle: requiresIdle) else { return true }
-    guard let response = sendAction(action()), response.isOK else { return false }
-    self[keyPath: keyPath] = value
-    if requiresIdle {
-      _ = applyActionResponse(response)
-    }
-    return true
-  }
-
-  private func canApplyPreference(requiresIdle: Bool) -> Bool {
-    let composing = !(input() ?? "").isEmpty || !(composition()?.preedit ?? "").isEmpty
-    return owl_app_keyboard_can_apply(requiresIdle ? 1 : 0, composing ? 1 : 0) != 0
   }
 
   func syncRerankPreferences() {
@@ -842,9 +544,15 @@ class OwlRustSession {
 
   func setOption(_ option: EngineOption, _ value: Bool, notify: Bool = true) {
     if option == .asciiMode || option == .fullShape { dollarFragment.reset() }
+    if option != .asciiMode && option != .fullShape {
+      _ = sendAction(["op": "set_option", "name": option.rawValue, "value": value])
+    }
+    recordOption(option, value, notify: notify)
+  }
+
+  private func recordOption(_ option: EngineOption, _ value: Bool, notify: Bool) {
     let previous = optionFlags[option] ?? false
     optionFlags[option] = value
-    _ = sendAction(["op": "set_option", "name": option.rawValue, "value": value])
     if notify && previous != value {
       ownerEngine?.notifyOptionChanged(sessionID: sessionID, optionName: option.rawValue, value: value)
     }

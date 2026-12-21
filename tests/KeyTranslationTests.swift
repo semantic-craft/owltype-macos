@@ -16,50 +16,54 @@ import XCTest
 
 final class KeyTranslationTests: XCTestCase {
 
-  // MARK: - OwlKeycode.slashSwitchesToEnglish (task 06-30: '/' → English for programming)
-
-  func testSlashSwitchesToEnglishWhenChineseAndBareSlash() {
-    XCTAssertTrue(OwlKeycode.slashSwitchesToEnglish(
-      keycode: UInt32(XK_slash), modifiers: 0, asciiMode: false, symbolMenuEnabled: false))
+  func testHostLiteralUsesThePhysicalFallbackForNonASCIIInput() {
+    let event = keyDown(keyCode: UInt16(kVK_ANSI_A), chars: "ф", ignoring: "ф")
+    XCTAssertEqual(event.hostKey?.0, UInt32(XK_a))
   }
 
-  func testSlashDoesNotSwitchWhenSymbolMenuEnabled() {
-    XCTAssertFalse(OwlKeycode.slashSwitchesToEnglish(
-      keycode: UInt32(XK_slash), modifiers: 0, asciiMode: false, symbolMenuEnabled: true))
+  func testHostLiteralMatchesEngineForShiftAndKeypadOperators() {
+    let shifted = keyDown(keyCode: UInt16(kVK_ANSI_A), chars: "a", ignoring: "a", modifiers: .shift)
+    let divided = keyDown(keyCode: UInt16(kVK_ANSI_KeypadDivide), chars: "/", ignoring: "/")
+    for event in [shifted, divided] {
+      guard case let .keyDown(key, _) = OwlUserActionClassifier.classify(event) else {
+        return XCTFail("missing key")
+      }
+      XCTAssertEqual(event.hostKey?.0, key)
+    }
   }
 
-  func testSlashDoesNotSwitchWhenAlreadyAscii() {
-    // Already English → leave '/' alone (it just types normally).
-    XCTAssertFalse(OwlKeycode.slashSwitchesToEnglish(
-      keycode: UInt32(XK_slash), modifiers: 0, asciiMode: true, symbolMenuEnabled: false))
-  }
+  func testSlashSwitchUsesRawLayoutAndRespectsModifiersAndMenu() throws {
+    let fixture = OwlPreparedEngineFixture()
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer {
+      try? fixture.remove()
+      try? FileManager.default.removeItem(at: root)
+    }
+    let engine = try fixture.makeEngine(sharedSupportURL: XCTUnwrap(Bundle.main.sharedSupportURL), userDataURL: root)
+    let session = engine.createSession()
+    defer { session.destroy() }
+    let settings = OwlKeyboardSettings.live
+    let previous = settings.slashSymbolMenu
+    defer { settings.slashSymbolMenu = previous }
 
-  func testSlashDoesNotSwitchWithControl() {
-    // Control+slash is bound (toggle simplification) — must NOT be hijacked.
-    XCTAssertFalse(OwlKeycode.slashSwitchesToEnglish(
-      keycode: UInt32(XK_slash), modifiers: kControlMask.rawValue, asciiMode: false,
-      symbolMenuEnabled: false))
-  }
-
-  func testSlashDoesNotSwitchWithCommandOrOption() {
-    XCTAssertFalse(OwlKeycode.slashSwitchesToEnglish(
-      keycode: UInt32(XK_slash), modifiers: kSuperMask.rawValue, asciiMode: false,
-      symbolMenuEnabled: false))
-    XCTAssertFalse(OwlKeycode.slashSwitchesToEnglish(
-      keycode: UInt32(XK_slash), modifiers: kAltMask.rawValue, asciiMode: false,
-      symbolMenuEnabled: false))
-  }
-
-  func testSlashStillSwitchesWithCapsLock() {
-    // CapsLock doesn't change '/'; only Ctrl/Alt/Cmd block the switch, not Lock.
-    XCTAssertTrue(OwlKeycode.slashSwitchesToEnglish(
-      keycode: UInt32(XK_slash), modifiers: kLockMask.rawValue, asciiMode: false,
-      symbolMenuEnabled: false))
-  }
-
-  func testNonSlashKeyDoesNotSwitch() {
-    XCTAssertFalse(OwlKeycode.slashSwitchesToEnglish(
-      keycode: UInt32(XK_a), modifiers: 0, asciiMode: false, symbolMenuEnabled: false))
+    func check(_ text: String, _ flags: NSEvent.ModifierFlags = [], ascii: Bool = false,
+               menu: Bool = false, switches: Bool = false) throws {
+      session.clearComposition()
+      session.setOption(.asciiMode, ascii)
+      settings.slashSymbolMenu = menu
+      let event = keyDown(keyCode: UInt16(kVK_ANSI_Slash), chars: text, ignoring: text, modifiers: flags)
+      let result = try XCTUnwrap(session.route(.init(event)))
+      XCTAssertEqual(result.slash, switches, "text=\(text), flags=\(flags), ascii=\(ascii), menu=\(menu)")
+      XCTAssertEqual(session.option(.asciiMode), switches || ascii)
+    }
+    try check("/", switches: true)
+    try check("/", menu: true)
+    try check("/", ascii: true)
+    try check("/", .control)
+    try check("/", .command)
+    try check("/", .option)
+    try check("/", .capsLock, switches: true)
+    try check("a")
   }
 
   // MARK: - classify: keyDown

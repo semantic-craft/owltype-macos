@@ -72,6 +72,13 @@ pub struct ActParams {
     pub params: Option<BTreeMap<String, Value>>,
 }
 
+fn string_field<'a>(
+    map: &'a BTreeMap<String, Value>,
+    name: &'static str,
+) -> Result<&'a str, &'static str> {
+    map.get(name).and_then(Value::as_str).ok_or(name)
+}
+
 impl ActParams {
     pub fn validate(&self) -> Result<(), &'static str> {
         match self.action {
@@ -104,7 +111,7 @@ impl ActParams {
 
     fn validate_keyboard_option(&self) -> Result<(), &'static str> {
         let map = self.fields(&["key", "value"])?;
-        let key = map.get("key").and_then(Value::as_str).ok_or("key")?;
+        let key = string_field(map, "key")?;
         let value = map.get("value").ok_or("value")?;
         let one_of = |choices: &[&str]| value.as_str().is_some_and(|v| choices.contains(&v));
         let valid = match key {
@@ -121,10 +128,7 @@ impl ActParams {
 
     fn validate_app_english(&self) -> Result<(), &'static str> {
         let map = self.fields(&["bundleId", "enabled"])?;
-        let bundle = map
-            .get("bundleId")
-            .and_then(Value::as_str)
-            .ok_or("bundleId")?;
+        let bundle = string_field(map, "bundleId")?;
         let bundle_ok = (1..=128).contains(&bundle.len())
             && bundle
                 .bytes()
@@ -141,13 +145,13 @@ impl ActParams {
 
     fn validate_pin(&self) -> Result<(), &'static str> {
         let map = self.fields(&["code", "text", "traditional"])?;
-        let code = map.get("code").and_then(Value::as_str).ok_or("code")?;
+        let code = string_field(map, "code")?;
         let code_ok =
             (1..=64).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_lowercase());
         if !code_ok {
             return Err("code");
         }
-        let text = map.get("text").and_then(Value::as_str).ok_or("text")?;
+        let text = string_field(map, "text")?;
         let text_ok = (1..=64).contains(&text.chars().count())
             && !text.trim().is_empty()
             && text.chars().all(|c| !c.is_control());

@@ -169,55 +169,35 @@ impl Request {
             .ok_or_else(|| CallError::UnknownMethod(self.method.clone()))?;
         let params = self.params.clone();
         let call = match method {
-            Method::Hello => {
-                let params: HelloParams = required(params)?;
-                params
-                    .validate()
-                    .map_err(|field| CallError::InvalidParams(field.to_owned()))?;
-                Call::Hello(params)
-            }
+            Method::Hello => Call::Hello(required(params)?),
             Method::OwltypeStatus => none(params, Call::OwltypeStatus)?,
             Method::TemplatesList => none(params, Call::TemplatesList)?,
             Method::TemplateGet => Call::TemplateGet(required(params)?),
             Method::TemplateRender => Call::TemplateRender(required(params)?),
-            Method::DeliverText => {
-                let params: DeliverParams = required(params)?;
-                params
-                    .validate()
-                    .map_err(|field| CallError::InvalidParams(field.to_owned()))?;
-                Call::DeliverText(params)
-            }
-            Method::OwltypeSnapshot => {
-                let params: SnapshotParams = match params {
-                    None => SnapshotParams::default(),
-                    Some(value) => serde_json::from_value(value)
-                        .map_err(|error| CallError::InvalidParams(error.to_string()))?,
-                };
-                params
-                    .validate()
-                    .map_err(|field| CallError::InvalidParams(field.to_owned()))?;
-                Call::OwltypeSnapshot(params)
-            }
-            Method::OwltypeQuery => {
-                let params: QueryParams = required(params)?;
-                params
-                    .validate()
-                    .map_err(|field| CallError::InvalidParams(field.to_owned()))?;
-                Call::OwltypeQuery(params)
-            }
-            Method::OwltypeAct => {
-                let params: ActParams = required(params)?;
-                params
-                    .validate()
-                    .map_err(|field| CallError::InvalidParams(field.to_owned()))?;
-                Call::OwltypeAct(params)
-            }
+            Method::DeliverText => Call::DeliverText(required(params)?),
+            Method::OwltypeSnapshot => Call::OwltypeSnapshot(
+                params.map(decode_params).transpose()?.unwrap_or_default(),
+            ),
+            Method::OwltypeQuery => Call::OwltypeQuery(required(params)?),
+            Method::OwltypeAct => Call::OwltypeAct(required(params)?),
         };
+        call.validate().map_err(|field| CallError::InvalidParams(field.to_owned()))?;
         Ok(call)
     }
 }
 
 impl Call {
+    fn validate(&self) -> Result<(), &'static str> {
+        match self {
+            Self::Hello(p) => p.validate(),
+            Self::DeliverText(p) => p.validate(),
+            Self::OwltypeSnapshot(p) => p.validate(),
+            Self::OwltypeQuery(p) => p.validate(),
+            Self::OwltypeAct(p) => p.validate(),
+            Self::OwltypeStatus | Self::TemplatesList | Self::TemplateGet(_) | Self::TemplateRender(_) => Ok(()),
+        }
+    }
+
     pub fn method(&self) -> Method {
         match self {
             Call::Hello(_) => Method::Hello,
@@ -239,6 +219,10 @@ fn to_value<T: Serialize>(value: &T) -> Value {
 
 fn required<T: for<'de> Deserialize<'de>>(params: Option<Value>) -> Result<T, CallError> {
     let params = params.ok_or_else(|| CallError::InvalidParams("params".to_owned()))?;
+    decode_params(params)
+}
+
+fn decode_params<T: for<'de> Deserialize<'de>>(params: Value) -> Result<T, CallError> {
     serde_json::from_value(params).map_err(|error| CallError::InvalidParams(error.to_string()))
 }
 
@@ -278,7 +262,7 @@ impl Component {
 }
 
 impl HelloParams {
-    pub fn validate(&self) -> Result<(), &'static str> {
+    fn validate(&self) -> Result<(), &'static str> {
         if !self.helper.within_limits() {
             return Err("helper");
         }

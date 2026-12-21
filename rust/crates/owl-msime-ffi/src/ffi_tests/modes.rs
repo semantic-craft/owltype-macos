@@ -291,7 +291,9 @@ fn legacy_host_migration_preserves_user_quick_phrase_state() {
     fs::create_dir_all(&staged_dir).unwrap();
     let staged = staged_dir.join("msime-pinyin.db");
     fs::copy(&db_path, &staged).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    // Make the staged copy newer even on filesystems with coarse timestamps.
+    fs::File::options().write(true).open(&db_path).unwrap()
+        .set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
     let conn = Connection::open(&staged).unwrap();
     for weight in [101, 100] {
         conn.execute(
@@ -816,5 +818,75 @@ fn wubi_code_hint_off_hides_native_codes_while_preserving_lookup_and_wildcard_an
         .find(|candidate| candidate.text == "潮流")
         .expect("潮流 in i candidates");
     assert_eq!(chaoliu.comment.as_deref(), Some("fiy"));
+    owl_msime_session_destroy(session);
+}
+
+#[test]
+fn schema_and_preferences_rebuild_once_and_reject_invalid_updates_intact() {
+    let tmp = TempDir::new().unwrap();
+    let db = tmp.path().join("pinyin.db");
+    build_minimal_test_pinyin_db(&db);
+    let db = CString::new(db.to_str().unwrap()).unwrap();
+    let session = owl_msime_session_create(db.as_ptr(), std::ptr::null(), std::ptr::null(), 5);
+    assert!(!session.is_null());
+    let configure = r#"{"op":"configure","mode":"chinese","scheme":"xiaohe","page_size":7,
+        "mask":1,"options":{"wubi_z_wildcard":true,"pinyin_autocorrect":true}}"#;
+    let frame = call_action(session, configure);
+    assert!(frame.ok, "{:?}", frame.error);
+    assert_eq!(frame.page_size, 7);
+    assert!(call_action(session, configure).ok);
+    assert!(call_action(session, r#"{"op":"insert","ch":"n"}"#).ok);
+    assert!(!call_action(session, r#"{"op":"configure","mode":"typo","scheme":"quanpin","page_size":3}"#).ok);
+    assert!(!call_action(session, r#"{"op":"configure","mode":"wubi","scheme":"custom","page_size":3}"#).ok);
+    assert_eq!(call_snapshot(session).raw_input, "n");
+    with_session(session, |s| {
+        assert_eq!(s.rebuilds, 1);
+        assert_eq!(s.input_mode, "chinese");
+        assert_eq!(s.pinyin_scheme, "xiaohe");
+        assert_eq!(s.page_size, 7);
+        assert!(s.options.wubi_z_wildcard && s.options.autocorrect_neighbor);
+    }).unwrap();
+    owl_msime_session_destroy(session);
+}
+
+#[test]
+fn raw_keys_route_layout_dollars_shift_caps_and_slash() {
+    let tmp = TempDir::new().unwrap();
+    let db = tmp.path().join("pinyin.db");
+    build_minimal_test_pinyin_db(&db);
+    let db = CString::new(db.to_str().unwrap()).unwrap();
+    let session = owl_msime_session_create(db.as_ptr(), std::ptr::null(), std::ptr::null(), 5);
+    let mut event = OwlMsimeKeyEvent { event_type: 10, shift_switch: true, linear: true, ..Default::default() };
+    let send = |e| call_json(owl_msime_session_key_json(session, e));
+    let key = |character: char| OwlMsimeKeyEvent {
+        characters: character as u32,
+        ignoring: character as u32,
+        ..event
+    };
+    assert_eq!(send(key('n'))["frame"]["raw_input"], "n");
+    assert_eq!(send(key('i'))["frame"]["raw_input"], "ni");
+    let dollar = send(key('$'));
+    assert_eq!(dollar["frame"]["committed_text"], "你");
+    assert_eq!(dollar["literal"], true);
+    assert_eq!(send(OwlMsimeKeyEvent { fragment: true, ..key('1') })["literal"], true);
+    let caps = OwlMsimeKeyEvent {
+        event_type: 12, key_code: 0x39, flags: 1 << 16, fragment: true,
+        shift_switch: false, ..event
+    };
+    assert_eq!(send(caps)["fragment"], false);
+    assert_eq!(send(key('n'))["frame"]["raw_input"], "n");
+    assert_eq!(send(key('/'))["slash"], true);
+    event.event_type = 12;
+    event.key_code = 0x38;
+    event.flags = 1 << 17;
+    assert_eq!(send(event)["armed"], true);
+    event.armed = true;
+    event.last_flags = event.flags;
+    event.flags = 0;
+    assert_eq!(send(event)["ascii"], true);
+    event.key_code = 0x39;
+    event.last_flags = 0;
+    event.flags = 1 << 16;
+    assert_eq!(send(event)["handled"], true);
     owl_msime_session_destroy(session);
 }
