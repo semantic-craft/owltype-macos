@@ -165,7 +165,7 @@ char *owl_msime_host_effect_call(uint32_t abi_version, const uint8_t *request, s
 
 typedef struct OwlAppSession OwlAppSession;
 OwlAppSession *owl_app_session_new(uint32_t version, const uint8_t *request, size_t length, char **response);
-char *owl_app_session_call(OwlAppSession *session, const uint8_t *request, size_t length, const OwlAppSession *index);
+char *owl_app_session_call(OwlAppSession *session, const uint8_t *request, size_t length);
 void owl_app_session_free(OwlAppSession *session);
 
 #ifdef __cplusplus

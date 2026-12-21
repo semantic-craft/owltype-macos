@@ -105,12 +105,7 @@ impl AppSession {
         }
     }
 
-    pub fn event(
-        &mut self,
-        event: &str,
-        args: Value,
-        index: Option<&AppSession>,
-    ) -> Result<Value, String> {
+    pub fn event(&mut self, event: &str, args: Value) -> Result<Value, String> {
         match self {
             Self::Pins(pins) => pins.event(event, args),
             Self::TextInserter(state) => state.event(event, args),
@@ -139,13 +134,7 @@ impl AppSession {
             Self::Delivery(delivery) => delivery.event(event, args),
             Self::AgentDelivery(coord) => coord.event(event, args),
             Self::Focus(focus) => focus.event(event, args),
-            Self::Template(state) => {
-                let index = match index {
-                    Some(Self::Template(index)) => Some(index),
-                    _ => None,
-                };
-                state.event(event, args, index)
-            }
+            Self::Template(state) => state.event(event, args),
         }
     }
 }
@@ -168,25 +157,23 @@ mod provider_call_tests {
             );
             let args = json!({"purpose":purpose});
             let mut call = AppSession::create("providerCall", args.clone()).unwrap();
-            assert_eq!(call.event("next", Value::Null, None).unwrap(), true);
+            assert_eq!(call.event("next", Value::Null).unwrap(), true);
             assert_eq!(
-                call.event("retry", json!({"retryable":false}), None)
-                    .unwrap(),
+                call.event("retry", json!({"retryable":false})).unwrap(),
                 false
             );
             assert_eq!(
-                call.event("retry", json!({"retryable":true}), None)
-                    .unwrap(),
+                call.event("retry", json!({"retryable":true})).unwrap(),
                 attempts == 2
             );
-            assert_eq!(call.event("next", Value::Null, None).unwrap(), false);
+            assert_eq!(call.event("next", Value::Null).unwrap(), false);
 
             let mut cancelled = AppSession::create("providerCall", args).unwrap();
-            assert_eq!(cancelled.event("cancel", Value::Null, None).unwrap(), false);
-            assert_eq!(cancelled.event("next", Value::Null, None).unwrap(), false);
+            assert_eq!(cancelled.event("cancel", Value::Null).unwrap(), false);
+            assert_eq!(cancelled.event("next", Value::Null).unwrap(), false);
             assert_eq!(
                 cancelled
-                    .event("retry", json!({"retryable":true}), None)
+                    .event("retry", json!({"retryable":true}))
                     .unwrap(),
                 false
             );

@@ -15,13 +15,13 @@ final class OwlDynamicAutomaticTests: XCTestCase {
 
   /// Drive the production recognizer, preserving exactly the text that reached its mark branch.
   private func source(_ entry: OwlTemplateEntry, delimiter: String? = nil) throws -> OwlAutomaticExpansionInvocationSource {
-    let index = try OwlAutomaticExpansionIndex(entries: [entry])
-    let recognizer = OwlAutomaticExpansionRecognizer()
+    let runtime = try automaticRuntime(entries: [entry])
+    let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
     var marked = ""
     var terminal: OwlAutomaticExpansionRecognizer.Step?
     let characters = Array(entry.trigger ?? "").map(String.init) + (delimiter.map { [$0] } ?? [])
     for text in characters {
-      let step = recognizer.consume(.text(text), index: index, canStart: true)
+      let step = recognizer.consume(.text(text))
       switch step {
       case .mark(let text): marked = text
       case .invoke: terminal = step
@@ -29,7 +29,9 @@ final class OwlDynamicAutomaticTests: XCTestCase {
       }
     }
     XCTAssertFalse(recognizer.isRecognizing)
-    return try XCTUnwrap(OwlAutomaticExpansionInvocationSource(step: XCTUnwrap(terminal), start: 7, markedText: marked))
+    let match = try XCTUnwrap(terminal?.source)
+    XCTAssertEqual(match.markedText, marked)
+    return match
   }
 
   private func context(_ clipboard: String = "中😀e\u{301}") -> OwlTemplateEngine.FrozenContext {
@@ -42,7 +44,6 @@ final class OwlDynamicAutomaticTests: XCTestCase {
     let source = try source(entry("{clipboard}"))
     XCTAssertEqual(source.originalInput, ";;dynamic")
     XCTAssertEqual(source.markedText, ";;dynami")
-    XCTAssertEqual(source.markedRange, NSRange(location: 7, length: 8))
     XCTAssertEqual(source.trailingText, "")
   }
 
@@ -52,33 +53,19 @@ final class OwlDynamicAutomaticTests: XCTestCase {
         let source = try source(entry("{clipboard}", mode: mode), delimiter: delimiter)
         XCTAssertEqual(source.originalInput, ";;dynamic" + delimiter)
         XCTAssertEqual(source.markedText, ";;dynamic")
-        XCTAssertEqual(source.markedRange, NSRange(location: 7, length: 9))
         XCTAssertEqual(source.trailingText, mode == .delimiterKeep ? delimiter : "")
       }
     }
   }
 
-  func testHandoffRejectsWrongMarkRangeOrNonInvocationAndPendingEntry() {
-    let entry = entry("{clipboard}")
-    let step = OwlAutomaticExpansionRecognizer.Step.invoke(entry, trigger: ";;dynamic")
-    XCTAssertNil(OwlAutomaticExpansionInvocationSource(step: step, start: 7, markedText: ";;dynamic"))
-    XCTAssertNil(OwlAutomaticExpansionInvocationSource(step: step, start: NSNotFound, markedText: ";;dynami"))
-    XCTAssertNil(OwlAutomaticExpansionInvocationSource(step: step, start: Int.max - 2, markedText: ";;dynami"))
-    XCTAssertNil(OwlAutomaticExpansionInvocationSource(step: .mark(";;dynami"), start: 7, markedText: ";;dynami"))
-    XCTAssertNil(OwlAutomaticExpansionInvocationSource(step: .invoke(entry, trigger: ";;other"), start: 7, markedText: ";;othe"))
-    var pending = entry
-    pending.reviewState = .pending
-    XCTAssertNil(OwlAutomaticExpansionInvocationSource(step: .invoke(pending, trigger: ";;dynamic"), start: 7, markedText: ";;dynami"))
-  }
-
   func testPendingDynamicTemplatesNeverMatchEvenWithAutomaticFlag() throws {
     var pending = entry("{clipboard}{date}{argument name=purpose}")
     pending.reviewState = .pending
-    let index = try OwlAutomaticExpansionIndex(entries: [pending])
-    XCTAssertTrue(index.isEmpty)
-    let recognizer = OwlAutomaticExpansionRecognizer()
+    let runtime = try automaticRuntime(entries: [pending])
+    XCTAssertTrue(runtime.index.isEmpty)
+    let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
     for text in ";;dynamic" {
-      XCTAssertEqual(recognizer.consume(.text(String(text)), index: index, canStart: true), .passThrough)
+      XCTAssertEqual(recognizer.consume(.text(String(text))), .passThrough)
     }
     XCTAssertFalse(recognizer.isRecognizing)
   }
@@ -96,20 +83,20 @@ final class OwlDynamicAutomaticTests: XCTestCase {
     let short = entry("{clipboard}")
     var longer = entry("{date}")
     longer.trigger = ";;dynamic_more"
-    XCTAssertThrowsError(try OwlAutomaticExpansionIndex(entries: [short, longer]))
-    XCTAssertThrowsError(try OwlAutomaticExpansionIndex(entries: [longer, short]))
-    XCTAssertThrowsError(try OwlAutomaticExpansionIndex(entries: [short, short]))
+    XCTAssertThrowsError(try automaticRuntime(entries: [short, longer]))
+    XCTAssertThrowsError(try automaticRuntime(entries: [longer, short]))
+    XCTAssertThrowsError(try automaticRuntime(entries: [short, short]))
     var delimited = short
     delimited.expansionMode = .delimiterDrop
-    XCTAssertNoThrow(try OwlAutomaticExpansionIndex(entries: [delimited, longer]))
-    XCTAssertNoThrow(try OwlAutomaticExpansionIndex(entries: [longer, delimited]))
+    XCTAssertNoThrow(try automaticRuntime(entries: [delimited, longer]))
+    XCTAssertNoThrow(try automaticRuntime(entries: [longer, delimited]))
   }
 
   func testCompleteMatchFreezesOnceAndUsesSameInvocationForPreviewAndConfirmation() throws {
     for mode in [OwlTemplateEntry.ExpansionMode.immediate, .delimiterKeep, .delimiterDrop] {
       let entry = entry("{date format=yyyy-MM-dd}|{clipboard}|{argument name=purpose}|{clipboard}", mode: mode)
-      let index = try OwlAutomaticExpansionIndex(entries: [entry])
-      let recognizer = OwlAutomaticExpansionRecognizer()
+      let runtime = try automaticRuntime(entries: [entry])
+      let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
       var reads = 0
       var requested: Set<OwlTemplateEngine.Requirement> = []
       var captured = context()
@@ -118,21 +105,22 @@ final class OwlDynamicAutomaticTests: XCTestCase {
       var delivered: [OwlTemplateInvocation.Result] = []
       var copies = 0
       for text in ";;dynami" {
-        guard case .mark(let next) = recognizer.consume(.text(String(text)), index: index, canStart: true) else {
+        guard case .mark(let next) = recognizer.consume(.text(String(text))) else {
           return XCTFail("partial trigger must remain marked")
         }
         marked = next
       }
       XCTAssertNil(invocation)
       XCTAssertEqual(reads, 0)
-      var step = recognizer.consume(.text("c"), index: index)
+      var step = recognizer.consume(.text("c"))
       if mode != .immediate {
         guard case .mark(let next) = step else { return XCTFail("delimiter mode must wait") }
         marked = next
         XCTAssertEqual(reads, 0)
-        step = recognizer.consume(.text("\n"), index: index)
+        step = recognizer.consume(.text("\n"))
       }
-      let source = try XCTUnwrap(OwlAutomaticExpansionInvocationSource(step: step, start: 0, markedText: marked))
+      let source = try XCTUnwrap(step.source)
+      XCTAssertEqual(source.markedText, marked)
       invocation = OwlTemplateInvocation(content: .template(source.entry),
         broker: OwlPanelInsertionBroker(pasteboardWrite: { _ in copies += 1; return true }),
         deliver: { delivered.append($0); return .attemptedUnverified }, trailingText: source.trailingText,
@@ -187,37 +175,51 @@ final class OwlDynamicAutomaticTests: XCTestCase {
     }
   }
 
-  func testInvocationValidityCannotReviveAfterObservedSourceChange() {
-    var current = true
-    var checks = 0
-    let validity = OwlAutomaticExpansionInvocationValidity(binding: ["current": "true"]) {
-      checks += 1
-      return ["current": String(current)]
+  func testInvocationCannotReviveAfterAppModePolicyOrEntryChange() throws {
+    let item = entry("{clipboard}")
+    let engine = FakeEngineSession(input: "")
+    for change in ["app", "ascii", "schema", "policy", "entry"] {
+      let runtime = try automaticRuntime(entries: [item])
+      let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+      var step = OwlAutomaticExpansionRecognizer.Step.passThrough
+      for char in ";;dynamic" { step = recognizer.consume(.text(String(char))) }
+      let match = try XCTUnwrap(step.source)
+      func valid(_ app: String = "test.host", schema: String = "rime_ice") -> Bool {
+        match.isValid(engine: engine, schema: schema, bundleID: app)
+      }
+      try runtime.publish(entries: [item, OwlTemplateEntry(title: "other", body: "other")], enabled: true, disabledBundleIDs: [])
+      XCTAssertTrue(match.isValid(engine: engine, schema: "rime_ice", bundleID: nil))
+      XCTAssertTrue(valid())
+      switch change {
+      case "app": XCTAssertFalse(valid("another.host"))
+      case "ascii":
+        engine.setOption(.asciiMode, true)
+        XCTAssertFalse(valid())
+        engine.setOption(.asciiMode, false)
+      case "schema": XCTAssertFalse(valid(schema: "wubi86"))
+      case "policy": try runtime.publish(entries: [item], enabled: true, disabledBundleIDs: ["TEST.HOST"])
+      default:
+        var edited = item
+        edited.body = "{date}"
+        try runtime.publish(entries: [edited], enabled: true, disabledBundleIDs: [])
+      }
+      try runtime.publish(entries: [item], enabled: true, disabledBundleIDs: [])
+      XCTAssertFalse(valid(), change)
     }
-    XCTAssertTrue(validity.isValid())
-    current = false
-    XCTAssertFalse(validity.isValid())
-    current = true
-    XCTAssertFalse(validity.isValid())
-    XCTAssertEqual(checks, 2)
   }
 
   func testLiveInvocationWithUnverifiedHostDeliveryRetainsResultAndCopiesOnDemand() throws {
     let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
     defer { controller.destroySession() }
-    let client = HabitsTextClient(); client.appID = "com.apple.TextEdit"
-    let source = OwlTemplateHostDelivery.AutomaticSource(
-      originalInput: ";;dynamic",
-      markedRange: NSRange(location: 0, length: 9),
-      markedText: ";;dynamic",
-      isValid: { true }
-    )
-    let delivery = OwlTemplateHostDelivery(
-      controller: controller,
-      client: client,
-      automaticSource: source,
-      boundApplication: .current
-    )
+    let client = HabitsTextClient()
+    client.appID = "test.host"
+    controller.client = client
+    let engine = FakeEngineSession(input: "", optionState: [.asciiMode: true])
+    let match = try source(entry("{argument name=purpose}", mode: .delimiterKeep), delimiter: " ")
+    let delivery = OwlTemplateHostDelivery(controller: controller, client: client,
+      boundApplication: .current, environment: .init(hostApp: .init(bundleIdentifier: client.appID),
+        preeditAutomaticValidity: { match.isValid(engine: engine, schema: "rime_ice", bundleID: client.appID) },
+        privacy: { OwlClientPrivacyState() }, paste: { _ in XCTFail("Stale match must not paste"); return false }))
     var copies: [String] = []
     let broker = OwlPanelInsertionBroker(
       captureFrontmost: { nil },
@@ -226,10 +228,10 @@ final class OwlDynamicAutomaticTests: XCTestCase {
     )
     var presented = 0; var finished = 0
     let call = OwlTemplateInvocation(
-      content: .template(entry("{argument name=purpose}", mode: .delimiterDrop)),
+      content: .template(match.entry),
       broker: broker,
       delivery: delivery,
-      prepareAutomaticSource: true,
+      trailingText: match.trailingText,
       onFinish: { finished += 1 },
       captureContext: { _ in self.context() }
     )
@@ -237,12 +239,12 @@ final class OwlDynamicAutomaticTests: XCTestCase {
     call.start { _ in presented += 1 }
     XCTAssertEqual(presented, 1)
     XCTAssertTrue(call.confirm(values: ["n:purpose": "result"]))
-    XCTAssertEqual(call.outcome, .notAttempted(.originalNotPreserved))
-    XCTAssertEqual(call.retainedResult, .init(text: "result", cursorOffset: nil))
+    XCTAssertEqual(call.outcome, .notAttempted(.targetChanged))
+    XCTAssertEqual(call.retainedResult, .init(text: "result ", cursorOffset: nil))
     XCTAssertEqual(client.text.string, "")
     XCTAssertTrue(copies.isEmpty)
     XCTAssertTrue(call.copyResult())
-    XCTAssertEqual(copies, ["result"])
+    XCTAssertEqual(copies, ["result "])
     XCTAssertEqual(finished, 1)
     call.cancel()
     XCTAssertEqual(finished, 1)

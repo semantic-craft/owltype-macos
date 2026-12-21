@@ -74,6 +74,25 @@ final class OwlTemplateHostDeliveryTests: XCTestCase {
     XCTAssertEqual(keyEventReads, 1)
   }
 
+  func testFieldCaptureRejectsGenerationChangesDuringRead() throws {
+    let app = try runningHost()
+    let field = OwlTemplateHostDelivery.Field(element: AXUIElementCreateApplication(app.processIdentifier), isSecure: false)
+    for generation in [\OwlInputController.hostEventGeneration, \OwlInputController.templateHostGeneration] {
+      let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+      defer { controller.destroySession() }
+      let delivery = OwlTemplateHostDelivery(controller: controller, client: nil, boundApplication: app,
+        environment: .init(hostApp: .init(bundleIdentifier: "com.google.Chrome"),
+          focusedField: { _ in
+            controller[keyPath: generation] &+= 1
+            return field
+          }, privacy: { OwlClientPrivacyState() },
+          paste: { _ in XCTFail("Do not write after a reentrant field change"); return false }))
+      var result: OwlTemplateDeliveryOutcome?
+      delivery.deliver(.init(text: "snippet")) { result = $0 }
+      XCTAssertEqual(result, .notAttempted(.targetChanged))
+    }
+  }
+
   func testActivationRegistryFollowsIMKActivation() throws {
     let first = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
     let second = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))

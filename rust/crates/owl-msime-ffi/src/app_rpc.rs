@@ -31,10 +31,6 @@ enum AppRequest {
         rule: String,
         args: Value,
     },
-    TemplateSessionRule {
-        rule: String,
-        args: Value,
-    },
     AgentRule {
         rule: String,
         #[serde(default)]
@@ -188,9 +184,6 @@ fn app_dispatch(bytes: &[u8]) -> Value {
             owl_app_core::client_capability::evaluate(&input)
         }
         AppRequest::UserDataRule { rule, args } => owl_app_core::user_data::rule(&rule, args),
-        AppRequest::TemplateSessionRule { rule, args } => {
-            session::rule(&rule, args)
-        }
         AppRequest::AgentRule { rule, args } => match owl_app_core::agent::rule(&rule, args) {
             Ok(value) => value,
             Err(code) => return app_error(&code),
@@ -535,27 +528,20 @@ pub unsafe extern "C" fn owl_app_session_new(
 ///
 /// # Safety
 /// A non-null `session` must be a live handle from `owl_app_session_new` with exclusive
-/// access for this call. A non-null `index` different from `session` must be a live
-/// session kept immutable during the call. A non-null `request` must name `length` initialized,
-/// readable bytes within a single allocation, not mutated for the duration of the call.
+/// access for this call. A non-null `request` must name `length` initialized, readable bytes
+/// within a single allocation, not mutated for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn owl_app_session_call(
     session: *mut AppSession,
     request: *const u8,
     length: usize,
-    index: *const AppSession,
 ) -> *mut c_char {
     let response = catch_unwind(AssertUnwindSafe(|| {
-        if session.is_null()
-            || request.is_null()
-            || length == 0
-            || length > isize::MAX as usize
-            || std::ptr::eq(session, index)
-        {
+        if session.is_null() || request.is_null() || length == 0 || length > isize::MAX as usize {
             return app_error("invalid_request");
         }
         let limit = match unsafe { &*session } {
-            AppSession::Template(session::Session::Runtime(_)) => usize::MAX,
+            AppSession::Template(session::Session::AutomaticExpansion(_)) => usize::MAX,
             AppSession::Template(session::Session::Invocation(_)) => 4 * 1024 * 1024,
             _ => APP_MAX_REQUEST,
         };
@@ -567,11 +553,9 @@ pub unsafe extern "C" fn owl_app_session_call(
         else {
             return app_error("invalid_request");
         };
-        match unsafe { &mut *session }.event(
-            value["event"].as_str().unwrap_or(""),
-            value["args"].clone(),
-            unsafe { index.as_ref() },
-        ) {
+        match unsafe { &mut *session }
+            .event(value["event"].as_str().unwrap_or(""), value["args"].clone())
+        {
             Ok(value) => json!({"ok": true, "value": value}),
             Err(code) => app_error(&code),
         }

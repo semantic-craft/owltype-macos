@@ -4,28 +4,16 @@ import Carbon
 /// Binds an in-flight preedit automatic trigger to the active IMK client and session.
 final class OwlAutomaticExpansionTarget {
   weak var client: IMKTextInput?
-  let start: Int
-  let sessionID: UInt64
   let asciiMode: Bool
   let replayKeycode: UInt32
   let replayModifiers: UInt32
   var markedText = ""
-  private let binding: OwlAppSession
 
-  init(client: IMKTextInput, start: Int = 0, sessionID: UInt64, asciiMode: Bool, revision: UInt64,
-       replayKeycode: UInt32, replayModifiers: UInt32) {
-    binding = try! OwlAppSession("binding", args: ["session": String(sessionID), "ascii": String(asciiMode),
-      "revision": String(revision), "allowed": "true", "input": ""])
+  init(client: IMKTextInput, asciiMode: Bool, replayKeycode: UInt32, replayModifiers: UInt32) {
     self.client = client
-    self.start = start
-    self.sessionID = sessionID
     self.asciiMode = asciiMode
     self.replayKeycode = replayKeycode
     self.replayModifiers = replayModifiers
-  }
-  func isCurrent(sessionID: UInt64?, asciiMode: Bool?, revision: UInt64, allowed: Bool, input: String?) -> Bool {
-    binding.call("binding", ["session": sessionID.map(String.init) ?? "", "ascii": asciiMode.map(String.init) ?? "",
-      "revision": String(revision), "allowed": String(allowed), "input": input ?? ""])
   }
 }
 
@@ -33,37 +21,33 @@ extension OwlInputController {
   /// Called before the existing hotkeys. Uses IMK marked text directly without IMK readback or AX.
   func handleAutomaticExpansion(_ event: NSEvent) -> Bool {
     guard event.type == .keyDown else { return false }
+    let key = OwlKeyEvent(event: event, lastModifiers: [])
+    let input = OwlAutomaticExpansionEventInput.classify(key)
+    // #464: reject ordinary input before privacy, host, engine or session calls.
+    guard automaticRecognizer.accepts(input) else { return false }
     let privacy = privacyStateProvider()
-    guard !privacy.isSecureInputEnabled, !privacy.isPasswordLike else {
-      if automaticRecognizer.isRecognizing { discardAutomaticExpansion() }
+    guard !privacy.isSecureInputEnabled, !privacy.isPasswordLike, let client else {
+      discardAutomaticExpansion()
       return false
     }
-    let runtime = OwlAutomaticExpansionRuntime.shared
-    let input = OwlAutomaticExpansionEventInput.classify(OwlKeyEvent(event: event, lastModifiers: []))
-
+    guard let engineSession, engineSession.isValid else {
+      finishAutomaticExpansion(replaySemicolon: false)
+      return false
+    }
+    let epoch = automaticEpoch
+    let bundleID = client.bundleIdentifier()
+    guard self.client === client, epoch == automaticEpoch else { return false }
     if automaticRecognizer.isRecognizing {
-      guard let target = automaticTarget, let targetClient = target.client,
-            let client, targetClient === client,
-            target.isCurrent(sessionID: engineSession?.sessionID, asciiMode: engineSession?.option(.asciiMode),
-              revision: runtime.revision, allowed: runtime.allows(bundleID: client.bundleIdentifier()),
-              input: engineSession?.input()) else {
-        finishAutomaticExpansion(replaySemicolon: false)
+      guard automaticTarget?.client === client else {
+        discardAutomaticExpansion()
         return false
       }
     } else {
-      return OwlAutomaticExpansionControllerEntry.start(input: input, bundleID: client?.bundleIdentifier(),
-        runtime: runtime, engineSession: engineSession) {
-        guard let client, let engineSession, preedit.isEmpty else { return false }
-        guard case let .keyDown(replayKeycode, replayModifiers) = OwlUserActionClassifier.classify(
-          OwlKeyEvent(event: event, lastModifiers: [])) else { return false }
-        automaticTarget = OwlAutomaticExpansionTarget(client: client, start: 0,
-          sessionID: engineSession.sessionID, asciiMode: engineSession.option(.asciiMode), revision: runtime.revision,
-          replayKeycode: replayKeycode, replayModifiers: replayModifiers)
-        return applyAutomaticExpansion(automaticRecognizer.consume(input, index: runtime.index, canStart: true))
-      }
+      guard preedit.isEmpty, case let .keyDown(code, modifiers) = OwlUserActionClassifier.classify(key) else { return false }
+      automaticTarget = OwlAutomaticExpansionTarget(client: client, asciiMode: engineSession.option(.asciiMode),
+        replayKeycode: code, replayModifiers: modifiers)
     }
-
-    let step = automaticRecognizer.consume(input, index: runtime.index, canStart: true)
+    let step = automaticRecognizer.consume(input, bundleID: bundleID, engine: engineSession, schema: schemaId)
     return applyAutomaticExpansion(step)
   }
 
@@ -74,7 +58,9 @@ extension OwlInputController {
       return false
     }
     switch step {
-    case .passThrough: return false
+    case .passThrough:
+      automaticTarget = nil
+      return false
     case .mark(let text):
       target.markedText = text
       withAutomaticClientAction {
@@ -89,29 +75,13 @@ extension OwlInputController {
       discardAutomaticExpansion()
       restoreAutomaticText(text, target: target, replaySemicolon: replayPrefix)
       return consumeKey
-    case .invoke:
-      guard let source = OwlAutomaticExpansionInvocationSource(step: step, start: 0, markedText: target.markedText) else {
-        discardAutomaticExpansion()
-        return false
-      }
-      let runtime = OwlAutomaticExpansionRuntime.shared
-      let sessionID = target.sessionID
-      let asciiMode = target.asciiMode
-      let revision = runtime.policyRevision
-      let sourceSchema = schemaId
-      let bundleID = client.bundleIdentifier()
-      let validity = OwlAutomaticExpansionInvocationValidity(binding: [
-        "session": String(sessionID), "ascii": String(asciiMode), "schema": sourceSchema,
-        "revision": String(revision), "allowed": "true", "live": "true"
-      ].merging(runtime.binding(for: source.entry)) { _, new in new }, current: { [weak self] in
-        guard let self, let engineSession = self.engineSession else { return [:] }
-        return ["session": String(engineSession.sessionID), "ascii": String(engineSession.option(.asciiMode)),
-          "schema": self.schemaId, "revision": String(runtime.policyRevision),
-          "allowed": String(runtime.allows(bundleID: bundleID)), "live": String(engineSession.isValid)]
-          .merging(runtime.binding(for: source.entry)) { _, new in new }
-      })
+    case .invoke(let source):
       discardAutomaticExpansion()
-      invokePreeditAutomaticTemplate(source: source, client: client, isValid: { validity.isValid() })
+      invokePreeditAutomaticTemplate(source: source, client: client) { [weak self] in
+        guard let self else { return false }
+        let live = self.client ?? self.engineRuntime.activatedInputController?.client
+        return source.isValid(engine: self.engineSession, schema: self.schemaId, bundleID: live.map { $0.bundleIdentifier() ?? "" })
+      }
       return true
     }
   }

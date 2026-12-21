@@ -11,9 +11,7 @@ fn sse_handles_byte_splits_malformed_lines_and_done() {
     bytes.extend_from_slice(b"[DONE]\ndata: [DO");
     let mut deltas = Vec::new();
     for byte in bytes {
-        let result = stream
-            .event("consume", json!({"bytes":[byte]}), None)
-            .unwrap();
+        let result = stream.event("consume", json!({"bytes":[byte]})).unwrap();
         assert_eq!(result["isFinished"], false);
         assert!(result["failure"].is_null());
         deltas.extend(result["deltas"].as_array().unwrap().iter().cloned());
@@ -21,7 +19,7 @@ fn sse_handles_byte_splits_malformed_lines_and_done() {
     assert_eq!(deltas, [json!("中👩‍⚖️")]);
     let after_done = format!("NE]\r\n\r\n{frame}");
     let result = stream
-        .event("consume", json!({"bytes":after_done.as_bytes()}), None)
+        .event("consume", json!({"bytes":after_done.as_bytes()}))
         .unwrap();
     assert_eq!(result["isFinished"], true);
     assert_eq!(result["deltas"], json!([]));

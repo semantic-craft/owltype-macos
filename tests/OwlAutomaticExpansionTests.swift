@@ -3,7 +3,34 @@ import AppKit
 import Carbon
 @testable import Owltype
 
+func automaticRuntime(entries: [OwlTemplateEntry]) throws -> OwlAutomaticExpansionRuntime {
+  let runtime = OwlAutomaticExpansionRuntime()
+  try runtime.publish(entries: entries, enabled: true, disabledBundleIDs: [])
+  return runtime
+}
+
+extension OwlAutomaticExpansionRecognizer {
+  func consume(_ input: Input) -> Step {
+    let idle = EngineComposition(preedit: "", selStart: 0, selEnd: 0, cursorPos: 0, commitTextPreview: nil,
+      candidates: [], labels: [], pageNo: 0, pageSize: 5, isLastPage: true, highlightedIndex: 0)
+    return consume(input, bundleID: "test.host", engine: FakeEngineSession(composition: idle, input: ""), schema: "rime_ice")
+  }
+}
+
+extension OwlAutomaticExpansionRecognizer.Step {
+  var source: OwlAutomaticExpansionInvocationSource? {
+    guard case .invoke(let source) = self else { return nil }
+    return source
+  }
+}
+
 final class OwlAutomaticExpansionTests: XCTestCase {
+  private func assertMatch(_ step: OwlAutomaticExpansionRecognizer.Step, _ item: OwlTemplateEntry,
+                           original: String, file: StaticString = #filePath, line: UInt = #line) {
+    XCTAssertEqual(step.source?.entry, item, file: file, line: line)
+    XCTAssertEqual(step.source?.originalInput, original, file: file, line: line)
+  }
+
   private func entry(_ trigger: String, body: String = "  正文\n\t🙂{clipboard}  ",
                      mode: OwlTemplateEntry.ExpansionMode = .immediate) -> OwlTemplateEntry {
     var entry = OwlTemplateEntry(title: "合成测试", body: body)
@@ -15,105 +42,82 @@ final class OwlAutomaticExpansionTests: XCTestCase {
 
   func testImmediateMatchPreservesBodyAndConsumesLastKeyExactlyOnce() throws {
     let entry = entry(";;Ab_1-")
-    let index = try OwlAutomaticExpansionIndex(entries: [entry])
-    let recognizer = OwlAutomaticExpansionRecognizer()
+    let runtime = try automaticRuntime(entries: [entry])
+    let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
     for char in ";;Ab_1" {
-      XCTAssertEqual(recognizer.consume(.text(String(char)), index: index, canStart: true), .mark(recognizer.buffer))
+      XCTAssertEqual(recognizer.consume(.text(String(char))), .mark(recognizer.buffer))
     }
-    XCTAssertEqual(recognizer.consume(.text("-"), index: index), .invoke(entry, trigger: ";;Ab_1-"))
+    assertMatch(recognizer.consume(.text("-")), entry, original: ";;Ab_1-")
     XCTAssertFalse(recognizer.isRecognizing)
-    XCTAssertEqual(recognizer.consume(.text("x"), index: index), .passThrough)
+    XCTAssertEqual(recognizer.consume(.text("x")), .passThrough)
     XCTAssertNil(recognizer.takePending())
   }
 
   func testSingleSemicolonReturnsToOriginalPunctuationBeforeCurrentKey() throws {
-    let index = try OwlAutomaticExpansionIndex(entries: [entry(";;a")])
-    let recognizer = OwlAutomaticExpansionRecognizer()
-    XCTAssertEqual(recognizer.consume(.text(";"), index: index, canStart: true), .mark(";"))
-    XCTAssertEqual(recognizer.consume(.text("x"), index: index),
+    let runtime = try automaticRuntime(entries: [entry(";;a")])
+    let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+    XCTAssertEqual(recognizer.consume(.text(";")), .mark(";"))
+    XCTAssertEqual(recognizer.consume(.text("x")),
                    .restore(";", replaySemicolon: true, consumeKey: false))
     XCTAssertNil(recognizer.takePending())
   }
 
   func testNoMatchAndInvalidCharacterRestoreWithoutDoubleTyping() throws {
-    let index = try OwlAutomaticExpansionIndex(entries: [entry(";;abc")])
-    let recognizer = OwlAutomaticExpansionRecognizer()
-    for char in ";;a" { _ = recognizer.consume(.text(String(char)), index: index, canStart: true) }
-    XCTAssertEqual(recognizer.consume(.text("z"), index: index),
+    let runtime = try automaticRuntime(entries: [entry(";;abc")])
+    let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+    for char in ";;a" { _ = recognizer.consume(.text(String(char))) }
+    XCTAssertEqual(recognizer.consume(.text("z")),
                    .restore(";;az", replaySemicolon: false, consumeKey: true))
-    for char in ";;a" { _ = recognizer.consume(.text(String(char)), index: index, canStart: true) }
-    XCTAssertEqual(recognizer.consume(.text("?"), index: index),
+    for char in ";;a" { _ = recognizer.consume(.text(String(char))) }
+    XCTAssertEqual(recognizer.consume(.text("?")),
                    .restore(";;a", replaySemicolon: false, consumeKey: false))
   }
 
   func testBackspaceOnlyEditsOwnedBufferAndEscapePreservesIt() throws {
-    let index = try OwlAutomaticExpansionIndex(entries: [entry(";;abc")])
-    let recognizer = OwlAutomaticExpansionRecognizer()
-    for char in ";;a" { _ = recognizer.consume(.text(String(char)), index: index, canStart: true) }
-    XCTAssertEqual(recognizer.consume(.backspace, index: index), .mark(";;"))
-    XCTAssertEqual(recognizer.consume(.escape, index: index),
+    let runtime = try automaticRuntime(entries: [entry(";;abc")])
+    let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+    for char in ";;a" { _ = recognizer.consume(.text(String(char))) }
+    XCTAssertEqual(recognizer.consume(.backspace), .mark(";;"))
+    XCTAssertEqual(recognizer.consume(.escape),
                    .restore(";;", replaySemicolon: false, consumeKey: true))
-    XCTAssertEqual(recognizer.consume(.escape, index: index), .passThrough)
-    _ = recognizer.consume(.text(";"), index: index, canStart: true)
-    XCTAssertEqual(recognizer.consume(.backspace, index: index), .clear)
-    XCTAssertEqual(recognizer.consume(.backspace, index: index), .passThrough)
+    XCTAssertEqual(recognizer.consume(.escape), .passThrough)
+    _ = recognizer.consume(.text(";"))
+    XCTAssertEqual(recognizer.consume(.backspace), .clear)
+    XCTAssertEqual(recognizer.consume(.backspace), .passThrough)
   }
 
   func testEligibilityAndCaseAreExact() throws {
-    let index = try OwlAutomaticExpansionIndex(entries: [entry(";;A")])
-    let recognizer = OwlAutomaticExpansionRecognizer()
-    XCTAssertEqual(recognizer.consume(.text(";"), index: index), .passThrough)
-    for char in ";;" { _ = recognizer.consume(.text(String(char)), index: index, canStart: true) }
-    XCTAssertEqual(recognizer.consume(.text("a"), index: index),
+    let runtime = try automaticRuntime(entries: [entry(";;A")])
+    let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+    for char in ";;" { _ = recognizer.consume(.text(String(char))) }
+    XCTAssertEqual(recognizer.consume(.text("a")),
                    .restore(";;a", replaySemicolon: false, consumeKey: true))
   }
 
   func testInvalidAutomaticEntriesAndPrefixConflictsAreRejected() {
     for invalid in [";;", "x", ";;空", ";;a b", ";;a."] {
-      XCTAssertThrowsError(try OwlAutomaticExpansionIndex(entries: [entry(invalid)]))
+      XCTAssertThrowsError(try automaticRuntime(entries: [entry(invalid)]))
     }
-    XCTAssertThrowsError(try OwlAutomaticExpansionIndex(entries: [entry(";;a"), entry(";;a")]))
-    XCTAssertThrowsError(try OwlAutomaticExpansionIndex(entries: [entry(";;a"), entry(";;ab")]))
-    XCTAssertThrowsError(try OwlAutomaticExpansionIndex(entries: [entry(";;ab"), entry(";;a")]))
+    XCTAssertThrowsError(try automaticRuntime(entries: [entry(";;a"), entry(";;a")]))
+    XCTAssertThrowsError(try automaticRuntime(entries: [entry(";;a"), entry(";;ab")]))
+    XCTAssertThrowsError(try automaticRuntime(entries: [entry(";;ab"), entry(";;a")]))
     var dynamic = entry(";;dynamic"); dynamic.bodyType = .template
-    XCTAssertNoThrow(try OwlAutomaticExpansionIndex(entries: [dynamic]))
+    XCTAssertNoThrow(try automaticRuntime(entries: [dynamic]))
     dynamic.body = "{argument name=}"
-    XCTAssertThrowsError(try OwlAutomaticExpansionIndex(entries: [dynamic]))
+    XCTAssertThrowsError(try automaticRuntime(entries: [dynamic]))
     var delimiter = entry(";;a"); delimiter.expansionMode = .delimiterDrop
-    XCTAssertNoThrow(try OwlAutomaticExpansionIndex(entries: [delimiter]))
+    XCTAssertNoThrow(try automaticRuntime(entries: [delimiter]))
     var search = entry("unsupported imported keyword"); search.invocationMode = .searchOnly
-    XCTAssertNoThrow(try OwlAutomaticExpansionIndex(entries: [search, entry(";;a")]))
+    XCTAssertNoThrow(try automaticRuntime(entries: [search, entry(";;a")]))
   }
 
   func testInterruptedPendingIsTakenBeforeReentrantFinalize() throws {
-    let index = try OwlAutomaticExpansionIndex(entries: [entry(";;abc")])
-    let recognizer = OwlAutomaticExpansionRecognizer()
-    for char in ";;a" { _ = recognizer.consume(.text(String(char)), index: index, canStart: true) }
+    let runtime = try automaticRuntime(entries: [entry(";;abc")])
+    let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+    for char in ";;a" { _ = recognizer.consume(.text(String(char))) }
     XCTAssertEqual(recognizer.takePending(), ";;a")
     XCTAssertNil(recognizer.takePending(), "Second lifecycle callback must not commit twice")
-    XCTAssertEqual(recognizer.consume(.text("b"), index: index), .passThrough)
-  }
-
-  func testScopeRejectsSelectionsInvalidRangesAndWordInteriors() {
-    let scope = OwlAutomaticExpansionScope.self
-    let absent = NSRange(location: NSNotFound, length: NSNotFound)
-    XCTAssertTrue(scope.canStart(selection: NSRange(location: 0, length: 0), marked: absent, preceding: nil))
-    XCTAssertTrue(scope.canStart(selection: NSRange(location: 5, length: 0), marked: absent, preceding: " "))
-    XCTAssertFalse(scope.canStart(selection: NSRange(location: 5, length: 0), marked: absent, preceding: "a"))
-    XCTAssertFalse(scope.canStart(selection: NSRange(location: 5, length: 0), marked: absent, preceding: ";"))
-    XCTAssertFalse(scope.canStart(selection: NSRange(location: 5, length: 0), marked: absent, preceding: nil))
-    XCTAssertFalse(scope.canStart(selection: NSRange(location: 5, length: 1), marked: absent, preceding: " "))
-    XCTAssertFalse(scope.canStart(selection: absent, marked: absent, preceding: " "))
-    XCTAssertFalse(scope.canStart(selection: NSRange(location: 0, length: 0), marked: NSRange(location: 0, length: 1), preceding: nil))
-  }
-
-  func testMarkedOwnershipRequiresExactTextRangeAndCaret() {
-    let range = NSRange(location: 8, length: 3)
-    let end = NSRange(location: 11, length: 0)
-    XCTAssertTrue(OwlAutomaticExpansionScope.owns(start: 8, text: ";;a", marked: range, selection: end, substring: ";;a"))
-    XCTAssertFalse(OwlAutomaticExpansionScope.owns(start: 8, text: ";;a", marked: range, selection: end, substring: ";;b"))
-    XCTAssertFalse(OwlAutomaticExpansionScope.owns(start: 8, text: ";;a", marked: range, selection: NSRange(location: 10, length: 0), substring: ";;a"))
-    XCTAssertFalse(OwlAutomaticExpansionScope.owns(start: Int.max, text: ";;a", marked: range, selection: end, substring: ";;a"))
+    XCTAssertEqual(recognizer.consume(.text("b")), .passThrough)
   }
 
   func testRuntimeDefaultsOffAndFailedPublishRetainsPreviousSnapshot() throws {
@@ -158,82 +162,32 @@ final class OwlAutomaticExpansionTests: XCTestCase {
       highlightedIndex: 0)
   }
 
-  func testControllerEntryStartsForRealIdleContextsInThreeModes() throws {
-    let runtime = OwlAutomaticExpansionRuntime()
-    try runtime.publish(entries: [entry(";;a")], enabled: true, disabledBundleIDs: [])
-    for (schema, ascii) in [("rime_ice", false), ("wubi86", false), ("rime_ice", true)] {
-      let engineSession = FakeEngineSession(status: EngineStatus(schemaId: schema, isASCIIMode: ascii,
-        isASCIIPunct: ascii, isFullShape: false), composition: context(), input: "", optionState: [.asciiMode: ascii])
-      let recognizer = OwlAutomaticExpansionRecognizer()
-      var marked = ""
-      let handled = OwlAutomaticExpansionControllerEntry.start(input: .text(";"), bundleID: "test.host",
-        runtime: runtime, engineSession: engineSession) {
-        guard case .mark(let text) = recognizer.consume(.text(";"), index: runtime.index, canStart: true) else { return false }
-        marked = text
-        return true
-      }
-      XCTAssertTrue(handled, "A valid idle context is non-nil for " + schema)
-      XCTAssertEqual(marked, ";")
-      XCTAssertTrue(engineSession.processedKeys.isEmpty, "Reserved prefix must not also reach Rime")
-    }
-  }
-
-  func testControllerEntryRejectsExistingCompositionAndFailedReads() throws {
-    let runtime = OwlAutomaticExpansionRuntime()
-    try runtime.publish(entries: [entry(";;a")], enabled: true, disabledBundleIDs: [])
-    for (raw, composition) in [(Optional("ni"), Optional(context("ni"))), (nil, Optional(context())), (Optional(""), nil)] {
-      let engineSession = FakeEngineSession(composition: composition, input: raw)
-      XCTAssertFalse(OwlAutomaticExpansionControllerEntry.start(input: .text(";"), bundleID: "test.host",
-        runtime: runtime, engineSession: engineSession) { XCTFail("Must leave the original Rime/candidate path alone"); return true })
-    }
-  }
-
-  func testControllerEntryDoesNotProbeHostForOrdinaryInputOrDisabledApp() throws {
+  func testRecognitionRequiresIdleEngineAndAllowedApp() throws {
     let runtime = OwlAutomaticExpansionRuntime()
     try runtime.publish(entries: [entry(";;a")], enabled: true, disabledBundleIDs: ["test.disabled"])
-    let engineSession = FakeEngineSession(composition: context(), input: "")
-    for (text, bundle) in [("ordinary", "test.host"), (";", "test.disabled")] {
-      XCTAssertFalse(OwlAutomaticExpansionControllerEntry.start(input: .text(text), bundleID: bundle,
-        runtime: runtime, engineSession: engineSession) { XCTFail("Ordinary input must not probe the host"); return true })
+    let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+    for (raw, composition) in [(Optional("ni"), Optional(context("ni"))), (nil, Optional(context())), (Optional(""), nil)] {
+      let engine = FakeEngineSession(composition: composition, input: raw)
+      XCTAssertEqual(recognizer.consume(.text(";"), bundleID: "test.host", engine: engine, schema: "rime_ice"), .passThrough)
+    }
+    for (schema, ascii) in [("rime_ice", false), ("wubi86", false), ("rime_ice", true)] {
+      let engine = FakeEngineSession(composition: context(), input: "", optionState: [.asciiMode: ascii])
+      XCTAssertEqual(recognizer.consume(.text(";"), bundleID: "TEST.DISABLED", engine: engine, schema: schema), .passThrough)
+      XCTAssertEqual(recognizer.consume(.text(";"), bundleID: "test.host", engine: engine, schema: schema), .mark(";"))
+      XCTAssertEqual(recognizer.takePending(), ";")
     }
   }
 
-  private func emptyHost() -> OwlAutomaticExpansionObservation {
-    OwlAutomaticExpansionObservation(selection: NSRange(location: 0, length: 0),
-      marked: NSRange(location: NSNotFound, length: 0), documentLength: 0, nearbyText: "")
-  }
-
-  func testControllerMarkedWriteRefusalReturnsOriginalKeyToPunctuationPath() throws {
-    let runtime = OwlAutomaticExpansionRuntime()
-    try runtime.publish(entries: [entry(";;a")], enabled: true, disabledBundleIDs: [])
-    let engineSession = FakeEngineSession(composition: context(), input: "")
-    var document = ""
-    let handled = OwlAutomaticExpansionControllerEntry.start(input: .text(";"), bundleID: "test.host",
-      runtime: runtime, engineSession: engineSession) {
-      let outcome = OwlAutomaticExpansionMarkDelivery.perform(before: emptyHost(), write: {},
-        isCurrent: { true }, owns: { false }, readAfter: { emptyHost() })
-      XCTAssertEqual(outcome, .rejectedWithoutChange)
-      return outcome != .rejectedWithoutChange
-    }
-    XCTAssertFalse(handled)
-    // The ordinary host/Rime path receives the key once after the unchanged refusal.
-    if !handled { document += "；" }
-    XCTAssertEqual(document, "；")
-  }
-
-  func testControllerMarkedWriteSynchronousFinalizeDoesNotReplayText() {
-    let recognizer = OwlAutomaticExpansionRecognizer()
-    let index = try! OwlAutomaticExpansionIndex(entries: [entry(";;a")])
-    _ = recognizer.consume(.text(";"), index: index, canStart: true)
-    var current = true
-    var document = ""
-    let outcome = OwlAutomaticExpansionMarkDelivery.perform(before: emptyHost(), write: {
-      if let pending = recognizer.takePending() { document += pending }
-      current = false
-      XCTAssertNil(recognizer.takePending(), "Nested finalize must not submit twice")
-    }, isCurrent: { current }, owns: { false }, readAfter: { self.emptyHost() })
-    XCTAssertEqual(outcome, .sessionEnded)
-    XCTAssertEqual(document, ";")
+  func testFailedPublishPreservesPendingButNewRevisionRestoresItOnce() throws {
+    let item = entry(";ab")
+    let runtime = try automaticRuntime(entries: [item])
+    let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+    XCTAssertEqual(recognizer.consume(.text(";")), .mark(";"))
+    XCTAssertThrowsError(try runtime.publish(entries: [item, item], enabled: true, disabledBundleIDs: []))
+    XCTAssertEqual(recognizer.consume(.text("a")), .mark(";a"))
+    try runtime.publish(entries: [item], enabled: true, disabledBundleIDs: [])
+    XCTAssertEqual(recognizer.consume(.text("b")), .restore(";a", replaySemicolon: false, consumeKey: false))
+    XCTAssertNil(recognizer.takePending())
   }
 
   func testControllerSingleSemicolonKeepsOriginalPunctuationBeforeShift() {
@@ -279,37 +233,25 @@ final class OwlAutomaticExpansionTests: XCTestCase {
   }
 
 
-  func testControllerDoesNotWriteAfterReadbackReentersFocusChange() {
-    var writes = 0
-    let outcome = OwlAutomaticExpansionMarkDelivery.perform(before: emptyHost(),
-      write: { writes += 1 }, isCurrent: { false }, owns: { XCTFail("stale host"); return false },
-      readAfter: { XCTFail("stale host"); return nil })
-    XCTAssertEqual(outcome, .sessionEnded)
-    XCTAssertEqual(writes, 0, "A focus change during the pre-write read must not write into the new client")
-  }
-
-
-  func testControllerOrdinaryInputAndDisabledExpansionDoNotReadBundleID() throws {
-    let runtime = OwlAutomaticExpansionRuntime()
-    let engineSession = FakeEngineSession(composition: context(), input: "")
-    var bundleReads = 0
-    func readBundle() -> String? { bundleReads += 1; return "test.host" }
-    XCTAssertFalse(OwlAutomaticExpansionControllerEntry.start(input: .text(";"), bundleID: readBundle(),
-      runtime: runtime, engineSession: engineSession) { XCTFail("disabled"); return true })
-    try runtime.publish(entries: [entry(";;a")], enabled: true, disabledBundleIDs: [])
-    for _ in 0..<1000 {
-      XCTAssertFalse(OwlAutomaticExpansionControllerEntry.start(input: .text("a"), bundleID: readBundle(),
-        runtime: runtime, engineSession: engineSession) { XCTFail("ordinary input"); return true })
+  @MainActor
+  func testOrdinaryKeysSkipHostAndEngineBeforePrivacyCheck() throws {
+    try withSharedAutomaticEntries([entry(";a")]) {
+      let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+      defer { controller.destroySession() }
+      controller.privacyStateProvider = { XCTFail("Unreserved keys must skip the expansion path"); return .init() }
+      for (text, code) in [("a", 0), ("/", 44), ("\r", kVK_Return), ("\t", kVK_Tab)] {
+        XCTAssertFalse(controller.handleAutomaticExpansion(keyEvent(text, code: UInt16(code))))
+      }
+      try OwlAutomaticExpansionRuntime.shared.publish(entries: [entry(";a")], enabled: false, disabledBundleIDs: [])
+      XCTAssertFalse(controller.handleAutomaticExpansion(keyEvent(";")))
     }
-    XCTAssertEqual(bundleReads, 0)
   }
 
   private let delimiters = [" ", "\t", "\n", ",", ".", "?", "!", ":", "，", "。", "？", "！", "："]
 
-  private func type(_ text: String, into recognizer: OwlAutomaticExpansionRecognizer,
-                    index: OwlAutomaticExpansionIndex) -> OwlAutomaticExpansionRecognizer.Step {
+  private func type(_ text: String, into recognizer: OwlAutomaticExpansionRecognizer) -> OwlAutomaticExpansionRecognizer.Step {
     var step = OwlAutomaticExpansionRecognizer.Step.passThrough
-    for character in text { step = recognizer.consume(.text(String(character)), index: index, canStart: true) }
+    for character in text { step = recognizer.consume(.text(String(character))) }
     return step
   }
 
@@ -333,28 +275,28 @@ final class OwlAutomaticExpansionTests: XCTestCase {
   func testDelimiterModesWaitForEveryExactDelimiterAndPreserveEntry() throws {
     for mode in [OwlTemplateEntry.ExpansionMode.delimiterKeep, .delimiterDrop] {
       let item = entry(";;Ab_1-", mode: mode)
-      let index = try OwlAutomaticExpansionIndex(entries: [item])
+      let runtime = try automaticRuntime(entries: [item])
       for delimiter in delimiters {
-        let recognizer = OwlAutomaticExpansionRecognizer()
-        XCTAssertEqual(type(";;Ab_1-", into: recognizer, index: index), .mark(";;Ab_1-"))
-        let step = recognizer.consume(.text(delimiter), index: index)
-        XCTAssertEqual(step, .invoke(item, trigger: ";;Ab_1-", delimiter: delimiter))
-        XCTAssertEqual(step.trailingText, mode == .delimiterKeep ? delimiter : "")
+        let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+        XCTAssertEqual(type(";;Ab_1-", into: recognizer), .mark(";;Ab_1-"))
+        let step = recognizer.consume(.text(delimiter))
+        assertMatch(step, item, original: ";;Ab_1-" + delimiter)
+        XCTAssertEqual(step.source?.trailingText, mode == .delimiterKeep ? delimiter : "")
         XCTAssertNil(recognizer.takePending(), "Commit state is consumed before host delivery")
-        XCTAssertEqual(recognizer.consume(.text(delimiter), index: index), .passThrough)
+        XCTAssertEqual(recognizer.consume(.text(delimiter)), .passThrough)
       }
     }
   }
 
   func testImmediateModeDoesNotConsumeFollowingDelimiter() throws {
     let item = entry(";;a")
-    let index = try OwlAutomaticExpansionIndex(entries: [item])
+    let runtime = try automaticRuntime(entries: [item])
     for delimiter in delimiters {
-      let recognizer = OwlAutomaticExpansionRecognizer()
-      let step = type(";;a", into: recognizer, index: index)
-      XCTAssertEqual(step, .invoke(item, trigger: ";;a"))
-      XCTAssertEqual(step.trailingText, "")
-      XCTAssertEqual(recognizer.consume(.text(delimiter), index: index), .passThrough)
+      let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+      let step = type(";;a", into: recognizer)
+      assertMatch(step, item, original: ";;a")
+      XCTAssertEqual(step.source?.trailingText, "")
+      XCTAssertEqual(recognizer.consume(.text(delimiter)), .passThrough)
     }
   }
 
@@ -366,14 +308,14 @@ final class OwlAutomaticExpansionTests: XCTestCase {
         let long = entry(";;ab", mode: longMode)
         for entries in [[short, long], [long, short]] {
           if shortMode == .immediate {
-            XCTAssertThrowsError(try OwlAutomaticExpansionIndex(entries: entries)) {
+            XCTAssertThrowsError(try automaticRuntime(entries: entries)) {
               XCTAssertEqual($0 as? OwlAutomaticExpansionIndex.ValidationError, .immediatePrefixConflict)
             }
           } else {
-            XCTAssertNoThrow(try OwlAutomaticExpansionIndex(entries: entries))
+            XCTAssertNoThrow(try automaticRuntime(entries: entries))
           }
         }
-        XCTAssertThrowsError(try OwlAutomaticExpansionIndex(entries: [short, entry(";;a", mode: longMode)])) {
+        XCTAssertThrowsError(try automaticRuntime(entries: [short, entry(";;a", mode: longMode)])) {
           XCTAssertEqual($0 as? OwlAutomaticExpansionIndex.ValidationError, .duplicateTrigger)
         }
       }
@@ -384,60 +326,60 @@ final class OwlAutomaticExpansionTests: XCTestCase {
     let short = entry(";;a", mode: .delimiterKeep)
     for longMode in [OwlTemplateEntry.ExpansionMode.immediate, .delimiterKeep, .delimiterDrop] {
       let long = entry(";;ab", mode: longMode)
-      let index = try OwlAutomaticExpansionIndex(entries: [short, long])
-      let recognizer = OwlAutomaticExpansionRecognizer()
-      XCTAssertEqual(type(";;a", into: recognizer, index: index), .mark(";;a"))
-      XCTAssertEqual(recognizer.consume(.text(" "), index: index), .invoke(short, trigger: ";;a", delimiter: " "))
-      _ = type(";;a", into: recognizer, index: index)
-      let step = recognizer.consume(.text("b"), index: index)
-      if longMode == .immediate { XCTAssertEqual(step, .invoke(long, trigger: ";;ab")) }
+      let runtime = try automaticRuntime(entries: [short, long])
+      let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+      XCTAssertEqual(type(";;a", into: recognizer), .mark(";;a"))
+      assertMatch(recognizer.consume(.text(" ")), short, original: ";;a" + " ")
+      _ = type(";;a", into: recognizer)
+      let step = recognizer.consume(.text("b"))
+      if longMode == .immediate { assertMatch(step, long, original: ";;ab") }
       else {
         XCTAssertEqual(step, .mark(";;ab"))
-        XCTAssertEqual(recognizer.consume(.text("！"), index: index), .invoke(long, trigger: ";;ab", delimiter: "！"))
+        assertMatch(recognizer.consume(.text("！")), long, original: ";;ab" + "！")
       }
-      _ = type(";;a", into: recognizer, index: index)
-      XCTAssertEqual(recognizer.consume(.text("x"), index: index), .restore(";;ax", replaySemicolon: false, consumeKey: true))
-      XCTAssertEqual(recognizer.consume(.text("\n"), index: index), .passThrough)
+      _ = type(";;a", into: recognizer)
+      XCTAssertEqual(recognizer.consume(.text("x")), .restore(";;ax", replaySemicolon: false, consumeKey: true))
+      XCTAssertEqual(recognizer.consume(.text("\n")), .passThrough)
     }
   }
 
   func testUnmatchedAndSingleSemicolonDelimitersPreserveOriginalKey() throws {
-    let index = try OwlAutomaticExpansionIndex(entries: [entry(";;abc", mode: .delimiterDrop)])
+    let runtime = try automaticRuntime(entries: [entry(";;abc", mode: .delimiterDrop)])
     for delimiter in delimiters {
-      let recognizer = OwlAutomaticExpansionRecognizer()
-      _ = type(";;a", into: recognizer, index: index)
-      XCTAssertEqual(recognizer.consume(.text(delimiter), index: index),
+      let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+      _ = type(";;a", into: recognizer)
+      XCTAssertEqual(recognizer.consume(.text(delimiter)),
                      .restore(";;a", replaySemicolon: false, consumeKey: false))
-      _ = type(";", into: recognizer, index: index)
-      XCTAssertEqual(recognizer.consume(.text(delimiter), index: index),
+      _ = type(";", into: recognizer)
+      XCTAssertEqual(recognizer.consume(.text(delimiter)),
                      .restore(";", replaySemicolon: true, consumeKey: false))
-      XCTAssertEqual(recognizer.consume(.text(delimiter), index: index), .passThrough)
+      XCTAssertEqual(recognizer.consume(.text(delimiter)), .passThrough)
     }
   }
 
   func testOtherWhitespacePunctuationAndMultiCharacterEventsDoNotConfirm() throws {
-    let index = try OwlAutomaticExpansionIndex(entries: [entry(";;a", mode: .delimiterKeep)])
+    let runtime = try automaticRuntime(entries: [entry(";;a", mode: .delimiterKeep)])
     for text in ["\u{00a0}", "\u{3000}", ";", "；", "/", "\r", "\r\n", "  ", "中文", "🙂"] {
-      let recognizer = OwlAutomaticExpansionRecognizer()
-      _ = type(";;a", into: recognizer, index: index)
-      XCTAssertEqual(recognizer.consume(.text(text), index: index),
+      let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+      _ = type(";;a", into: recognizer)
+      XCTAssertEqual(recognizer.consume(.text(text)),
                      .restore(";;a", replaySemicolon: false, consumeKey: false))
     }
   }
 
   func testDelimiterWordCanBackspaceCancelAndStartFresh() throws {
-    let index = try OwlAutomaticExpansionIndex(entries: [entry(";;ab", mode: .delimiterDrop)])
-    let recognizer = OwlAutomaticExpansionRecognizer()
-    _ = type(";;ab", into: recognizer, index: index)
-    XCTAssertEqual(recognizer.consume(.backspace, index: index), .mark(";;a"))
-    XCTAssertEqual(recognizer.consume(.text("b"), index: index), .mark(";;ab"))
-    XCTAssertEqual(recognizer.consume(.escape, index: index), .restore(";;ab", replaySemicolon: false, consumeKey: true))
-    XCTAssertEqual(recognizer.consume(.text("\n"), index: index), .passThrough)
-    _ = type(";;ab", into: recognizer, index: index)
+    let runtime = try automaticRuntime(entries: [entry(";;ab", mode: .delimiterDrop)])
+    let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+    _ = type(";;ab", into: recognizer)
+    XCTAssertEqual(recognizer.consume(.backspace), .mark(";;a"))
+    XCTAssertEqual(recognizer.consume(.text("b")), .mark(";;ab"))
+    XCTAssertEqual(recognizer.consume(.escape), .restore(";;ab", replaySemicolon: false, consumeKey: true))
+    XCTAssertEqual(recognizer.consume(.text("\n")), .passThrough)
+    _ = type(";;ab", into: recognizer)
     XCTAssertEqual(recognizer.takePending(), ";;ab")
     XCTAssertNil(recognizer.takePending(), "Repeated lifecycle finalization cannot restore twice")
-    XCTAssertEqual(recognizer.consume(.text("\t"), index: index), .passThrough)
-    XCTAssertEqual(type(";;ab", into: recognizer, index: index), .mark(";;ab"))
+    XCTAssertEqual(recognizer.consume(.text("\t")), .passThrough)
+    XCTAssertEqual(type(";;ab", into: recognizer), .mark(";;ab"))
   }
 
   func testReturnAndTabClassificationUsesTextWhileNavigationAndShortcutsInterrupt() {
@@ -457,81 +399,60 @@ final class OwlAutomaticExpansionTests: XCTestCase {
 
   func testReturnAndTabProductionInputOnlyConfirmCompleteWords() throws {
     let item = entry(";;abc", mode: .delimiterKeep)
-    let index = try OwlAutomaticExpansionIndex(entries: [item])
+    let runtime = try automaticRuntime(entries: [item])
     for (code, text, expected) in [(kVK_Return, "\r", "\n"), (kVK_Tab, "\t", "\t")] {
       let input = OwlAutomaticExpansionEventInput.classify(key(code, text: text))
-      let recognizer = OwlAutomaticExpansionRecognizer()
-      XCTAssertEqual(recognizer.consume(input, index: index, canStart: true), .passThrough)
-      _ = type(";;a", into: recognizer, index: index)
-      XCTAssertEqual(recognizer.consume(input, index: index), .restore(";;a", replaySemicolon: false, consumeKey: false))
-      _ = type(";;abc", into: recognizer, index: index)
-      XCTAssertEqual(recognizer.consume(input, index: index), .invoke(item, trigger: ";;abc", delimiter: expected))
+      let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+      XCTAssertEqual(recognizer.consume(input), .passThrough)
+      _ = type(";;a", into: recognizer)
+      XCTAssertEqual(recognizer.consume(input), .restore(";;a", replaySemicolon: false, consumeKey: false))
+      _ = type(";;abc", into: recognizer)
+      assertMatch(recognizer.consume(input), item, original: ";;abc" + expected)
     }
   }
 
-  func testOrdinaryTabAndReturnDoNotReadHostOrStealComposition() throws {
-    let runtime = OwlAutomaticExpansionRuntime()
-    try runtime.publish(entries: [entry(";;a", mode: .delimiterKeep)], enabled: true, disabledBundleIDs: [])
-    let engineSession = FakeEngineSession(composition: context("ni"), input: "ni")
-    var bundleReads = 0
-    func bundle() -> String? { bundleReads += 1; return "test.host" }
-    for (code, text) in [(kVK_Return, "\r"), (kVK_Tab, "\t")] {
-      let input = OwlAutomaticExpansionEventInput.classify(key(code, text: text))
-      XCTAssertFalse(OwlAutomaticExpansionControllerEntry.start(input: input, bundleID: bundle(), runtime: runtime,
-        engineSession: engineSession) { XCTFail("Normal composition must remain with Rime"); return true })
-    }
-    XCTAssertEqual(bundleReads, 0)
-    XCTAssertEqual(engineSession.input(), "ni")
-    XCTAssertTrue(engineSession.processedKeys.isEmpty)
-  }
-
-  func testDelimiterModesRespectCaseAndWordBoundaries() throws {
+  func testDelimiterModesRespectCase() throws {
     let item = entry(";;A", mode: .delimiterKeep)
-    let index = try OwlAutomaticExpansionIndex(entries: [item])
-    let recognizer = OwlAutomaticExpansionRecognizer()
-    XCTAssertEqual(type(";;a", into: recognizer, index: index), .restore(";;a", replaySemicolon: false, consumeKey: true))
-    XCTAssertEqual(recognizer.consume(.text(" "), index: index), .passThrough)
-    for preceding in ["a", "0", "_", "-", "中"] {
-      let canStart = OwlAutomaticExpansionScope.canStart(selection: NSRange(location: 1, length: 0),
-        marked: NSRange(location: NSNotFound, length: 0), preceding: preceding)
-      XCTAssertEqual(recognizer.consume(.text(";"), index: index, canStart: canStart), .passThrough)
-    }
+    let runtime = try automaticRuntime(entries: [item])
+    let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+    XCTAssertEqual(type(";;a", into: recognizer), .restore(";;a", replaySemicolon: false, consumeKey: true))
+    XCTAssertEqual(recognizer.consume(.text(" ")), .passThrough)
   }
 
   func testPendingReviewCannotExecuteOrShadowAReviewedAutomaticEntry() throws {
     var pending = entry(";;a", mode: .immediate)
     pending.reviewState = .pending
-    XCTAssertTrue(try OwlAutomaticExpansionIndex(entries: [pending]).isEmpty)
+    XCTAssertTrue(try automaticRuntime(entries: [pending]).index.isEmpty)
     let active = entry(";;ab", mode: .delimiterKeep)
-    let index = try OwlAutomaticExpansionIndex(entries: [pending, active])
-    let recognizer = OwlAutomaticExpansionRecognizer()
-    XCTAssertEqual(type(";;a", into: recognizer, index: index), .mark(";;a"))
-    XCTAssertEqual(recognizer.consume(.text(" "), index: index), .restore(";;a", replaySemicolon: false, consumeKey: false))
-    _ = type(";;ab", into: recognizer, index: index)
-    XCTAssertEqual(recognizer.consume(.text(" "), index: index), .invoke(active, trigger: ";;ab", delimiter: " "))
+    let runtime = try automaticRuntime(entries: [pending, active])
+    let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+    XCTAssertEqual(type(";;a", into: recognizer), .mark(";;a"))
+    XCTAssertEqual(recognizer.consume(.text(" ")), .restore(";;a", replaySemicolon: false, consumeKey: false))
+    _ = type(";;ab", into: recognizer)
+    assertMatch(recognizer.consume(.text(" ")), active, original: ";;ab" + " ")
     pending.trigger = active.trigger
-    XCTAssertNoThrow(try OwlAutomaticExpansionIndex(entries: [pending, active]))
+    XCTAssertNoThrow(try automaticRuntime(entries: [pending, active]))
     pending.trigger = "unsupported imported keyword"
     pending.bodyType = .template
-    XCTAssertTrue(try OwlAutomaticExpansionIndex(entries: [pending]).isEmpty)
+    XCTAssertTrue(try automaticRuntime(entries: [pending]).index.isEmpty)
   }
 
   func testDelimiterInvocationPreviewDeliveryAndExplicitCopyShareExactText() throws {
     let body = " \t中文👩🏽‍💻 e\u{301}\r\n  第二行\t{clipboard} {cursor}\n "
     for mode in [OwlTemplateEntry.ExpansionMode.delimiterKeep, .delimiterDrop] {
       let item = entry(";;body", body: body, mode: mode)
-      let index = try OwlAutomaticExpansionIndex(entries: [item])
+      let runtime = try automaticRuntime(entries: [item])
       for delimiter in delimiters {
-        let recognizer = OwlAutomaticExpansionRecognizer()
-        _ = type(";;body", into: recognizer, index: index)
-        let step = recognizer.consume(.text(delimiter), index: index)
-        guard case .invoke(let selected, _, _) = step else { return XCTFail("Expected match") }
+        let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+        _ = type(";;body", into: recognizer)
+        let step = recognizer.consume(.text(delimiter))
+        let selected = try XCTUnwrap(step.source).entry
         var delivered: [String] = []
         var copied: [String] = []
         let broker = OwlPanelInsertionBroker(captureFrontmost: { XCTFail("No focus window for plain text"); return nil },
           pasteboardWrite: { copied.append($0); return true })
         let invocation = OwlTemplateInvocation(content: .template(selected), broker: broker,
-          deliver: { delivered.append($0.text); return .confirmed }, trailingText: step.trailingText,
+          deliver: { delivered.append($0.text); return .confirmed }, trailingText: try XCTUnwrap(step.source).trailingText,
           captureContext: { _ in XCTFail("Plain text must not read context"); return .init() })
         let expected = body + (mode == .delimiterKeep ? delimiter : "")
         XCTAssertEqual(Array(invocation.evaluate(values: [:]).previewText.utf8), Array(expected.utf8))
@@ -580,8 +501,7 @@ final class OwlAutomaticExpansionTests: XCTestCase {
     let beforeSave = runtime.revision
     try OwlTemplateStore.save(.init(entries: [item]), dataDir: root)
     XCTAssertEqual(runtime.revision, beforeSave + 1)
-    XCTAssertEqual(type(";;commit", into: OwlAutomaticExpansionRecognizer(), index: runtime.index),
-                   .invoke(item, trigger: ";;commit"))
+    assertMatch(type(";;commit", into: OwlAutomaticExpansionRecognizer(runtime: runtime)), item, original: ";;commit")
 
     let saved = try OwlTemplateStore.load(dataDir: root)
     let beforeDelete = runtime.revision
@@ -634,12 +554,12 @@ final class OwlAutomaticExpansionTests: XCTestCase {
       item.expansionMode = mode
       try OwlTemplateStore.save(.init(entries: [item]), dataDir: root)
       XCTAssertEqual(try OwlTemplateStore.load(dataDir: root).entries.first?.expansionMode, mode)
-      let recognizer = OwlAutomaticExpansionRecognizer()
-      let step = type(";;a", into: recognizer, index: runtime.index)
-      if mode == .immediate { XCTAssertEqual(step, .invoke(item, trigger: ";;a")) }
+      let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+      let step = type(";;a", into: recognizer)
+      if mode == .immediate { assertMatch(step, item, original: ";;a") }
       else {
         XCTAssertEqual(step, .mark(";;a"))
-        XCTAssertEqual(recognizer.consume(.text("\t"), index: runtime.index), .invoke(item, trigger: ";;a", delimiter: "\t"))
+        assertMatch(recognizer.consume(.text("\t")), item, original: ";;a" + "\t")
       }
     }
     let revision = runtime.revision
@@ -655,12 +575,12 @@ final class OwlAutomaticExpansionTests: XCTestCase {
 
   func testCompleteDelimiterWordInterruptedBeforeConfirmationIsRestoredOnce() throws {
     for mode in [OwlTemplateEntry.ExpansionMode.delimiterKeep, .delimiterDrop] {
-      let index = try OwlAutomaticExpansionIndex(entries: [entry(";;a", mode: mode)])
-      let recognizer = OwlAutomaticExpansionRecognizer()
-      _ = type(";;a", into: recognizer, index: index)
-      XCTAssertEqual(recognizer.consume(.interrupt, index: index), .restore(";;a", replaySemicolon: false, consumeKey: false))
+      let runtime = try automaticRuntime(entries: [entry(";;a", mode: mode)])
+      let recognizer = OwlAutomaticExpansionRecognizer(runtime: runtime)
+      _ = type(";;a", into: recognizer)
+      XCTAssertEqual(recognizer.consume(.interrupt), .restore(";;a", replaySemicolon: false, consumeKey: false))
       XCTAssertNil(recognizer.takePending())
-      XCTAssertEqual(recognizer.consume(.text("\n"), index: index), .passThrough)
+      XCTAssertEqual(recognizer.consume(.text("\n")), .passThrough)
     }
   }
 
@@ -680,7 +600,7 @@ final class OwlAutomaticExpansionTests: XCTestCase {
     try runtime.reload(dataDir: root, defaults: defaults)
     XCTAssertFalse(runtime.enabled)
 
-    let index = try OwlAutomaticExpansionIndex(entries: [entry(";system1"), entry("/eli5"), entry(":sig")])
+    let index = try automaticRuntime(entries: [entry(";system1"), entry("/eli5"), entry(":sig")]).index
     XCTAssertTrue(index.hasPrefix(";"))
     XCTAssertTrue(index.hasPrefix("/"))
     XCTAssertTrue(index.hasPrefix(":"))
