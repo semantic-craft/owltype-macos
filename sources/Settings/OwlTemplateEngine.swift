@@ -8,7 +8,7 @@ enum OwlTemplateEngine {
     let range: NSRange
     let message: String
     func location(in body: String) -> String {
-      (try? OwlAppCore.call(["operation": "template_location", "body": body,
+      (try? OwlTemplateStore.tryCore("location", ["body": body,
                             "location": range.location])) ?? "位置无法读取"
     }
   }
@@ -98,10 +98,9 @@ enum OwlTemplateEngine {
     let diagnostics: [Diagnostic]
     let missingKeys: [String]
     var needsEmptyClipboardDecision = false
-    var cursorOffset: Int? = nil
+    var cursorOffset: Int?
     var readyText: String? {
-      let ready: Bool = (try? OwlAppCore.call(["operation": "template_ready",
-        "severities": diagnostics.map { $0.severity.rawValue }, "missing_count": missingKeys.count,
+      let ready: Bool = (try? OwlTemplateStore.tryCore("ready", ["severities": diagnostics.map { $0.severity.rawValue }, "missing_count": missingKeys.count,
         "needs_empty": needsEmptyClipboardDecision])) ?? false
       return ready ? previewText : nil
     }
@@ -125,7 +124,7 @@ enum OwlTemplateEngine {
   private static func parse(body: String, bodyType: OwlTemplateEntry.BodyType,
                             syntax: OwlTemplateEntry.Syntax, definitions: [OwlTemplateParameter], pending: Bool) -> Parsed {
     do {
-      return try OwlAppCore.call(["operation": "template_parse", "body": body,
+      return try OwlTemplateStore.tryCore("parse", ["body": body,
         "plain": bodyType != .template, "legacy": syntax == .legacyDoubleBraces, "pending": pending,
         "definitions": OwlAppCore.payload(definitions)])
     } catch {
@@ -137,7 +136,7 @@ enum OwlTemplateEngine {
                      decisions: Decisions = .init()) -> Evaluation {
     let facts = contextFacts(parsed, context: context)
     do {
-      return try OwlAppCore.call(["operation": "template_render", "parsed": OwlAppCore.payload(parsed),
+      return try OwlTemplateStore.tryCore("render", ["parsed": OwlAppCore.payload(parsed),
         "values": values, "clipboard": facts["clipboard"]!, "clipboard_text": facts["clipboard_text"]!,
         "allow_empty": decisions.allowEmptyClipboard, "temporal": facts["temporal"]!])
     } catch {
@@ -148,11 +147,12 @@ enum OwlTemplateEngine {
   static func contextFacts(_ parsed: Parsed, context: FrozenContext) -> [String: Any] {
     var facts: [String: Any] = [:]
     if let temporal = context.temporal {
-      for (index, token) in parsed.tokens.enumerated() {
-        if case .temporal(let field) = token.kind {
-          do { facts[String(index)] = try nativeDate(field, context: temporal) }
-          catch { facts[String(index)] = ["error": transportMessage] }
-        }
+      let fields = parsed.tokens.enumerated().compactMap { index, token -> (String, TemporalField)? in
+        guard case .temporal(let field) = token.kind else { return nil }
+        return (String(index), field)
+      }
+      if !fields.isEmpty {
+        do { facts = try nativeDates(fields, context: temporal) } catch { for (key, _) in fields { facts[key] = ["error": transportMessage] } }
       }
     }
     let clipboard: String
@@ -172,26 +172,52 @@ enum OwlTemplateEngine {
     let pattern: String?
     let parts: [DatePart]
   }
-  private struct OffsetResult: Decodable { let error: String? }
   private static func number(_ date: Date?) -> Any {
     guard let value = date?.timeIntervalSinceReferenceDate, value.isFinite else { return NSNull() }
     return value
   }
   /// Execute explicit arithmetic/formatting requests against the frozen native services.
   /// Rust validates dates, selects/validates patterns, and constructs the final week pattern.
-  private static func nativeDate(_ field: TemporalField, context: Temporal) throws -> [String: String] {
-    let plan: DatePlan = try OwlAppCore.call(["operation": "template_date_plan", "field": OwlAppCore.payload(field),
-      "default_pattern": context.defaultPatterns[field.kind] as Any? ?? NSNull(), "date": number(context.date)])
-    if let error = plan.error { return ["error": error] }
-    var date = context.date
-    for offset in field.offsets {
-      let next = context.calendar.date(byAdding: offset.component, value: offset.value, to: date, wrappingComponents: false)
-      let result: OffsetResult = try OwlAppCore.call(["operation": "template_date_offset", "current": number(date),
-        "next": number(next), "value": offset.value])
-      if let error = result.error { return ["error": error] }
-      guard let next else { throw OwlAppCore.Failure(code: "missing_calendar_fact") }
-      date = next
+  private static func nativeDates(_ fields: [(String, TemporalField)], context: Temporal) throws -> [String: Any] {
+    var dates: [Date] = []
+    let items: [[String: Any]] = fields.map { _, field in
+      var date = context.date
+      var steps: [Any] = []
+      for offset in field.offsets {
+        guard date.timeIntervalSinceReferenceDate.isFinite,
+              let next = context.calendar.date(byAdding: offset.component, value: offset.value, to: date, wrappingComponents: false) else { break }
+        steps.append(number(next))
+        date = next
+      }
+      dates.append(date)
+      return ["field": OwlAppCore.payload(field), "default_pattern": context.defaultPatterns[field.kind] as Any? ?? NSNull(), "dates": steps]
     }
+    let plans: [DatePlan] = try OwlTemplateStore.tryCore("date_plans", ["items": items, "date": number(context.date)])
+    var facts: [String: Any] = [:]
+    var patterns: [[String: Any]] = []
+    var indices: [Int] = []
+    for (index, plan) in plans.enumerated() {
+      if let error = plan.error { facts[fields[index].0] = ["error": error]; continue }
+      let values = try weekValues(plan, date: dates[index], context: context)
+      patterns.append(["pattern": plan.pattern ?? "", "values": values])
+      indices.append(index)
+    }
+    guard !patterns.isEmpty else { return facts }
+    let finals: [DatePlan] = try OwlTemplateStore.tryCore("date_patterns", ["items": patterns])
+    let formatter = DateFormatter()
+    formatter.locale = context.locale
+    formatter.calendar = context.calendar
+    formatter.timeZone = context.timeZone
+    for (index, final) in zip(indices, finals) {
+      let key = fields[index].0
+      if let error = final.error { facts[key] = ["error": error]; continue }
+      formatter.dateFormat = final.pattern
+      facts[key] = ["text": formatter.string(from: dates[index])]
+    }
+    return facts
+  }
+
+  private static func weekValues(_ plan: DatePlan, date: Date, context: Temporal) throws -> [String] {
     var weekValues: [String] = []
     for part in plan.parts {
       let format: Date.FormatString
@@ -206,14 +232,7 @@ enum OwlTemplateEngine {
       weekValues.append(Date.VerbatimFormatStyle(format: format, locale: context.locale,
         timeZone: context.timeZone, calendar: context.calendar).format(date))
     }
-    let final: DatePlan = try OwlAppCore.call(["operation": "template_date_pattern", "pattern": plan.pattern ?? "", "values": weekValues])
-    if let error = final.error { return ["error": error] }
-    let formatter = DateFormatter()
-    formatter.locale = context.locale
-    formatter.calendar = context.calendar
-    formatter.timeZone = context.timeZone
-    formatter.dateFormat = final.pattern
-    return ["text": formatter.string(from: date)]
+    return weekValues
   }
 }
 

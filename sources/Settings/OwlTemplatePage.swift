@@ -1,34 +1,21 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct OwlTemplateEditorPresentation: Equatable {
-  enum TriggerStatus: Equatable { case automatic(String), candidate(String), searchOnly(suggestion: String?) }
-  let triggerStatus: TriggerStatus
-  let hasAdvancedSettings: Bool
-  let showPreviewSection: Bool
-
-  init(entry: OwlTemplateEntry, parsed: OwlTemplateEngine.Parsed) {
-    let trimmed = (entry.trigger ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    switch entry.invocationMode {
-    case .automatic: triggerStatus = .automatic(trimmed)
-    case .candidate: triggerStatus = .candidate(trimmed)
-    case .searchOnly:
-      let candidate = ";\(trimmed)"
-      let valid = !trimmed.isEmpty && !OwlTemplateStore.isValidAutomaticTrigger(trimmed) && OwlTemplateStore.isValidAutomaticTrigger(candidate)
-      triggerStatus = .searchOnly(suggestion: valid ? candidate : nil)
-    }
-    // Starter pack stamps "示例" for grouping; keep basic starters collapsed until a real advanced option is used.
-    let hasCustomTags = entry.tags.contains { $0 != "示例" }
-    hasAdvancedSettings = entry.invocationMode == .candidate
-      || (entry.invocationMode == .automatic && entry.expansionMode != .immediate)
-      || entry.syntax == .legacyDoubleBraces || hasCustomTags || entry.isExposedToAgents || entry.isPendingReview
-    showPreviewSection = entry.bodyType == .template || !parsed.diagnostics.isEmpty
-  }
-}
-/// The draft is independent of the saved list. A failed write never clears it or publishes it.
+/// The draft is independent of the saved list. A failed write never publishes the plan.
 final class OwlTemplateEditorModel: ObservableObject {
-  @Published var library = OwlTemplateLibrary() { didSet { refreshMigratableAutomaticCount() } }
-  @Published var draft = OwlTemplateEntry()
+  private let session: OwlAppSession
+  @Published private var snapshot: OwlEditorSnapshot
+  @Published var library = OwlTemplateLibrary() { didSet { refreshLibrary() } }
+  @Published private(set) var entries: [OwlTemplateEntry] = []
+  private(set) var tags: [String] = []
+  private var filterArgs: [String: Any] = [:]
+  private var indexed: [UUID: OwlTemplateEntry] = [:]
+  var draft: OwlTemplateEntry {
+    get { snapshot.draft }
+    set { apply(session.call("replace", ["draft": OwlAppCore.payload(newValue)])) }
+  }
+  var previewValues: [String: String] = [:] { didSet { render() } }
+  @Published private(set) var preview = OwlTemplateEngine.Evaluation(previewText: "", diagnostics: [], missingKeys: [])
   @Published var status = ""
   @Published var canEdit = true
   @Published var bodySelection = NSRange(location: 0, length: 0)
@@ -47,7 +34,9 @@ final class OwlTemplateEditorModel: ObservableObject {
     automaticEnabled = OwlAutomaticExpansionRuntime.isEnabled(in: defaults)
     disabledBundleIDs = defaults.stringArray(forKey: OwlAutomaticExpansionRuntime.disabledBundleIDsKey) ?? []
     self.write = write ?? { try OwlTemplateStore.save($0, dataDir: dataDir, expectedLibrary: $1) }
-    draft.category = category
+    let editor = try! OwlAppSession("templateEditor", args: ["category": category.rawValue])
+    session = editor
+    snapshot = editor.call("snapshot")
   }
   @MainActor
   func loadLibraryForEditing(read: @escaping @Sendable (URL) throws -> OwlTemplateLibrary = { try OwlTemplateStore.load(dataDir: $0) }) async {
@@ -59,9 +48,12 @@ final class OwlTemplateEditorModel: ObservableObject {
     case .failure(let error): canEdit = false; status = error.localizedDescription
     }
   }
-  func select(_ entry: OwlTemplateEntry) { draft = entry; status = ""; bodySelection = NSRange(location: (entry.body as NSString).length, length: 0); pendingCaretLocation = nil }
+  func select(_ entry: OwlTemplateEntry) {
+    apply(session.call("select", ["id": entry.id.uuidString]))
+    status = ""; bodySelection = NSRange(location: draft.body.utf16.count, length: 0); pendingCaretLocation = nil
+  }
   func newDraft(category: OwlTemplateEntry.Category = .general) {
-    draft = OwlTemplateEntry(); draft.category = category; status = ""; bodySelection = NSRange(location: 0, length: 0); pendingCaretLocation = nil
+    edit("new", ["category": category.rawValue]); status = ""; bodySelection = NSRange(location: 0, length: 0); pendingCaretLocation = nil
   }
   func setInvocationMode(_ mode: OwlTemplateEntry.InvocationMode) { _ = edit("invocation", ["mode": mode.rawValue]) }
   func setTrigger(_ text: String) { _ = edit("trigger", ["text": text]) }
@@ -69,38 +61,47 @@ final class OwlTemplateEditorModel: ObservableObject {
   func addTag(_ input: String) { _ = edit("tag", ["text": input]) }
   func setBody(_ body: String) { _ = edit("body", ["text": body]) }
   @discardableResult func convertBracketsToParameters() -> Bool { edit("convert_brackets") }
-  private func refreshMigratableAutomaticCount() {
-    guard library.entries.contains(where: { $0.invocationMode == .searchOnly && !$0.isPendingReview && $0.trigger?.isEmpty == false }) else { migratableAutomaticCount = 0; return }
-    struct Plan: Decodable { let enabledCount: Int }
-    let plan: Plan? = try? OwlTemplateStore.tryCore("editor_enable_automatic_all", ["library": OwlAppCore.payload(library)])
-    migratableAutomaticCount = plan?.enabledCount ?? 0
+  private func refreshLibrary() {
+    struct ListState: Decodable { let tags: [String]; let count: Int; let unsaved: Bool }
+    let state: ListState = session.call("library", ["library": OwlAppCore.payload(library)])
+    tags = state.tags; migratableAutomaticCount = state.count; snapshot.unsaved = state.unsaved
+    indexed = Dictionary(library.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    refreshEntries()
+  }
+  func filter(_ query: String, tag: String?, promptOnly: Bool) {
+    filterArgs = ["query": query, "tag": tag as Any? ?? NSNull(), "promptOnly": promptOnly]
+    refreshEntries()
+  }
+  private func refreshEntries() {
+    let ids: [UUID] = session.call("filter", filterArgs)
+    entries = ids.compactMap { indexed[$0] }
   }
   @discardableResult func enableAutomaticAll() -> Bool {
     guard canEdit else { return false }
     struct Result: Decodable { let library: OwlTemplateLibrary; let enabledCount: Int; let status: String }
     do {
-      let result: Result = try OwlTemplateStore.tryCore("editor_enable_automatic_all", ["library": OwlAppCore.payload(library)])
+      let result: Result = try session.request("editor_enable_automatic_all")
       let syncDraft = !hasUnsavedChanges
       if result.enabledCount > 0 {
         try write(result.library, library); library = result.library
-        if syncDraft, let updated = library.entries.first(where: { $0.id == draft.id }) { draft = updated }
+        if syncDraft, let updated = indexed[draft.id] { apply(session.call("select", ["id": updated.id.uuidString])) }
         reloadAutomaticConfiguration()
       }
       status = result.status; return true
-    } catch { status = error.localizedDescription; return false }
+    } catch { status = OwlTemplateStore.message(error); return false }
   }
   @discardableResult func installStarterPack() -> Bool {
     guard canEdit else { return false }
     struct Result: Decodable { let library: OwlTemplateLibrary; let addedCount: Int; let firstId: UUID?; let status: String }
     do {
-      let result: Result = try OwlTemplateStore.tryCore("editor_starter_pack", ["library": OwlAppCore.payload(library), "ids": [UUID().uuidString, UUID().uuidString, UUID().uuidString]])
+      let result: Result = try session.request("editor_starter_pack", ["ids": [UUID().uuidString, UUID().uuidString, UUID().uuidString]])
       if result.addedCount > 0 {
         try write(result.library, library); library = result.library
         if let firstId = result.firstId, let entry = library.entries.first(where: { $0.id == firstId }) { select(entry) }
         reloadAutomaticConfiguration()
       }
       status = result.status; return result.addedCount > 0
-    } catch { status = error.localizedDescription; return false }
+    } catch { status = OwlTemplateStore.message(error); return false }
   }
   func reloadAutomaticConfiguration() { do { try automaticRuntime.reload(dataDir: dataDir, defaults: defaults) } catch { status = "自动展开暂不可用：" + error.localizedDescription } }
   func setAutomaticEnabled(_ enabled: Bool) { automaticEnabled = enabled; defaults.set(enabled, forKey: OwlAutomaticExpansionRuntime.enabledKey); reloadAutomaticConfiguration() }
@@ -108,29 +109,35 @@ final class OwlTemplateEditorModel: ObservableObject {
     do {
       disabledBundleIDs = try OwlTemplateStore.tryCore("editor_disabled_apps", ["values": disabledBundleIDs, "text": text, "remove": false])
       defaults.set(disabledBundleIDs, forKey: OwlAutomaticExpansionRuntime.disabledBundleIDsKey); reloadAutomaticConfiguration(); return true
-    } catch { status = error.localizedDescription; return false }
+    } catch { status = OwlTemplateStore.message(error); return false }
   }
   func removeDisabledBundleID(_ value: String) {
     disabledBundleIDs = OwlTemplateStore.core("editor_disabled_apps", ["values": disabledBundleIDs, "text": value, "remove": true])
     defaults.set(disabledBundleIDs, forKey: OwlAutomaticExpansionRuntime.disabledBundleIDsKey); reloadAutomaticConfiguration()
   }
-  var hasUnsavedChanges: Bool { OwlTemplateStore.core("editor_unsaved", ["draft": OwlAppCore.payload(draft), "library": OwlAppCore.payload(library)]) }
-  var detectedBrackets: [String] {
-    guard draft.syntax == .standard, !draft.isPendingReview else { return [] }
-    return OwlTemplateStore.core("editor_detect_brackets", ["body": draft.body, "pending": draft.isPendingReview])
-  }
-  var presentation: OwlTemplateEditorPresentation { OwlTemplateEditorPresentation(entry: draft, parsed: parsed) }
+  var hasUnsavedChanges: Bool { snapshot.unsaved }
+  var detectedBrackets: [String] { snapshot.brackets }
+  var presentation: OwlTemplateEditorPresentation { snapshot.presentation }
+  var parsed: OwlTemplateEngine.Parsed { snapshot.parsed }
+  var issues: [OwlTemplateEngine.Diagnostic] { snapshot.issues }
   var automaticTriggerSuggestion: String? { if case .searchOnly(let suggestion) = presentation.triggerStatus { return suggestion }; return nil }
-  @discardableResult private func edit(_ action: String, _ values: [String: Any] = [:]) -> Bool {
-    struct Result: Decodable { let draft: OwlTemplateEntry; let status: String?; let caret: Int? }
-    var args = values; args["action"] = action; args["draft"] = OwlAppCore.payload(draft)
+  @discardableResult fileprivate func edit(_ action: String, _ values: [String: Any] = [:]) -> Bool {
+    var args = values; args["action"] = action
     do {
-      let result: Result = try OwlTemplateStore.tryCore("editor_edit", args)
-      draft = result.draft
+      let result: OwlEditorSnapshot = try session.request("edit", args)
+      apply(result)
       if let caret = result.caret { pendingCaretLocation = caret; bodySelection = NSRange(location: caret, length: 0) }
       if let message = result.status { status = message }
       return true
-    } catch { status = error.localizedDescription; return false }
+    } catch { status = OwlTemplateStore.message(error); return false }
+  }
+  private func apply(_ next: OwlEditorSnapshot) {
+    let reset = draft.id != next.draft.id || parsed.initialValues != next.parsed.initialValues
+    snapshot = next
+    if reset { previewValues = parsed.initialValues } else { render() }
+  }
+  private func render() {
+    preview = snapshot.render(session, values: previewValues)
   }
   private func mergedRange(_ base: [String: Any], at range: NSRange?) -> [String: Any] {
     guard let range, range.location != NSNotFound, range.length != NSNotFound else { return base }
@@ -151,32 +158,26 @@ final class OwlTemplateEditorModel: ObservableObject {
     do {
       library = try OwlTemplateStore.delete(id: entry.id, expected: library, dataDir: dataDir)
       if draft.id == entry.id { newDraft(category: entry.category) }; status = "已删除。"; return true
-    } catch { status = error.localizedDescription; return false }
+    } catch { status = OwlTemplateStore.message(error); return false }
   }
   func importRaycast(_ preview: OwlRaycastImport.Preview) throws {
     library = try OwlRaycastImport(dataDir: dataDir).commit(preview)
-    if let first = preview.selectedIndices.first, let entry = preview.rows[first].entry { select(entry) }
-    let autoCount = preview.selectedIndices.filter { preview.rows[$0].entry?.invocationMode == .automatic }.count
-    status = "已导入 \(preview.selectedCount) 项（自动展开 \(autoCount) 项，待处理 \(preview.pendingCount) 项）。"
+    let review = preview.assessment
+    if let first = review.selectedIndices.first, let entry = preview.rows[first].entry { select(entry) }
+    status = review.status
   }
-  @discardableResult func enableReviewedDraft() -> Bool {
-    guard OwlRaycastImport.enableAfterReview(&draft) else { status = "仍有未支持或有歧义的语法，请继续修正；按字面使用请明确转为普通文本。"; return false }
-    status = "已通过语法核对，保存后启用；已移除正文中不再使用的参数设置。"; return true
-  }
-  func convertReviewedDraftToPlainText() { OwlRaycastImport.convertToPlainText(&draft); status = "已明确转为普通文本，所有标记按字面保留；保存后生效。" }
-  // Editing must expose the original diagnostics even while runtime execution is gated.
-  var parsed: OwlTemplateEngine.Parsed { OwlTemplateEngine.parse(body: draft.body, bodyType: draft.bodyType, syntax: draft.syntax, definitions: draft.parameters) }
+  @discardableResult func enableReviewedDraft() -> Bool { edit("enable") }
+  func convertReviewedDraftToPlainText() { edit("plain") }
   func diagnosticMessage(_ diagnostic: OwlTemplateEngine.Diagnostic) -> String {
-    if draft.isPendingReview, draft.importSource != nil, diagnostic.message == "未支持的字段将原样插入。" { return "含尚未支持的字段，保留待处理，不能执行。" }
-    return diagnostic.message
+    snapshot.diagnosticOverrides[diagnostic.message] ?? diagnostic.message
   }
   func save() -> Bool {
     guard canEdit else { return false }
     struct Result: Decodable { let draft: OwlTemplateEntry; let library: OwlTemplateLibrary; let status: String }
     do {
-      let result: Result = try OwlTemplateStore.tryCore("editor_save", ["draft": OwlAppCore.payload(draft), "library": OwlAppCore.payload(library)])
+      let result: Result = try session.request("editor_save")
       try write(result.library, library); library = result.library; draft = result.draft; status = result.status; return true
-    } catch { status = error.localizedDescription; return false }
+    } catch { status = OwlTemplateStore.message(error); return false }
   }
 }
 private enum OwlTemplateLegacyInsertion {
@@ -193,7 +194,7 @@ struct OwlTemplatePage: View {
   @State private var showingDelete = false; @State private var pendingAction: (() -> Void)?; @State private var showingUnsaved = false
   @State private var pendingLegacyInsertion: OwlTemplateLegacyInsertion?; @State private var addingParameter = false
   @State private var editingParameter: OwlTemplateEngine.Parameter?; @State private var showSyntaxChange = false
-  @State private var showAdvanced = false; @State private var previewValues: [String: String] = [:]; @State private var diagnosticSelection: NSRange?
+  @State private var showAdvanced = false; @State private var diagnosticSelection: NSRange?
   init(palette: OwlCandidatePalette, theme: OwlCandidateTheme = OwlCandidatePanelSettings.live.currentSkin().theme,
        reduceTransparency: Bool = false, promptOnly: Bool = false, dataDir: URL = OwlApp.userDir,
        defaults: UserDefaults = OwlDefaults.standard, onTemplatesChanged: (() -> Void)? = nil) {
@@ -209,7 +210,8 @@ struct OwlTemplatePage: View {
     _model = StateObject(wrappedValue: model); _hasLoadedLibrary = State(initialValue: hasLoadedLibrary)
     _showAdvanced = State(initialValue: model.presentation.hasAdvancedSettings)
   }
-  private var entries: [OwlTemplateEntry] { OwlTemplateStore.filtered(model.library.entries, query: search, tag: selectedTag, promptOnly: promptOnly) }
+  private var entries: [OwlTemplateEntry] { model.entries }
+  private func filter() { model.filter(search, tag: selectedTag, promptOnly: promptOnly) }
   var body: some View {
     GeometryReader { geometry in
       if geometry.size.width >= 620 {
@@ -231,13 +233,13 @@ struct OwlTemplatePage: View {
       }
     }.background(OwlTemplateFilePanelWindow(host: filePanelHost).frame(width: 0, height: 0)).onDisappear { filePanelHost.activePanel?.cancel(nil) }
       .task { guard !hasLoadedLibrary else { return }; await model.loadLibraryForEditing(); guard !Task.isCancelled else { return }; hasLoadedLibrary = true }
-      .onChange(of: model.library) { _, library in if let tag = selectedTag, !OwlTemplateStore.tags(in: library.entries).contains(tag) { selectedTag = nil } }
-      .onChange(of: model.draft.id, initial: true) { _, _ in showAdvanced = model.presentation.hasAdvancedSettings; previewValues = model.parsed.initialValues }
-      .onChange(of: model.parsed.initialValues, initial: true) { _, values in previewValues = values }
+      .onChange(of: model.tags) { _, tags in if let tag = selectedTag, !tags.contains(tag) { selectedTag = nil } }
+      .onChange(of: search) { filter() }.onChange(of: selectedTag) { filter() }.onChange(of: promptOnly, initial: true) { filter() }
+      .onChange(of: model.draft.id, initial: true) { _, _ in showAdvanced = model.presentation.hasAdvancedSettings }
       .sheet(isPresented: $addingParameter) { OwlTemplateParameterForm(parameter: nil) { model.insertParameter(name: $0, required: $1, defaultValue: $2, options: $3, at: model.bodySelection) } }
       .sheet(item: $editingParameter) { param in OwlTemplateParameterForm(parameter: param) { model.updateParameter(param, required: $1, defaultValue: $2, options: $3) } }
     .alert("启用动态字段语法？", isPresented: $showSyntaxChange) {
-      Button("取消", role: .cancel) { pendingLegacyInsertion = nil }; Button("启用并检查预览") { model.draft.syntax = .standard; performLegacyInsertion() }
+      Button("取消", role: .cancel) { pendingLegacyInsertion = nil }; Button("启用并检查预览") { model.edit("standard"); performLegacyInsertion() }
     } message: { Text("正文保持不变。原来的单花括号可能开始解释为参数、剪贴板或日期；请检查下方诊断与预览后再保存。") }
     .confirmationDialog("当前草稿尚未保存", isPresented: $showingUnsaved, titleVisibility: .visible) {
       Button("保存并继续") { if model.save() { onTemplatesChanged?(); performPending() } }.disabled(!hasLoadedLibrary || !model.canEdit)
@@ -277,7 +279,7 @@ struct OwlTemplatePage: View {
         accessibilityID: OwlAccessibilityID.Templates.categoryFilter, segmentID: OwlAccessibilityID.Templates.categoryFilterOption
       ).accessibilityLabel("内容筛选")
       TextField("搜索标题、正文、标签或触发词", text: $search).textFieldStyle(.roundedBorder).accessibilityIdentifier(OwlAccessibilityID.Templates.searchField)
-      let tags = OwlTemplateStore.tags(in: model.library.entries)
+      let tags = model.tags
       if tags.count > 1 || (tags.count == 1 && !model.library.entries.allSatisfy { $0.tags.contains(tags[0]) }) {
         Picker("标签筛选", selection: $selectedTag) { Text("全部标签").tag(nil as String?); ForEach(tags, id: \.self) { Text($0).tag(Optional($0)) } }
           .accessibilityValue(selectedTag ?? "all").accessibilityIdentifier(OwlAccessibilityID.Templates.tagFilter)
@@ -359,7 +361,7 @@ struct OwlTemplatePage: View {
           Button("验证并启用") { model.enableReviewedDraft() }.accessibilityIdentifier(OwlAccessibilityID.Templates.reviewEnable)
           Button("按字面保留：转为普通文本") { model.convertReviewedDraftToPlainText() }.accessibilityIdentifier(OwlAccessibilityID.Templates.reviewPlain)
         }
-        ForEach(Array(OwlRaycastImport.compatibilityIssues(model.draft).enumerated()), id: \.offset) { _, issue in
+        ForEach(Array(model.issues.enumerated()), id: \.offset) { _, issue in
           Text(issue.location(in: model.draft.body) + "：" + issue.message).font(.caption).foregroundStyle(.orange)
         }
       }
@@ -369,8 +371,9 @@ struct OwlTemplatePage: View {
     SettingsCard(title: "基本与触发", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
       VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 8) {
-          TextField("标题（必填）", text: $model.draft.title).textFieldStyle(.roundedBorder).accessibilityIdentifier(OwlAccessibilityID.Templates.title)
-          Button { model.draft.isPinned.toggle() } label: {
+          TextField("标题（必填）", text: Binding(get: { model.draft.title }, set: { model.edit("title", ["text": $0]) }))
+            .textFieldStyle(.roundedBorder).accessibilityIdentifier(OwlAccessibilityID.Templates.title)
+          Button { model.edit("pin") } label: {
             HStack(spacing: 4) { Image(systemName: model.draft.isPinned ? "pin.fill" : "pin").font(.system(size: 11, weight: .medium)); Text("置顶").font(.system(size: 12, weight: .medium)) }
               .foregroundStyle(model.draft.isPinned ? palette.onAccent : palette.ink2).padding(.horizontal, 10).padding(.vertical, 5)
               .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(model.draft.isPinned ? palette.accent : palette.ink.opacity(0.06)))
@@ -398,8 +401,8 @@ struct OwlTemplatePage: View {
   private func triggerBadge(_ status: OwlTemplateEditorPresentation.TriggerStatus) -> some View {
     let badge: (label: String, fg: Color, bg: Color) = {
       switch status {
-      case .automatic(let trigger):
-        if !OwlTemplateStore.isValidAutomaticTrigger(trigger) { return ("需 ; 或 / 前缀", .orange, Color.orange.opacity(0.14)) }
+      case .automatic:
+        if !model.presentation.automaticValid { return ("需 ; 或 / 前缀", .orange, Color.orange.opacity(0.14)) }
         let label = model.draft.expansionMode == .immediate ? "自动立即展开" : "分隔符后自动展开"
         return (label, OwlProvenanceColor.verified, OwlProvenanceColor.verified.opacity(0.14))
       case .candidate: return ("大写 K 候选", OwlProvenanceColor.project, OwlProvenanceColor.project.opacity(0.14))
@@ -410,11 +413,7 @@ struct OwlTemplatePage: View {
       .accessibilityValue(badge.label).accessibilityIdentifier(OwlAccessibilityID.Templates.triggerBadge)
   }
   private func bodyAndVariablesCard(parsed: OwlTemplateEngine.Parsed, presentation: OwlTemplateEditorPresentation) -> some View {
-    let previewContext = OwlTemplateEngine.FrozenContext(
-      clipboard: .text("【触发时读取剪贴板】"),
-      temporal: .init(date: Date(), timeZone: .current, locale: .current, calendar: .current)
-    )
-    let preview = OwlTemplateEngine.render(parsed, values: previewValues, context: previewContext)
+    let preview = model.preview
     let brackets = model.detectedBrackets
     return SettingsCard(title: "正文与动态变量", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
       VStack(alignment: .leading, spacing: 10) {
@@ -478,14 +477,14 @@ struct OwlTemplatePage: View {
               Spacer(); Button("设置") { editingParameter = parameter }.font(.caption)
             }
             if parameter.options.isEmpty {
-              TextField("试填以查看结果", text: Binding(get: { previewValues[parameter.key] ?? "" }, set: { previewValues[parameter.key] = $0 }), axis: .vertical)
+              TextField("试填以查看结果", text: Binding(get: { model.previewValues[parameter.key] ?? "" }, set: { model.previewValues[parameter.key] = $0 }), axis: .vertical)
                 .textFieldStyle(.roundedBorder).lineLimit(1...4)
             } else {
-              Picker("试填", selection: Binding<String?>(get: { previewValues[parameter.key] }, set: { previewValues[parameter.key] = $0 })) {
+              Picker("试填", selection: Binding<String?>(get: { model.previewValues[parameter.key] }, set: { model.previewValues[parameter.key] = $0 })) {
                 Text("请选择").tag(nil as String?); ForEach(parameter.options, id: \.self) { Text($0).tag(Optional($0)) }
               }
             }
-            if !parameter.isRequired { Button("本次留空") { previewValues[parameter.key] = "" }.font(.caption) }
+            if !parameter.isRequired { Button("本次留空") { model.previewValues[parameter.key] = "" }.font(.caption) }
           }
         }
       }
@@ -516,7 +515,7 @@ struct OwlTemplatePage: View {
       HStack(spacing: 8) {
         Button("保存") { if model.save() { onTemplatesChanged?() } }.accessibilityIdentifier(OwlAccessibilityID.Templates.save)
           .disabled(!hasLoadedLibrary || !model.canEdit).buttonStyle(OwlFilledButtonStyle(palette: palette)).fixedSize()
-        Button("复制为新条目") { withSavedDraft { model.draft = model.draft.duplicated(); model.status = "副本尚未保存。" } }.disabled(!hasLoadedLibrary || !model.canEdit)
+        Button("复制为新条目") { withSavedDraft { model.edit("duplicate") } }.disabled(!hasLoadedLibrary || !model.canEdit)
           .buttonStyle(OwlTemplateSecondaryButtonStyle(palette: palette)).accessibilityIdentifier(OwlAccessibilityID.Templates.duplicate)
         Button("删除…", role: .destructive) { deletion = model.library.entries.first { $0.id == model.draft.id }; showingDelete = deletion != nil }
           .disabled(!model.canEdit || !model.library.entries.contains { $0.id == model.draft.id })
@@ -626,7 +625,7 @@ private struct OwlTemplateAdvancedCard: View {
           }.accessibilityValue(model.draft.invocationMode.rawValue).accessibilityIdentifier(OwlAccessibilityID.Templates.invocationMode)
           if model.draft.invocationMode == .candidate { Text("输入大写 K 后接触发词，选择候选调用；普通拼音不会混入模板。也可从模板面板搜索调用。").font(.caption).foregroundStyle(palette.ink2) }
           if model.draft.invocationMode == .automatic {
-            Picker("展开时机", selection: $model.draft.expansionMode) {
+            Picker("展开时机", selection: Binding(get: { model.draft.expansionMode }, set: { model.edit("expansion", ["mode": $0.rawValue]) })) {
               Text("立即展开").tag(OwlTemplateEntry.ExpansionMode.immediate)
               Text("分隔符后保留").tag(OwlTemplateEntry.ExpansionMode.delimiterKeep)
               Text("分隔符后丢弃").tag(OwlTemplateEntry.ExpansionMode.delimiterDrop)
@@ -637,7 +636,7 @@ private struct OwlTemplateAdvancedCard: View {
           VStack(alignment: .leading, spacing: 6) {
             Text("标签").font(.caption).foregroundStyle(palette.ink2)
             ForEach(Array(model.draft.tags.enumerated()), id: \.offset) { index, tag in
-              HStack { Text(tag).font(.system(size: 12.5)); Spacer(); Button("移除") { model.draft.tags.remove(at: index) }.font(.caption) }
+              HStack { Text(tag).font(.system(size: 12.5)); Spacer(); Button("移除") { model.edit("remove_tag", ["index": index]) }.font(.caption) }
             }
             HStack {
               TextField("添加一个标签", text: $newTag).textFieldStyle(.roundedBorder).onSubmit { model.addTag(newTag); newTag = "" }
@@ -645,7 +644,7 @@ private struct OwlTemplateAdvancedCard: View {
             }
           }
           SettingsCardDivider(palette: palette)
-          Picker("正文类型", selection: $model.draft.bodyType) {
+          Picker("正文类型", selection: Binding(get: { model.draft.bodyType }, set: { model.edit("type", ["type": $0.rawValue]) })) {
             Text("普通文本").tag(OwlTemplateEntry.BodyType.plainText); Text("模板").tag(OwlTemplateEntry.BodyType.template)
           }.accessibilityValue(model.draft.bodyType.rawValue).accessibilityIdentifier(OwlAccessibilityID.Templates.bodyType)
           if model.draft.bodyType == .template && model.draft.syntax == .legacyDoubleBraces {
@@ -674,7 +673,7 @@ private struct OwlTemplateAdvancedCard: View {
           SettingsToggleRow(
             title: "开放给 Agent", subtitle: "开启后本机 Agent 可以读取并预览此条目；写入输入框仍需你在法墨的预览里确认。",
             isOn: model.draft.isExposedToAgents, palette: palette, accessibilityID: OwlAccessibilityID.Templates.exposedToAgents
-          ) { model.draft.isExposedToAgents.toggle() }
+          ) { model.edit("exposure") }
         }.padding(.top, 10)
       } label: { Text("高级设置").accessibilityIdentifier(OwlAccessibilityID.Templates.advancedDisclosure) }
         .font(.system(size: 13, weight: .medium)).foregroundStyle(palette.ink)

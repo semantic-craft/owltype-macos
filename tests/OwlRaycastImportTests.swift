@@ -83,13 +83,13 @@ final class OwlRaycastImportTests: XCTestCase {
     XCTAssertEqual(try OwlTemplateStore.load(dataDir: root).entries.first?.id, id)
   }
   func testBatchDuplicateCanUseSecondRowWhenFirstSkipped() throws {
-    var preview = try importer.preview(data: data([
+    let preview = try importer.preview(data: data([
       ["name": "同", "text": "一", "keyword": ""], ["name": "同", "text": "一"]
     ]))
     XCTAssertEqual(preview.selectedCount, 1)
     XCTAssertEqual(preview.assessment.duplicates[1], .identical)
-    preview.rows[0].selected = false
-    preview.rows[1].selected = true
+    preview.select(false, at: 0)
+    preview.select(true, at: 1)
     XCTAssertEqual(preview.selectedCount, 1)
     _ = try importer.commit(preview)
     XCTAssertEqual(try OwlTemplateStore.load(dataDir: root).entries.count, 1)
@@ -107,7 +107,7 @@ final class OwlRaycastImportTests: XCTestCase {
     existing.trigger = "code"; existing.invocationMode = .candidate; existing.candidateAliases = ["vcode"]
     try OwlTemplateStore.save(.init(entries: [existing]), dataDir: root)
     let source = try data([["name": "新", "text": "新正文", "keyword": "vcode"]])
-    var preview = try importer.preview(data: source)
+    let preview = try importer.preview(data: source)
     XCTAssertFalse((preview.assessment.conflicts[0] ?? []).isEmpty)
     XCTAssertThrowsError(try importer.commit(preview))
     preview.makeSearchOnly(at: 0)
@@ -122,10 +122,10 @@ final class OwlRaycastImportTests: XCTestCase {
   }
   func testPendingBlocksEveryEngineInvocationAndCandidateEvenWithForcedMode() throws {
     let source = try data([["name": "待处理", "text": "{clipboard} {unsupported}", "keyword": "pending"]])
-    var preview = try importer.preview(data: source)
+    let preview = try importer.preview(data: source)
     XCTAssertTrue(try XCTUnwrap(preview.rows[0].entry).isPendingReview)
     XCTAssertEqual(preview.selectedCount, 0)
-    preview.rows[0].selected = true
+    preview.select(true, at: 0)
     _ = try importer.commit(preview)
     var entry = try XCTUnwrap(OwlTemplateStore.load(dataDir: root).entries.first)
     entry.invocationMode = .candidate
@@ -136,7 +136,8 @@ final class OwlRaycastImportTests: XCTestCase {
     XCTAssertNil(OwlTemplateStore.resolveCandidate(code: "pending", text: "\(OwlTemplateStore.candidatePrefix)\(entry.id.uuidString)]\(entry.title)", loadLibrary: { .init(entries: [entry]) }))
     var captures = 0
     var delivered: [String] = []
-    let invocation = OwlTemplateInvocation(content: .template(entry), broker: OwlPanelInsertionBroker(), deliver: { delivered.append($0.text); return .confirmed }, captureContext: { _ in captures += 1; return .init() })
+    let invocation = OwlTemplateInvocation(content: .template(entry), broker: OwlPanelInsertionBroker(), deliver: { delivered.append($0.text); return .confirmed },
+                                           captureContext: { _ in captures += 1; return .init() })
     _ = invocation.evaluate(values: [:])
     XCTAssertFalse(invocation.confirm(values: [:]))
     XCTAssertEqual(captures, 0); XCTAssertTrue(delivered.isEmpty)
@@ -179,7 +180,7 @@ final class OwlRaycastImportTests: XCTestCase {
 
   func testExplicitPlainTextConversionAndReimportRemainLiteralAndUnique() throws {
     let source = try data([["name": "字面", "text": "{{字面内容}} {unsupported}"]])
-    var preview = try importer.preview(data: source)
+    let preview = try importer.preview(data: source)
     preview.convertToPlainText(at: 0)
     _ = try importer.commit(preview)
     let entry = try XCTUnwrap(OwlTemplateStore.load(dataDir: root).entries.first)
@@ -210,7 +211,8 @@ final class OwlRaycastImportTests: XCTestCase {
     var captures = 0
     var delivered: [String] = []
     let date = try XCTUnwrap(ISO8601DateFormatter().date(from: "2024-01-30T23:45:00Z"))
-    let invocation = OwlTemplateInvocation(content: .template(entry), broker: OwlPanelInsertionBroker(), deliver: { delivered.append($0.text); return .confirmed }, captureContext: { requirements in
+    let invocation = OwlTemplateInvocation(content: .template(entry), broker: OwlPanelInsertionBroker(), deliver: { delivered.append($0.text); return .confirmed },
+                                           captureContext: { requirements in
       captures += 1
       XCTAssertEqual(requirements, [.clipboard, .temporal])
       return .init(clipboard: .text("合成材料"), temporal: .init(date: date, timeZone: TimeZone(secondsFromGMT: 0)!, locale: Locale(identifier: "en_US_POSIX"), calendar: Calendar(identifier: .gregorian)))
@@ -222,8 +224,8 @@ final class OwlRaycastImportTests: XCTestCase {
     XCTAssertEqual(delivered, ["2024-02-29 23:46|合成材料|摘要"])
   }
   func testJSONRoundTripKeepsPendingSource() throws {
-    var preview = try importer.preview(data: data([["name": "待核对", "text": "{unsupported}", "keyword": ";;p"]]))
-    preview.rows[0].selected = true
+    let preview = try importer.preview(data: data([["name": "待核对", "text": "{unsupported}", "keyword": ";;p"]]))
+    preview.select(true, at: 0)
     _ = try importer.commit(preview)
     let library = try OwlTemplateStore.load(dataDir: root)
     let encoded = try OwlTemplateStore.encoded(library)
@@ -251,8 +253,8 @@ final class OwlRaycastImportTests: XCTestCase {
 
   @MainActor
   func testEditedPendingCanRenameParameterThenExplicitlyEnable() async throws {
-    var preview = try importer.preview(data: data([["name": "待修正", "text": "{argument name=\"old\"} {unsupported}"]]))
-    preview.rows[0].selected = true
+    let preview = try importer.preview(data: data([["name": "待修正", "text": "{argument name=\"old\"} {unsupported}"]]))
+    preview.select(true, at: 0)
     _ = try importer.commit(preview)
     let defaults = makeIsolatedDefaults(prefix: "OwlRaycastImportTests")
     let model = OwlTemplateEditorModel(dataDir: root, defaults: defaults,
@@ -287,7 +289,7 @@ final class OwlRaycastImportTests: XCTestCase {
   func testChangedKeywordAndPlainDecisionRetainIdentityAfterFileReordering() throws {
     let rows: [[String: Any]] = [["name": "A", "text": "{unsupported}", "keyword": ";;a"],
                                ["name": "B", "text": "原文", "keyword": ";;b"]]
-    var preview = try importer.preview(data: data(rows))
+    let preview = try importer.preview(data: data(rows))
     preview.convertToPlainText(at: 0)
     preview.changeTrigger(at: 0, to: "mycode")
     preview.makeSearchOnly(at: 1)
@@ -308,9 +310,9 @@ final class OwlRaycastImportTests: XCTestCase {
   }
 
   func testCandidateRequiresExplicitChoiceAndValidCode() throws {
-    var preview = try importer.preview(data: data([["name": "普通", "text": "正文", "keyword": ";;literal"]]))
+    let preview = try importer.preview(data: data([["name": "普通", "text": "正文", "keyword": ";;literal"]]))
     XCTAssertEqual(preview.rows[0].entry?.invocationMode, .automatic)
-    preview.rows[0].entry?.invocationMode = .candidate
+    preview.candidate(true, at: 0)
     XCTAssertNotNil(preview.validationMessage)
     preview.changeTrigger(at: 0, to: "valid1")
     XCTAssertNil(preview.validationMessage)
@@ -321,7 +323,7 @@ final class OwlRaycastImportTests: XCTestCase {
   }
 
   func testAutomaticDefaultsForValidPrefixesOptOutAndConflictSkipping() throws {
-    var preview = try importer.preview(data: data([
+    let preview = try importer.preview(data: data([
       ["name": "系统一", "text": "正文1", "keyword": ";system1"],
       ["name": "灵感", "text": "正文2", "keyword": ";;idea"],
       ["name": "解释", "text": "正文3", "keyword": "/eli5"],
@@ -359,14 +361,14 @@ final class OwlRaycastImportTests: XCTestCase {
       ["name": "Plain", "text": "body", "keyword": "plain"],
       ["name": "Existing", "text": "existing", "keyword": "/ask"]
     ])
-    var preview = try importer.preview(data: payload)
+    let preview = try importer.preview(data: payload)
     preview.changeTrigger(at: 0, to: "/asking")
     XCTAssertEqual(preview.rows[0].entry?.invocationMode, .searchOnly)
     preview.changeTrigger(at: 0, to: "/eli5")
     XCTAssertEqual(preview.rows[0].entry?.invocationMode, .automatic)
     XCTAssertEqual(preview.rows[0].entry?.expansionMode, .immediate)
 
-    var disabled = try importer.preview(data: payload, enableAutomatic: false)
+    let disabled = try importer.preview(data: payload, enableAutomatic: false)
     disabled.changeTrigger(at: 0, to: "/eli5")
     XCTAssertEqual(disabled.rows[0].entry?.invocationMode, .searchOnly)
     disabled.setAutomatic(true)
@@ -376,12 +378,12 @@ final class OwlRaycastImportTests: XCTestCase {
   }
 
   func testBatchConflictRecomputesAfterSkipAndRename() throws {
-    var preview = try importer.preview(data: data([["name": "一", "text": "甲", "keyword": ";;same"],
+    let preview = try importer.preview(data: data([["name": "一", "text": "甲", "keyword": ";;same"],
                                                   ["name": "二", "text": "乙", "keyword": ";;same"]]))
     XCTAssertEqual(preview.assessment.conflicts.count, 2)
-    preview.rows[1].selected = false
+    preview.select(false, at: 1)
     XCTAssertNil(preview.validationMessage)
-    preview.rows[1].selected = true
+    preview.select(true, at: 1)
     preview.changeTrigger(at: 1, to: ";;other")
     XCTAssertTrue(preview.assessment.conflicts.isEmpty)
     _ = try importer.commit(preview)

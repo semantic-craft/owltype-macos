@@ -31,19 +31,15 @@ fn field(p: &Parameter, anonymous: bool) -> String {
     text + "}"
 }
 
-fn insert_at_utf16(
-    body: &mut String,
-    range: Option<[usize; 2]>,
-    insertion: &str,
-) -> Result<usize> {
+fn insert_at_utf16(body: &mut String, range: Option<[usize; 2]>, insertion: &str) -> Result<usize> {
     match range {
         None => {
             body.push_str(insertion);
             Ok(body.encode_utf16().count())
         }
         Some([loc, len]) => {
-            let bytes = crate::utf16_range(body, loc, len)
-                .ok_or_else(|| "插入位置无效。".to_owned())?;
+            let bytes =
+                crate::utf16_range(body, loc, len).ok_or_else(|| "插入位置无效。".to_owned())?;
             body.replace_range(bytes, insertion);
             loc.checked_add(insertion.encode_utf16().count())
                 .ok_or_else(|| "插入位置无效。".to_owned())
@@ -278,7 +274,11 @@ fn resolve_inserted_anonymous(
         _ => None,
     });
     let Some(key) = key else {
-        if let Some(error) = fresh.diagnostics.into_iter().find(|d| d.severity == "error") {
+        if let Some(error) = fresh
+            .diagnostics
+            .into_iter()
+            .find(|d| d.severity == "error")
+        {
             return Err(error.message);
         }
         return Err("插入位置无效。".into());
@@ -319,9 +319,7 @@ fn temporal_tag(args: &Value) -> String {
     text + "}"
 }
 
-fn starter_pack(args: Value) -> Result<Value> {
-    let mut next: Library = decode(args["library"].clone())?;
-    let ids: [String; 3] = decode(args["ids"].clone())?;
+fn starter_pack(mut next: Library, ids: [String; 3]) -> Result<Value> {
     if ids.iter().any(|id| !valid_id(id)) {
         return Err("invalid_uuid".into());
     }
@@ -403,16 +401,13 @@ pub fn dispatch(operation: &str, args: Value) -> Result<Value> {
             return Ok(json!(Vec::<String>::new()));
         }
         let body = args["body"].as_str().unwrap_or("");
-        let mut names = Vec::new();
-        for (_, _, name) in find_bracket_placeholders(body) {
-            if !case_contains(&names, &name) {
-                names.push(name);
-            }
-        }
-        return Ok(json!(names));
+        return Ok(json!(bracket_names(body)));
     }
     if operation == "editor_starter_pack" {
-        return starter_pack(args);
+        return starter_pack(
+            decode(args["library"].clone())?,
+            decode(args["ids"].clone())?,
+        );
     }
     if operation == "editor_disabled_apps" {
         let mut values: Vec<String> = decode(args["values"].clone())?;
@@ -434,86 +429,127 @@ pub fn dispatch(operation: &str, args: Value) -> Result<Value> {
     }
     if operation == "editor_enable_automatic_all" {
         let library: Library = decode(args["library"].clone())?;
-        let result = enable_automatic_entries(&library);
-        validate(&result.library)?;
-        let status = match (result.enabled_count, result.skipped_conflict_count) {
-            (0, 0) => "没有待启用的自动触发词条目。".to_owned(),
-            (0, conflicts) => format!("没有可启用的条目，跳过 {conflicts} 条冲突触发词。"),
-            (enabled, 0) => format!("已为 {enabled} 条触发词启用自动展开。"),
-            (enabled, conflicts) => {
-                format!("已为 {enabled} 条触发词启用自动展开，跳过 {conflicts} 条冲突触发词。")
-            }
-        };
-        return Ok(json!({
-            "library": result.library,
-            "enabledCount": result.enabled_count,
-            "skippedConflictCount": result.skipped_conflict_count,
-            "skippedInvalidCount": result.skipped_invalid_count,
-            "enabledIds": result.enabled_ids,
-            "skippedConflictIds": result.skipped_conflict_ids,
-            "status": status,
-        }));
+        return automatic_plan(&library);
     }
-    let mut draft: Entry = decode(args["draft"].clone())?;
-    if operation == "editor_unsaved" {
-        let library: Library = decode(args["library"].clone())?;
-        return Ok(json!(if let Some(saved) = library
-            .entries
-            .iter()
-            .find(|e| e.id.eq_ignore_ascii_case(&draft.id))
-        {
-            serde_json::to_value(saved).ok() != serde_json::to_value(&draft).ok()
-        } else {
-            !draft.title.is_empty()
-                || !draft.body.is_empty()
-                || draft.trigger.is_some()
-                || !draft.tags.is_empty()
-                || draft.is_pinned
-        }));
+    let draft: Entry = decode(args["draft"].clone())?;
+    if operation == "editor_presentation" {
+        return Ok(presentation(&draft, args["diagnostics"] == true));
     }
     if operation == "editor_save" {
-        if draft.review_state.is_none() {
-            if let Some(d) = draft
-                .parsed(false)
-                .diagnostics
-                .iter()
-                .find(|d| d.severity == "error")
-            {
-                return Err(d.message.clone());
-            }
-        }
-        if draft.import_source.is_some() && !draft.import_compatibility().is_empty() {
-            draft.review_state = Some(Review::Pending)
-        }
-        if draft.trigger.as_ref().is_some_and(|s| s.is_empty()) {
-            draft.trigger = None
-        }
-        let mut library: Library = decode(args["library"].clone())?;
-        if let Some(e) = library
-            .entries
-            .iter_mut()
-            .find(|e| e.id.eq_ignore_ascii_case(&draft.id))
-        {
-            *e = draft.clone()
-        } else {
-            library.entries.push(draft.clone())
-        }
-        validate(&library)?;
-        let status = if draft.review_state.is_some() {
-            "已保存为待处理；修正并启用前不能执行。"
-        } else {
-            match draft.invocation_mode {
-                Invocation::Automatic => "已保存，自动展开立即生效。",
-                Invocation::Candidate => "已保存。候选调用在重新部署后生效。",
-                Invocation::SearchOnly => "已保存。",
-            }
-        };
-        return Ok(json!({"draft":draft,"library":library,"status":status}));
+        let parsed = draft.parsed(false);
+        return save_plan(decode(args["library"].clone())?, draft, &parsed);
     }
+    let edit = edit(draft, &args)?;
+    Ok(json!({"draft":edit.draft,"status":edit.status,"caret":edit.caret}))
+}
+
+fn automatic_plan(library: &Library) -> Result<Value> {
+    let result = enable_automatic_entries(library);
+    validate(&result.library)?;
+    let status = match (result.enabled_count, result.skipped_conflict_count) {
+        (0, 0) => "没有待启用的自动触发词条目。".to_owned(),
+        (0, conflicts) => format!("没有可启用的条目，跳过 {conflicts} 条冲突触发词。"),
+        (enabled, 0) => format!("已为 {enabled} 条触发词启用自动展开。"),
+        (enabled, conflicts) => {
+            format!("已为 {enabled} 条触发词启用自动展开，跳过 {conflicts} 条冲突触发词。")
+        }
+    };
+    Ok(json!({
+        "library": result.library,
+        "enabledCount": result.enabled_count,
+        "skippedConflictCount": result.skipped_conflict_count,
+        "skippedInvalidCount": result.skipped_invalid_count,
+        "enabledIds": result.enabled_ids,
+        "skippedConflictIds": result.skipped_conflict_ids,
+        "status": status,
+    }))
+}
+
+fn save_plan(mut library: Library, mut draft: Entry, parsed: &parser::Parsed) -> Result<Value> {
+    if draft.review_state.is_none() {
+        if let Some(d) = parsed.diagnostics.iter().find(|d| d.severity == "error") {
+            return Err(d.message.clone());
+        }
+    }
+    if draft.import_source.is_some() && !draft.import_compatibility().is_empty() {
+        draft.review_state = Some(Review::Pending)
+    }
+    if draft.trigger.as_ref().is_some_and(|s| s.is_empty()) {
+        draft.trigger = None
+    }
+    if let Some(e) = library
+        .entries
+        .iter_mut()
+        .find(|e| e.id.eq_ignore_ascii_case(&draft.id))
+    {
+        *e = draft.clone()
+    } else {
+        library.entries.push(draft.clone())
+    }
+    validate(&library)?;
+    let status = if draft.review_state.is_some() {
+        "已保存为待处理；修正并启用前不能执行。"
+    } else {
+        match draft.invocation_mode {
+            Invocation::Automatic => "已保存，自动展开立即生效。",
+            Invocation::Candidate => "已保存。候选调用在重新部署后生效。",
+            Invocation::SearchOnly => "已保存。",
+        }
+    };
+    Ok(json!({"draft":draft,"library":library,"status":status}))
+}
+
+struct Edit {
+    draft: Entry,
+    parsed: Option<parser::Parsed>,
+    status: Option<String>,
+    caret: Option<usize>,
+}
+
+fn edit(mut draft: Entry, args: &Value) -> Result<Edit> {
     let mut status: Option<String> = None;
     let mut caret: Option<usize> = None;
     let mut check = false;
     match args["action"].as_str().unwrap_or("") {
+        "new" => {
+            draft = Entry::new(
+                crate::storage::host::next_uuid_v4(),
+                String::new(),
+                String::new(),
+            );
+            draft.category = decode(args["category"].clone())?;
+        }
+        "title" => draft.title = decode(args["text"].clone())?,
+        "pin" => draft.is_pinned = !draft.is_pinned,
+        "exposure" => {
+            draft.exposed_to_agents = (draft.exposed_to_agents != Some(true)).then_some(true)
+        }
+        "standard" => draft.syntax = Syntax::Standard,
+        "expansion" => draft.expansion_mode = decode(args["mode"].clone())?,
+        "type" => draft.body_type = decode(args["type"].clone())?,
+        "remove_tag" => {
+            let index: usize = decode(args["index"].clone())?;
+            if index >= draft.tags.len() {
+                return Err("invalid_index".into());
+            }
+            draft.tags.remove(index);
+        }
+        "duplicate" => {
+            draft = draft.duplicated(crate::storage::host::next_uuid_v4());
+            status = Some("副本尚未保存。".into());
+        }
+        "plain" => {
+            super::import::plain(&mut draft);
+            status = Some("已明确转为普通文本，所有标记按字面保留；保存后生效。".into());
+        }
+        "enable" => {
+            if !super::import::enable(&mut draft) {
+                return Err(
+                    "仍有未支持或有歧义的语法，请继续修正；按字面使用请明确转为普通文本。".into(),
+                );
+            }
+            status = Some("已通过语法核对，保存后启用；已移除正文中不再使用的参数设置。".into());
+        }
         "trigger" => {
             let text = args["text"].as_str().unwrap_or("");
             let next = if text.is_empty() {
@@ -571,7 +607,7 @@ pub fn dispatch(operation: &str, args: Value) -> Result<Value> {
         "dynamic" | "temporal" => {
             let range: Option<[usize; 2]> = decode(args["range"].clone())?;
             let text = if args["action"] == "temporal" {
-                temporal_tag(&args)
+                temporal_tag(args)
             } else {
                 args["text"].as_str().unwrap_or("").into()
             };
@@ -680,17 +716,166 @@ pub fn dispatch(operation: &str, args: Value) -> Result<Value> {
         }
         _ => return Err("unknown_editor_action".into()),
     }
+    let parse_changed = check
+        || matches!(
+            args["action"].as_str(),
+            Some("new" | "body" | "type" | "standard" | "plain" | "enable")
+        );
+    let parsed = parse_changed.then(|| draft.parsed(false));
     if check {
-        if let Some(error) = draft
-            .parsed(false)
-            .diagnostics
-            .into_iter()
-            .find(|d| d.severity == "error")
-        {
-            return Err(error.message);
+        let parsed = parsed.as_ref().expect("checked edits require a parse");
+        if let Some(error) = parsed.diagnostics.iter().find(|d| d.severity == "error") {
+            return Err(error.message.clone());
         }
     }
-    Ok(json!({"draft": draft, "status": status, "caret": caret}))
+    Ok(Edit {
+        draft,
+        parsed,
+        status,
+        caret,
+    })
+}
+
+fn bracket_names(body: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for (_, _, name) in find_bracket_placeholders(body) {
+        if !case_contains(&names, &name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+fn presentation(draft: &Entry, diagnostics: bool) -> Value {
+    let trigger = trim(draft.trigger.as_deref().unwrap_or_default());
+    let valid = automatic_valid(trigger);
+    let status = match draft.invocation_mode {
+        Invocation::Automatic => json!({"automatic":{"_0":trigger}}),
+        Invocation::Candidate => json!({"candidate":{"_0":trigger}}),
+        Invocation::SearchOnly => {
+            let candidate = format!(";{trigger}");
+            let suggestion =
+                (!trigger.is_empty() && !valid && automatic_valid(&candidate)).then_some(candidate);
+            json!({"searchOnly":{"suggestion":suggestion}})
+        }
+    };
+    let advanced = draft.invocation_mode == Invocation::Candidate
+        || (draft.invocation_mode == Invocation::Automatic
+            && draft.expansion_mode != Expansion::Immediate)
+        || draft.syntax == Syntax::LegacyDoubleBraces
+        || draft.tags.iter().any(|t| t != "示例")
+        || draft.exposed_to_agents == Some(true)
+        || draft.review_state.is_some();
+    json!({"triggerStatus":status,"automaticValid":valid,"hasAdvancedSettings":advanced,
+        "showPreviewSection":draft.body_type==BodyType::Template||diagnostics})
+}
+
+pub struct Editor {
+    library: Library,
+    draft: Entry,
+    parsed: parser::Parsed,
+}
+impl Editor {
+    pub(super) fn new(args: Value) -> Result<Self> {
+        let mut draft = Entry::new(
+            crate::storage::host::next_uuid_v4(),
+            String::new(),
+            String::new(),
+        );
+        if let Some(category) = args.get("category") {
+            draft.category = decode(category.clone())?;
+        }
+        Ok(Self {
+            library: Library::default(),
+            parsed: draft.parsed(false),
+            draft,
+        })
+    }
+
+    fn unsaved(&self) -> bool {
+        let draft = &self.draft;
+        if let Some(saved) = self.library.entries.iter().find(|e| e.id == draft.id) {
+            return saved != draft;
+        }
+        !draft.title.is_empty()
+            || !draft.body.is_empty()
+            || draft.trigger.is_some()
+            || !draft.tags.is_empty()
+            || draft.is_pinned
+    }
+
+    fn snapshot(&self) -> Value {
+        let names = if self.draft.syntax == Syntax::Standard && self.draft.review_state.is_none() {
+            bracket_names(&self.draft.body)
+        } else {
+            vec![]
+        };
+        let issues = if self.draft.review_state.is_some() {
+            self.draft.import_compatibility()
+        } else {
+            vec![]
+        };
+        let mut overrides = json!({});
+        if self.draft.review_state.is_some() && self.draft.import_source.is_some() {
+            overrides[UNSUPPORTED] = json!(PENDING_UNSUPPORTED);
+        }
+        json!({"draft":self.draft,"diagnosticOverrides":overrides,"parsed":self.parsed,"unsaved":self.unsaved(),"brackets":names,
+            "issues":issues,"presentation":presentation(&self.draft,!self.parsed.diagnostics.is_empty())})
+    }
+
+    pub(super) fn event(&mut self, event: &str, mut args: Value) -> Result<Value> {
+        match event {
+            "snapshot" => Ok(self.snapshot()),
+            "library" => {
+                self.library = decode(args["library"].take())?;
+                Ok(
+                    json!({"tags":tags(&self.library.entries),"unsaved":self.unsaved(),
+                    "count":enable_automatic_entries(&self.library).enabled_count}),
+                )
+            }
+            "filter" => {
+                let entries = filtered(
+                    &self.library.entries,
+                    args["query"].as_str().unwrap_or_default(),
+                    args["tag"].as_str(),
+                    args["promptOnly"] == true,
+                );
+                Ok(json!(entries.iter().map(|e| &e.id).collect::<Vec<_>>()))
+            }
+            "select" | "replace" => {
+                self.draft = if event == "select" {
+                    self.library
+                        .entries
+                        .iter()
+                        .find(|e| args["id"] == e.id)
+                        .cloned()
+                        .ok_or("missing_entry")?
+                } else {
+                    decode(args["draft"].take())?
+                };
+                self.parsed = self.draft.parsed(false);
+                Ok(self.snapshot())
+            }
+            "edit" => {
+                let edit = edit(self.draft.clone(), &args)?;
+                self.draft = edit.draft;
+                if let Some(parsed) = edit.parsed {
+                    self.parsed = parsed;
+                }
+                let mut view = self.snapshot();
+                view["caret"] = json!(edit.caret);
+                view["status"] = json!(edit.status);
+                Ok(view)
+            }
+            "render" => super::render_args(&self.parsed, &args),
+            "editor_save" => save_plan(self.library.clone(), self.draft.clone(), &self.parsed),
+            "editor_enable_automatic_all" => automatic_plan(&self.library),
+            "editor_starter_pack" => {
+                starter_pack(self.library.clone(), decode(args["ids"].take())?)
+            }
+            _ => Err("invalid_event".into()),
+        }
+    }
 }
 
 #[cfg(test)]

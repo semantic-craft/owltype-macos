@@ -53,7 +53,7 @@ struct OwlTemplateEntry: Identifiable, Codable, Equatable, Sendable {
   }
 
   func duplicated() -> Self {
-    OwlAppCore.required(["operation": "template_duplicate", "entry": OwlAppCore.payload(self), "new_id": UUID().uuidString])
+    OwlTemplateStore.core("library_duplicate", ["entry": OwlAppCore.payload(self)])
   }
 
   var executionIssue: String? {
@@ -84,6 +84,10 @@ enum OwlTemplateStore {
   static let fileName = "owl_templates.json"
   static let candidatePrefix = "🦉["
   enum Mode: Equatable { case empty, unified, unavailable(String) }
+  static func message(_ error: Error) -> String {
+    guard let failure = error as? OwlAppCore.Failure else { return error.localizedDescription }
+    return mapFailure(failure.code).localizedDescription
+  }
   static func mapFailure(_ code: String) -> Error {
     if code == "changed_on_disk" { return OwlTemplateError.changedOnDisk }
     return OwlAutomaticExpansionIndex.ValidationError(coreCode: code) ?? OwlTemplateError.invalid(code)
@@ -92,8 +96,7 @@ enum OwlTemplateStore {
     OwlAppCore.required(["operation": "template_rule", "rule": operation, "args": args])
   }
   static func tryCore<T: Decodable>(_ operation: String, _ args: [String: Any] = [:]) throws -> T {
-    do { return try OwlAppCore.call(["operation": "template_rule", "rule": operation, "args": args]) }
-    catch let failure as OwlAppCore.Failure { throw mapFailure(failure.code) }
+    do { return try OwlAppCore.call(["operation": "template_rule", "rule": operation, "args": args]) } catch let failure as OwlAppCore.Failure { throw mapFailure(failure.code) }
   }
   static func storage(dataDir: URL, checkpointItems: [String] = [],
                       checkpoint: @escaping (String) throws -> Void = { _ in }) -> OwlStorageHost {
@@ -104,7 +107,11 @@ enum OwlTemplateStore {
   static func mode(dataDir: URL = OwlApp.userDir) -> Mode {
     struct State: Decodable { let kind: String; let message: String? }
     guard let value: State = try? Self.storage(dataDir: dataDir).call("library_mode") else { return .unavailable("模板库无法读取。") }
-    switch value.kind { case "empty": return .empty; case "unified": return .unified; default: return .unavailable(value.message ?? "模板库无法读取。") }
+    switch value.kind {
+    case "empty": return .empty
+    case "unified": return .unified
+    default: return .unavailable(value.message ?? "模板库无法读取。")
+    }
   }
   static func load(dataDir: URL = OwlApp.userDir) throws -> OwlTemplateLibrary {
     try exclusively { try Self.storage(dataDir: dataDir).call("library_load") }
@@ -148,11 +155,41 @@ enum OwlTemplateStore {
   static let libraryDidCommit = Notification.Name("OwlTemplateLibraryDidCommit")
   static func notifyCommittedLibrary(dataDir: URL) { NotificationCenter.default.post(name: libraryDidCommit, object: dataDir.standardizedFileURL) }
   static func encoded(_ library: OwlTemplateLibrary) throws -> Data {
-    do {
-      let bytes: [UInt8] = try OwlAppCore.call(["operation": "template_encode", "library": OwlAppCore.payload(library)])
-      return Data(bytes)
-    } catch let failure as OwlAppCore.Failure {
-      throw mapFailure(failure.code)
+    let bytes: [UInt8] = try tryCore("library_encode", ["library": OwlAppCore.payload(library)])
+    return Data(bytes)
+  }
+}
+
+struct OwlTemplateEditorPresentation: Decodable, Equatable {
+  enum TriggerStatus: Decodable, Equatable { case automatic(String), candidate(String), searchOnly(suggestion: String?) }
+  let triggerStatus: TriggerStatus
+  let automaticValid: Bool
+  let hasAdvancedSettings: Bool
+  let showPreviewSection: Bool
+
+  init(entry: OwlTemplateEntry, parsed: OwlTemplateEngine.Parsed) {
+    self = OwlTemplateStore.core("editor_presentation", ["draft": OwlAppCore.payload(entry), "diagnostics": !parsed.diagnostics.isEmpty])
+  }
+}
+
+struct OwlEditorSnapshot: Decodable {
+  let draft: OwlTemplateEntry
+  let parsed: OwlTemplateEngine.Parsed
+  let presentation: OwlTemplateEditorPresentation
+  let issues: [OwlTemplateEngine.Diagnostic]
+  let diagnosticOverrides: [String: String]
+  let brackets: [String]
+  var unsaved: Bool
+  let caret: Int?
+  let status: String?
+
+  func render(_ session: OwlAppSession, values: [String: String]) -> OwlTemplateEngine.Evaluation {
+    var context = OwlTemplateEngine.FrozenContext(clipboard: .text("【触发时读取剪贴板】"))
+    if parsed.contextRequirements.contains(.temporal) {
+      context.temporal = .init(date: Date(), timeZone: .current, locale: .current, calendar: .current)
     }
+    var args = OwlTemplateEngine.contextFacts(parsed, context: context)
+    args["values"] = values
+    return (try? session.request("render", args)) ?? OwlTemplateEngine.render(parsed, values: values, context: context)
   }
 }

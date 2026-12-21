@@ -6,6 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub enum Session {
+    Import(Box<super::import::ReviewSession>),
+    Picker(Box<super::picker::Picker>),
+    Editor(Box<super::editor::Editor>),
     AutomaticExpansion(AutomaticExpansion),
     Invocation(Box<Invocation>),
 }
@@ -13,6 +16,11 @@ pub enum Session {
 impl Session {
     pub fn create(kind: &str, args: Value) -> Result<Self, String> {
         match kind {
+            "raycastImport" => Ok(Self::Import(Box::new(super::import::ReviewSession::new(
+                args,
+            )?))),
+            "templatePicker" => Ok(Self::Picker(Box::new(super::picker::Picker::new(args)?))),
+            "templateEditor" => Ok(Self::Editor(Box::new(super::editor::Editor::new(args)?))),
             "automaticExpansion" => Ok(Self::AutomaticExpansion(AutomaticExpansion::new())),
             "invocation" => Ok(Self::Invocation(Box::new(Invocation::new(args)?))),
             _ => Err("invalid_request".into()),
@@ -22,6 +30,9 @@ impl Session {
     pub fn event(&mut self, event: &str, args: Value) -> Result<Value, String> {
         match self {
             Self::AutomaticExpansion(engine) => engine.event(event, args),
+            Self::Editor(state) => state.event(event, args),
+            Self::Picker(state) => state.event(event, args),
+            Self::Import(state) => state.event(event, args),
             Self::Invocation(invocation) => invocation.event(event, args),
         }
     }
@@ -43,7 +54,9 @@ impl Target {
             && args["ascii"].as_bool() == Some(self.ascii)
             && args["schema"] == self.schema
             && (args.get("bundle") == Some(&Value::Null)
-                || args["bundle"].as_str().is_some_and(|id| id.to_lowercase() == self.bundle))
+                || args["bundle"]
+                    .as_str()
+                    .is_some_and(|id| id.to_lowercase() == self.bundle))
     }
 
     fn read(args: &Value) -> Option<Self> {
@@ -652,4 +665,76 @@ fn expected_binding(mut facts: Value) -> Value {
         }
     }
     facts
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+    use crate::AppSession;
+
+    #[test]
+    fn editor_keeps_last_accepted_draft_and_renders_cached_parse() {
+        let mut editor = AppSession::create("templateEditor", json!({})).unwrap();
+        let edit = |action: &str, text: &str| json!({"action":action,"text":text});
+        let view = editor.event("edit", edit("trigger", "abc")).unwrap();
+        assert_eq!(
+            view["presentation"]["triggerStatus"]["searchOnly"]["suggestion"],
+            ";abc"
+        );
+        editor.event("edit", edit("body", "😀")).unwrap();
+        assert!(editor
+            .event(
+                "edit",
+                json!({"action":"dynamic","range":[1,0],"text":"{cursor}"})
+            )
+            .is_err());
+        let view = editor.event("snapshot", json!({})).unwrap();
+        assert_eq!(view["draft"]["body"], "😀");
+        assert_eq!(view["unsaved"], true);
+        assert_eq!(
+            editor
+                .event("render", json!({"values":{},"temporal":{}}))
+                .unwrap()["previewText"],
+            "😀"
+        );
+    }
+
+    #[test]
+    fn picker_clamps_against_cached_matches() {
+        let rows = json!([
+            {"id":"1","display":"A","searchText":"Alpha"},
+            {"id":"2","display":"B","searchText":"Beta"}
+        ]);
+        let mut picker = AppSession::create("templatePicker", json!({"rows":rows})).unwrap();
+        assert_eq!(
+            picker.event("query", json!({"query":"bet"})).unwrap()["visible"],
+            json!([1])
+        );
+        assert_eq!(
+            picker.event("move", json!({"delta":10})).unwrap()["selection"],
+            0
+        );
+        assert_eq!(
+            picker.event("query", json!({"query":"missing"})).unwrap()["selection"],
+            -1
+        );
+    }
+
+    #[test]
+    fn import_reassesses_selection_and_preserves_identity() {
+        let bytes = br#"[{"name":"A","text":"a"},{"name":"A","text":"a"}]"#.to_vec();
+        let args = json!({"baseline":{"formatVersion":1,"entries":[]},"bytes":bytes});
+        let mut review = AppSession::create("raycastImport", args).unwrap();
+        let view = review.event("snapshot", json!({})).unwrap();
+        assert_eq!(view["assessment"]["selectedIndices"], json!([0]));
+        let next = review
+            .event("select", json!({"index":0,"selected":false}))
+            .unwrap();
+        assert_eq!(next["assessment"]["duplicates"], json!({}));
+        review
+            .event("select", json!({"index":1,"selected":true}))
+            .unwrap();
+        let plan = review.event("commit", json!({})).unwrap();
+        assert_eq!(plan["additions"][0]["id"], view["rows"][1]["entry"]["id"]);
+    }
 }
