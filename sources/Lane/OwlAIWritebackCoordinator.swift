@@ -178,6 +178,13 @@ final class OwlAIWritebackCoordinator {
     case .standalone:
       return nil
     }
+    return Self.hostTarget(app, focusedFieldReader: focusedFieldReader)
+  }
+
+  static func hostTarget(
+    _ app: NSRunningApplication?,
+    focusedFieldReader: @escaping (NSRunningApplication) -> OwlTemplateHostDelivery.Field? = OwlTemplateHostDelivery.focusedField
+  ) -> HostTarget? {
     guard let app else { return nil }
     return HostTarget(
       processIdentifier: app.processIdentifier,
@@ -318,6 +325,7 @@ final class OwlAIWritebackCoordinator {
       text,
       target: verifiedTarget,
       bundleID: snapshot.bundleID,
+      targetPID: targetPID, capturedField: snapshot.capturedField, host: { hostApp },
       paste: { !rejectedTarget && self.pasteAction($0, targetPID, verifyTarget) },
       copyOnly: { !rejectedTarget && self.copy($0, generation: generation) }
     )

@@ -87,22 +87,46 @@ struct OwlSelectionReplacementTarget {
 }
 
 enum OwlSelectionReplacementFlow {
-  /// 回填改写：AX 写回 → 模拟 ⌘V 粘贴 → 仅剪贴板（统一由 OwlTemplateHostDelivery 调度）。
+  /// AX 写回或向已验证的原进程粘贴。目标失效后，本次回填只能复制。
   @MainActor
   static func write(
     _ replacement: String,
     target: OwlSelectionReplacementTarget?,
     bundleID: String? = nil,
+    targetPID: pid_t? = nil,
+    capturedField: OwlTemplateHostDelivery.Field? = nil,
+    host: @escaping @MainActor () -> OwlAIWritebackCoordinator.HostTarget? = {
+      OwlAIWritebackCoordinator.hostTarget(NSWorkspace.shared.frontmostApplication)
+    },
+    targetedPaste: (String, pid_t, () -> Bool) -> Bool = { OwlPasteInserter.paste($0, canPost: $2, targetPID: $1) },
     paste: ((String) -> Bool)? = nil,
     copyOnly: (String) -> Bool = { OwlPasteInserter.copyOnly($0) }
   ) -> OwlInsertOutcome {
     let failure: String = OwlAIBusinessCore.call("replacementAdmission", ["text": replacement, "hasTarget": target != nil])
     guard failure.isEmpty, let target else { return .failed(failure) }
+    var rejected = false
+    func verifyTarget() -> Bool {
+      guard !rejected, let targetPID, targetPID > 0, let capturedField, !capturedField.isSecure,
+            let app = host(), app.processIdentifier == targetPID, app.canReceiveWriteback,
+            let field = app.focusedField(), !field.isSecure, CFEqual(field.element, capturedField.element),
+            app.canReceiveWriteback, !OwlClientPrivacyState.current().isSecureInputEnabled else {
+        rejected = true
+        return false
+      }
+      return true
+    }
     return OwlTextInserter.shared.insert(
       replacement,
       bundleID: bundleID,
-      axSet: { if case .success = target.replace(replacement) { return true } else { return false } },
-      paste: paste ?? { OwlPasteInserter.paste($0) },
+      axSet: {
+        guard !rejected, (targetPID == nil && capturedField == nil) || verifyTarget(),
+              case .success = target.replace(replacement) else { return false }
+        return true
+      },
+      paste: { text in
+        guard verifyTarget(), let targetPID else { return false }
+        return paste?(text) ?? targetedPaste(text, targetPID, verifyTarget)
+      },
       copyOnly: copyOnly
     )
   }
@@ -402,7 +426,8 @@ final class OwlSelectionMenuCoordinator {
       generate: OwlSelectionRewrite.generate,
       confirm: { self.confirmReplacement($0, resultNoun: $1) },
       deliver: { OwlSelectionReplacementFlow.write(
-        $0, target: snapshot.replacementTarget, bundleID: snapshot.bundleID) },
+        $0, target: snapshot.replacementTarget, bundleID: snapshot.bundleID,
+        targetPID: snapshot.targetPID, capturedField: snapshot.capturedField) },
       clarify: { OwlAIWindow.shared.show(selectedText: $0, composerTask: $1) },
       notify: { OwlApplicationDelegate.showMessage(msgText: $0) }
     ).run(action, text: snapshot.text)

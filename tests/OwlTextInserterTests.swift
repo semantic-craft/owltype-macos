@@ -13,6 +13,53 @@ import XCTest
 @MainActor
 final class OwlTextInserterTests: XCTestCase {
 
+  func testSelectionFallbackWithoutPIDOnlyCopies() {
+    var copies: [String] = []
+    let outcome = OwlSelectionReplacementFlow.write(
+      "rewrite", target: .init { _ in .failed("AX unavailable") },
+      paste: { _ in XCTFail("Paste without PID"); return true },
+      copyOnly: { copies.append($0); return true })
+    XCTAssertEqual(outcome, .copiedToClipboard)
+    XCTAssertEqual(copies, ["rewrite"])
+  }
+
+  func testSelectionPasteRechecksOriginalFieldEvenWhenCached() {
+    let original = OwlTemplateHostDelivery.Field(element: AXUIElementCreateApplication(1234), isSecure: false)
+    let other = OwlTemplateHostDelivery.Field(element: AXUIElementCreateSystemWide(), isSecure: false)
+    var focused: OwlTemplateHostDelivery.Field? = original
+    let host = OwlAIWritebackCoordinator.HostTarget(
+      processIdentifier: 1234, isActive: { true }, isTerminated: { false }, activate: {}, focusedField: { focused })
+    let bundle = UUID().uuidString
+    var writes: [String] = []
+    var posted: [pid_t] = []
+    var copied: [String] = []
+    func write(_ text: String, pid: pid_t = 1234) -> OwlInsertOutcome {
+      OwlSelectionReplacementFlow.write(
+        text, target: .init { value in
+          writes.append(value)
+          return .failed("AX unavailable")
+        }, bundleID: bundle, targetPID: pid, capturedField: original, host: { host },
+        targetedPaste: { value, destination, canPost in
+          if value == "late change" { focused = other }
+          guard canPost() else { return false }
+          posted.append(destination)
+          return true
+        }, copyOnly: { copied.append($0); return true })
+    }
+
+    XCTAssertEqual(write("match"), .inserted(.paste))
+    XCTAssertEqual(write("wrong PID", pid: 5678), .copiedToClipboard)
+    XCTAssertEqual(write("late change"), .copiedToClipboard)
+    XCTAssertEqual(write("changed field"), .copiedToClipboard)
+    focused = nil
+    XCTAssertEqual(write("missing field"), .copiedToClipboard)
+    focused = .init(element: original.element, isSecure: true)
+    XCTAssertEqual(write("secure"), .copiedToClipboard)
+    XCTAssertEqual(writes, ["match"])
+    XCTAssertEqual(posted, [1234])
+    XCTAssertEqual(copied, ["wrong PID", "late change", "changed field", "missing field", "secure"])
+  }
+
   func testCaretInsertionPrefersIMKThenFallsBackToPaste() {
     var pasteCalled = false
     let directOutcome = OwlTemplateHostDelivery.insertCaretOrFallback(
