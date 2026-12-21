@@ -185,8 +185,14 @@ if [[ "${1:-}" == notarytool ]]; then
   case "${APPLE_ADAPTER_SCENARIO:-accepted}" in
     accepted) printf '{"status":"Accepted"}\n'; exit 0 ;;
     rejected) printf '{"status":"Invalid"}\n'; exit 1 ;;
+    rejected-deadline) printf '{"status":"Invalid","message":"HTTPClientError.deadlineExceeded"}\n'; exit 1 ;;
+    rejected-aborted) printf '{"status":"Rejected","message":"abortedUpload"}\n'; exit 1 ;;
     timeout) printf '{"status":"In Progress"}\n'; exit 1 ;;
     network) printf 'network connection timed out\n'; exit 1 ;;
+    s3-deadline) printf 'Error: SotoS3 multipart upload failed: HTTPClientError.deadlineExceeded\n'; exit 1 ;;
+    s3-aborted) printf 'Error: S3 multipart upload failed: abortedUpload\n'; exit 1 ;;
+    broken-pipe) printf 'Error: write failed: broken pipe\n'; exit 1 ;;
+    nsurl-error) printf 'Error Domain=NSURLErrorDomain Code=-1005\n'; exit 1 ;;
     credentials) printf 'No Keychain password item found for profile\n'; exit 1 ;;
     malformed) printf '{not-json\n'; exit 1 ;;
   esac
@@ -310,7 +316,18 @@ for marker_case in missing duplicate wrong; do
   fi
 done
 
-for scenario_and_exit in rejected:65 timeout:75 network:75 credentials:70 malformed:70; do
+if run_production_adapter accepted notarize update-pkg fixture-profile "$work/fake.pkg" \
+    >"$output" 2>&1; then
+  ok "production Apple adapter maps accepted notarization to exit 0"
+else
+  sed 's/^/     /' "$output" >&2
+  bad "production adapter should accept Accepted notarization status"
+fi
+
+for scenario_and_exit in \
+    rejected:65 rejected-deadline:65 rejected-aborted:65 \
+    timeout:75 network:75 s3-deadline:75 s3-aborted:75 broken-pipe:75 nsurl-error:75 \
+    credentials:70 malformed:70; do
   scenario="${scenario_and_exit%%:*}"
   expected_exit="${scenario_and_exit##*:}"
   if run_production_adapter "$scenario" notarize update-pkg fixture-profile "$work/fake.pkg" \

@@ -160,7 +160,7 @@ PY
       exit "$REJECTED_EXIT"
     fi
     if [[ "$status" == "In Progress" ]] || \
-       grep -Eqi 'timed? out|timeout|temporar|network|service unavailable|connection|CloudKit' "$result"; then
+       grep -Eqi 'timed? out|timeout|temporar|network|service unavailable|connection|CloudKit|deadlineExceeded|abortedUpload|remoteConnectionClosed|connectTimeout|connectionReset|broken pipe|NSURLErrorDomain|HTTPClientError\.' "$result"; then
       exit "$RETRYABLE_EXIT"
     fi
     exit 70
