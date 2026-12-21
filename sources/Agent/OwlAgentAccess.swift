@@ -289,35 +289,45 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
   }
 
   private func exposedCount(in library: OwlTemplateLibrary) -> Int {
-    (try? templateBatch(library.agentCandidates, action: "count", combine: +)) ?? 0
+    (try? templateBatch(library.agentCandidates, args: ["action": "count"], empty: 0, combine: +)) ?? 0
   }
 
-  // Storage accepts libraries larger than the ordinary App ABI. Split only on transport rejection.
-  private func templateBatch<T: Decodable>(_ entries: [OwlTemplateEntry], action: String,
-                                           combine: (T, T) -> T) throws -> T {
+  // Storage accepts libraries larger than the ordinary App ABI. Split on transport rejection,
+  // skipping any single entry that still exceeds it so healthy entries remain accessible.
+  private func templateBatch<T: Decodable>(_ entries: [OwlTemplateEntry], rule: String = "templates", args: [String: Any],
+                                           empty: T, combine: (T, T) -> T) throws -> T {
     do {
-      return try OwlAppCore.call(["operation": "agent_rule", "rule": "templates",
-                                  "args": ["action": action, "entries": OwlAppCore.payload(entries)]])
-    } catch let failure as OwlAppCore.Failure where failure.code == "invalid_request" && entries.count > 1 {
+      var batchArgs = args
+      batchArgs["entries"] = OwlAppCore.payload(entries)
+      return try OwlAppCore.call(["operation": "agent_rule", "rule": rule, "args": batchArgs])
+    } catch let failure as OwlAppCore.Failure where failure.code == "invalid_request" && !entries.isEmpty {
+      guard entries.count > 1 else { return empty }
       let middle = entries.count / 2
-      return try combine(templateBatch(Array(entries.prefix(middle)), action: action, combine: combine),
-                         templateBatch(Array(entries.dropFirst(middle)), action: action, combine: combine))
+      return try combine(templateBatch(Array(entries.prefix(middle)), rule: rule, args: args, empty: empty, combine: combine),
+                         templateBatch(Array(entries.dropFirst(middle)), rule: rule, args: args, empty: empty, combine: combine))
     }
   }
 
   private func answerTemplateCollection(query: [String: Any]? = nil) -> OwlAgentBridgeReply {
     do {
       let entries = try loadLibrary().agentCandidates
-      if var args = query {
-        args["entries"] = OwlAppCore.payload(entries)
-        do {
-          return .success(try executeQuery(args))
-        } catch let failure as OwlAppCore.Failure where failure.code == "invalid_request" {
-          // Apply the query limit once, after collecting the redacted summaries in library order.
-          args["entries"] = nil
-          args["templates"] = OwlAppCore.payload(try templateSummaries(entries))
-          return .success(try executeQuery(args))
+      if let args = query {
+        var cachedLimit: Int?
+        let empty: Wire.QueryResult = .templates(totalCount: 0, truncated: false, templates: [])
+        let result = try templateBatch(entries, rule: "query_execute", args: args, empty: empty) { left, right in
+          guard case .templates(let leftTotal, _, let leftItems) = left,
+                case .templates(let rightTotal, _, let rightItems) = right else { return left }
+          let limit = cachedLimit ?? {
+            struct Validation: Decodable { let limit: Int }
+            let resolved = (args["limit"] as? Int).flatMap { $0 > 0 ? $0 : nil }
+              ?? (OwlAppCore.required(["operation": "agent_rule", "rule": "query_validate_params", "args": args]) as Validation).limit
+            cachedLimit = resolved
+            return resolved
+          }()
+          let total = leftTotal + rightTotal
+          return .templates(totalCount: total, truncated: total > limit, templates: Array((leftItems + rightItems).prefix(limit)))
         }
+        return .success(OwlJSONValue(encoding: result))
       }
       return .success(OwlJSONValue(encoding: Wire.TemplateList(templates: try templateSummaries(entries))))
     } catch {
@@ -326,7 +336,7 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
   }
 
   private func templateSummaries(_ entries: [OwlTemplateEntry]) throws -> [Wire.TemplateSummary] {
-    try templateBatch(entries, action: Wire.Method.templatesList.rawValue, combine: +)
+    try templateBatch(entries, args: ["action": Wire.Method.templatesList.rawValue], empty: [], combine: +)
   }
 
   private func answerTemplates(_ method: Wire.Method, id: String, arguments: [String: String]? = nil) -> OwlAgentBridgeReply {

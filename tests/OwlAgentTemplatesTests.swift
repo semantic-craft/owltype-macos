@@ -162,8 +162,7 @@ final class OwlAgentTemplatesTests: XCTestCase {
     XCTAssertTrue(render.diagnostics.isEmpty)
   }
 
-  func testStatusCountsExposedTemplates() throws {
-    let access = access([entry("a", "1"), entry("b", "2"), entry("c", "3", exposed: false)])
+  private func status(_ access: OwlAgentAccess) -> Wire.Status? {
     access.inputSnapshot = { OwlAgentInputSnapshot(schemaID: "rime_ice", asciiMode: false) }
     access.resourceGeneration = { "g" }
     let done = expectation(description: "status")
@@ -174,6 +173,78 @@ final class OwlAgentTemplatesTests: XCTestCase {
       done.fulfill()
     }
     wait(for: [done], timeout: 2)
-    XCTAssertEqual(status?.exposedTemplateCount, 2)
+    return status
+  }
+
+  func testSingleOversizedEntryIsIsolatedFromHealthyTemplates() throws {
+    var oversized = OwlTemplateEntry(title: "Too Large", body: String(repeating: "x", count: 33 * 1024 * 1024))
+    oversized.isExposedToAgents = true
+    let healthy = entry("Healthy", "你好 {argument name=name}")
+    let mixed = access([oversized, healthy])
+    guard case .success(let list) = answer(mixed, .templatesList),
+          case .success(let page) = answer(mixed, .owltypeQuery(.init(domain: .templates, limit: 10, query: nil))),
+          case .templates(let total, let truncated, let summaries) = try Wire.decodeStrict(Wire.QueryResult.self, from: page)
+    else { return XCTFail("single oversized entry must not hide healthy templates") }
+    XCTAssertEqual(try Wire.decodeStrict(Wire.TemplateList.self, from: list).templates.map(\.title), ["Healthy"])
+    XCTAssertEqual(total, 1)
+    XCTAssertFalse(truncated)
+    XCTAssertEqual(summaries.map(\.title), ["Healthy"])
+    XCTAssertEqual(status(mixed)?.exposedTemplateCount, 1)
+
+    let alone = access([oversized])
+    guard case .success(let emptyList) = answer(alone, .templatesList),
+          case .success(let emptyPage) = answer(alone, .owltypeQuery(.init(domain: .templates, limit: 10, query: nil))),
+          case .templates(let emptyTotal, let emptyTruncated, let emptySummaries) = try Wire.decodeStrict(Wire.QueryResult.self, from: emptyPage)
+    else { return XCTFail("single oversized entry alone must degrade cleanly to empty") }
+    XCTAssertTrue(try Wire.decodeStrict(Wire.TemplateList.self, from: emptyList).templates.isEmpty)
+    XCTAssertEqual(emptyTotal, 0)
+    XCTAssertFalse(emptyTruncated)
+    XCTAssertTrue(emptySummaries.isEmpty)
+    XCTAssertEqual(status(alone)?.exposedTemplateCount, 0)
+  }
+
+  func testOversizedSummariesQueryChunksWithoutRemergingOverFFILimit() throws {
+    let largeDefault = String(repeating: "d", count: 9 * 1024 * 1024)
+    let titles = ["Other 0", "Summary Pair 1", "Summary 2", "Summary Pair 3", "Summary 4"]
+    let entries = titles.map { title in
+      var item = entry(title, "{argument name=p}")
+      item.parameters = [OwlTemplateParameter(key: "n:p", name: "p", isRequired: false, defaultValue: largeDefault)]
+      return item
+    }
+    let service = access(entries)
+
+    guard case .success(let onePage) = answer(service, .owltypeQuery(.init(domain: .templates, limit: 1, query: "summary"))),
+          case .templates(let oneTotal, let oneTruncated, let oneItems) = try Wire.decodeStrict(Wire.QueryResult.self, from: onePage)
+    else { return XCTFail("oversized summary collection must still answer limit=1 query") }
+    XCTAssertEqual(oneTotal, 4)
+    XCTAssertTrue(oneTruncated)
+    XCTAssertEqual(oneItems.map(\.title), ["Summary Pair 1"])
+    XCTAssertEqual(oneItems[0].parameters.first?.defaultValue?.count, largeDefault.count)
+
+    guard case .success(let twoPage) = answer(service, .owltypeQuery(.init(domain: .templates, limit: 2, query: "summary"))),
+          case .templates(let twoTotal, let twoTruncated, let twoItems) = try Wire.decodeStrict(Wire.QueryResult.self, from: twoPage)
+    else { return XCTFail("chunked query must preserve library order across splits") }
+    XCTAssertEqual(twoTotal, 4)
+    XCTAssertTrue(twoTruncated)
+    XCTAssertEqual(twoItems.map(\.title), ["Summary Pair 1", "Summary 2"])
+
+    guard case .success(let exactPage) = answer(service, .owltypeQuery(.init(domain: .templates, limit: 2, query: "pair"))),
+          case .templates(let exactTotal, let exactTruncated, let exactItems) = try Wire.decodeStrict(Wire.QueryResult.self, from: exactPage)
+    else { return XCTFail("chunked query must compute truncated=false when totalCount == limit") }
+    XCTAssertEqual(exactTotal, 2)
+    XCTAssertFalse(exactTruncated)
+    XCTAssertEqual(exactItems.map(\.title), ["Summary Pair 1", "Summary Pair 3"])
+
+    guard case .success(let defaultPage) = answer(service, .owltypeQuery(.init(domain: .templates, limit: nil, query: "pair"))),
+          case .templates(let defaultTotal, let defaultTruncated, let defaultItems) = try Wire.decodeStrict(Wire.QueryResult.self, from: defaultPage)
+    else { return XCTFail("chunked query must resolve default limit when omitted") }
+    XCTAssertEqual(defaultTotal, 2)
+    XCTAssertFalse(defaultTruncated)
+    XCTAssertEqual(defaultItems.map(\.title), ["Summary Pair 1", "Summary Pair 3"])
+  }
+
+  func testStatusCountsExposedTemplates() throws {
+    let access = access([entry("a", "1"), entry("b", "2"), entry("c", "3", exposed: false)])
+    XCTAssertEqual(status(access)?.exposedTemplateCount, 2)
   }
 }
