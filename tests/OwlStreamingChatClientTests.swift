@@ -288,8 +288,7 @@ final class OwlStreamingChatClientTests: XCTestCase {
     )
     let service = OwlProviderAuthGate(
       profileProvider: { profile },
-      profileSecretProvider: { _ in "sk-profile-key" },
-      legacyKeyProvider: { XCTFail("active profile must not read the legacy key"); return nil }
+      profileSecretProvider: { _ in "sk-profile-key" }
     )
     guard case let .ready(routing, apiKey) = service.resolve() else {
       return XCTFail("a profile with a stored key must be .ready")
@@ -299,11 +298,10 @@ final class OwlStreamingChatClientTests: XCTestCase {
   }
 
   @MainActor
-  func testServiceUnconfiguredWhenNoProfileAndNoLegacyKey() {
+  func testServiceUnconfiguredWhenNoProfile() {
     let service = OwlProviderAuthGate(
       profileProvider: { nil },
-      profileSecretProvider: { _ in XCTFail("no profile → per-profile secret reader unused"); return nil },
-      legacyKeyProvider: { nil }
+      profileSecretProvider: { _ in XCTFail("no profile → per-profile secret reader unused"); return nil }
     )
     XCTAssertEqual(service.resolve(), .unconfigured)
     // And stream(...) returns the typed failure rather than opening anything.
@@ -324,8 +322,7 @@ final class OwlStreamingChatClientTests: XCTestCase {
     )
     let service = OwlProviderAuthGate(
       profileProvider: { profile },
-      profileSecretProvider: { _ in nil },   // profile active but no key stored yet
-      legacyKeyProvider: { XCTFail("active profile must not read the legacy key"); return nil }
+      profileSecretProvider: { _ in nil }
     )
     XCTAssertEqual(service.resolve(), .missingKey)
   }
@@ -351,7 +348,7 @@ final class OwlStreamingChatClientTests: XCTestCase {
     }
     let module = OwlAskAnythingModule(
       gateway: OwlLLMGateway(transport: transport),
-      profileProvider: { profile }, profileSecretProvider: { _ in "sk-key" },
+      gate: OwlProviderAuthGate(profileProvider: { profile }, profileSecretProvider: { _ in "sk-key" }),
       searchResolver: OwlAskSearchResolver(
         isEnabled: { searchEnabled }, profilesProvider: { [profile] },
         defaultProfileProvider: { profile }, secretProvider: { _ in "sk-key" }))

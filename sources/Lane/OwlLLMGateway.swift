@@ -334,12 +334,8 @@ struct OwlLLMGateway: Sendable {
   /// Resolve the active provider for plain generation. No search or failover.
   @MainActor
   func stream(
-    messages: [OwlDeepSeekMessage], gate: OwlProviderAuthGate? = nil
+    messages: [OwlDeepSeekMessage], gate: OwlProviderAuthGate = .live
   ) -> Result<AsyncThrowingStream<String, Error>, OwlStreamingReadiness> {
-    let gate = gate ?? OwlProviderAuthGate(
-      profileProvider: { OwlProviderProfileStore.shared.defaultProfile },
-      profileSecretProvider: { try OwlProviderKeychain().secret(named: $0) },
-      legacyKeyProvider: { nil })
     let authorization = gate.resolve()
     guard case let .ready(routing, apiKey) = authorization else { return .failure(authorization) }
     return .success(stream(messages: messages, routing: routing, apiKey: apiKey))
@@ -414,6 +410,29 @@ struct OwlLLMGateway: Sendable {
       ? try JSONSerialization.data(withJSONObject: JSONSerialization.jsonObject(with: encoded))
       : encoded
     return request
+  }
+
+  /// Plain-text, non-streaming completions for writing cards and candidate lanes.
+  func completeInteractive(
+    systemPrompt: String, userPrompt: String, temperature: Double, routing: OwlCloudRouting, apiKey: String
+  ) async throws -> String {
+    let thinkingFields = OwlThinkingControl.offFields(providerID: routing.providerID, model: routing.model)
+    let payload = OwlDeepSeekChatRequest(
+      model: routing.model,
+      messages: [
+        OwlDeepSeekMessage(role: "system", content: systemPrompt),
+        OwlDeepSeekMessage(role: "user", content: userPrompt)
+      ],
+      temperature: temperature,
+      stream: false,
+      responseFormat: nil,
+      thinking: thinkingFields.thinking,
+      enableThinking: thinkingFields.enableThinking,
+      reasoningEffort: thinkingFields.reasoningEffort,
+      reasoningSplit: thinkingFields.reasoningSplit
+    )
+
+    return try await complete(payload, routing: routing, apiKey: apiKey, purpose: .interactiveRewrite)
   }
 
   func complete(

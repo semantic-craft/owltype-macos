@@ -150,7 +150,8 @@ final class OwlSourceVerificationTests: XCTestCase {
     }
     let service = OwlSourceVerificationService(
       searchKeyProvider: { "sk-search" }, deepSeekRoutesProvider: { Self.deepSeekRoutes(count: 1) },
-      profileProvider: { nil }, gateway: OwlLLMGateway(transport: transport))
+      gate: OwlProviderAuthGate(profileProvider: { nil }, profileSecretProvider: { _ in nil }),
+      gateway: OwlLLMGateway(transport: transport))
     let outcome = try await service.verifyStructured(Self.claim)
     XCTAssertEqual(outcome.content, "依据 [1]")
     XCTAssertEqual(outcome.sources.map(\.title), ["乙", "甲"])
@@ -392,9 +393,7 @@ final class OwlSourceVerificationTests: XCTestCase {
       searchKeyProvider: { searchKey },
       deepSeekSearchClient: deepSeek,
       deepSeekRoutesProvider: { Self.deepSeekRoutes(count: routes) },
-      profileProvider: { profile },
-      profileSecretProvider: { _ in "sk-model" },
-      legacyKeyProvider: { nil },
+      gate: OwlProviderAuthGate(profileProvider: { profile }, profileSecretProvider: { _ in "sk-model" }),
       gateway: OwlLLMGateway(bytesProvider: { request in
         let body = try RecordedGeneration(request)
         return await body.reply(transport.stream(body))
@@ -506,13 +505,12 @@ extension OwlSourceVerificationService {
     searchClient: OwlDoubaoSearching, searchKeyProvider: @escaping () -> String?,
     deepSeekRoutesProvider: @escaping @MainActor () -> [OwlAskSearchRoute],
     profileProvider: @escaping @Sendable () -> OwlProviderProfile?,
-    profileSecretProvider: @escaping (String) throws -> String?,
-    legacyKeyProvider: @escaping () throws -> String?,
+    profileSecretProvider: @escaping @Sendable (String) throws -> String?,
     transport: OwlAskAnythingTransporting & Sendable
   ) {
     self.init(searchClient: searchClient, searchKeyProvider: searchKeyProvider,
-      deepSeekRoutesProvider: deepSeekRoutesProvider, profileProvider: profileProvider,
-      profileSecretProvider: profileSecretProvider, legacyKeyProvider: legacyKeyProvider,
+      deepSeekRoutesProvider: deepSeekRoutesProvider,
+      gate: OwlProviderAuthGate(profileProvider: profileProvider, profileSecretProvider: profileSecretProvider),
       gateway: OwlLLMGateway(bytesProvider: { request in
         let body = try RecordedGeneration(request)
         return await MainActor.run {

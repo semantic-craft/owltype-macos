@@ -51,8 +51,7 @@ final class OwlAskAnythingModuleTests: XCTestCase {
     let transport = InMemoryAskTransport()
     let gate = OwlProviderAuthGate(
       profileProvider: { nil },
-      profileSecretProvider: { _ in XCTFail("no profile means no profile secret read"); return nil },
-      legacyKeyProvider: { nil })
+      profileSecretProvider: { _ in XCTFail("no profile means no profile secret read"); return nil })
     let resolver = OwlAskSearchResolver(
       isEnabled: { true }, profilesProvider: { [] }, defaultProfileProvider: { nil },
       secretProvider: { _ in nil })
@@ -386,8 +385,7 @@ final class OwlAskAnythingModuleTests: XCTestCase {
     let profile = Self.deepSeekProfile(id: "deepseek", isDefault: true)
     let gate = OwlProviderAuthGate(
       profileProvider: { profile },
-      profileSecretProvider: { _ in "sk-deepseek" },
-      legacyKeyProvider: { nil })
+      profileSecretProvider: { _ in "sk-deepseek" })
     let resolver = OwlAskSearchResolver(
       isEnabled: { searchEnabled },
       profilesProvider: { [profile] },
@@ -404,8 +402,7 @@ final class OwlAskAnythingModuleTests: XCTestCase {
   ) -> OwlAskAnythingModule {
     let gate = OwlProviderAuthGate(
       profileProvider: { gateProfile },
-      profileSecretProvider: { _ in "sk-answer" },
-      legacyKeyProvider: { nil })
+      profileSecretProvider: { _ in "sk-answer" })
     let resolver = OwlAskSearchResolver(
       isEnabled: { true },
       profilesProvider: { builtInProfiles },

@@ -110,13 +110,7 @@ protocol SnapshotEmitting: AnyObject {
   func emitCleared()
 }
 
-@MainActor
-protocol SelectionPolishing: AnyObject {
-  func polishSelection(_ selection: String) async throws -> [String]
-}
-
 extension OwlSnapshotEmitter: SnapshotEmitting {}
-extension OwlSelectionPolishService: SelectionPolishing {}
 
 // MARK: - OwlRustSession
 

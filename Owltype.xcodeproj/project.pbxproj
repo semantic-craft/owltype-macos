@@ -160,8 +160,7 @@
 		FA135001CAFE0001CAFE0001 /* OwlVerificationReceiptModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA135002CAFE0002CAFE0002 /* OwlVerificationReceiptModel.swift */; };
 		FA135003CAFE0003CAFE0003 /* OwlVerificationReceiptCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA135004CAFE0004CAFE0004 /* OwlVerificationReceiptCard.swift */; };
 		FA135005CAFE0005CAFE0005 /* OwlVerificationReceiptModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA135006CAFE0006CAFE0006 /* OwlVerificationReceiptModelTests.swift */; };
-		FA136001CAFE0001CAFE0001 /* OwlPolishPromptCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA136002CAFE0002CAFE0002 /* OwlPolishPromptCatalog.swift */; };
-		FA136003CAFE0003CAFE0003 /* OwlPolishPromptCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA136004CAFE0004CAFE0004 /* OwlPolishPromptCatalogTests.swift */; };
+		FA136003CAFE0003CAFE0003 /* OwlSelectionPolishTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA136004CAFE0004CAFE0004 /* OwlSelectionPolishTests.swift */; };
 		FA137001CAFE0001CAFE0001 /* OwlSearchControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA137002CAFE0002CAFE0002 /* OwlSearchControl.swift */; };
 		FA137003CAFE0003CAFE0003 /* OwlAskSearchResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA137004CAFE0004CAFE0004 /* OwlAskSearchResolver.swift */; };
 		FA13A003CAFE0003CAFE0003 /* OwlSourceVerificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA13A004CAFE0004CAFE0004 /* OwlSourceVerificationTests.swift */; };
@@ -173,10 +172,7 @@
 		FA107001CAFE0001CAFE0107 /* OwlAskAnythingModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA107002CAFE0002CAFE0107 /* OwlAskAnythingModule.swift */; };
 		FA107003CAFE0003CAFE0107 /* OwlAskAnythingModuleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA107004CAFE0004CAFE0107 /* OwlAskAnythingModuleTests.swift */; };
 		FA110001CAFE0001CAFE0001 /* OwlStructuredDrafting.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA110002CAFE0002CAFE0002 /* OwlStructuredDrafting.swift */; };
-		FA139001CAFE0001CAFE0001 /* OwlPromptOptimizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA139002CAFE0002CAFE0002 /* OwlPromptOptimizer.swift */; };
-		FA139003CAFE0003CAFE0003 /* OwlPromptOptimizerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA139004CAFE0004CAFE0004 /* OwlPromptOptimizerTests.swift */; };
-		FA142001CAFE0001CAFE0001 /* OwlGoalBrief.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA142002CAFE0002CAFE0002 /* OwlGoalBrief.swift */; };
-		FA142003CAFE0003CAFE0003 /* OwlGoalBriefTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA142004CAFE0004CAFE0004 /* OwlGoalBriefTests.swift */; };
+		FA139003CAFE0003CAFE0003 /* OwlStructuredDraftingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA139004CAFE0004CAFE0004 /* OwlStructuredDraftingTests.swift */; };
 		FA143001CAFE0001CAFE0001 /* OwlGoalBriefLiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA143002CAFE0002CAFE0002 /* OwlGoalBriefLiveTests.swift */; };
 		FA140001CAFE0001CAFE0001 /* OwlPromptOptimizeLiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA140002CAFE0002CAFE0002 /* OwlPromptOptimizeLiveTests.swift */; };
 		FA13A0E1CAFE00E1CAFE00E1 /* OwlLiveKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA13A0E2CAFE00E2CAFE00E2 /* OwlLiveKeys.swift */; };
@@ -198,8 +194,8 @@
 		C47A10C0CA7A10C0CA7A10C3 /* OwlKeyboardSettingsCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C47A10C0CA7A10C0CA7A10C2 /* OwlKeyboardSettingsCatalogTests.swift */; };
 		E4E7A0E0E4E7A0E0E4E7A0E1 /* EngineRuntimeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4E7A0E0E4E7A0E0E4E7A0E2 /* EngineRuntimeTests.swift */; };
 		4DC2E2F919B24AB4BCB7EEAA /* OwlSelectionRewriteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A55BB5C3A874140ADB7AFA7 /* OwlSelectionRewriteTests.swift */; };
-		E2E00001CAFE0001CAFE0002 /* OwlE2EMockTransports.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2E00001CAFE0001CAFE0001 /* OwlE2EMockTransports.swift */; };
-		E2E00002CAFE0002CAFE0002 /* OwlE2EFeatureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2E00002CAFE0002CAFE0001 /* OwlE2EFeatureTests.swift */; };
+		E2E00001CAFE0001CAFE0002 /* OwlSettingsTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2E00001CAFE0001CAFE0001 /* OwlSettingsTestSupport.swift */; };
+		E2E00002CAFE0002CAFE0002 /* OwlStaticGuardrailsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2E00002CAFE0002CAFE0001 /* OwlStaticGuardrailsTests.swift */; };
 		24912619084A4D62AF759D54 /* OwlKeyboardSettingsApplicationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E88208014E44BDE91225F9C /* OwlKeyboardSettingsApplicationTests.swift */; };
 		FA00011ACAFE011ACAFE011A /* OwlSettingsCoverageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA000119CAFE0119CAFE0119 /* OwlSettingsCoverageTests.swift */; };
 		A11C0005CAFE0005CAFE0005 /* OwlAccessibilityRegistryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11C0004CAFE0004CAFE0004 /* OwlAccessibilityRegistryTests.swift */; };
@@ -438,8 +434,7 @@
 		FA135002CAFE0002CAFE0002 /* OwlVerificationReceiptModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVerificationReceiptModel.swift; path = sources/UI/OwlVerificationReceiptModel.swift; sourceTree = "<group>"; };
 		FA135004CAFE0004CAFE0004 /* OwlVerificationReceiptCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVerificationReceiptCard.swift; path = sources/UI/OwlVerificationReceiptCard.swift; sourceTree = "<group>"; };
 		FA135006CAFE0006CAFE0006 /* OwlVerificationReceiptModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlVerificationReceiptModelTests.swift; path = tests/OwlVerificationReceiptModelTests.swift; sourceTree = "<group>"; };
-		FA136002CAFE0002CAFE0002 /* OwlPolishPromptCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlPolishPromptCatalog.swift; path = sources/Lane/OwlPolishPromptCatalog.swift; sourceTree = "<group>"; };
-		FA136004CAFE0004CAFE0004 /* OwlPolishPromptCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlPolishPromptCatalogTests.swift; path = tests/OwlPolishPromptCatalogTests.swift; sourceTree = "<group>"; };
+		FA136004CAFE0004CAFE0004 /* OwlSelectionPolishTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlSelectionPolishTests.swift; path = tests/OwlSelectionPolishTests.swift; sourceTree = "<group>"; };
 		FA137002CAFE0002CAFE0002 /* OwlSearchControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlSearchControl.swift; path = sources/Lane/OwlSearchControl.swift; sourceTree = "<group>"; };
 		FA137004CAFE0004CAFE0004 /* OwlAskSearchResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlAskSearchResolver.swift; path = sources/Lane/OwlAskSearchResolver.swift; sourceTree = "<group>"; };
 		FA13A004CAFE0004CAFE0004 /* OwlSourceVerificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlSourceVerificationTests.swift; path = tests/OwlSourceVerificationTests.swift; sourceTree = "<group>"; };
@@ -451,10 +446,7 @@
 		FA107002CAFE0002CAFE0107 /* OwlAskAnythingModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlAskAnythingModule.swift; path = sources/Lane/OwlAskAnythingModule.swift; sourceTree = "<group>"; };
 		FA107004CAFE0004CAFE0107 /* OwlAskAnythingModuleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlAskAnythingModuleTests.swift; path = tests/OwlAskAnythingModuleTests.swift; sourceTree = "<group>"; };
 		FA110002CAFE0002CAFE0002 /* OwlStructuredDrafting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlStructuredDrafting.swift; path = sources/Lane/OwlStructuredDrafting.swift; sourceTree = "<group>"; };
-		FA139002CAFE0002CAFE0002 /* OwlPromptOptimizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlPromptOptimizer.swift; path = sources/Lane/OwlPromptOptimizer.swift; sourceTree = "<group>"; };
-		FA139004CAFE0004CAFE0004 /* OwlPromptOptimizerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlPromptOptimizerTests.swift; path = tests/OwlPromptOptimizerTests.swift; sourceTree = "<group>"; };
-		FA142002CAFE0002CAFE0002 /* OwlGoalBrief.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlGoalBrief.swift; path = sources/Lane/OwlGoalBrief.swift; sourceTree = "<group>"; };
-		FA142004CAFE0004CAFE0004 /* OwlGoalBriefTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlGoalBriefTests.swift; path = tests/OwlGoalBriefTests.swift; sourceTree = "<group>"; };
+		FA139004CAFE0004CAFE0004 /* OwlStructuredDraftingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlStructuredDraftingTests.swift; path = tests/OwlStructuredDraftingTests.swift; sourceTree = "<group>"; };
 		FA143002CAFE0002CAFE0002 /* OwlGoalBriefLiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlGoalBriefLiveTests.swift; path = tests/OwlGoalBriefLiveTests.swift; sourceTree = "<group>"; };
 		FA140002CAFE0002CAFE0002 /* OwlPromptOptimizeLiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlPromptOptimizeLiveTests.swift; path = tests/OwlPromptOptimizeLiveTests.swift; sourceTree = "<group>"; };
 		FA13A0E2CAFE00E2CAFE00E2 /* OwlLiveKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlLiveKeys.swift; path = tests/OwlLiveKeys.swift; sourceTree = "<group>"; };
@@ -501,8 +493,8 @@
 		C47A10C0CA7A10C0CA7A10C2 /* OwlKeyboardSettingsCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlKeyboardSettingsCatalogTests.swift; path = tests/OwlKeyboardSettingsCatalogTests.swift; sourceTree = "<group>"; };
 		E4E7A0E0E4E7A0E0E4E7A0E2 /* EngineRuntimeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EngineRuntimeTests.swift; path = tests/EngineRuntimeTests.swift; sourceTree = "<group>"; };
 		3A55BB5C3A874140ADB7AFA7 /* OwlSelectionRewriteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlSelectionRewriteTests.swift; path = tests/OwlSelectionRewriteTests.swift; sourceTree = "<group>"; };
-		E2E00001CAFE0001CAFE0001 /* OwlE2EMockTransports.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlE2EMockTransports.swift; path = tests/OwlE2EMockTransports.swift; sourceTree = "<group>"; };
-		E2E00002CAFE0002CAFE0001 /* OwlE2EFeatureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlE2EFeatureTests.swift; path = tests/OwlE2EFeatureTests.swift; sourceTree = "<group>"; };
+		E2E00001CAFE0001CAFE0001 /* OwlSettingsTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlSettingsTestSupport.swift; path = tests/OwlSettingsTestSupport.swift; sourceTree = "<group>"; };
+		E2E00002CAFE0002CAFE0001 /* OwlStaticGuardrailsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlStaticGuardrailsTests.swift; path = tests/OwlStaticGuardrailsTests.swift; sourceTree = "<group>"; };
 		1E88208014E44BDE91225F9C /* OwlKeyboardSettingsApplicationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlKeyboardSettingsApplicationTests.swift; path = tests/OwlKeyboardSettingsApplicationTests.swift; sourceTree = "<group>"; };
 		FA000119CAFE0119CAFE0119 /* OwlSettingsCoverageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlSettingsCoverageTests.swift; path = tests/OwlSettingsCoverageTests.swift; sourceTree = "<group>"; };
 		A11C0004CAFE0004CAFE0004 /* OwlAccessibilityRegistryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlAccessibilityRegistryTests.swift; path = tests/OwlAccessibilityRegistryTests.swift; sourceTree = "<group>"; };
@@ -687,15 +679,12 @@
 				FAB1A002CAFE0002CAFE0002 /* OwlLLMGateway.swift */,
 				C5A1D002BEEF0002C5A1D002 /* OwlProviderRegistry.swift */,
 				FA134004CAFE0004CAFE0004 /* OwlSourceVerification.swift */,
-				FA136002CAFE0002CAFE0002 /* OwlPolishPromptCatalog.swift */,
 				FA137002CAFE0002CAFE0002 /* OwlSearchControl.swift */,
 				FA137004CAFE0004CAFE0004 /* OwlAskSearchResolver.swift */,
 				FA13A0D2CAFE00D2CAFE00D2 /* OwlWebSearch.swift */,
 				FA138002CAFE0002CAFE0002 /* OwlResponsesWire.swift */,
 				FA107002CAFE0002CAFE0107 /* OwlAskAnythingModule.swift */,
 				FA110002CAFE0002CAFE0002 /* OwlStructuredDrafting.swift */,
-				FA139002CAFE0002CAFE0002 /* OwlPromptOptimizer.swift */,
-				FA142002CAFE0002CAFE0002 /* OwlGoalBrief.swift */,
 				FA5C0DE100000000000000C2 /* OwlTextInserter.swift */,
 				FA0000F1CAFE00F1CAFE00F1 /* EngineOption.swift */,
 				FA0000F3CAFE00F3CAFE00F3 /* EngineValueTypes.swift */,
@@ -726,8 +715,8 @@
 				C47A10C0CA7A10C0CA7A10C2 /* OwlKeyboardSettingsCatalogTests.swift */,
 				E4E7A0E0E4E7A0E0E4E7A0E2 /* EngineRuntimeTests.swift */,
 				3A55BB5C3A874140ADB7AFA7 /* OwlSelectionRewriteTests.swift */,
-				E2E00001CAFE0001CAFE0001 /* OwlE2EMockTransports.swift */,
-				E2E00002CAFE0002CAFE0001 /* OwlE2EFeatureTests.swift */,
+				E2E00001CAFE0001CAFE0001 /* OwlSettingsTestSupport.swift */,
+				E2E00002CAFE0002CAFE0001 /* OwlStaticGuardrailsTests.swift */,
 				1E88208014E44BDE91225F9C /* OwlKeyboardSettingsApplicationTests.swift */,
 				FA000119CAFE0119CAFE0119 /* OwlSettingsCoverageTests.swift */,
 				A11C0004CAFE0004CAFE0004 /* OwlAccessibilityRegistryTests.swift */,
@@ -791,15 +780,14 @@
 				FA133006CAFE0006CAFE0006 /* OwlVerificationRoutingTests.swift */,
 				FA134006CAFE0006CAFE0006 /* OwlVerificationAnchorsTests.swift */,
 				FA135006CAFE0006CAFE0006 /* OwlVerificationReceiptModelTests.swift */,
-				FA136004CAFE0004CAFE0004 /* OwlPolishPromptCatalogTests.swift */,
+				FA136004CAFE0004CAFE0004 /* OwlSelectionPolishTests.swift */,
 				FA137006CAFE0006CAFE0006 /* OwlSearchControlTests.swift */,
 				FA137008CAFE0008CAFE0008 /* OwlAskSearchResolverTests.swift */,
 				FA13A004CAFE0004CAFE0004 /* OwlSourceVerificationTests.swift */,
 				FA138006CAFE0006CAFE0006 /* OwlResponsesStreamingClientTests.swift */,
 				FA107004CAFE0004CAFE0107 /* OwlAskAnythingModuleTests.swift */,
-				FA139004CAFE0004CAFE0004 /* OwlPromptOptimizerTests.swift */,
+				FA139004CAFE0004CAFE0004 /* OwlStructuredDraftingTests.swift */,
 				FA140002CAFE0002CAFE0002 /* OwlPromptOptimizeLiveTests.swift */,
-				FA142004CAFE0004CAFE0004 /* OwlGoalBriefTests.swift */,
 				FA143002CAFE0002CAFE0002 /* OwlGoalBriefLiveTests.swift */,
 				FA13A0E2CAFE00E2CAFE00E2 /* OwlLiveKeys.swift */,
 				FA141002CAFE0002CAFE0002 /* OwlSkillsLiveTests.swift */,
@@ -1171,15 +1159,12 @@
 				FA135001CAFE0001CAFE0001 /* OwlVerificationReceiptModel.swift in Sources */,
 				FA135003CAFE0003CAFE0003 /* OwlVerificationReceiptCard.swift in Sources */,
 				FA134003CAFE0003CAFE0003 /* OwlSourceVerification.swift in Sources */,
-				FA136001CAFE0001CAFE0001 /* OwlPolishPromptCatalog.swift in Sources */,
 				FA137001CAFE0001CAFE0001 /* OwlSearchControl.swift in Sources */,
 				FA137003CAFE0003CAFE0003 /* OwlAskSearchResolver.swift in Sources */,
 				FA13A0D1CAFE00D1CAFE00D1 /* OwlWebSearch.swift in Sources */,
 				FA138001CAFE0001CAFE0001 /* OwlResponsesWire.swift in Sources */,
 				FA107001CAFE0001CAFE0107 /* OwlAskAnythingModule.swift in Sources */,
 				FA110001CAFE0001CAFE0001 /* OwlStructuredDrafting.swift in Sources */,
-				FA139001CAFE0001CAFE0001 /* OwlPromptOptimizer.swift in Sources */,
-				FA142001CAFE0001CAFE0001 /* OwlGoalBrief.swift in Sources */,
 				FA5C0DE100000000000000C1 /* OwlTextInserter.swift in Sources */,
 				FA0000F2CAFE00F2CAFE00F2 /* EngineOption.swift in Sources */,
 				FA0000F4CAFE00F4CAFE00F4 /* EngineValueTypes.swift in Sources */,
@@ -1213,8 +1198,8 @@
 				C47A10C0CA7A10C0CA7A10C3 /* OwlKeyboardSettingsCatalogTests.swift in Sources */,
 				E4E7A0E0E4E7A0E0E4E7A0E1 /* EngineRuntimeTests.swift in Sources */,
 				4DC2E2F919B24AB4BCB7EEAA /* OwlSelectionRewriteTests.swift in Sources */,
-				E2E00001CAFE0001CAFE0002 /* OwlE2EMockTransports.swift in Sources */,
-				E2E00002CAFE0002CAFE0002 /* OwlE2EFeatureTests.swift in Sources */,
+				E2E00001CAFE0001CAFE0002 /* OwlSettingsTestSupport.swift in Sources */,
+				E2E00002CAFE0002CAFE0002 /* OwlStaticGuardrailsTests.swift in Sources */,
 				24912619084A4D62AF759D54 /* OwlKeyboardSettingsApplicationTests.swift in Sources */,
 				FA00011ACAFE011ACAFE011A /* OwlSettingsCoverageTests.swift in Sources */,
 				A11C0005CAFE0005CAFE0005 /* OwlAccessibilityRegistryTests.swift in Sources */,
@@ -1278,15 +1263,14 @@
 				FA133005CAFE0005CAFE0005 /* OwlVerificationRoutingTests.swift in Sources */,
 				FA134005CAFE0005CAFE0005 /* OwlVerificationAnchorsTests.swift in Sources */,
 				FA135005CAFE0005CAFE0005 /* OwlVerificationReceiptModelTests.swift in Sources */,
-				FA136003CAFE0003CAFE0003 /* OwlPolishPromptCatalogTests.swift in Sources */,
+				FA136003CAFE0003CAFE0003 /* OwlSelectionPolishTests.swift in Sources */,
 				FA137005CAFE0005CAFE0005 /* OwlSearchControlTests.swift in Sources */,
 				FA137007CAFE0007CAFE0007 /* OwlAskSearchResolverTests.swift in Sources */,
 				FA13A003CAFE0003CAFE0003 /* OwlSourceVerificationTests.swift in Sources */,
 				FA138005CAFE0005CAFE0005 /* OwlResponsesStreamingClientTests.swift in Sources */,
 				FA107003CAFE0003CAFE0107 /* OwlAskAnythingModuleTests.swift in Sources */,
-				FA139003CAFE0003CAFE0003 /* OwlPromptOptimizerTests.swift in Sources */,
+				FA139003CAFE0003CAFE0003 /* OwlStructuredDraftingTests.swift in Sources */,
 				FA140001CAFE0001CAFE0001 /* OwlPromptOptimizeLiveTests.swift in Sources */,
-				FA142003CAFE0003CAFE0003 /* OwlGoalBriefTests.swift in Sources */,
 				FA143001CAFE0001CAFE0001 /* OwlGoalBriefLiveTests.swift in Sources */,
 				FA13A0E1CAFE00E1CAFE00E1 /* OwlLiveKeys.swift in Sources */,
 				FA141001CAFE0001CAFE0001 /* OwlSkillsLiveTests.swift in Sources */,

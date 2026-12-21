@@ -178,21 +178,11 @@ final class OwlAskAnythingModule: OwlAskAnythingOpening {
   /// provider, search, and wire dependencies are assembled here and never cross that boundary.
   convenience init(
     gateway: OwlLLMGateway = OwlLLMGateway(),
-    profileProvider: @escaping () -> OwlProviderProfile? = {
-      OwlProviderProfileStore.shared.defaultProfile
-    },
-    profileSecretProvider: @escaping (String) throws -> String? = {
-      try OwlProviderKeychain().secret(named: $0)
-    },
-    legacyKeyProvider: @escaping () throws -> String? = { nil },
+    gate: OwlProviderAuthGate = .live,
     searchResolver: OwlAskSearchResolver? = nil,
     searchClient: OwlDeepSeekSearching? = nil,
     now: @escaping () -> Date = Date.init
   ) {
-    let gate = OwlProviderAuthGate(
-      profileProvider: profileProvider,
-      profileSecretProvider: profileSecretProvider,
-      legacyKeyProvider: legacyKeyProvider)
     let transport = OwlAskAnythingTransportAdapter(
       gateway: gateway,
       searchClient: searchClient, now: now)

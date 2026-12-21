@@ -486,13 +486,6 @@
       "reason": "Native 5-tier cascading resilient XML parser for dual polish and quick reply candidates"
     },
     {
-      "path": "sources/Lane/OwlGoalBrief.swift",
-      "role": "adapter",
-      "target": "Swift",
-      "issue": null,
-      "reason": "Native dependency wiring and error display; prompts, admission, request and outcome rules are Rust-owned"
-    },
-    {
       "path": "sources/Lane/OwlLLMGateway.swift",
       "role": "adapter",
       "target": "Swift",
@@ -500,25 +493,11 @@
       "reason": "Native DTOs, UI and URLSession/Keychain/preferences/filesystem effects; provider_store/provider_wire/provider_search and owned Rust sessions own provider rules, protocol and transactions"
     },
     {
-      "path": "sources/Lane/OwlPolishPromptCatalog.swift",
-      "role": "adapter",
-      "target": "Swift",
-      "issue": null,
-      "reason": "Raw prompt preference and DTO projection of the Rust catalog"
-    },
-    {
       "path": "sources/Lane/OwlPolishStyle.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native enum, metadata, and prompt catalogs for 4-style dual candidate writing polish"
-    },
-    {
-      "path": "sources/Lane/OwlPromptOptimizer.swift",
-      "role": "adapter",
-      "target": "Swift",
-      "issue": null,
-      "reason": "Native dependency wiring and error display over Rust structured drafting"
     },
     {
       "path": "sources/Lane/OwlProviderAuthGate.swift",
@@ -567,7 +546,7 @@
       "role": "adapter",
       "target": "Swift",
       "issue": null,
-      "reason": "Native selection polish gateway and error mapping. Rust owns admission, request and limits."
+      "reason": "Native polish variant selection, gateway and error mapping. Rust owns admission, request and limits."
     },
     {
       "path": "sources/Lane/OwlSourceVerification.swift",
@@ -581,7 +560,7 @@
       "role": "adapter",
       "target": "Swift",
       "issue": null,
-      "reason": "Native authorization/remote effects; Rust owns admission, protected messages and safe outcome parsing"
+      "reason": "Drafting modes, native authorization, gateway and error display; Rust owns admission, protected messages and safe outcome parsing"
     },
     {
       "path": "sources/Lane/OwlTextInserter.swift",

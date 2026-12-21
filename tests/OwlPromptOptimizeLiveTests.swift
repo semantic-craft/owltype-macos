@@ -8,7 +8,7 @@
 //  为什么需要它：#138 的整条链路此前只用 mock fetcher 验过，真实供应商返回的 JSON 长什么样
 //  （套不套 markdown 围栏、status 给不给全、questions 会不会超 3 条）一个样本都没有，解析层
 //  的防御全是凭推测写的。这条测试打真实的阿里云百炼，把原始响应落到 /tmp 供人工核对，并跑通
-//  真实的 `OwlStructuredDraftingClient` 经 LLM gateway（编码 → POST → 解码 → 解析全链路）。
+//  真实的 `OwlStructuredDrafting` 经 LLM gateway（编码 → POST → 解码 → 解析全链路）。
 //
 //  Key 从仓库外的文件读，绝不落进代码、环境变量导出或日志。
 //
@@ -50,11 +50,11 @@ final class OwlPromptOptimizeLiveTests: XCTestCase {
   @discardableResult
   private func dumpRawResponse(draft: String, apiKey: String, label: String) async throws -> String {
     let payload = OwlStructuredDrafting.chatRequest(
-      systemPrompt: OwlPromptOptimizer.systemPrompt,
+      systemPrompt: OwlDraftingMode.promptOptimize.systemPrompt,
       draft: draft,
       model: model,
       providerID: "qwen",
-      temperature: OwlPromptOptimizer.structuredDraftingConfiguration.temperature)
+      temperature: OwlDraftingMode.promptOptimize.temperature)
     let request = try OwlResponsesWire.request(
       endpoint: endpoint, model: model, messages: payload.messages,
       apiKey: apiKey, authHeaderStyle: .bearer, dialect: .qwen,
@@ -93,7 +93,7 @@ final class OwlPromptOptimizeLiveTests: XCTestCase {
 
     // 真实客户端全链路（编码 → POST → 解码 → 解析）。
     let client = OwlStructuredDrafting.live(
-      OwlPromptOptimizer.structuredDraftingConfiguration,
+      .promptOptimize,
       routing: OwlCloudRouting(providerID: "qwen", endpoint: endpoint, model: model,
                                secretName: nil, authHeaderStyle: .bearer),
       apiKey: apiKey)
@@ -118,7 +118,7 @@ final class OwlPromptOptimizeLiveTests: XCTestCase {
     XCTAssertFalse(content.isEmpty)
 
     let client = OwlStructuredDrafting.live(
-      OwlPromptOptimizer.structuredDraftingConfiguration,
+      .promptOptimize,
       routing: OwlCloudRouting(providerID: "qwen", endpoint: endpoint, model: model,
                                secretName: nil, authHeaderStyle: .bearer),
       apiKey: apiKey)
@@ -142,7 +142,7 @@ final class OwlPromptOptimizeLiveTests: XCTestCase {
   func testClarificationAnswersProduceReadyPrompt() async throws {
     let apiKey = try testAPIKey()
     let client = OwlStructuredDrafting.live(
-      OwlPromptOptimizer.structuredDraftingConfiguration,
+      .promptOptimize,
       routing: OwlCloudRouting(providerID: "qwen", endpoint: endpoint, model: model,
                                secretName: nil, authHeaderStyle: .bearer),
       apiKey: apiKey)

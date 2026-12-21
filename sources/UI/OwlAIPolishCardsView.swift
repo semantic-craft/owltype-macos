@@ -120,7 +120,7 @@ final class OwlAIPolishViewModel: ObservableObject {
 
   let originalText: String
   let context: OwlAIInvocationContext
-  private let client: OwlSelectionPolishClientProtocol
+  private let client: OwlAIPolishService
   nonisolated(unsafe) private var activeTask: Task<Void, Never>?
 
   deinit {
@@ -131,7 +131,7 @@ final class OwlAIPolishViewModel: ObservableObject {
   init(
     originalText: String,
     context: OwlAIInvocationContext,
-    client: OwlSelectionPolishClientProtocol = OwlAIPolishService.shared
+    client: OwlAIPolishService = OwlAIPolishService.shared
   ) {
     self.originalText = originalText
     self.context = context

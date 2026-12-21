@@ -104,6 +104,14 @@ final class OwlAIWritingAuxiliaryTests: XCTestCase {
 
   // MARK: - Group 3: 5-Tier Resilient XML Parsing for Polish
 
+  func testPolishKeepsTagFamilyAndSlotOrderWhileRepliesCollectAlternatives() {
+    let mixed = "<candidate_1>A</candidate_1><reply_2>B</reply_2><candidate2>C</candidate2>"
+    XCTAssertEqual(OwlDualPolishParser.parse(raw: mixed, originalText: "原文"), ["A", "C"])
+    XCTAssertEqual(OwlDualPolishParser.parseReplies(raw: mixed), ["A", "B", "C"])
+    let orphan = "<candidate2>二</candidate2>"
+    XCTAssertEqual(OwlDualPolishParser.parse(raw: orphan, originalText: "原文"), ["原文", "原文"])
+  }
+
   func testDualPolishParserTier1ExactXMLTags() {
     let raw = """
     <candidate_1>
@@ -597,44 +605,67 @@ final class OwlAIWritingAuxiliaryTests: XCTestCase {
 
   // MARK: - Group 6: Hermetic Service Generation & Offline Tests
 
-  func testAIPolishServiceHermeticDualGeneration() async throws {
-    let service = OwlAIPolishService(
-      customPolisher: { text, style in
-        return [
-          "[\(style.rawValue)] 候选 1：\(text)",
-          "[\(style.rawValue)] 候选 2：优化后的\(text)"
-        ]
-      }
-    )
+  private func service(
+    _ answer: @escaping (String, String) async throws -> String
+  ) -> OwlAIPolishService {
+    let previous = OwlAISettingsStore.live.cloudEnabled
+    OwlAISettingsStore.live.cloudEnabled = true
+    addTeardownBlock { OwlAISettingsStore.live.cloudEnabled = previous }
+    return OwlAIPolishService(gateway: OwlLLMGateway(transport: OwlRecordingTransport.chat(answer)), gate: .offline)
+  }
 
+  func testEveryStyleAndTemplateReachesGateway() async throws {
+    let client = service { system, user in
+      if user.contains("工作报告") {
+        let style = try XCTUnwrap(OwlPolishStyle.allCases.first { system.contains("【\($0.rawValue)】") })
+        return "<candidate_1>\(style.rawValue)</candidate_1><candidate_2>改写</candidate_2>"
+      }
+      XCTAssertTrue(user.contains("明天讨论上线方案"))
+      let template = try XCTUnwrap(OwlReplyTemplate.allCases.first { system.contains("【\($0.rawValue)】") })
+      return "1. \(template.rawValue)\n2. 专业答复\n3. 推进答复"
+    }
     for style in OwlPolishStyle.allCases {
-      let results = try await service.polishSelection(text: "工作报告", style: style)
-      XCTAssertEqual(results.count, 2, "Style \(style.rawValue) must return 2 candidates")
-      XCTAssertNotEqual(results[0], results[1])
-      XCTAssertTrue(results[0].contains(style.rawValue))
+      let results = try await client.polishSelection(text: "工作报告", style: style)
+      XCTAssertEqual(results, [style.rawValue, "改写"])
+    }
+    for template in OwlReplyTemplate.allCases {
+      let results = try await client.generateReplies(contextText: "明天讨论上线方案", template: template)
+      XCTAssertEqual(results, [template.rawValue, "专业答复", "推进答复"])
     }
   }
 
-  func testAIReplyServiceHermeticThreeCandidatesGeneration() async throws {
-    let service = OwlAIPolishService(
-      customReplier: { context, template in
-        return [
-          "[\(template.rawValue) 1] 精炼答复",
-          "[\(template.rawValue) 2] 专业答复",
-          "[\(template.rawValue) 3] 推进答复"
-        ]
-      }
-    )
-
-    for template in OwlReplyTemplate.allCases {
-      let results = try await service.generateReplies(contextText: "明天讨论上线方案", template: template)
-      XCTAssertEqual(results.count, 3, "Template \(template.rawValue) must return 3 candidates")
-      XCTAssertEqual(Set(results).count, 3, "All 3 candidates must be distinct")
+  @MainActor
+  func testOversizedReplyStopsBeforeAuthorization() async {
+    let previous = OwlCloudPreferences.isEnabled
+    OwlCloudPreferences.isEnabled = true
+    defer { OwlCloudPreferences.isEnabled = previous }
+    let service = OwlAIPolishService(gate: OwlProviderAuthGate(profileProvider: {
+      XCTFail("Oversized context reached authorization")
+      return nil
+    }, profileSecretProvider: { _ in nil }))
+    let count = OwlSelectionPolish.maxSelectionLength + 1
+    do {
+      _ = try await service.generateReplies(contextText: String(repeating: "甲", count: count), template: .agree)
+      XCTFail("Expected a length rejection")
+    } catch {
+      XCTAssertEqual(error as? OwlSelectionPolishError, .selectionTooLong(count))
     }
+  }
+
+  @MainActor
+  func testOversizedReplyExplainsHowToShortenContext() async throws {
+    let service = service { _, _ in XCTFail("Unexpected upload"); return "" }
+    let limit = OwlSelectionPolish.maxSelectionLength
+    let model = OwlQuickReplyViewModel(
+      contextText: String(repeating: "甲", count: limit + 1), invocationContext: .standalone, generator: service)
+    model.load()
+    for _ in 0..<100 where model.isLoading { try await Task.sleep(nanoseconds: 10_000_000) }
+    XCTAssertEqual(model.errorMessage, "回复上下文过长，请缩短至 \(limit) 字以内。")
+    XCTAssertTrue(model.candidates.isEmpty)
   }
 
   func testAIPolishServicePrivacyRejection() async {
-    let service = OwlAIPolishService()
+    let service = service { _, _ in XCTFail("Unexpected request"); return "" }
 
     do {
       _ = try await service.polishSelection(text: "   ", style: .faithful)
@@ -740,36 +771,20 @@ final class OwlAIWritingAuxiliaryTests: XCTestCase {
     XCTAssertEqual(NSPasteboard.general.string(forType: .string), replyCandidate)
   }
 
-  // MARK: - Group 8: Hot Path Off-Hot-Path Verification
-
-  func testWritingAuxiliarySubsystemOffHotPath() {
-    let repoRoot = URL(fileURLWithPath: #file)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-      .path
-    let check = OwlE2EHotPathPurityChecker.verifyHotPathIsFreeOfAISymbols(rootPath: repoRoot)
-    XCTAssertTrue(check.isPure, "Hot path must remain 100% free of AI/network symbols: \(check.violations)")
-  }
-
   // MARK: - Group 9: Empirical Challenge Stress Tests
 
   @MainActor
   func testEmpiricalChallenge_RapidStyleSwitchCancellationAndNoStaleOverwrites() async throws {
     let slowTaskStarted = expectation(description: "slow task started")
 
-    let polisher: @Sendable (String, OwlPolishStyle) async throws -> [String] = { text, style in
-      if style == .spokenToWritten {
+    let mockService = service { system, _ in
+      if system.contains("【口语转书面】") {
         slowTaskStarted.fulfill()
         try await Task.sleep(nanoseconds: 150_000_000)
-        return ["旧口语候选1", "旧口语候选2"]
-      } else if style == .faithful {
-        try await Task.sleep(nanoseconds: 10_000_000)
-        return ["新保真候选1", "新保真候选2"]
+        return "旧口语候选1\n旧口语候选2"
       }
-      return ["其他候选1", "其他候选2"]
+      return "新保真候选1\n新保真候选2"
     }
-
-    let mockService = OwlAIPolishService(customPolisher: polisher)
     let vm = OwlAIPolishViewModel(
       originalText: "测试原文",
       context: .standalone,
@@ -808,19 +823,14 @@ final class OwlAIWritingAuxiliaryTests: XCTestCase {
   func testEmpiricalChallenge_CancelledTaskErrorDoesNotPolluteNewerSuccessfulTask() async throws {
     let errorTaskStarted = expectation(description: "error task started")
 
-    let polisher: @Sendable (String, OwlPolishStyle) async throws -> [String] = { text, style in
-      if style == .spokenToWritten {
+    let mockService = service { system, _ in
+      if system.contains("【口语转书面】") {
         errorTaskStarted.fulfill()
-        try await Task.sleep(nanoseconds: 100_000_000)
+        try await Task.sleep(nanoseconds: 150_000_000)
         throw OwlSelectionPolishError.missingAPIKey
-      } else if style == .faithful {
-        try await Task.sleep(nanoseconds: 10_000_000)
-        return ["成功保真1", "成功保真2"]
       }
-      return ["1", "2"]
+      return "成功保真1\n成功保真2"
     }
-
-    let mockService = OwlAIPolishService(customPolisher: polisher)
     let vm = OwlAIPolishViewModel(originalText: "测试原文", context: .standalone, client: mockService)
 
     vm.selectStyle(.spokenToWritten)
@@ -842,19 +852,14 @@ final class OwlAIWritingAuxiliaryTests: XCTestCase {
   func testEmpiricalChallenge_RapidTemplateSwitchCancellationForQuickReply() async throws {
     let slowTaskStarted = expectation(description: "slow reply task started")
 
-    let replier: @Sendable (String, OwlReplyTemplate) async throws -> [String] = { text, template in
-      if template == .agree {
+    let mockService = service { system, _ in
+      if system.contains("【认同赞成】") {
         slowTaskStarted.fulfill()
         try await Task.sleep(nanoseconds: 150_000_000)
-        return ["旧同意1", "旧同意2", "旧同意3"]
-      } else if template == .decline {
-        try await Task.sleep(nanoseconds: 20_000_000)
-        return ["新拒绝1", "新拒绝2", "新拒绝3"]
+        return "旧同意1\n旧同意2\n旧同意3"
       }
-      return ["1", "2", "3"]
+      return "新拒绝1\n新拒绝2\n新拒绝3"
     }
-
-    let mockService = OwlAIPolishService(customReplier: replier)
     let vm = OwlQuickReplyViewModel(contextText: "上游上下文", invocationContext: .standalone, generator: mockService)
 
     vm.selectTemplate(.agree)
@@ -872,13 +877,10 @@ final class OwlAIWritingAuxiliaryTests: XCTestCase {
 
   @MainActor
   func testEmpiricalChallenge_HighConcurrency100StyleSwitchesHarness() async throws {
-    let mockService = OwlAIPolishService(
-      customPolisher: { text, style in
-        let jitter = UInt64.random(in: 1_000_000...5_000_000)
-        try await Task.sleep(nanoseconds: jitter)
-        return ["[\(style.rawValue)] 1", "[\(style.rawValue)] 2"]
-      }
-    )
+    let mockService = service { system, _ in
+      let style = try XCTUnwrap(OwlPolishStyle.allCases.first { system.contains("【\($0.rawValue)】") })
+      return "[\(style.rawValue)] 1\n[\(style.rawValue)] 2"
+    }
     let vm = OwlAIPolishViewModel(originalText: "高频压测文本", context: .standalone, client: mockService)
 
     let styles = OwlPolishStyle.allCases

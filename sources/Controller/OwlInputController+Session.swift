@@ -580,11 +580,10 @@ extension OwlInputController {
       }
 
       if jevRerankEnabled, localCandidates.count >= 2 {
-        rerankedIndex = try? await service.rerankCandidates(
+        rerankedIndex = await service.rerankCandidates(
           preContext: preContext,
           pinyin: pinyin,
-          localCandidates: localCandidates,
-          ticket: ticket
+          localCandidates: localCandidates
         )
       }
 

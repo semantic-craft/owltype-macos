@@ -130,7 +130,7 @@ final class OwlInputController: IMKInputController {
   var activeJevLocalCandidates: [String] = []
   var currentHighlightedCandidateIndex: Int = 0
   var lastPanelComposition: OwlPanelCompositionParams?
-  var aiCandidateService: (any OwlAICandidateServiceProtocol)?
+  var aiCandidateService: OwlAICandidateService?
   var privacyStateProvider: () -> OwlClientPrivacyState = { OwlClientPrivacyState.current() }
   var lastComposedCandidates: [CandidateViewModel] = []
 

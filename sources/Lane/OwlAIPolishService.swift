@@ -1,154 +1,41 @@
-//
-//  OwlAIPolishService.swift
-//  Owltype — AI Writing Auxiliary Subsystem (Milestone M7 / Issue #397)
-//
-//  Live implementation of dual candidate polish (2 candidates) and
-//  quick reply generation (3 candidates) conforming to
-//  `OwlSelectionPolishClientProtocol` and `OwlReplyGeneratorProtocol`.
-//  Supports dependency injection for 100% offline hermetic testing.
-//
-
 import Foundation
 
-// MARK: - Protocols
-
-protocol OwlSelectionPolishClientProtocol: Sendable {
-  /// Polishes the selection text into exactly 2 distinct candidates.
-  func polishSelection(text: String, style: OwlPolishStyle) async throws -> [String]
-}
-
-protocol OwlReplyGeneratorProtocol: Sendable {
-  /// Generates exactly 3 reply candidates given the context and template.
-  func generateReplies(contextText: String, template: OwlReplyTemplate) async throws -> [String]
-}
-
-// MARK: - Live Service
-
-final class OwlAIPolishService: OwlSelectionPolishClientProtocol, OwlReplyGeneratorProtocol, @unchecked Sendable {
+final class OwlAIPolishService: Sendable {
   static let shared = OwlAIPolishService()
 
   private let gateway: OwlLLMGateway
-  private let authGateProvider: @Sendable () async -> OwlProviderAuthOutcome
-  private let customPolisher: (@Sendable (String, OwlPolishStyle) async throws -> [String])?
-  private let customReplier: (@Sendable (String, OwlReplyTemplate) async throws -> [String])?
+  private let gate: OwlProviderAuthGate
 
-  init(
-    gateway: OwlLLMGateway = OwlLLMGateway(),
-    authGateProvider: (@Sendable () async -> OwlProviderAuthOutcome)? = nil,
-    customPolisher: (@Sendable (String, OwlPolishStyle) async throws -> [String])? = nil,
-    customReplier: (@Sendable (String, OwlReplyTemplate) async throws -> [String])? = nil
-  ) {
+  init(gateway: OwlLLMGateway = OwlLLMGateway(), gate: OwlProviderAuthGate = .live) {
     self.gateway = gateway
-    self.authGateProvider = authGateProvider ?? {
-      await MainActor.run {
-        let gate = OwlProviderAuthGate(
-          profileProvider: { OwlProviderProfileStore.shared.defaultProfile },
-          profileSecretProvider: { try OwlProviderKeychain().secret(named: $0) },
-          legacyKeyProvider: nil
-        )
-        return gate.resolve()
-      }
-    }
-    self.customPolisher = customPolisher
-    self.customReplier = customReplier
+    self.gate = gate
   }
-
-  convenience init(
-    customPolisher: (@Sendable (String, OwlPolishStyle) async throws -> [String])? = nil,
-    customReplier: (@Sendable (String, OwlReplyTemplate) async throws -> [String])? = nil
-  ) {
-    self.init(
-      gateway: OwlLLMGateway(),
-      authGateProvider: nil,
-      customPolisher: customPolisher,
-      customReplier: customReplier
-    )
-  }
-
-  // MARK: - OwlSelectionPolishClientProtocol
 
   func polishSelection(text: String, style: OwlPolishStyle) async throws -> [String] {
-    if let customPolisher {
-      return try await customPolisher(text, style)
-    }
-
-    if let reason = OwlSelectionPolish.rejectionReason(for: text) {
-      throw reason
-    }
-
-    guard OwlCloudPreferences.isEnabled else {
-      throw OwlSelectionPolishError.disabled
-    }
-
-    let auth = await authGateProvider()
-    guard case let .ready(routing, apiKey) = auth else {
-      throw OwlSelectionPolishError.missingAPIKey
-    }
-
-    let systemPrompt = OwlDualPolishPromptCatalog.buildSystemPrompt(style: style)
-    let userPrompt = OwlDualPolishPromptCatalog.buildUserPrompt(text: text)
-
-    let thinkingFields = OwlThinkingControl.offFields(providerID: routing.providerID, model: routing.model)
-    let payload = OwlDeepSeekChatRequest(
-      model: routing.model,
-      messages: [
-        OwlDeepSeekMessage(role: "system", content: systemPrompt),
-        OwlDeepSeekMessage(role: "user", content: userPrompt)
-      ],
-      temperature: style.temperature,
-      stream: false,
-      responseFormat: nil,
-      thinking: thinkingFields.thinking,
-      enableThinking: thinkingFields.enableThinking,
-      reasoningEffort: thinkingFields.reasoningEffort,
-      reasoningSplit: thinkingFields.reasoningSplit
-    )
-
-    let raw = try await gateway.complete(payload, routing: routing, apiKey: apiKey, purpose: .interactiveRewrite)
+    let raw = try await complete(
+      text: text, temperature: style.temperature,
+      systemPrompt: OwlDualPolishPromptCatalog.buildSystemPrompt(style: style),
+      userPrompt: OwlDualPolishPromptCatalog.buildUserPrompt(text: text))
     return OwlDualPolishParser.parse(raw: raw, originalText: text)
   }
 
-  // MARK: - OwlReplyGeneratorProtocol
-
   func generateReplies(contextText: String, template: OwlReplyTemplate) async throws -> [String] {
-    if let customReplier {
-      return try await customReplier(contextText, template)
-    }
-
-    guard OwlCloudPreferences.isEnabled else {
-      throw OwlSelectionPolishError.disabled
-    }
-
-    let trimmed = contextText.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmed.isEmpty {
+    do {
+      let raw = try await complete(
+        text: contextText, temperature: 0.3,
+        systemPrompt: OwlReplyPromptCatalog.buildSystemPrompt(template: template),
+        userPrompt: OwlReplyPromptCatalog.buildUserPrompt(contextText: contextText))
+      return OwlDualPolishParser.parseReplies(raw: raw)
+    } catch OwlSelectionPolishError.emptySelection {
       return OwlDualPolishParser.parseReplies(raw: "")
     }
+  }
 
-    let auth = await authGateProvider()
-    guard case let .ready(routing, apiKey) = auth else {
-      throw OwlSelectionPolishError.missingAPIKey
-    }
-
-    let systemPrompt = OwlReplyPromptCatalog.buildSystemPrompt(template: template)
-    let userPrompt = OwlReplyPromptCatalog.buildUserPrompt(contextText: contextText)
-
-    let thinkingFields = OwlThinkingControl.offFields(providerID: routing.providerID, model: routing.model)
-    let payload = OwlDeepSeekChatRequest(
-      model: routing.model,
-      messages: [
-        OwlDeepSeekMessage(role: "system", content: systemPrompt),
-        OwlDeepSeekMessage(role: "user", content: userPrompt)
-      ],
-      temperature: 0.3,
-      stream: false,
-      responseFormat: nil,
-      thinking: thinkingFields.thinking,
-      enableThinking: thinkingFields.enableThinking,
-      reasoningEffort: thinkingFields.reasoningEffort,
-      reasoningSplit: thinkingFields.reasoningSplit
-    )
-
-    let raw = try await gateway.complete(payload, routing: routing, apiKey: apiKey, purpose: .interactiveRewrite)
-    return OwlDualPolishParser.parseReplies(raw: raw)
+  private func complete(
+    text: String, temperature: Double, systemPrompt: String, userPrompt: @autoclosure () -> String
+  ) async throws -> String {
+    let (routing, apiKey) = try await gate.authorize(text)
+    return try await gateway.completeInteractive(
+      systemPrompt: systemPrompt, userPrompt: userPrompt(), temperature: temperature, routing: routing, apiKey: apiKey)
   }
 }

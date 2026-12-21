@@ -64,27 +64,21 @@ struct OwlSelectionRewrite {
   static func generate(_ action: OwlSelectionMenuAction, text: String) async throws -> Generation {
     switch action {
     case .polish:
-      let rewrites = try await NSApp.owlAppDelegate.selectionPolish.polishSelection(text)
+      let rewrites = try await OwlSelectionPolishService.shared.polishSelection(text)
       struct Reply: Decodable { let text: String? }
       let reply: Reply = OwlAIBusinessCore.call("firstRewrite", ["values": rewrites])
       return reply.text.map(Generation.ready) ?? .empty
-    case .promptOptimize:
-      switch try await OwlPromptOptimizeService.shared.optimize(text) {
-      case .ready(let prompt): return .ready(prompt)
+    case .promptOptimize, .goalBrief:
+      let mode: OwlDraftingMode = action == .goalBrief ? .goalBrief : .promptOptimize
+      switch try await OwlStructuredDrafting(mode: mode).draft(text) {
+      case .ready(let document): return .ready(document)
       case .needsClarification(let questions):
+        let scaffold = mode == .goalBrief
+          ? OwlSelectionSkillPrompts.goalBriefClarificationScaffold(questions)
+          : OwlSelectionSkillPrompts.promptOptimizeClarificationScaffold(questions)
         return .clarification(OwlAIComposerTask(
-          label: "提示词优化 — 补充信息", clarifications: questions,
-          placeholder: "逐条补答，多条用 / 分隔",
-          scaffold: OwlSelectionSkillPrompts.promptOptimizeClarificationScaffold(questions)))
-      }
-    case .goalBrief:
-      switch try await OwlGoalBriefService.shared.compose(text) {
-      case .ready(let brief): return .ready(brief)
-      case .needsClarification(let questions):
-        return .clarification(OwlAIComposerTask(
-          label: "任务书 — 补充信息", clarifications: questions,
-          placeholder: "逐条补答，多条用 / 分隔",
-          scaffold: OwlSelectionSkillPrompts.goalBriefClarificationScaffold(questions)))
+          label: mode == .goalBrief ? "任务书 — 补充信息" : "提示词优化 — 补充信息",
+          clarifications: questions, placeholder: "逐条补答，多条用 / 分隔", scaffold: scaffold))
       }
     case .publishFormatting:
       return .ready(try await OwlSelectionPublishFormatter().generateReplacement(for: text))
@@ -95,8 +89,7 @@ struct OwlSelectionRewrite {
 
   private static func message(for error: Error, action: OwlSelectionMenuAction) -> String {
     if let error = error as? OwlSelectionPolishError { return error.userMessage }
-    if let error = error as? OwlPromptOptimizeError { return error.userMessage }
-    if let error = error as? OwlGoalBriefError { return error.userMessage }
+    if let error = error as? OwlDraftingError { return error.userMessage }
     if action == .publishFormatting { return OwlSelectionPublishFormatter.message(for: error) }
     return OwlCloudPreferences.message(for: error)
   }

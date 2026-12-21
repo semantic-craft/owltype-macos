@@ -412,17 +412,17 @@ final class OwlResponsesStreamingClientTests: XCTestCase {
       try OwlSelectionPolish.chatRequest(
         for: "他撤销了合同", model: "qwen3.7-plus", providerID: "qwen"),
       OwlStructuredDrafting.chatRequest(
-        systemPrompt: OwlPromptOptimizer.systemPrompt,
+        systemPrompt: OwlDraftingMode.promptOptimize.systemPrompt,
         draft: "帮我写个爬虫",
         model: "qwen3.7-plus",
         providerID: "qwen",
-        temperature: OwlPromptOptimizer.structuredDraftingConfiguration.temperature),
+        temperature: OwlDraftingMode.promptOptimize.temperature),
       OwlStructuredDrafting.chatRequest(
-        systemPrompt: OwlGoalBrief.systemPrompt,
+        systemPrompt: OwlDraftingMode.goalBrief.systemPrompt,
         draft: "把词库下载做稳",
         model: "qwen3.7-plus",
         providerID: "qwen",
-        temperature: OwlGoalBrief.structuredDraftingConfiguration.temperature),
+        temperature: OwlDraftingMode.goalBrief.temperature),
     ]
     let legacyEndpoint = URL(
       string: "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions")!
