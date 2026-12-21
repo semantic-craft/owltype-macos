@@ -19,201 +19,8 @@ extension OwlInputController {
     OwlLiveInputTrace.write(message)
   }
 
-  // MARK: - Settled reranking
-
-  func shouldArmSettledRerank(after keycode: UInt32) -> Bool {
-    if keycode >= UInt32(XK_a) && keycode <= UInt32(XK_z) {
-      return true
-    }
-    if keycode == UInt32(XK_BackSpace) || keycode == UInt32(XK_Delete) {
-      return true
-    }
-    return keycode == UInt32(XK_apostrophe) && !OwlKeyboardPreferences.select23Semicolon
-  }
-
-  func armSettledRerankAfterInput() {
-    guard !applyingSettledRerank,
-          OwlExperimentalPreferences.settledRerankEnabled,
-          let engineSession, engineSession.isValid,
-          let input = engineSession.input(), !input.isEmpty else {
-      return
-    }
-    settledRerankLastInputAt = settledRerankNow()
-    scheduleSettledRerankDebounce(after: OwlSettledRerankTiming.debounce)
-  }
-
-  private func scheduleSettledRerankDebounce(after interval: TimeInterval) {
-    settledRerankDebounceTimer?.invalidate()
-    let timer = Timer(timeInterval: interval, repeats: false) {
-      [weak self] _ in
-      self?.settledRerankDebounceFired()
-    }
-    settledRerankDebounceTimer = timer
-    RunLoop.main.add(timer, forMode: .common)
-  }
-
-  /// A new key, selection, page turn, schema switch, or focus change invalidates the pause
-  /// window. An already-running job is deliberately left alive so poll can return its model.
-  func invalidateSettledRerankForAction() {
-    // A host action need not mutate the engine (for example, a boundary-page key).
-    // Match the native host epoch so its earlier scoring can only return the model.
-    settledRerankActionEpoch &+= 1
-    settledRerankDebounceTimer?.invalidate()
-    settledRerankDebounceTimer = nil
-    settledRerankWaitingForDrain = false
-  }
-
-  func rerankPreferencesDidChange() {
-    invalidateSettledRerankForAction()
-    settledRerankLastInputAt = nil
-    guard let engineSession, engineSession.isValid else { return }
-    engineSession.syncRerankPreferences()
-    if !applyingSettledRerank,
-       OwlExperimentalPreferences.settledRerankEnabled,
-       let input = engineSession.input(), !input.isEmpty {
-      armSettledRerankAfterInput()
-    }
-  }
-
-  func resetSettledRerankRuntime() {
-    settledRerankDebounceTimer?.invalidate()
-    settledRerankPollTimer?.invalidate()
-    settledRerankDebounceTimer = nil
-    settledRerankPollTimer = nil
-    settledRerankJob = nil
-    settledRerankLastInputAt = nil
-    settledRerankWaitingForDrain = false
-  }
-
-  private func settledRerankDebounceFired() {
-    settledRerankDebounceTimer = nil
-    guard !applyingSettledRerank else { return }
-    guard let engineSession, engineSession.isValid,
-          OwlExperimentalPreferences.settledRerankEnabled else {
-      return
-    }
-
-    // The model loads on the FFI worker. Querying here runs after the pause is already over and
-    // lets a slow first load become ready without putting file IO on a keystroke.
-    engineSession.syncRerankPreferences()
-    guard let input = engineSession.input(), !input.isEmpty else { return }
-    if engineSession.settledRerankLoading {
-      scheduleSettledRerankDebounce(after: OwlSettledRerankTiming.modelLoadPollInterval)
-      return
-    }
-    guard engineSession.settledRerankReady else { return }
-    if settledRerankJob != nil {
-      settledRerankWaitingForDrain = true
-      return
-    }
-    startSettledRerankIfDue(session: engineSession, input: input)
-  }
-
-  private func startSettledRerankIfDue(session: OwlRustSession, input: String) {
-    guard !applyingSettledRerank,
-          session.isValid,
-          session.settledRerankReady,
-          !input.isEmpty,
-          let lastInput = settledRerankLastInputAt else {
-      return
-    }
-    let now = settledRerankNow()
-    let debounceNanos = UInt64(OwlSettledRerankTiming.debounce * 1_000_000_000)
-    guard now &- lastInput >= debounceNanos else {
-      let remaining = Double(debounceNanos - (now &- lastInput)) / 1_000_000_000
-      scheduleSettledRerankDebounce(after: remaining)
-      return
-    }
-
-    let ticket = OwlSettledRerankTicket(
-      sessionID: session.sessionID,
-      generation: session.generation,
-      rawInput: input,
-      configurationEpoch: session.rerankConfigurationEpoch
-    )
-    let started = session.startSettledRerank()
-    if let token = started.token {
-      settledRerankJob = (token: token, ticket: ticket, actionEpoch: settledRerankActionEpoch)
-      settledRerankWaitingForDrain = false
-      startSettledRerankPolling()
-      return
-    }
-    if let error = started.error {
-      debugLiveInputTrace("settled rerank did not start: \(error)")
-    }
-    // A synchronous result may refresh the snapshot and advance generation before it returns.
-    // Its current bit already vouches for the accepted result, so compare only stable identity.
-    if started.current, started.moved,
-       ticket.sessionID == session.sessionID,
-       ticket.rawInput == (session.input() ?? ""),
-       ticket.configurationEpoch == session.rerankConfigurationEpoch {
-      applySettledRerankRefresh()
-    }
-  }
-
-  private func startSettledRerankPolling() {
-    settledRerankPollTimer?.invalidate()
-    let timer = Timer(timeInterval: OwlSettledRerankTiming.pollInterval, repeats: true) {
-      [weak self] _ in
-      self?.settledRerankPollFired()
-    }
-    settledRerankPollTimer = timer
-    RunLoop.main.add(timer, forMode: .common)
-  }
-
-  private func settledRerankPollFired() {
-    guard let job = settledRerankJob else {
-      settledRerankPollTimer?.invalidate()
-      settledRerankPollTimer = nil
-      return
-    }
-    guard let engineSession, engineSession.isValid else {
-      resetSettledRerankRuntime()
-      return
-    }
-
-    let input = engineSession.input() ?? ""
-    let accepts = job.actionEpoch == settledRerankActionEpoch
-      && OwlExperimentalPreferences.settledRerankEnabled
-      && job.ticket.isCurrent(
-        sessionID: engineSession.sessionID,
-        generation: engineSession.generation,
-        rawInput: input,
-        configurationEpoch: engineSession.rerankConfigurationEpoch
-      )
-    let result = engineSession.pollSettledRerank(token: job.token, accept: accepts)
-    if result.pending {
-      return
-    }
-
-    settledRerankPollTimer?.invalidate()
-    settledRerankPollTimer = nil
-    settledRerankJob = nil
-    if let error = result.error {
-      debugLiveInputTrace("settled rerank finished with an error: \(error)")
-    }
-    if accepts, result.current, result.moved {
-      applySettledRerankRefresh()
-    }
-
-    if settledRerankWaitingForDrain {
-      settledRerankWaitingForDrain = false
-      if OwlExperimentalPreferences.settledRerankEnabled,
-         engineSession.isValid,
-         let input = engineSession.input(), !input.isEmpty {
-        startSettledRerankIfDue(session: engineSession, input: input)
-      }
-    }
-  }
-
-  private func applySettledRerankRefresh() {
-    applyingSettledRerank = true
-    defer { applyingSettledRerank = false }
-    engineUpdate()
-  }
-
   func createSession() {
-    resetSettledRerankRuntime()
+    enrichment.onTeardown()
     let app = client?.bundleIdentifier() ?? {
       OwlInputController.unknownAppCnt &+= 1
       return "UnknownApp\(OwlInputController.unknownAppCnt)"
@@ -297,9 +104,9 @@ extension OwlInputController {
   }
 
   func destroySession() {
-    smartPunctuation.reset()
+    punctuation.resetSmart()
     finishAutomaticExpansion(replaySemicolon: false)
-    resetSettledRerankRuntime()
+    enrichment.onTeardown()
     // print("[DEBUG] destroySession:")
     engineSession?.destroy()
     engineSession = nil
@@ -310,7 +117,7 @@ extension OwlInputController {
   /// composition instead of recreating this session mid-selection.
   var hasInFlightComposition: Bool {
     guard let engineSession, engineSession.isValid else { return false }
-    if pendingPairedClosing != nil { return true }
+    if punctuation.hasPendingClosing { return true }
     if let input = engineSession.input(), !input.isEmpty { return true }
     guard let composition = engineSession.composition() else { return false }
     return !composition.preedit.isEmpty
@@ -415,7 +222,7 @@ extension OwlInputController {
   @discardableResult
   func switchLiveSessionSchema(to id: String) -> SchemaSwitchResult {
     guard !id.isEmpty, let engineSession, engineSession.isValid else { return .noLiveSession }
-    invalidateSettledRerankForAction()
+    enrichment.invalidateSettledRerankForAction()
     finishAutomaticExpansion(replaySemicolon: false)
     let ascii = engineSession.option(.asciiMode)
     let selected = engineSession.selectSchema(id)   // re-reads build/<id>.schema.yaml in place; clears composition
@@ -471,70 +278,7 @@ extension OwlInputController {
     setEngineOption(.traditional, traditional, notify: notify)
   }
 
-  // MARK: - AI Candidate Association (#392)
-
-  static let aiCandidateDebounceInterval: TimeInterval = 0.12
-
-  func armAICandidateAfterInput() {
-    guard let engineSession, engineSession.isValid,
-          let input = engineSession.input(), !input.isEmpty else {
-      return
-    }
-    let isEnglish = engineSession.option(.asciiMode)
-    let aiAssociationEnabled = isEnglish ? OwlAICandidatePreferences.aiEnglishCandidateEnabled : OwlAICandidatePreferences.aiAssociationEnabled
-    let jevRerankEnabled = !isEnglish && OwlAICandidatePreferences.jevDiscriminativeRerankEnabled
-    guard aiAssociationEnabled || jevRerankEnabled else { return }
-
-    if isSecureInputGated() { return }
-
-    aiCandidateDebounceTimer?.invalidate()
-    let timer = Timer(timeInterval: Self.aiCandidateDebounceInterval, repeats: false) { [weak self] _ in
-      self?.aiCandidateDebounceFired()
-    }
-    aiCandidateDebounceTimer = timer
-    RunLoop.main.add(timer, forMode: .common)
-  }
-
-  func invalidateAICandidateForAction() {
-    aiCandidateActionEpoch &+= 1
-    aiCandidateDebounceTimer?.invalidate()
-    aiCandidateDebounceTimer = nil
-    aiTasks.cancel(.cloud)
-  }
-
-  func resetAICandidateRuntime() {
-    aiCandidateActionEpoch &+= 1
-    aiCandidateDebounceTimer?.invalidate()
-    aiCandidateDebounceTimer = nil
-    aiTasks.cancel(.cloud)
-    activeAICandidates = []
-    activeAICandidateTicket = nil
-    activeAICandidateSlot = nil
-    activeJevRerankIndex = nil
-    activeJevRerankTicket = nil
-    activeJevLocalCandidates = []
-  }
-
-  func aiCandidateDebounceFired() {
-    aiCandidateDebounceTimer = nil
-    guard let engineSession, engineSession.isValid,
-          let input = engineSession.input(), !input.isEmpty else {
-      return
-    }
-    let isEnglish = engineSession.option(.asciiMode)
-    let aiAssociationEnabled = isEnglish ? OwlAICandidatePreferences.aiEnglishCandidateEnabled : OwlAICandidatePreferences.aiAssociationEnabled
-    let jevRerankEnabled = !isEnglish && OwlAICandidatePreferences.jevDiscriminativeRerankEnabled
-    guard aiAssociationEnabled || jevRerankEnabled else { return }
-
-    if isSecureInputGated() { return }
-
-    let ticket = OwlAICandidateTicket(
-      sessionID: engineSession.sessionID,
-      generation: engineSession.generation,
-      rawInput: input,
-      actionEpoch: aiCandidateActionEpoch
-    )
-
+  func precedingCandidateText() -> String? {
     var preContext: String?
     if let client = self.client {
       let decisions = clientCapabilityDecisions(for: client)
@@ -556,73 +300,10 @@ extension OwlInputController {
         }
       }
     }
-
-    let service = self.aiCandidateService ?? OwlAICandidateService.shared
-
-    var localCandidates: [String] = []
-    if jevRerankEnabled {
-      let peeked = engineSession.peekCandidates(from: 0, count: 32).map(\.text)
-      if !peeked.isEmpty {
-        localCandidates = peeked
-      } else if let params = lastPanelComposition {
-        localCandidates = params.candidates
-      }
-    }
-
-    let pinyin = lastPanelComposition?.preedit ?? input
-
-    aiTasks.run(.cloud) { [weak self] in
-      var aiCandidates: [String] = []
-      var rerankedIndex: Int?
-
-      if aiAssociationEnabled {
-        aiCandidates = await service.generateCandidates(ticket: ticket, preContext: preContext)
-      }
-
-      if jevRerankEnabled, localCandidates.count >= 2 {
-        rerankedIndex = await service.rerankCandidates(
-          preContext: preContext,
-          pinyin: pinyin,
-          localCandidates: localCandidates
-        )
-      }
-
-      guard let self else { return }
-      guard let currentSession = self.engineSession,
-            currentSession.isValid,
-            currentSession.sessionID == ticket.sessionID,
-            currentSession.generation == ticket.generation,
-            (currentSession.input() ?? "") == ticket.rawInput,
-            self.aiCandidateActionEpoch == ticket.actionEpoch else {
-        return
-      }
-
-      if let params = self.lastPanelComposition, params.page > 0 || self.currentHighlightedCandidateIndex > 0 {
-        return
-      }
-
-      var hasUpdate = false
-      if aiAssociationEnabled, !aiCandidates.isEmpty {
-        self.activeAICandidates = aiCandidates
-        self.activeAICandidateTicket = ticket
-        hasUpdate = true
-      }
-
-      if jevRerankEnabled, let elevatedIndex = rerankedIndex, elevatedIndex > 0 {
-        self.activeJevRerankIndex = elevatedIndex
-        self.activeJevRerankTicket = ticket
-        self.activeJevLocalCandidates = localCandidates
-        hasUpdate = true
-      }
-
-      if hasUpdate {
-        self.applyAICandidatesUpdate()
-      }
-    }
+    return preContext
   }
 
-  func applyAICandidatesUpdate() {
-    guard let params = lastPanelComposition else { return }
+  func refreshCandidatePanel(_ params: OwlPanelCompositionParams) {
     showPanel(
       preedit: params.preedit,
       cursor: params.cursor,
@@ -660,72 +341,9 @@ extension OwlInputController {
     return false
   }
 
-  func shouldInterceptForAICandidate(keycode: UInt32, modifiers: UInt32) -> Bool {
-    guard let slotIndex = activeAICandidateSlot, !activeAICandidates.isEmpty else { return false }
-    let blocked = kControlMask.rawValue | kAltMask.rawValue | kSuperMask.rawValue
-    guard (modifiers & blocked) == 0 else { return false }
-
-    let numberKey = UInt32(XK_1) + UInt32(slotIndex)
-    let keypadKey = UInt32(XK_KP_1) + UInt32(slotIndex)
-    if keycode == numberKey || keycode == keypadKey {
-      return true
-    }
-
-    if currentHighlightedCandidateIndex == slotIndex {
-      if keycode == UInt32(XK_space) || keycode == UInt32(XK_Return) || keycode == UInt32(XK_KP_Enter) {
-        return true
-      }
-    }
-
-    return false
-  }
-
-  func shouldInterceptForJevRerank(keycode: UInt32, modifiers: UInt32) -> Int? {
-    guard activeJevRerankIndex != nil, !lastComposedCandidates.isEmpty else { return nil }
-    guard let ticket = activeJevRerankTicket,
-          let currentSession = engineSession,
-          currentSession.isValid,
-          currentSession.sessionID == ticket.sessionID,
-          currentSession.generation == ticket.generation,
-          (currentSession.input() ?? "") == ticket.rawInput,
-          aiCandidateActionEpoch == ticket.actionEpoch else {
-      return nil
-    }
-    let blocked = kControlMask.rawValue | kAltMask.rawValue | kSuperMask.rawValue
-    guard (modifiers & blocked) == 0 else { return nil }
-
-    // Space / Enter with currentHighlightedCandidateIndex
-    if keycode == UInt32(XK_space) || keycode == UInt32(XK_Return) || keycode == UInt32(XK_KP_Enter) {
-      if currentHighlightedCandidateIndex >= 0 && currentHighlightedCandidateIndex < lastComposedCandidates.count {
-        return currentHighlightedCandidateIndex
-      }
-    }
-
-    let numberKeyCodes: [UInt32] = [XK_1, XK_2, XK_3, XK_4, XK_5, XK_6, XK_7, XK_8, XK_9].map { UInt32($0) }
-    let keypadKeyCodes: [UInt32] = [XK_KP_1, XK_KP_2, XK_KP_3, XK_KP_4, XK_KP_5, XK_KP_6, XK_KP_7, XK_KP_8, XK_KP_9].map { UInt32($0) }
-    for (i, code) in numberKeyCodes.enumerated() where keycode == code && i < lastComposedCandidates.count {
-      return i
-    }
-    for (i, code) in keypadKeyCodes.enumerated() where keycode == code && i < lastComposedCandidates.count {
-      return i
-    }
-
-    return nil
-  }
-
-  func commitActiveAICandidate() {
-    guard let aiText = activeAICandidates.first else { return }
-    commitAICandidate(text: aiText)
-  }
-
   func commitAICandidate(text: String) {
     clearHostComposition()
-    activeAICandidates = []
-    activeAICandidateTicket = nil
-    activeAICandidateSlot = nil
-    activeJevRerankIndex = nil
-    activeJevRerankTicket = nil
-    activeJevLocalCandidates = []
+    enrichment.onCompositionCleared()
     commit(string: text)
     engineSession?.clearComposition()
     engineUpdate()

@@ -16,20 +16,6 @@
 
 import InputMethodKit
 
-struct OwlPanelCompositionParams {
-  let preedit: String
-  let cursor: Int
-  let selStart: Int
-  let selEnd: Int
-  let candidates: [String]
-  let comments: [String]
-  let labels: [String]
-  let highlighted: Int
-  let page: Int
-  let lastPage: Bool
-  let pageSize: Int
-}
-
 final class OwlInputController: IMKInputController {
   // seam: was private; internal so OwlInputController+Session.swift can reach it across files.
   static var unknownAppCnt: UInt = 0
@@ -37,7 +23,11 @@ final class OwlInputController: IMKInputController {
   // seam: was private; internal so the Menu/EngineUpdate/Lifecycle/Session extensions can reach it across files.
   weak var client: IMKTextInput? {
     didSet {
-      if oldValue !== client { engineSession?.dollarFragment.reset() }
+      if oldValue !== client {
+        engineSession?.dollarFragment.reset()
+        enrichment.onCompositionCleared()
+        punctuation.onFocusLost()
+      }
     }
   }
   var templateHostGeneration: UInt64 = 0
@@ -46,15 +36,12 @@ final class OwlInputController: IMKInputController {
   weak var pendingTemplateDelivery: OwlTemplateHostDelivery?
   let automaticRecognizer = OwlAutomaticExpansionRecognizer()
   var automaticTarget: OwlAutomaticExpansionTarget?
-  var automaticApplyingClientAction = false
+  private(set) var automaticApplyingClientAction = false
   var automaticEpoch: UInt64 = 0
   var templateInvocationPresenter: (OwlTemplateInvocation) -> Void = { invocation in
     MainActor.assumeIsolated { OwlPromptFillSheet.shared.begin(invocation: invocation) }
   }
-  let smartPunctuation = OwlSmartPunctuation()
-  var pendingPairedClosing: String?
-  var pairedClosings: [String] = []
-  var punctuationKeyInFlight: UInt32?
+  let punctuation = OwlHostPunctuationCoordinator()
   /// The engine runtime this controller composes against: it vends sessions and holds the
   /// config cache, style flags and the live-session registry. IMKServer constructs controllers,
   /// so the process's runtime is injected here at init, the single composition point.
@@ -69,12 +56,6 @@ final class OwlInputController: IMKInputController {
   var selRange: NSRange = .empty
   // seam: was private; internal so OwlInputController+EngineUpdate.swift can reach it across files.
   var caretPos: Int = 0
-  // Cross-commit auto-spacing seed: the trailing char of the last inserted text, threaded into
-  // OwlCommitTransform so a space lands at a 中文|英文 boundary that spans two commits. Reset on
-  // deactivateServer (focus change). seam: internal for +EngineUpdate.swift / +Lifecycle.swift.
-  // ponytail: goes stale if the cursor moves (arrow/click/manual space) between commits — query the
-  // document via the client instead if that ever becomes a real complaint.
-  var lastCommittedCharacter: Character?
   private var lastModifiers: NSEvent.ModifierFlags = .init()
   // seam: was private; internal so OwlInputController+EngineUpdate.swift / +Session.swift can reach it across files.
   var schemaId: String = ""
@@ -102,37 +83,14 @@ final class OwlInputController: IMKInputController {
   private static var loggedFirstKey = false
   private static var recordedFirstHostKeyEvent = false
 
-  // B8: per-lane supervisor for the explicit AI menu actions (off the IMK hot path). A new request
-  // on a lane cancels the prior in-flight one on that lane so a superseded DeepSeek/local request
-  // stops instead of running to completion (wasted tokens); cancelled on session teardown / deinit.
-  // seam: internal so OwlInputController+Menu.swift / +Lifecycle.swift can reach it across files.
-  let aiTasks = OwlLaneTasks()
-
-  // Settled reranking is owned by this controller/session. Timers run on the IMK thread's
-  // run loop; the Rust model forward pass itself runs on its own worker.
-  var settledRerankDebounceTimer: Timer?
-  var settledRerankPollTimer: Timer?
-  var settledRerankJob: (token: UInt64, ticket: OwlSettledRerankTicket, actionEpoch: UInt64)?
-  var settledRerankActionEpoch: UInt64 = 0
-  var settledRerankNow: () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }
-  var settledRerankLastInputAt: UInt64?
-  var settledRerankWaitingForDrain = false
-  var applyingSettledRerank = false
-
-  // AI candidate association is owned by this controller/session (#392).
-  var aiCandidateDebounceTimer: Timer?
-  var aiCandidateActionEpoch: UInt64 = 0
-  var activeAICandidates: [String] = []
-  var activeAICandidateTicket: OwlAICandidateTicket?
-  var activeAICandidateSlot: Int?
-  var activeJevRerankIndex: Int?
-  var activeJevRerankTicket: OwlAICandidateTicket?
-  var activeJevLocalCandidates: [String] = []
-  var currentHighlightedCandidateIndex: Int = 0
-  var lastPanelComposition: OwlPanelCompositionParams?
-  var aiCandidateService: OwlAICandidateService?
   var privacyStateProvider: () -> OwlClientPrivacyState = { OwlClientPrivacyState.current() }
-  var lastComposedCandidates: [CandidateViewModel] = []
+  private(set) lazy var enrichment = OwlCandidateEnrichmentCoordinator(
+    session: { [weak self] in self?.engineSession },
+    refreshEngine: { [weak self] in self?.engineUpdate() },
+    refreshPanel: { [weak self] in self?.refreshCandidatePanel($0) },
+    isSecureInputGated: { [weak self] in self?.isSecureInputGated() ?? true },
+    precedingText: { [weak self] in self?.precedingCandidateText() }
+  )
 
   // Tokens of the block-based NotificationCenter observers registered in init. Block observers are
   // NOT covered by `removeObserver(self)` — the token must be removed explicitly in deinit, or every
@@ -140,9 +98,16 @@ final class OwlInputController: IMKInputController {
   // NotificationCenter forever and observer count grows without bound.
   private var notificationTokens: [NSObjectProtocol] = []
 
+  func withAutomaticClientAction(_ body: () -> Void) {
+    let previous = automaticApplyingClientAction
+    automaticApplyingClientAction = true
+    defer { automaticApplyingClientAction = previous }
+    body()
+  }
+
   override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
     guard let event = event else { return false }
-    if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == OwlSmartPunctuation.postedEventTag { return false }
+    if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == OwlHostPunctuationCoordinator.postedEventTag { return false }
     if event.type == .keyUp {
       return false
     }
@@ -255,9 +220,9 @@ final class OwlInputController: IMKInputController {
     OwlAutomaticExpansionControllerEntry.processModifiers(pending: automaticRecognizer.buffer, shouldFinish: shouldFinish,
       finishSemicolon: { finishAutomaticExpansion(replaySemicolon: true) }, process: {
         if !changes.isDisjoint(with: event.modifierFlags) || changes.contains(.capsLock) {
-          smartPunctuation.reset()
+          punctuation.resetSmart()
         }
-        punctuationKeyInFlight = nil
+        punctuation.endKey()
         handled = engineSession?.route(.init(event))?.handled ?? false
       })
     lastModifiers = event.modifierFlags
@@ -270,8 +235,7 @@ final class OwlInputController: IMKInputController {
     case .flagsChanged:
       return applyModifiers(event)
     case .keyDown where event.modifierFlags.contains(.command):
-      invalidateSettledRerankForAction()
-      invalidateAICandidateForAction()
+      enrichment.onKeyAction()
       _ = engineSession?.route(.init(event))
       engineUpdate()
       flushPendingPairedClosing()
@@ -282,13 +246,8 @@ final class OwlInputController: IMKInputController {
         return false
       }
       if handlePanelSelection(engineKeycode, modifiers: engineModifiers) { return true }
-      activeJevRerankIndex = nil
-      activeJevRerankTicket = nil
-      activeJevLocalCandidates = []
-      invalidateSettledRerankForAction()
-      invalidateAICandidateForAction()
-      let deleteInsidePair = engineKeycode == UInt32(XK_BackSpace) && pendingPairedClosing != nil
-        && engineSession?.dollarFragment.isActive == true
+      enrichment.onKeyAction(editing: true)
+      let deleteInsidePair = punctuation.deletesInsidePair(engineKeycode, inFragment: engineSession?.dollarFragment.isActive == true)
       let handled = processKey(engineKeycode, modifiers: engineModifiers, event: event)
       if deleteInsidePair && !handled {
         // Let the host delete the preceding literal, not the marked closing.
@@ -299,10 +258,7 @@ final class OwlInputController: IMKInputController {
       if !handled, (engineModifiers & (kControlMask.rawValue | kAltMask.rawValue)) != 0 {
         flushPendingPairedClosing()
       }
-      if shouldArmSettledRerank(after: engineKeycode) {
-        armSettledRerankAfterInput()
-      }
-      armAICandidateAfterInput()
+      enrichment.afterInput(engineKeycode)
       return handled
 
     case .other:
@@ -312,28 +268,17 @@ final class OwlInputController: IMKInputController {
   }
 
   private func handlePanelSelection(_ keycode: UInt32, modifiers: UInt32) -> Bool {
-    guard activeAICandidateSlot != nil || activeJevRerankIndex != nil else { return false }
+    guard enrichment.hasSelection else { return false }
     let startsFragment = keycode == UInt32(XK_dollar) && engineSession?.acceptsDollarFragment(modifiers: modifiers) == true
     let selectionKey = startsFragment ? UInt32(XK_space) : keycode
-    if shouldInterceptForAICandidate(keycode: selectionKey, modifiers: modifiers) {
-      commitActiveAICandidate()
-    } else if let slot = shouldInterceptForJevRerank(keycode: selectionKey, modifiers: modifiers) {
-      let model = lastComposedCandidates[slot]
-      if model.token.candidateID == 999_999, let aiText = activeAICandidates.first {
-        commitAICandidate(text: aiText)
-      } else if !selectCandidate(model.token) {
-        return true
-      }
-    } else {
-      return false
-    }
+    guard let token = enrichment.selection(keycode: selectionKey, modifiers: modifiers) else { return false }
+    if !selectCandidate(token) { return true }
     return !startsFragment
   }
 
   func selectCandidate(_ index: Int) -> Bool {
     guard let engineSession else { return false }
-    invalidateSettledRerankForAction()
-    invalidateAICandidateForAction()
+    enrichment.onKeyAction()
     let success = engineSession.selectCandidate(index)
     if success {
       engineUpdate()
@@ -345,8 +290,7 @@ final class OwlInputController: IMKInputController {
   /// click path, where the clicked candidate is visible but not on the engine's current page.
   func selectCandidateAbsolute(_ index: Int) -> Bool {
     guard let engineSession else { return false }
-    invalidateSettledRerankForAction()
-    invalidateAICandidateForAction()
+    enrichment.onKeyAction()
     let success = engineSession.selectCandidateAbsolute(index)
     if success {
       engineUpdate()
@@ -355,9 +299,13 @@ final class OwlInputController: IMKInputController {
   }
 
   func selectCandidate(_ token: OwlCandidateToken) -> Bool {
+    if token.source == .ai {
+      guard let text = enrichment.aiText(for: token) else { return false }
+      commitAICandidate(text: text)
+      return true
+    }
     guard let engineSession else { return false }
-    invalidateSettledRerankForAction()
-    invalidateAICandidateForAction()
+    enrichment.onKeyAction()
     let success = engineSession.selectCandidate(token)
     if success {
       engineUpdate()
@@ -365,13 +313,10 @@ final class OwlInputController: IMKInputController {
     return success
   }
 
-  // swiftlint:disable:next identifier_name
   func page(up: Bool) -> Bool {
     guard let engineSession else { return false }
-    invalidateSettledRerankForAction()
-    invalidateAICandidateForAction()
-    var handled = false
-    handled = engineSession.changePage(up: up)
+    enrichment.onKeyAction()
+    let handled = engineSession.changePage(up: up)
     if handled {
       engineUpdate()
     }
@@ -419,9 +364,9 @@ final class OwlInputController: IMKInputController {
     ) { [weak self] _ in
       guard let self else { return }
       if Thread.isMainThread {
-        self.rerankPreferencesDidChange()
+        self.enrichment.rerankPreferencesDidChange()
       } else {
-        DispatchQueue.main.async { [weak self] in self?.rerankPreferencesDidChange() }
+        DispatchQueue.main.async { [weak self] in self?.enrichment.rerankPreferencesDidChange() }
       }
     })
   }
@@ -436,20 +381,9 @@ final class OwlInputController: IMKInputController {
   }
 
   private func deliverLiteralKey(_ key: UInt32) -> Bool {
-    if pendingPairedClosing != nil { consumeCommittedText() }
-    pairedClosings.removeAll()
-    lastCommittedCharacter = nil
-    guard pendingPairedClosing != nil, let client, key != UInt32(XK_BackSpace) else { return false }
-    let character: Character? = switch key {
-    case UInt32(XK_space): " "
-    case UInt32(XK_KP_Decimal): "."
-    case UInt32(XK_KP_0)...UInt32(XK_KP_9): Character(String(key - UInt32(XK_KP_0)))
-    default: (33...126).contains(key) ? UnicodeScalar(key).map { Character(String($0)) } : nil
-    }
-    guard let character else { return false }
-    // The closing is IMK marked text. Replace it and let engineUpdate mark it again
-    // after the literal, even in clients that prohibit reading the selection.
-    apply(.insertText(String(character)), client: client)
+    if punctuation.hasPendingClosing { consumeCommittedText() }
+    guard let literal = punctuation.literalInsidePair(key), let client else { return false }
+    apply(.insertText(literal), client: client)
     preedit = ""
     return true
   }
@@ -469,10 +403,9 @@ final class OwlInputController: IMKInputController {
     let fragment = (engineSession.dollarFragment.isActive || engineKeycode == UInt32(XK_dollar))
       && engineSession.acceptsDollarFragment(modifiers: engineModifiers)
     if fragment {
-      smartPunctuation.reset()
-      punctuationKeyInFlight = nil
+      punctuation.resetSmart()
+      punctuation.endKey()
     } else {
-      trackNativePunctuationKey(engineKeycode, modifiers: engineModifiers)
       if handleSmartPunctuation(engineKeycode, modifiers: engineModifiers) { return true }
     }
 
@@ -484,39 +417,26 @@ final class OwlInputController: IMKInputController {
       return engineSession.processEngineKey(keycode: engineKeycode, modifiers: engineModifiers)
     }
     guard let result = engineSession.route(.init(event), onSlash: {
-      punctuationKeyInFlight = nil
+      punctuation.endKey()
       if let preview = engineSession.composition()?.commitTextPreview, !preview.isEmpty { commit(string: preview) }
       flushPendingPairedClosing()
     }) else { return false }
     if result.literal { return deliverLiteralKey(engineKeycode) }
     if result.resumed {
-      trackNativePunctuationKey(engineKeycode, modifiers: engineModifiers)
       _ = handleSmartPunctuation(engineKeycode, modifiers: engineModifiers, afterDollar: true)
-      if let closing = pendingPairedClosing {
-        flushPendingPairedClosing()
+      if let closing = flushPendingPairedClosing() {
         consumeCommittedText(skipping: closing)
       }
     }
     let handled = result.handled
     debugLiveInputTrace("process after handled=\(handled) schema=\(engineSession.status()?.schemaId ?? "<nil>")")
 
-    if !handled, engineKeycode >= 32, engineKeycode < 127,
-       (engineModifiers & (kControlMask.rawValue | kAltMask.rawValue | kSuperMask.rawValue | kReleaseMask.rawValue)) == 0 {
-      smartPunctuation.shadow = UnicodeScalar(engineKeycode).map(String.init)
-      smartPunctuation.expectedCaret = nil
-    }
+    if !handled { punctuation.notePassthrough(engineKeycode, modifiers: engineModifiers) }
     return handled
   }
 
   deinit {
     discardAutomaticExpansion()
-    resetSettledRerankRuntime()
-    resetAICandidateRuntime()
-    // B8: cancel any in-flight AI lane tasks for this session (nonisolated deinit — `cancelAll()`
-    // only calls `Task.cancel()`, which is thread safe and needs no main actor).
-    aiTasks.cancelAll()
-    // Unregister the block observers from init (see notificationTokens); removeObserver(token) is
-    // thread safe, fine from a nonisolated deinit.
     for token in notificationTokens {
       NotificationCenter.default.removeObserver(token)
     }

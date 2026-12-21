@@ -3,7 +3,7 @@ import ApplicationServices
 @testable import Owltype
 
 @MainActor
-final class OwlTemplateHostDeliveryTests: XCTestCase {
+final class OwlTemplateHostDeliveryTests: OwlControllerTestCase {
   func testInvocationPreparationRunsOnlyForEditablePresentationAndFinishesOnce() {
     var prepares = 0; var finishes = 0; var writes = 0
     var entry = OwlTemplateEntry(title: "参数", body: "{argument name=x}{cursor}尾")

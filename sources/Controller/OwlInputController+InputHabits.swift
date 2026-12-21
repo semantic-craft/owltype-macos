@@ -41,8 +41,8 @@ extension OwlInputController {
 
   @discardableResult
   func removeCandidate(_ token: OwlCandidateToken) -> Bool {
-    guard let engineSession else { return false }
-    invalidateSettledRerankForAction()
+    guard token.source == .engine, let engineSession else { return false }
+    enrichment.invalidateSettledRerankForAction()
     let removed = engineSession.removeCandidate(token)
     if removed { engineUpdate() }
     return removed

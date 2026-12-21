@@ -41,24 +41,17 @@ extension OwlInputController {
   }
 
   override func deactivateServer(_ sender: Any!) {
-    smartPunctuation.reset()
+    punctuation.resetSmart()
     MainActor.assumeIsolated { OwlInputStatusPanel.shared.deactivate(self) }
     rememberAppInputMode()
-    invalidateSettledRerankForAction()
-    resetAICandidateRuntime()
+    enrichment.onCompositionCleared()
     pendingTemplateDelivery?.hostWillDeactivate()
     templateHostGeneration &+= 1
     // print("[DEBUG] deactivateServer: \(sender ?? "nil")")
     debugLiveInputTrace("deactivateServer hasSender=\(sender != nil) controller=\(ObjectIdentifier(self).hashValue)")
-    // B8: this input session is ending — cancel any in-flight AI lane requests it spawned so they
-    // don't run to completion against a session that's gone (wasted tokens).
-    aiTasks.cancelAll()
     hidePalettes()
     commitComposition(sender)
-    pairedClosings.removeAll()
-    // Focus is leaving this field — drop the cross-commit spacing seed so the next field's first
-    // commit doesn't inherit a stale boundary char.
-    lastCommittedCharacter = nil
+    punctuation.onFocusLost()
     client = nil
     if engineRuntime.activatedInputController === self { engineRuntime.activatedInputController = nil }
   }
@@ -83,8 +76,7 @@ extension OwlInputController {
    */
   override func commitComposition(_ sender: Any!) {
     engineSession?.dollarFragment.reset()
-    invalidateSettledRerankForAction()
-    resetAICandidateRuntime()
+    enrichment.onCompositionCleared()
     if let incoming = sender as? IMKTextInput, let previous = client, incoming !== previous {
       discardAutomaticExpansion()
     }

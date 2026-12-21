@@ -171,6 +171,20 @@
       "reason": "Owned Rust recognition/runtime handles and native committed-library notifications; Rust owns trie, recognition, policy and per-entry revisions"
     },
     {
+      "path": "sources/Controller/OwlCandidateEnrichmentCoordinator.swift",
+      "role": "adapter",
+      "target": "Swift",
+      "issue": null,
+      "reason": "Native session timers, cancellation and ticket validation for settled rerank, AI and JEV candidate presentation"
+    },
+    {
+      "path": "sources/Controller/OwlHostPunctuationCoordinator.swift",
+      "role": "adapter",
+      "target": "Swift",
+      "issue": null,
+      "reason": "Host marked suffix, paired closing ownership and smart punctuation snapshots for the pinned engine policy"
+    },
+    {
       "path": "sources/Controller/OwlInputController+AutomaticExpansion.swift",
       "role": "adapter",
       "target": "Swift",
@@ -246,13 +260,6 @@
       "target": "Swift",
       "issue": null,
       "reason": "Native input method status menu titles and localized display strings; pure presentation constants"
-    },
-    {
-      "path": "sources/Controller/OwlLaneTasks.swift",
-      "role": "adapter",
-      "target": "Swift",
-      "issue": null,
-      "reason": "Native Swift concurrency task supervisor and cancellation adapter for asynchronous AI lane operations; task lifecycle and cancellation tokens are Rust-owned"
     },
     {
       "path": "sources/Controller/OwlUpdateLogoutPrompt.swift",

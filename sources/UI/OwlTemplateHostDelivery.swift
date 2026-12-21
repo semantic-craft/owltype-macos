@@ -378,10 +378,9 @@ final class OwlTemplateHostDelivery {
 
   private func insertResult(_ text: String) -> Bool {
     guard let controller, let client else { return false }
-    let previous = controller.automaticApplyingClientAction
-    controller.automaticApplyingClientAction = true
-    defer { controller.automaticApplyingClientAction = previous }
-    controller.apply(.insertText(text), client: client)
+    controller.withAutomaticClientAction {
+      controller.apply(.insertText(text), client: client)
+    }
     return true
   }
 

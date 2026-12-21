@@ -9,7 +9,7 @@ import Carbon.HIToolbox
 import XCTest
 @testable import Owltype
 
-final class OwlAICandidateTests: XCTestCase {
+final class OwlAICandidateTests: OwlControllerTestCase {
 
   override func setUp() {
     super.setUp()
@@ -149,7 +149,7 @@ final class OwlAICandidateTests: XCTestCase {
   // MARK: - 4. 120ms Debounce & Epoch Invalidation
 
   func testDebounceIntervalIs120ms() {
-    XCTAssertEqual(OwlInputController.aiCandidateDebounceInterval, 0.12, accuracy: 0.001)
+    XCTAssertEqual(OwlCandidateEnrichmentCoordinator.aiCandidateDebounceInterval, 0.12, accuracy: 0.001)
   }
 
   func testTicketEqualityAndFields() {
@@ -176,10 +176,11 @@ final class OwlAICandidateTests: XCTestCase {
     controller.client = client
     let session = FakeEngineSession(sessionID: 80, generation: 1, isValid: true, input: "nihao")
     controller.engineSession = session
-    controller.lastPanelComposition = OwlPanelCompositionParams(
+    let params = OwlPanelCompositionParams(
       preedit: "nihao", cursor: 5, selStart: 0, selEnd: 5, candidates: ["你好", "拟好"],
       comments: [], labels: [], highlighted: 0, page: 0, lastPage: true, pageSize: 5)
 
+    _ = controller.enrichment.compose(params, sessionID: 80, generation: 1, input: "nihao")
     let preceding = String(repeating: "旧", count: 220) + "讨论计划🙂"
     client.text.string = preceding + "后文不能发送"
     client.text.setSelectedRange(NSRange(location: preceding.utf16.count, length: 0))
@@ -187,7 +188,7 @@ final class OwlAICandidateTests: XCTestCase {
     let expected = String(preceding.suffix(100))
     let generated = expectation(description: "generative context")
     let reranked = expectation(description: "discriminative context")
-    controller.aiCandidateService = service { user in
+    controller.enrichment.aiCandidateService = service { user in
       XCTAssertFalse(user.contains("后文不能发送"))
       if user.contains("Pinyin:") {
         XCTAssertTrue(user.hasPrefix("Context: \(expected)\nPinyin: nihao\nCandidates:\n"))
@@ -198,7 +199,7 @@ final class OwlAICandidateTests: XCTestCase {
       }
       return "none"
     }
-    controller.aiCandidateDebounceFired()
+    controller.enrichment.aiCandidateDebounceFired()
     await fulfillment(of: [generated, reranked], timeout: 2)
   }
 
@@ -216,12 +217,12 @@ final class OwlAICandidateTests: XCTestCase {
     for exposesText in [true, false] {
       client.exposesText = exposesText
       let generated = expectation(description: "no preceding text")
-      controller.aiCandidateService = service { user in
+      controller.enrichment.aiCandidateService = service { user in
         XCTAssertEqual(user, "Input: ni")
         generated.fulfill()
         return "ni"
       }
-      controller.aiCandidateDebounceFired()
+      controller.enrichment.aiCandidateDebounceFired()
       await fulfillment(of: [generated], timeout: 2)
     }
   }
@@ -240,9 +241,8 @@ final class OwlAICandidateTests: XCTestCase {
     let fakeSession = FakeEngineSession(sessionID: 100, generation: 1, isValid: true, input: "nihao")
     controller.engineSession = fakeSession
 
-    let ticket = OwlAICandidateTicket(sessionID: 100, generation: 1, rawInput: "nihao", actionEpoch: 0)
-    controller.activeAICandidates = ["你好呀", "你好吗"]
-    controller.activeAICandidateTicket = ticket
+    let ticket = OwlAICandidateTicket(sessionID: 100, generation: 1, rawInput: "nihao", actionEpoch: controller.enrichment.aiCandidateActionEpoch)
+    controller.enrichment.receive(ticket: ticket, candidates: ["你好呀", "你好吗"])
 
     let candidates = ["你好", "拟好", "妮好", "泥好", "尼豪"]
     let labels = ["1.", "2.", "3.", "4.", "5."]
@@ -261,10 +261,10 @@ final class OwlAICandidateTests: XCTestCase {
     )
 
     // Verify controller identified slot 4 for the AI candidate
-    XCTAssertEqual(controller.activeAICandidateSlot, 4)
+    XCTAssertEqual(controller.enrichment.activeAICandidateSlot, 4)
 
     // Verify non-jump guarantee for local candidates 0..<4
-    let models = controller.lastComposedCandidates
+    let models = controller.enrichment.lastComposedCandidates
     XCTAssertEqual(models.count, 5)
     XCTAssertEqual(models[0].text, "你好")
     XCTAssertEqual(models[1].text, "拟好")
@@ -275,12 +275,12 @@ final class OwlAICandidateTests: XCTestCase {
     XCTAssertNil(models[2].provenance)
     XCTAssertNil(models[3].provenance)
 
-    // Verify slot 4 holds AI candidate with .ai badge, comment "AI", and sentinel token
+    // Verify slot 4 holds AI candidate with .ai badge, comment "AI", and typed token
     XCTAssertEqual(models[4].text, "你好呀")
     XCTAssertEqual(models[4].provenance, .ai)
     XCTAssertEqual(models[4].comment, "AI")
     XCTAssertEqual(models[4].label, "5.")
-    XCTAssertEqual(models[4].token.candidateID, 999_999)
+    XCTAssertEqual(models[4].token.source, .ai)
 
     // Verify pure layout algorithm also confirms identical result
     var pureModels = candidates.indices.map { i in
@@ -300,6 +300,15 @@ final class OwlAICandidateTests: XCTestCase {
     XCTAssertEqual(slot, 4)
     XCTAssertEqual(pureModels[4].text, "你好呀")
     XCTAssertEqual(pureModels[4].provenance, .ai)
+
+    // Escape and normal commits produce a valid empty snapshot, not necessarily nil.
+    fakeSession.scriptedInput = ""
+    fakeSession.scriptedComposition = EngineComposition(preedit: "", selStart: 0, selEnd: 0,
+      cursorPos: 0, commitTextPreview: nil, candidates: [], labels: [], pageNo: 0, pageSize: 5,
+      isLastPage: true, highlightedIndex: 0)
+    controller.engineUpdate()
+    XCTAssertFalse(controller.enrichment.hasSelection)
+    XCTAssertNil(controller.enrichment.selection(keycode: UInt32(XK_5), modifiers: 0))
   }
 
   func testLayoutWhenLocalCandidateCountLessThanPageSize() throws {
@@ -314,9 +323,8 @@ final class OwlAICandidateTests: XCTestCase {
     let fakeSession = FakeEngineSession(sessionID: 100, generation: 1, isValid: true, input: "test")
     controller.engineSession = fakeSession
 
-    let ticket = OwlAICandidateTicket(sessionID: 100, generation: 1, rawInput: "test", actionEpoch: 0)
-    controller.activeAICandidates = ["AI联想词"]
-    controller.activeAICandidateTicket = ticket
+    let ticket = OwlAICandidateTicket(sessionID: 100, generation: 1, rawInput: "test", actionEpoch: controller.enrichment.aiCandidateActionEpoch)
+    controller.enrichment.receive(ticket: ticket, candidates: ["AI联想词"])
 
     let candidates = ["候选A", "候选B", "候选C"]
     let labels = ["1.", "2.", "3.", "4.", "5."]
@@ -335,9 +343,9 @@ final class OwlAICandidateTests: XCTestCase {
     )
 
     // When local candidate count is 3 (< pageSize 5), AI candidate is appended at slot 3
-    XCTAssertEqual(controller.activeAICandidateSlot, 3)
+    XCTAssertEqual(controller.enrichment.activeAICandidateSlot, 3)
 
-    let models = controller.lastComposedCandidates
+    let models = controller.enrichment.lastComposedCandidates
     XCTAssertEqual(models.count, 4)
     XCTAssertEqual(models[0].text, "候选A")
     XCTAssertEqual(models[1].text, "候选B")
@@ -345,7 +353,7 @@ final class OwlAICandidateTests: XCTestCase {
     XCTAssertEqual(models[3].text, "AI联想词")
     XCTAssertEqual(models[3].provenance, .ai)
     XCTAssertEqual(models[3].comment, "AI")
-    XCTAssertEqual(models[3].token.candidateID, 999_999)
+    XCTAssertEqual(models[3].token.source, .ai)
 
     // On subsequent pages (page > 0), AI candidate must NOT appear
     controller.showPanel(
@@ -361,71 +369,75 @@ final class OwlAICandidateTests: XCTestCase {
       lastPage: true,
       pageSize: 5
     )
-    XCTAssertNil(controller.activeAICandidateSlot)
-    XCTAssertNil(controller.lastComposedCandidates.first(where: { $0.provenance == .ai }))
+    XCTAssertNil(controller.enrichment.activeAICandidateSlot)
+    XCTAssertNil(controller.enrichment.lastComposedCandidates.first(where: { $0.provenance == .ai }))
   }
 
   // MARK: - 6. Selection Interception Logic
 
+  private func aiSelection(pageSize: Int, highlighted: Int = 0) -> OwlCandidateEnrichmentCoordinator {
+    let session = FakeEngineSession(input: "ni")
+    let coordinator = OwlCandidateEnrichmentCoordinator(session: { session })
+    coordinator.receive(ticket: .init(sessionID: 1, generation: 0, rawInput: "ni", actionEpoch: 0), candidates: ["你好呀"])
+    let params = OwlPanelCompositionParams(preedit: "ni", cursor: 2, selStart: 0, selEnd: 2,
+      candidates: ["你", "尼", "泥", "拟", "妮"], comments: [], labels: [], highlighted: highlighted,
+      page: 0, lastPage: false, pageSize: pageSize)
+    _ = coordinator.compose(params, sessionID: 1, generation: 0, input: "ni")
+    return coordinator
+  }
+
   func testShortcutSelectionMatchesSlotIndex() throws {
-    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
-    defer { controller.destroySession() }
-    controller.activeAICandidates = ["你好呀"]
-    controller.activeAICandidateSlot = 4
+    var coordinator = aiSelection(pageSize: 5)
 
     // Slot 4 corresponds to number key 5 (XK_5) and keypad 5 (XK_KP_5)
-    XCTAssertTrue(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_5), modifiers: 0))
-    XCTAssertTrue(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_KP_5), modifiers: 0))
+    XCTAssertTrue(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_5), modifiers: 0))
+    XCTAssertTrue(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_KP_5), modifiers: 0))
 
     // Non-matching number keys must not intercept
-    XCTAssertFalse(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_1), modifiers: 0))
-    XCTAssertFalse(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_2), modifiers: 0))
-    XCTAssertFalse(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_3), modifiers: 0))
-    XCTAssertFalse(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_4), modifiers: 0))
+    XCTAssertFalse(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_1), modifiers: 0))
+    XCTAssertFalse(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_2), modifiers: 0))
+    XCTAssertFalse(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_3), modifiers: 0))
+    XCTAssertFalse(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_4), modifiers: 0))
 
     // When slot is 2 (e.g. fewer candidates), number key 3 (XK_3) intercepts
-    controller.activeAICandidateSlot = 2
-    XCTAssertTrue(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_3), modifiers: 0))
-    XCTAssertTrue(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_KP_3), modifiers: 0))
-    XCTAssertFalse(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_5), modifiers: 0))
+    coordinator = aiSelection(pageSize: 3)
+    XCTAssertTrue(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_3), modifiers: 0))
+    XCTAssertTrue(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_KP_3), modifiers: 0))
+    XCTAssertFalse(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_5), modifiers: 0))
 
     // Modifier combinations (Command, Control, Alt) must not intercept
-    XCTAssertFalse(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_3), modifiers: UInt32(kControlMask.rawValue)))
-    XCTAssertFalse(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_3), modifiers: UInt32(kAltMask.rawValue)))
-    XCTAssertFalse(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_3), modifiers: UInt32(kSuperMask.rawValue)))
+    XCTAssertFalse(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_3), modifiers: UInt32(kControlMask.rawValue)))
+    XCTAssertFalse(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_3), modifiers: UInt32(kAltMask.rawValue)))
+    XCTAssertFalse(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_3), modifiers: UInt32(kSuperMask.rawValue)))
 
     // When no active AI candidates exist, shortcut must not intercept
-    controller.activeAICandidates = []
-    XCTAssertFalse(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_3), modifiers: 0))
+    coordinator.onCompositionCleared()
+    XCTAssertFalse(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_3), modifiers: 0))
   }
 
   func testSpaceOrEnterSelectsWhenHighlightMatchesSlot() throws {
-    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
-    defer { controller.destroySession() }
-    controller.activeAICandidates = ["你好呀"]
-    controller.activeAICandidateSlot = 4
-    controller.currentHighlightedCandidateIndex = 4
+    var coordinator = aiSelection(pageSize: 5, highlighted: 4)
 
     // When highlight matches slot index 4, Space, Return, and KP_Enter intercept
-    XCTAssertTrue(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_space), modifiers: 0))
-    XCTAssertTrue(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_Return), modifiers: 0))
-    XCTAssertTrue(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_KP_Enter), modifiers: 0))
+    XCTAssertTrue(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_space), modifiers: 0))
+    XCTAssertTrue(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_Return), modifiers: 0))
+    XCTAssertTrue(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_KP_Enter), modifiers: 0))
 
     // When highlight is on a different candidate (e.g. slot 0), Space and Return do not intercept
-    controller.currentHighlightedCandidateIndex = 0
-    XCTAssertFalse(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_space), modifiers: 0))
-    XCTAssertFalse(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_Return), modifiers: 0))
-    XCTAssertFalse(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_KP_Enter), modifiers: 0))
+    coordinator = aiSelection(pageSize: 5)
+    XCTAssertFalse(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_space), modifiers: 0))
+    XCTAssertFalse(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_Return), modifiers: 0))
+    XCTAssertFalse(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_KP_Enter), modifiers: 0))
 
     // Blocked modifiers (Control, Alt, Super) suppress interception even when highlighted
-    controller.currentHighlightedCandidateIndex = 4
-    XCTAssertFalse(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_space), modifiers: UInt32(kControlMask.rawValue)))
-    XCTAssertFalse(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_Return), modifiers: UInt32(kAltMask.rawValue)))
-    XCTAssertFalse(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_Return), modifiers: UInt32(kSuperMask.rawValue)))
+    coordinator = aiSelection(pageSize: 5, highlighted: 4)
+    XCTAssertFalse(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_space), modifiers: UInt32(kControlMask.rawValue)))
+    XCTAssertFalse(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_Return), modifiers: UInt32(kAltMask.rawValue)))
+    XCTAssertFalse(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_Return), modifiers: UInt32(kSuperMask.rawValue)))
 
     // When slot is nil or active candidates empty, do not intercept
-    controller.activeAICandidateSlot = nil
-    XCTAssertFalse(controller.shouldInterceptForAICandidate(keycode: UInt32(XK_space), modifiers: 0))
+    coordinator.onCompositionCleared()
+    XCTAssertFalse(coordinator.shouldInterceptForAICandidate(keycode: UInt32(XK_space), modifiers: 0))
   }
 
   // MARK: - 7. Secure Input Gating
@@ -440,17 +452,17 @@ final class OwlAICandidateTests: XCTestCase {
 
     // Baseline: When secure input is not enabled, armAICandidateAfterInput schedules debounce timer
     XCTAssertFalse(controller.isSecureInputGated())
-    controller.armAICandidateAfterInput()
-    XCTAssertNotNil(controller.aiCandidateDebounceTimer)
-    controller.invalidateAICandidateForAction()
-    XCTAssertNil(controller.aiCandidateDebounceTimer)
+    controller.enrichment.armAICandidateAfterInput()
+    XCTAssertTrue(controller.enrichment.hasScheduledAI)
+    controller.enrichment.onKeyAction()
+    XCTAssertFalse(controller.enrichment.hasScheduledAI)
 
     // 1. Carbon SecureEventInput enabled -> isSecureInputGated returns true and arming is blocked
     EnableSecureEventInput()
     XCTAssertTrue(IsSecureEventInputEnabled())
     XCTAssertTrue(controller.isSecureInputGated())
-    controller.armAICandidateAfterInput()
-    XCTAssertNil(controller.aiCandidateDebounceTimer, "armAICandidateAfterInput must abort without scheduling timer when secure input is enabled")
+    controller.enrichment.armAICandidateAfterInput()
+    XCTAssertFalse(controller.enrichment.hasScheduledAI, "armAICandidateAfterInput must abort without scheduling timer when secure input is enabled")
     DisableSecureEventInput()
     XCTAssertFalse(IsSecureEventInputEnabled())
     XCTAssertFalse(controller.isSecureInputGated())
@@ -458,13 +470,13 @@ final class OwlAICandidateTests: XCTestCase {
     // 2. Client privacy state provider reports isSecureInputEnabled / isPasswordLike -> isSecureInputGated returns true and arming is blocked
     controller.privacyStateProvider = { OwlClientPrivacyState(isSecureInputEnabled: true, isPasswordLike: false) }
     XCTAssertTrue(controller.isSecureInputGated())
-    controller.armAICandidateAfterInput()
-    XCTAssertNil(controller.aiCandidateDebounceTimer, "armAICandidateAfterInput must abort when client privacy indicates secure input")
+    controller.enrichment.armAICandidateAfterInput()
+    XCTAssertFalse(controller.enrichment.hasScheduledAI, "armAICandidateAfterInput must abort when client privacy indicates secure input")
 
     controller.privacyStateProvider = { OwlClientPrivacyState(isSecureInputEnabled: false, isPasswordLike: true) }
     XCTAssertTrue(controller.isSecureInputGated())
-    controller.armAICandidateAfterInput()
-    XCTAssertNil(controller.aiCandidateDebounceTimer, "armAICandidateAfterInput must abort when client privacy indicates password field")
+    controller.enrichment.armAICandidateAfterInput()
+    XCTAssertFalse(controller.enrichment.hasScheduledAI, "armAICandidateAfterInput must abort when client privacy indicates password field")
 
     // Restore provider
     controller.privacyStateProvider = { OwlClientPrivacyState.current() }
@@ -727,12 +739,9 @@ final class OwlAICandidateTests: XCTestCase {
     let fakeSession = FakeEngineSession(sessionID: 100, generation: 1, isValid: true, input: "nihao")
     controller.engineSession = fakeSession
 
-    let ticket = OwlAICandidateTicket(sessionID: 100, generation: 1, rawInput: "nihao", actionEpoch: 0)
-    controller.activeJevRerankIndex = 2
-    controller.activeJevRerankTicket = ticket
-    controller.activeJevLocalCandidates = ["你好", "拟好", "妮好", "泥好", "尼豪"]
-
+    let ticket = OwlAICandidateTicket(sessionID: 100, generation: 1, rawInput: "nihao", actionEpoch: controller.enrichment.aiCandidateActionEpoch)
     let candidates = ["你好", "拟好", "妮好", "泥好", "尼豪"]
+    controller.enrichment.receive(ticket: ticket, elevatedIndex: 2, local: candidates)
     let labels = ["1.", "2.", "3.", "4.", "5."]
     controller.showPanel(
       preedit: "nihao",
@@ -749,20 +758,20 @@ final class OwlAICandidateTests: XCTestCase {
     )
 
     // Verify UI models have "妮好" promoted to index 0
-    XCTAssertEqual(controller.lastComposedCandidates[0].text, "妮好")
-    XCTAssertEqual(controller.lastComposedCandidates[0].label, "1.")
-    XCTAssertEqual(controller.lastComposedCandidates[0].token.candidateID, 2)
+    XCTAssertEqual(controller.enrichment.lastComposedCandidates[0].text, "妮好")
+    XCTAssertEqual(controller.enrichment.lastComposedCandidates[0].label, "1.")
+    XCTAssertEqual(controller.enrichment.lastComposedCandidates[0].token.candidateID, 2)
 
     // Interception: number key 1 routes to slot 0
-    XCTAssertEqual(controller.shouldInterceptForJevRerank(keycode: UInt32(XK_1), modifiers: 0), 0)
+    XCTAssertEqual(controller.enrichment.shouldInterceptForJevRerank(keycode: UInt32(XK_1), modifiers: 0), 0)
     // Interception: number key 2 routes to slot 1
-    XCTAssertEqual(controller.shouldInterceptForJevRerank(keycode: UInt32(XK_2), modifiers: 0), 1)
+    XCTAssertEqual(controller.enrichment.shouldInterceptForJevRerank(keycode: UInt32(XK_2), modifiers: 0), 1)
     // Space and Return when highlight is 0 route to slot 0
-    XCTAssertEqual(controller.shouldInterceptForJevRerank(keycode: UInt32(XK_space), modifiers: 0), 0)
-    XCTAssertEqual(controller.shouldInterceptForJevRerank(keycode: UInt32(XK_Return), modifiers: 0), 0)
+    XCTAssertEqual(controller.enrichment.shouldInterceptForJevRerank(keycode: UInt32(XK_space), modifiers: 0), 0)
+    XCTAssertEqual(controller.enrichment.shouldInterceptForJevRerank(keycode: UInt32(XK_Return), modifiers: 0), 0)
 
     // Non-selection key returns nil
-    XCTAssertNil(controller.shouldInterceptForJevRerank(keycode: UInt32(XK_a), modifiers: 0))
+    XCTAssertNil(controller.enrichment.shouldInterceptForJevRerank(keycode: UInt32(XK_a), modifiers: 0))
 
     // Select panel index 0 (promoted candidate "妮好")
     controller.selectPanelIndex(0)

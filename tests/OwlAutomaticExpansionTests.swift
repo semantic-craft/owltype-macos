@@ -24,7 +24,7 @@ extension OwlAutomaticExpansionRecognizer.Step {
   }
 }
 
-final class OwlAutomaticExpansionTests: XCTestCase {
+final class OwlAutomaticExpansionTests: OwlControllerTestCase {
   private func assertMatch(_ step: OwlAutomaticExpansionRecognizer.Step, _ item: OwlTemplateEntry,
                            original: String, file: StaticString = #filePath, line: UInt = #line) {
     XCTAssertEqual(step.source?.entry, item, file: file, line: line)

@@ -133,10 +133,18 @@ struct OwlScrollRow: Identifiable, Sendable, Equatable {
 struct OwlCandidateToken: Hashable, Sendable, Codable {
   let sessionID: UInt64
   let generation: UInt64
+  enum Source: String, Codable, Sendable {
+    case engine
+    case ai
+  }
+
+  // Page slot for AI, engine index (page-relative or absolute) otherwise.
+  let source: Source
   let candidateID: Int
   let isAbsolute: Bool
 
-  init(sessionID: UInt64 = 0, generation: UInt64 = 0, candidateID: Int, isAbsolute: Bool = false) {
+  init(sessionID: UInt64 = 0, generation: UInt64 = 0, candidateID: Int, isAbsolute: Bool = false, source: Source = .engine) {
+    self.source = source
     self.sessionID = sessionID
     self.generation = generation
     self.candidateID = candidateID
@@ -204,8 +212,8 @@ enum OwlAICandidateLayout {
         token: OwlCandidateToken(
           sessionID: currentSessionID,
           generation: currentGen,
-          candidateID: 999_999,
-          isAbsolute: false
+          candidateID: slotIndex,
+          source: .ai
         )
       )
       if slotIndex < engineModels.count {

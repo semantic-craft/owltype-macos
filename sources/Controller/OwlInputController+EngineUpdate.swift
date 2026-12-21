@@ -34,8 +34,8 @@ extension OwlInputController {
     }
     commit(string: text)
     if engineSession?.dollarFragment.isActive == true {
-      smartPunctuation.reset()
-      lastCommittedCharacter = nil
+      punctuation.resetSmart()
+      punctuation.resetSpacing()
     }
   }
 
@@ -72,7 +72,7 @@ extension OwlInputController {
     // Same engine call order as before, only the call SITE moved behind the seam:
     //   takeCommit (get_commit/free_commit) → status (get_status/free_status) →
     //   composition (get_context/free_context) → input (get_input).
-    defer { punctuationKeyInFlight = nil }
+    defer { punctuation.endKey() }
     consumeCommittedText()
     rememberAppInputMode()
 
@@ -99,7 +99,7 @@ extension OwlInputController {
     if let composition = engineSession.composition() {
       let marked = EngineCompositionRenderer.markedText(
         composition: composition, inlinePreedit: inlinePreedit, inlineCandidate: inlineCandidate)
-      show(preedit: marked.preedit + (pendingPairedClosing ?? ""), selRange: marked.selRange, caretPos: marked.caretPos)
+      show(preedit: punctuation.markedText(marked.preedit), selRange: marked.selRange, caretPos: marked.caretPos)
 
       // update candidates. The value type already decoded the C arrays (null comment → nil,
       // labels resolved with the same select_keys/select_labels precedence as before); the
@@ -128,7 +128,7 @@ extension OwlInputController {
       }
     } else {
       hidePalettes()
-      resetAICandidateRuntime()
+      enrichment.onCompositionCleared()
       MainActor.assumeIsolated { NSApp.owlAppDelegate.snapshotEmitter.emitCleared() }
     }
     // This is the normal idle boundary after a key or candidate selection. The delegate is a
@@ -154,21 +154,14 @@ extension OwlInputController {
     // Pair-table chars are neither CJK nor Latin/digit for the spacing boundary, so the transform
     // is identity on them — the order is inert in practice, fixed here so the decision input is
     // well-defined (transform identity on pair chars is locked by OwlAutoPairTests).
-    let transformed = OwlCommitTransform.apply(to: string, previous: lastCommittedCharacter)
-    if usesNativePairedPunctuation {
-      commitNativePairedPunctuation(transformed, client: client)
-    } else if pendingPairedClosing != nil {
-      // A live settings change must still close the pair already owned by this host.
-      let closing = pendingPairedClosing ?? ""
-      pendingPairedClosing = nil
-      apply(.insertText(transformed + closing), client: client)
-      lastCommittedCharacter = (transformed + closing).last
-    } else {
-      // Switch OFF: byte-identical to the pre-07-02 commit path.
-      apply(.insertText(transformed), client: client)
-      lastCommittedCharacter = transformed.last
+    let transformed = OwlCommitTransform.apply(to: string, previous: punctuation.lastCommittedCharacter)
+    let inserted = punctuation.prepareCommit(transformed, pairing: usesNativePairedPunctuation) {
+      engineSession?.balanceHostPairedPunctuation()
     }
-    noteSmartPunctuationCommit(transformed)
+    apply(.insertText(inserted), client: client)
+    punctuation.didInsert(inserted)
+    punctuation.noteSmartPunctuationCommit(transformed, client: self.client, engineSession: engineSession,
+                                           policyFor: clientCapabilityDecisions)
     preedit = ""
     hidePalettes()
   }
@@ -216,6 +209,8 @@ extension OwlInputController {
     // when a host holds a lock (Chrome's JS compiler). No candidates → hide the panel and bail
     // BEFORE any client round-trip. azooKey guards identically (0 visible rows → return early).
     guard OwlCandidateAnchor.shouldQueryCaret(candidateCount: candidates.count) else {
+      // The engine also reports a cleared composition as a valid empty snapshot.
+      enrichment.onCompositionCleared()
       hidePalettes()
       return
     }
@@ -316,8 +311,7 @@ extension OwlInputController {
       )
     }
 
-    currentHighlightedCandidateIndex = highlighted
-    lastPanelComposition = OwlPanelCompositionParams(
+    let params = OwlPanelCompositionParams(
       preedit: preedit,
       cursor: cursor,
       selStart: selStart,
@@ -331,47 +325,8 @@ extension OwlInputController {
       pageSize: pageSize
     )
 
-    var engineModels: [CandidateViewModel] = candidates.indices.map { i in
-      let text = candidates[i]
-      let rawComment = i < comments.count ? comments[i] : nil
-      return CandidateViewModel(
-        id: i,
-        label: i < labels.count ? labels[i] : "",
-        text: text,
-        comment: rawComment,
-        token: OwlCandidateToken(
-          sessionID: currentSessionID,
-          generation: currentGen,
-          candidateID: i,
-          isAbsolute: false
-        )
-      )
-    }
-
-    OwlAICandidateLayout.applyJevRerank(
-      into: &engineModels,
-      elevatedIndex: activeJevRerankIndex,
-      ticket: activeJevRerankTicket,
-      currentSessionID: currentSessionID,
-      currentGen: currentGen,
-      rawInput: engineSession?.input() ?? "",
-      page: page,
-      labels: labels,
-      allLocalCandidates: activeJevLocalCandidates
-    )
-
-    activeAICandidateSlot = OwlAICandidateLayout.applyAICandidate(
-      into: &engineModels,
-      activeAICandidates: activeAICandidates,
-      activeAICandidateTicket: activeAICandidateTicket,
-      currentSessionID: currentSessionID,
-      currentGen: currentGen,
-      rawInput: engineSession?.input() ?? "",
-      page: page,
-      pageSize: pageSize,
-      labels: labels
-    )
-    lastComposedCandidates = engineModels
+    let engineModels = enrichment.compose(params, sessionID: currentSessionID, generation: currentGen,
+                                          input: engineSession?.input() ?? "")
 
     let owlPanel = NSApp.owlAppDelegate.ensureOwltypePanel()
     let pinInput = engineSession?.input() ?? ""
@@ -386,10 +341,6 @@ extension OwlInputController {
     owlPanel.onPage = { [weak self] up in _ = self?.page(up: up) }
     owlPanel.onSelectAbsolute = { [weak self] index in _ = self?.selectCandidateAbsolute(index) }
     owlPanel.onSelectToken = { [weak self] token in
-      if token.candidateID == 999_999, let aiText = self?.activeAICandidates.first {
-        self?.commitAICandidate(text: aiText)
-        return
-      }
       _ = self?.selectCandidate(token)
     }
     let content = OwlPanelContent(
@@ -421,18 +372,11 @@ extension OwlInputController {
 
   /// Selection routing for a clicked / selected panel `index`.
   func selectPanelIndex(_ index: Int) {
-    if activeAICandidateSlot == index, let aiText = activeAICandidates.first {
-      commitAICandidate(text: aiText)
-      return
+    if let token = enrichment.token(at: index) {
+      _ = selectCandidate(token)
+    } else {
+      _ = selectCandidate(index)
     }
-    if index >= 0, index < lastComposedCandidates.count {
-      let token = lastComposedCandidates[index].token
-      if token.candidateID != 999_999 {
-        _ = selectCandidate(token)
-        return
-      }
-    }
-    _ = selectCandidate(index)
   }
 
   /// A safe on-screen anchor when neither the fresh nor the last-good caret rect is usable
