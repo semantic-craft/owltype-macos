@@ -19,8 +19,8 @@ import AppKit
 import SwiftUI
 
 final class OwlSettingsWindow: NSWindowController, NSWindowDelegate {
-  /// Strong reference to the observable state so it lives as long as the window.
-  private var state: OwlSettingsState?
+  /// Strong reference to the observable window session so it lives as long as the window.
+  private var session: OwlSettingsSession?
   private static var installedMainMenu = false
 
   init() {
@@ -41,7 +41,7 @@ final class OwlSettingsWindow: NSWindowController, NSWindowDelegate {
 
   func windowWillClose(_ notification: Notification) {
     window?.contentView = nil
-    state = nil
+    session = nil
   }
 
   @available(*, unavailable)
@@ -49,37 +49,13 @@ final class OwlSettingsWindow: NSWindowController, NSWindowDelegate {
     fatalError("init(coder:) has not been implemented")
   }
 
-  /// Wire the view to the supplied state + callbacks and bring the window front.
+  /// Wire the view to the supplied window session and narrow host adapter, then bring the window front.
   /// Keep the hosted editor while the window is open, including when minimized.
-  func show(
-    state: OwlSettingsState,
-    onSelectSchema: @escaping (String) -> Void,
-    onRedeploy: @escaping () -> Bool,
-    onTemplatesChanged: @escaping () -> Void,
-    onApplyKeyboardConfigFast: @escaping () throws -> OwlKeyboardSettingsApplication.Outcome,
-    onApplyFuzzyConfigFast: @escaping () throws -> OwlKeyboardSettingsApplication.Outcome,
-    userDataActions: OwlSettingsUserDataActions,
-    onOpenDataFolder: @escaping () -> Void,
-    onOpenLog: @escaping () -> Void,
-    onShowOnboarding: @escaping () -> Void,
-    onPanelPreferencesChanged: @escaping () -> Void
-  ) {
+  func show(session: OwlSettingsSession, host: OwlSettingsHost) {
     if restoreIfOpen() { return }
-    self.state = state
+    self.session = session
 
-    let rootView = OwlSettingsView(
-      state: state,
-      onSelectSchema: onSelectSchema,
-      onRedeploy: onRedeploy,
-      onTemplatesChanged: onTemplatesChanged,
-      onApplyKeyboardConfigFast: onApplyKeyboardConfigFast,
-      onApplyFuzzyConfigFast: onApplyFuzzyConfigFast,
-      userDataActions: userDataActions,
-      onOpenDataFolder: onOpenDataFolder,
-      onOpenLog: onOpenLog,
-      onShowOnboarding: onShowOnboarding,
-      onPanelPreferencesChanged: onPanelPreferencesChanged
-    )
+    let rootView = OwlSettingsView(session: session, host: host)
     // NavigationSplitView installs a native toolbar. Constrain the hosting surface to
     // AppKit's actual content layout guide, which updates with toolbar/titlebar size;
     // otherwise detail pages can start underneath the toolbar material.
@@ -115,8 +91,8 @@ final class OwlSettingsWindow: NSWindowController, NSWindowDelegate {
 
   @discardableResult
   func restoreIfOpen(selectedPage: OwlSettingsPage? = nil) -> Bool {
-    guard let window, window.isVisible || window.isMiniaturized, let state else { return false }
-    if let selectedPage { state.selectedPage = selectedPage }
+    guard let window, window.isVisible || window.isMiniaturized, let session else { return false }
+    if let selectedPage { session.selectedPage = selectedPage }
     NSApp.activate(ignoringOtherApps: true)
     if window.isMiniaturized { window.deminiaturize(nil) }
     window.makeKeyAndOrderFront(nil)

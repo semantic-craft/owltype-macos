@@ -2,8 +2,8 @@
 //  OwlKeyboardSettingsCatalogTests.swift
 //  OwltypeTests
 //
-//  One parity check over every keyboard switch: defaults agree, a stored value seeds back
-//  into the settings state, and every engine option is a name the Rust FFI handles.
+//  One parity check over every keyboard switch: defaults agree, stored values survive
+//  reopening, and every engine option is a name the Rust FFI handles.
 //
 
 import Foundation
@@ -48,16 +48,11 @@ final class OwlKeyboardSettingsCatalogTests: XCTestCase {
     "OwlKeyboardCJKNumberSpacing": false,
   ]
 
-  func testEverySwitchHasOneDefaultSharedByCatalogAndSettingsState() {
-    let catalog = OwlKeyboardSettingsCatalog(defaults: defaults)
-    let state = OwlSettingsState()
+  func testEverySwitchHasItsShippedDefault() {
+    let catalog = OwlKeyboardSettings(defaults: defaults)
     let keys = OwlKeyboardSwitch.allCases.map(\.key)
     XCTAssertEqual(Set(keys).count, keys.count, "two switches share a UserDefaults key")
-    let mirrors = Set(OwlKeyboardSwitch.allCases.map(\.row.mirror))
-    XCTAssertEqual(mirrors.count, keys.count, "two switches share a settings-state mirror")
-
     for toggle in OwlKeyboardSwitch.allCases {
-      XCTAssertEqual(state[keyPath: toggle.row.mirror], toggle.defaultValue, "\(toggle) state default")
       XCTAssertEqual(catalog.load(toggle), toggle.defaultValue, "\(toggle) unwritten key reads its default")
       if let shippedDefault = shipped[toggle.key] {
         XCTAssertEqual(toggle.defaultValue, shippedDefault, "\(toggle) changed a shipped default")
@@ -66,29 +61,25 @@ final class OwlKeyboardSettingsCatalogTests: XCTestCase {
     XCTAssertTrue(Set(keys).isSuperset(of: shipped.keys), "a shipped key was renamed or dropped")
   }
 
-  func testStoredValuesSeedBackIntoSettingsStateAndStayPlainBools() {
-    var refreshed: [OwlKeyboardSwitch: Bool] = [:]
-    let catalog = OwlKeyboardSettingsCatalog(defaults: defaults) { refreshed[$0] = $1 }
+  func testStoredValuesSurviveReopeningAndStayPlainBools() {
+    let catalog = OwlKeyboardSettings(defaults: defaults)
     for toggle in OwlKeyboardSwitch.allCases {
       catalog.set(toggle, !toggle.defaultValue)
     }
 
-    let state = OwlSettingsState()
-    catalog.seed(into: state)
+    let reopened = OwlKeyboardSettings(defaults: defaults)
     for toggle in OwlKeyboardSwitch.allCases {
       let expected = !toggle.defaultValue
-      XCTAssertEqual(state[keyPath: toggle.row.mirror], expected, "\(toggle) seed")
-      XCTAssertEqual(catalog.load(toggle), expected, "\(toggle) load")
-      XCTAssertEqual(refreshed[toggle], expected, "\(toggle) cache refresh")
+      XCTAssertEqual(reopened[toggle], expected, "\(toggle) load")
       XCTAssertEqual(defaults.object(forKey: toggle.key) as? Bool, expected, "\(toggle) stored form")
     }
     XCTAssertEqual(Set(defaults.persistentDomain(forName: suiteName)?.keys.map { $0 } ?? []),
                    Set(OwlKeyboardSwitch.allCases.map(\.key)), "set writes exactly its own key")
-    XCTAssertTrue(state.keyboardCJKAlnumSpacing, "the derived spacing switch follows its two keys")
+    XCTAssertTrue(reopened.cjkAlnumSpacing, "the derived spacing switch follows its two keys")
   }
 
   func testEngineOptionsAreTheNamesTheRustSessionHandles() throws {
-    XCTAssertEqual(OwlKeyboardSettingsCatalog.engineOptions.map(\.name), [
+    XCTAssertEqual(OwlKeyboardSwitch.engineOptions.map(\.name), [
       "wubi_auto_commit_unique", "wubi_fifth_code_top_commit", "wubi_code_hint", "wubi_z_wildcard",
       "wubi_auto_clear", "wubi_z_reverse_lookup", "wubi_english_channel", "wubi_user_dict_learning",
       "quick_phrase_candidates",
@@ -102,35 +93,29 @@ final class OwlKeyboardSettingsCatalogTests: XCTestCase {
       .deletingLastPathComponent()
       .appendingPathComponent("rust/crates/owl-msime-ffi/src/lib.rs")
     let source = try String(contentsOf: ffi, encoding: .utf8)
-    for option in OwlKeyboardSettingsCatalog.engineOptions {
+    for option in OwlKeyboardSwitch.engineOptions {
       XCTAssertTrue(source.contains("\"\(option.name)\" =>"), "FFI has no set_option arm for \(option.name)")
     }
     XCTAssertTrue(source.contains("\"\(EngineOption.asciiPunct.rawValue)\" =>"))
   }
 
-  func testLiveCatalogKeepsHotPathCachesInStepWithDefaults() {
-    let saved = OwlKeyboardSwitch.allCases.map { ($0, OwlDefaults.standard.object(forKey: $0.key)) }
-    defer {
-      for (toggle, value) in saved {
-        if let value {
-          OwlDefaults.standard.set(value, forKey: toggle.key)
-          OwlKeyboardPreferences.refreshCache(toggle, (value as? Bool) ?? toggle.defaultValue)
-        } else {
-          OwlKeyboardSettingsCatalog.live.set(toggle, toggle.defaultValue)
-          OwlDefaults.standard.removeObject(forKey: toggle.key)
-        }
-      }
+  func testDirectWritesAndRemovalsInvalidateWarmCaches() {
+    let store = OwlKeyboardSettings(defaults: defaults)
+    let peer = OwlKeyboardSettings(defaults: defaults)
+    for toggle in OwlKeyboardSwitch.allCases {
+      store.set(toggle, !toggle.defaultValue)
+      XCTAssertEqual(peer[toggle], !toggle.defaultValue)
+      defaults.removeObject(forKey: toggle.key)
+      XCTAssertEqual(store[toggle], toggle.defaultValue)
+      defaults.set(!toggle.defaultValue, forKey: toggle.key)
+      XCTAssertEqual(store[toggle], !toggle.defaultValue)
     }
-    let live = OwlKeyboardSettingsCatalog.live
-    for value in [true, false] {
-      live.set(.slashSymbolMenu, value)
-      live.set(.autoPairBrackets, value)
-      live.set(.cjkEnglishSpacing, value)
-      live.set(.cjkNumberSpacing, value)
-      XCTAssertEqual(OwlKeyboardPreferences.slashSymbolMenu, value)
-      XCTAssertEqual(OwlKeyboardPreferences.autoPairBrackets, value)
-      XCTAssertEqual(OwlKeyboardPreferences.cjkEnglishSpacing, value)
-      XCTAssertEqual(OwlKeyboardPreferences.cjkNumberSpacing, value)
-    }
+    store.pageSize = 6
+    XCTAssertEqual(store.pageSize, 6)
+    defaults.set(5, forKey: "OwlKeyboardPageSize")
+    XCTAssertEqual(store.pageSize, 5)
+    let mask = store.fuzzyMask
+    defaults.set(true, forKey: "OwlFuzzyZhZ")
+    XCTAssertNotEqual(store.fuzzyMask, mask)
   }
 }

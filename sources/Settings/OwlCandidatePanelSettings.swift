@@ -5,6 +5,7 @@
 
 import AppKit
 import CoreText
+import Observation
 import SwiftUI
 
 /// Candidate-panel appearance mode. `system` follows the host environment; `light` / `dark`
@@ -180,10 +181,11 @@ final class OwlLocalCandidateFontCatalog: OwlCandidateFontCatalog {
   }
 }
 
-/// Deep module for candidate-panel settings. Every preference crosses one seed/edit/snapshot
-/// lifecycle and its runtime consumer boundary; callers do not mirror persistence, constraints,
-/// or refresh rules.
-struct OwlCandidatePanelSettings {
+/// Injectable `@Observable` deep module for candidate-panel settings. Every preference crosses
+/// one edit/snapshot lifecycle and its runtime consumer boundary; settings pages bind directly
+/// to this store with no flat mirror or manual seeding.
+@Observable
+final class OwlCandidatePanelSettings: @unchecked Sendable {
   struct Snapshot: Sendable, Equatable {
     let appearance: OwlPanelAppearance
     let skin: OwlSkin
@@ -264,110 +266,150 @@ struct OwlCandidatePanelSettings {
     "Maple Mono Normal NF"
   ]
 
-  private let defaults: UserDefaults
-  private let fontCatalog: any OwlCandidateFontCatalog
+  @ObservationIgnored private let defaults: UserDefaults
+  @ObservationIgnored private let fontCatalog: any OwlCandidateFontCatalog
+  @ObservationIgnored private var observer: OwlDefaultsObserver?
 
-  init(defaults: UserDefaults, fontCatalog: any OwlCandidateFontCatalog) {
+  init(
+    defaults: UserDefaults = OwlDefaults.standard,
+    fontCatalog: any OwlCandidateFontCatalog = OwlLocalCandidateFontCatalog.shared
+  ) {
     self.defaults = defaults
     self.fontCatalog = fontCatalog
+    observer = OwlDefaultsObserver(defaults) { [weak self] in
+      self?.withMutation(keyPath: \.defaults) {}
+    }
   }
 
-  /// Settings-window reopen/reseed boundary.
-  func seed(_ state: OwlSettingsState) {
+  // MARK: - Observable domain properties
+
+  var appearance: OwlPanelAppearance {
+    access(keyPath: \.defaults)
+    return OwlPanelAppearance(rawValue: defaults.string(forKey: Self.appearanceKey) ?? "") ?? .system
+  }
+
+  var skin: OwlSkin {
+    access(keyPath: \.defaults)
+    return currentSkin()
+  }
+
+  var candidateFont: OwlCandidateFont {
+    access(keyPath: \.defaults)
+    let raw = defaults.string(forKey: Self.fontSelectionKey) ?? ""
+    let selection = OwlCandidateFontSelection(rawValue: raw) ?? .default
+    return resolveFont(selection)
+  }
+
+  var animationsEnabled: Bool {
+    access(keyPath: \.defaults)
+    return defaults.object(forKey: Self.animationsEnabledKey) as? Bool ?? true
+  }
+
+  var size: OwlPanelFontSize {
+    access(keyPath: \.defaults)
+    return OwlPanelFontSize(rawValue: defaults.string(forKey: Self.sizeKey) ?? "") ?? Self.defaultSize
+  }
+
+  var orientation: OwlPanelOrientation {
+    access(keyPath: \.defaults)
+    return currentOrientation()
+  }
+
+  var showPreedit: Bool {
+    access(keyPath: \.defaults)
+    return defaults.object(forKey: Self.showPreeditKey) as? Bool ?? Self.defaultShowPreedit
+  }
+
+  var inlineCandidate: Bool {
+    access(keyPath: \.defaults)
+    return currentInlineCandidate()
+  }
+
+  var showPaging: Bool {
+    access(keyPath: \.defaults)
+    return defaults.object(forKey: Self.showPagingKey) as? Bool ?? Self.defaultShowPaging
+  }
+
+  var showNotificationsWhen: OwlNotificationWhen {
+    access(keyPath: \.defaults)
+    return currentShowNotificationsWhen()
+  }
+
+  var candidateFormat: OwlCandidateFormat {
+    access(keyPath: \.defaults)
+    return OwlCandidateFormat(
+      rawValue: defaults.string(forKey: Self.candidateFormatKey) ?? ""
+    ) ?? Self.defaultCandidateFormat
+  }
+
+  var scrollRows: Int {
+    access(keyPath: \.defaults)
+    return constrainedScrollRows(
+      defaults.object(forKey: Self.scrollRowsKey) as? Int ?? Self.defaultScrollRows
+    )
+  }
+
+  /// Settings-window reopen boundary: invalidate cached local fonts so newly installed
+  /// typefaces are observed without mirroring preferences.
+  func refresh() {
     (fontCatalog as? OwlLocalCandidateFontCatalog)?.invalidate()
-    let snapshot = snapshot()
-    state.panelAppearance = snapshot.appearance
-    state.skin = snapshot.skin
-    state.candidateFont = snapshot.font
-    state.panelAnimationsEnabled = snapshot.animationsEnabled
-    state.panelFontSize = snapshot.size
-    state.panelOrientation = snapshot.orientation
-    state.panelShowPreedit = snapshot.showPreedit
-    state.panelInlineCandidate = snapshot.inlineCandidate
-    state.panelShowPaging = snapshot.showPaging
-    state.panelShowNotificationsWhen = snapshot.showNotificationsWhen
-    state.panelCandidateFormat = snapshot.candidateFormat
-    state.panelScrollRows = snapshot.scrollRows
+    withMutation(keyPath: \.defaults) {}
   }
 
   // Twelve explicit cases are the lifecycle contract; splitting them would duplicate dispatch.
   // swiftlint:disable cyclomatic_complexity
-  /// The only edit path for candidate-window fields: update observable editing state, persist,
+  /// The only edit path for candidate-window fields: persist, notify observable views,
   /// then notify runtime consumers to refresh from the new module snapshot.
   func edit(
     _ edit: Edit,
-    state: OwlSettingsState,
-    onChange: () -> Void
+    onChange: () -> Void = {}
   ) {
     switch edit {
     case .appearance(let appearance):
-      state.panelAppearance = appearance
       defaults.set(appearance.rawValue, forKey: Self.appearanceKey)
     case .skin(let skin):
-      state.skin = skin
       defaults.set(skin.rawValue, forKey: Self.skinKey)
     case .font(let selection):
-      state.candidateFont = resolveFont(selection)
       defaults.set(selection.rawValue, forKey: Self.fontSelectionKey)
     case .animationsEnabled(let enabled):
-      state.panelAnimationsEnabled = enabled
       defaults.set(enabled, forKey: Self.animationsEnabledKey)
     case .size(let size):
-      state.panelFontSize = size
       defaults.set(size.rawValue, forKey: Self.sizeKey)
     case .orientation(let orientation):
-      state.panelOrientation = orientation
       defaults.set(orientation.rawValue, forKey: Self.orientationKey)
     case .showPreedit(let show):
-      state.panelShowPreedit = show
       defaults.set(show, forKey: Self.showPreeditKey)
     case .inlineCandidate(let show):
-      state.panelInlineCandidate = show
       defaults.set(show, forKey: Self.inlineCandidateKey)
     case .showPaging(let show):
-      state.panelShowPaging = show
       defaults.set(show, forKey: Self.showPagingKey)
     case .showNotificationsWhen(let when):
-      state.panelShowNotificationsWhen = when
       defaults.set(when.rawValue, forKey: Self.showNotificationsWhenKey)
     case .candidateFormat(let format):
-      state.panelCandidateFormat = format
       defaults.set(format.rawValue, forKey: Self.candidateFormatKey)
     case .scrollRows(let rows):
-      let constrained = constrainedScrollRows(rows)
-      state.panelScrollRows = constrained
-      defaults.set(constrained, forKey: Self.scrollRowsKey)
+      defaults.set(constrainedScrollRows(rows), forKey: Self.scrollRowsKey)
     }
     onChange()
   }
   // swiftlint:enable cyclomatic_complexity
 
   /// Runtime snapshot boundary. Availability is re-read here so installing a font while Owltype is
-  /// running is observed by the next settings seed or panel refresh.
+  /// running is observed by the next settings refresh or panel update.
   func snapshot() -> Snapshot {
-    let raw = defaults.string(forKey: Self.fontSelectionKey) ?? ""
-    let selection = OwlCandidateFontSelection(rawValue: raw) ?? .default
-    return Snapshot(
-      appearance: OwlPanelAppearance(
-        rawValue: defaults.string(forKey: Self.appearanceKey) ?? ""
-      ) ?? .system,
-      skin: currentSkin(),
-      font: resolveFont(selection),
-      animationsEnabled: defaults.object(forKey: Self.animationsEnabledKey) as? Bool ?? true,
-      size: OwlPanelFontSize(
-        rawValue: defaults.string(forKey: Self.sizeKey) ?? ""
-      ) ?? Self.defaultSize,
-      orientation: currentOrientation(),
-      showPreedit: defaults.object(forKey: Self.showPreeditKey) as? Bool ?? Self.defaultShowPreedit,
-      inlineCandidate: currentInlineCandidate(),
-      showPaging: defaults.object(forKey: Self.showPagingKey) as? Bool ?? Self.defaultShowPaging,
-      showNotificationsWhen: currentShowNotificationsWhen(),
-      candidateFormat: OwlCandidateFormat(
-        rawValue: defaults.string(forKey: Self.candidateFormatKey) ?? ""
-      ) ?? Self.defaultCandidateFormat,
-      scrollRows: constrainedScrollRows(
-        defaults.object(forKey: Self.scrollRowsKey) as? Int ?? Self.defaultScrollRows
-      )
+    Snapshot(
+      appearance: appearance,
+      skin: skin,
+      font: candidateFont,
+      animationsEnabled: animationsEnabled,
+      size: size,
+      orientation: orientation,
+      showPreedit: showPreedit,
+      inlineCandidate: inlineCandidate,
+      showPaging: showPaging,
+      showNotificationsWhen: showNotificationsWhen,
+      candidateFormat: candidateFormat,
+      scrollRows: scrollRows
     )
   }
 

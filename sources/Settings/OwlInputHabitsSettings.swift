@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct OwlAppModeControls: View {
-  @Bindable private var memory = OwlAppInputMemory.shared
+  let memory: OwlAppInputMemory
   @State private var showMemory = false
   let palette: OwlCandidatePalette
 

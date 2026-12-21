@@ -31,13 +31,12 @@ final class OwlSettingsCoverageTests: XCTestCase {
     "sources/Settings/OwlWubiCommitSettings.swift",
     "sources/Settings/OwlWubiLookupSettings.swift",
     "sources/Settings/OwlInputHabitsSettings.swift",
-    "sources/Settings/OwlKeyboardPreferences.swift",
+    "sources/Settings/OwlKeyboardSettings.swift",
     "sources/Settings/OwlSettingsPages.swift",
     "sources/Settings/OwlSkinPage.swift",
     "sources/Settings/OwlClipboardPage.swift",
     "sources/Settings/OwlSkillsPage.swift",
     "sources/Settings/OwlAIPage.swift",
-    "sources/Settings/OwlEmojiPreferences.swift",
     "sources/Settings/OwlFuzzySheet.swift",
     "sources/Settings/OwlAppEnglishSheet.swift",
   ]
@@ -213,8 +212,8 @@ final class OwlSettingsCoverageTests: XCTestCase {
     "API Key（\\(hint)写入 Keychain，可留空稍后再填）",
     "API Key（\\(hint)留空＝保持现有 Key 不变）",
     "toggle(.quickPhraseCandidates)",
-    "OwlExperimentalPreferences.keyboardRerankEnabled",
-    "OwlExperimentalPreferences.settledRerankEnabled",
+    "keyboard.keyboardRerankEnabled",
+    "keyboard.settledRerankEnabled",
   ]
 
   private static let labelPatterns = [

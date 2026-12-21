@@ -96,7 +96,7 @@ extension OwlInputController {
     // 全套简繁 option 一并切换（全拼/双拼走 `transcription`，五笔走 `zh_trad`），保证「简入繁出」
     // 对所有方案统一生效。同时记忆到 pref，让设置页的「简入繁出」开关保持同步。
     setTraditionalOutputOptions(traditional)
-    OwlKeyboardPreferences.traditionalOutput = traditional
+    OwlKeyboardSettings.live.traditionalOutput = traditional
     engineUpdate()
   }
 
@@ -104,13 +104,13 @@ extension OwlInputController {
     let asciiPunct = !currentEngineStatusFlags().asciiPunct
     setEngineOption(.asciiPunct, asciiPunct)
     // 记忆到 pref，让设置页「中文下使用英文标点」开关 + 重启后状态保持同步（对标 toggleTraditionalInputFromMenu）。
-    OwlKeyboardPreferences.cjkPunctToggle = asciiPunct
+    OwlKeyboardSettings.live.cjkPunctToggle = asciiPunct
     engineUpdate()
   }
 
   @objc func toggleFullShapeFromMenu() {
     let fullShape = !currentEngineStatusFlags().fullShape
-    OwlKeyboardPreferences.defaultFullShape = fullShape
+    OwlKeyboardSettings.live.defaultFullShape = fullShape
     for controller in engineRuntime.liveControllers.allObjects where controller !== self {
       controller.setEngineOption(.fullShape, fullShape, notify: false)
     }

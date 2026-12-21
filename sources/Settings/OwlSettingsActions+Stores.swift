@@ -7,7 +7,7 @@
 
 import Foundation
 
-extension OwlSettingsActions {
+enum OwlSettingsActions {
   // MARK: - AI provider profiles
 
   // Persistence goes through `OwlProviderRegistry`; these keep the form's editing snapshot current.
@@ -36,6 +36,29 @@ extension OwlSettingsActions {
     guard schema.id != currentSchemaID else { return false }
     onSelectSchema(schema.id)
     return true
+  }
+
+  // MARK: - Clipboard actions
+
+  static func setClipboardEnabled(_ value: Bool, write: (Bool) -> Void) -> String {
+    write(value)
+    return value ? "已启用；只在你点击捕获时读取纯文本剪贴板。" : "已关闭；法墨不读取系统剪贴板。"
+  }
+
+  static func captureClipboard(
+    enabled: Bool,
+    text: String?,
+    capture: (String?) throws -> [OwlClipboardEntry]
+  ) throws -> (entries: [OwlClipboardEntry]?, status: String) {
+    guard enabled else { return (nil, "先启用剪贴板面板。") }
+    return (try capture(text), "已捕获当前剪贴板；最多保留 \(OwlClipboardStore.maxEntries) 条。")
+  }
+
+  static func clearClipboard(
+    clear: () throws -> Void
+  ) throws -> (entries: [OwlClipboardEntry], status: String) {
+    try clear()
+    return ([], "已清空本地剪贴板记录。")
   }
 }
 

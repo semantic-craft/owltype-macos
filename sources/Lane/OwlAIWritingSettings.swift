@@ -6,15 +6,10 @@
 import Foundation
 
 enum OwlAIWritingSettings: Sendable {
-  static let enabledKey = "OwlAIWritingPanelEnabled"
+  static let enabledKey = OwlAISettingsStore.aiWritingPanelEnabledKey
 
   static var isEnabled: Bool {
-    get {
-      OwlDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
-    }
-    set {
-      OwlDefaults.standard.set(newValue, forKey: enabledKey)
-    }
+    get { OwlAISettingsStore.live.aiWritingPanelEnabled }
+    set { OwlAISettingsStore.live.aiWritingPanelEnabled = newValue }
   }
-
 }

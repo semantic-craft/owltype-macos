@@ -3,21 +3,12 @@
 import AppKit
 import SwiftUI
 
-/// The 键盘输入 detail page. Palette/theme/reduceTransparency come from
-/// `OwlSettingsView` (same arg style as the other pages); `state` carries the mirror
-/// fields seeded by the delegate from `OwlKeyboardPreferences`.
 struct OwlKeyboardPage: View {
-  @Bindable var state: OwlSettingsState
+  let host: OwlSettingsHost
   let palette: OwlCandidatePalette
   let theme: OwlCandidateTheme
   let reduceTransparency: Bool
-  let onSelectSchema: (String) -> Void
-  /// Track-2 config-only fast apply (deploy_config_file + live reselect + replay; no full
-  /// `deploy()`). Used by every Rime-backed toggle on this page EXCEPT 模糊拼音.
-  let onApplyKeyboardConfigFast: () throws -> OwlKeyboardSettingsApplication.Outcome
-  /// 模糊拼音 fast-ish apply (mtime-gated `fullCheck:false` maintenance — rebuilds the schema
-  /// prism, not octagram — + reselect + replay). NOT instant; copy stays honest.
-  let onApplyFuzzyConfigFast: () throws -> OwlKeyboardSettingsApplication.Outcome
+  var keyboard: OwlKeyboardSettings { host.keyboard }
 
   /// Which card group this instance renders. 键盘输入 shows the four input cards plus the
   /// collapsed 高级 section; 快捷键设置 (a separate sidebar page) shows the five shortcut items. One view
@@ -34,11 +25,8 @@ struct OwlKeyboardPage: View {
   @State private var showAppEnglishSheet = false
   @State private var appEnglishSnapshot: [String] = []
 
-  /// Latest fuzzy snapshot, shown in the 模糊拼音 row summary. Refreshed from
-  /// `OwlFuzzySnapshot.current()` on appear and whenever the fuzzy sheet closes (the
-  /// sheet write-throughs to `OwlFuzzyPreferences`, so re-reading reflects the edits).
-  @State private var fuzzySnapshot = OwlFuzzySnapshot.current()
-  @State private var fuzzyEnabledCount = OwlFuzzySnapshot.current().enabledCount
+  @State private var fuzzySnapshot: OwlFuzzySnapshot?
+  private var fuzzyEnabledCount: Int { keyboard.fuzzySnapshot.enabledCount }
 
   /// Settings apply as soon as a row changes, so the page shows nothing on success; a failed
   /// apply stays on screen until the next one succeeds. Local convenience transforms stay
@@ -94,7 +82,6 @@ struct OwlKeyboardPage: View {
       .padding(20)
     }
     .onAppear {
-      refreshFuzzySnapshot()
       startRerankStatusRefresh()
     }
     .onDisappear {
@@ -104,10 +91,10 @@ struct OwlKeyboardPage: View {
     .sheet(isPresented: $showFuzzySheet, onDismiss: {
       refreshFuzzySnapshotAndApplyIfNeeded()
     }) {
-      OwlFuzzySheet(palette: palette, theme: theme, reduceTransparency: reduceTransparency)
+      OwlFuzzySheet(keyboard: keyboard, palette: palette, theme: theme, reduceTransparency: reduceTransparency)
     }
     .sheet(isPresented: $showAppEnglishSheet, onDismiss: {
-      if OwlKeyboardPreferences.appEnglishBundleIDs != appEnglishSnapshot {
+      if keyboard.appEnglishBundleIDs != appEnglishSnapshot {
         applyCurrentKeyboardSnapshot()
       }
     }) {
@@ -115,9 +102,9 @@ struct OwlKeyboardPage: View {
         palette: palette,
         theme: theme,
         reduceTransparency: reduceTransparency,
-        bundleIDs: OwlKeyboardPreferences.appEnglishBundleIDs,
+        bundleIDs: keyboard.appEnglishBundleIDs,
         onChange: { newIDs in
-          OwlSettingsActions.setAppEnglishBundleIDsText(newIDs.joined(separator: "\n"), state: state)
+          keyboard.appEnglishBundleIDs = newIDs
         }
       )
     }
@@ -186,35 +173,32 @@ struct OwlKeyboardPage: View {
   /// input-method mirror + prefs; the Picker writes the double-pinyin mirror + prefs.
   private var inputMethodCard: some View {
     let methodBinding = Binding(
-      get: { state.keyboardInputMethod },
+      get: { keyboard.inputMethod },
       set: { newValue in
-        OwlSettingsActions.selectInputMethod(
+        keyboard.selectInputMethod(
           newValue,
-          state: state,
           applyConfig: applyCurrentKeyboardSnapshot,
-          onSelectSchema: onSelectSchema
+          onSelectSchema: host.selectSchema
         )
       }
     )
     let schemeBinding = Binding(
-      get: { state.keyboardDoublePinyin },
+      get: { keyboard.doublePinyin },
       set: { newValue in
-        OwlSettingsActions.selectDoublePinyin(
+        keyboard.selectDoublePinyin(
           newValue,
-          state: state,
           applyConfig: applyCurrentKeyboardSnapshot,
-          onSelectSchema: onSelectSchema
+          onSelectSchema: host.selectSchema
         )
       }
     )
     let wubiSchemeBinding = Binding(
-      get: { state.keyboardWubiScheme },
+      get: { keyboard.wubiScheme },
       set: { newValue in
-        OwlSettingsActions.selectWubiScheme(
+        keyboard.selectWubiScheme(
           newValue,
-          state: state,
           applyConfig: applyCurrentKeyboardSnapshot,
-          onSelectSchema: onSelectSchema
+          onSelectSchema: host.selectSchema
         )
       }
     )
@@ -313,24 +297,24 @@ struct OwlKeyboardPage: View {
   /// / `defaultFullShape` pref。改下拉即写 pref + 对当前 live session 立即生效；新 session 从 pref seed。
   private var defaultStateCard: some View {
     let asciiBinding = Binding(
-      get: { state.keyboardDefaultAsciiMode },
+      get: { keyboard.defaultAsciiMode },
       set: { newValue in
         setSwitch(.defaultAsciiMode, newValue)
-        NSApp.owlAppDelegate.applyDefaultAsciiModeToLiveSession(newValue)
+        host.applyLiveOption(.defaultAsciiMode, newValue)
       }
     )
     let traditionalBinding = Binding(
-      get: { state.keyboardTraditionalOutput },
+      get: { keyboard.traditionalOutput },
       set: { newValue in
         setSwitch(.traditionalOutput, newValue)
-        NSApp.owlAppDelegate.applyTraditionalOutputToLiveSession(newValue)
+        host.applyLiveOption(.traditionalOutput, newValue)
       }
     )
     let fullShapeBinding = Binding(
-      get: { state.keyboardDefaultFullShape },
+      get: { keyboard.defaultFullShape },
       set: { newValue in
         setSwitch(.defaultFullShape, newValue)
-        NSApp.owlAppDelegate.applyDefaultFullShapeToLiveSession(newValue)
+        host.applyLiveOption(.defaultFullShape, newValue)
       }
     )
     return SettingsCard(
@@ -340,7 +324,7 @@ struct OwlKeyboardPage: View {
       reduceTransparency: reduceTransparency
     ) {
       VStack(spacing: 0) {
-        OwlAppModeControls(palette: palette)
+        OwlAppModeControls(memory: host.inputMemory, palette: palette)
         defaultStatePickerRow(title: "初始中英文", selection: asciiBinding, offLabel: "中文", onLabel: "英文", accessibilityID: OwlAccessibilityID.Keyboard.defaultAsciiMode)
         SettingsCardDivider(palette: palette)
         defaultStatePickerRow(title: "简繁体", selection: traditionalBinding, offLabel: "简体", onLabel: "繁体", accessibilityID: OwlAccessibilityID.Keyboard.defaultTraditional)
@@ -354,7 +338,7 @@ struct OwlKeyboardPage: View {
           }
           Spacer()
           Button("管理…") {
-            appEnglishSnapshot = OwlKeyboardPreferences.appEnglishBundleIDs
+            appEnglishSnapshot = keyboard.appEnglishBundleIDs
             showAppEnglishSheet = true
           }
           .accessibilityIdentifier(OwlAccessibilityID.Keyboard.manageAppEnglish)
@@ -400,12 +384,10 @@ struct OwlKeyboardPage: View {
 
   private var wubiCard: some View {
     let modeBinding = Binding(
-      get: { state.keyboardWubiCandidateMode },
+      get: { keyboard.wubiCandidateMode },
       set: { newValue in
         persistAndApplyConfig {
-          OwlSettingsActions.set(newValue, state: state, keyPath: \.keyboardWubiCandidateMode) {
-            OwlKeyboardPreferences.wubiCandidateMode = $0
-          }
+          keyboard.wubiCandidateMode = newValue
         }
       }
     )
@@ -417,9 +399,9 @@ struct OwlKeyboardPage: View {
     ) {
       VStack(spacing: 0) {
         OwlWubiLookupSettings(
-          codeHint: state.keyboardWubiCodeHint,
-          zWildcard: state.keyboardWubiZWildcard,
-          zReverseLookup: state.keyboardWubiZReverseLookup,
+          codeHint: keyboard.wubiCodeHint,
+          zWildcard: keyboard.wubiZWildcard,
+          zReverseLookup: keyboard.wubiZReverseLookup,
           palette: palette,
           isEnabled: configBackedRowsEnabled,
           onToggleCodeHint: { toggle(.wubiCodeHint) },
@@ -445,8 +427,8 @@ struct OwlKeyboardPage: View {
         .opacity(configBackedRowsEnabled ? 1 : 0.55)
         SettingsCardDivider(palette: palette)
         OwlWubiCommitSettings(
-          autoCommitUnique: state.keyboardWubiAutoCommitUnique,
-          fifthCodeTopCommit: state.keyboardWubiFifthCodeTopCommit,
+          autoCommitUnique: keyboard.wubiAutoCommitUnique,
+          fifthCodeTopCommit: keyboard.wubiFifthCodeTopCommit,
           palette: palette,
           isEnabled: configBackedRowsEnabled,
           onToggleAutoCommitUnique: { toggle(.wubiAutoCommitUnique) },
@@ -454,7 +436,7 @@ struct OwlKeyboardPage: View {
         )
         SettingsToggleRow(
           title: "空码自动清码",
-          isOn: state.keyboardWubiAutoClear,
+          isOn: keyboard.wubiAutoClear,
           palette: palette,
           isEnabled: configBackedRowsEnabled,
           accessibilityID: OwlAccessibilityID.Keyboard.wubiAutoClear,
@@ -463,7 +445,7 @@ struct OwlKeyboardPage: View {
         SettingsCardDivider(palette: palette)
         SettingsToggleRow(
           title: "` 临时英文",
-          isOn: state.keyboardWubiEnglishChannel,
+          isOn: keyboard.wubiEnglishChannel,
           palette: palette,
           isEnabled: configBackedRowsEnabled,
           accessibilityID: OwlAccessibilityID.Keyboard.wubiEnglishChannel,
@@ -478,7 +460,7 @@ struct OwlKeyboardPage: View {
         SettingsCardDivider(palette: palette)
         SettingsToggleRow(
           title: "记住我常用的词（个性化）",
-          isOn: state.keyboardWubiUserDictLearning,
+          isOn: keyboard.wubiUserDictLearning,
           palette: palette,
           isEnabled: configBackedRowsEnabled,
           accessibilityID: OwlAccessibilityID.Keyboard.wubiUserDictLearning,
@@ -502,7 +484,7 @@ struct OwlKeyboardPage: View {
       VStack(spacing: 0) {
         SettingsCheckRow(
           title: "使用 Shift 切换中英文",
-          isOn: state.keyboardShiftSwitchCJK,
+          isOn: keyboard.shiftSwitchCJK,
           keys: ["⇧"],
           palette: palette,
           isEnabled: configBackedRowsEnabled,
@@ -512,7 +494,7 @@ struct OwlKeyboardPage: View {
         SettingsCardDivider(palette: palette)
         SettingsCheckRow(
           title: "Caps Lock 切换西文",
-          isOn: state.keyboardGoodOldCapsLock,
+          isOn: keyboard.goodOldCapsLock,
           palette: palette,
           isEnabled: configBackedRowsEnabled,
           accessibilityID: OwlAccessibilityID.Shortcuts.goodOldCapsLock,
@@ -538,7 +520,7 @@ struct OwlKeyboardPage: View {
       VStack(spacing: 0) {
         SettingsCheckRow(
           title: "减号等号翻页",
-          isOn: state.keyboardPageMinusEquals,
+          isOn: keyboard.pageMinusEquals,
           keys: ["- ="],
           palette: palette,
           isEnabled: configBackedRowsEnabled,
@@ -548,7 +530,7 @@ struct OwlKeyboardPage: View {
         SettingsCardDivider(palette: palette)
         SettingsCheckRow(
           title: "左右中括号翻页",
-          isOn: state.keyboardPageBrackets,
+          isOn: keyboard.pageBrackets,
           keys: ["[ ]"],
           palette: palette,
           isEnabled: configBackedRowsEnabled,
@@ -558,7 +540,7 @@ struct OwlKeyboardPage: View {
         SettingsCardDivider(palette: palette)
         SettingsCheckRow(
           title: "逗号句号翻页",
-          isOn: state.keyboardPageCommaPeriod,
+          isOn: keyboard.pageCommaPeriod,
           keys: [", 。"],
           palette: palette,
           isEnabled: configBackedRowsEnabled,
@@ -568,7 +550,7 @@ struct OwlKeyboardPage: View {
         SettingsCardDivider(palette: palette)
         SettingsCheckRow(
           title: "分号引号选 2/3 位",
-          isOn: state.keyboardSelect23Semicolon,
+          isOn: keyboard.select23Semicolon,
           keys: ["; '"],
           palette: palette,
           isEnabled: configBackedRowsEnabled,
@@ -659,7 +641,10 @@ struct OwlKeyboardPage: View {
             .accessibilityValue("\(fuzzyEnabledCount)")
         }
         Spacer(minLength: 8)
-        Button(action: { showFuzzySheet = true }) {
+        Button(action: {
+          fuzzySnapshot = keyboard.fuzzySnapshot
+          showFuzzySheet = true
+        }) {
           Text("设置…")
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(palette.onAccent)
@@ -694,7 +679,7 @@ struct OwlKeyboardPage: View {
       VStack(alignment: .leading, spacing: 10) {
         SettingsToggleRow(
           title: "逐键候选重排",
-          isOn: state.keyboardRerankEnabled,
+          isOn: keyboard.keyboardRerankEnabled,
           palette: palette,
           accessibilityID: OwlAccessibilityID.Keyboard.keyboardRerank,
           onToggle: { toggleKeyboardRerank() }
@@ -714,7 +699,7 @@ struct OwlKeyboardPage: View {
 
         SettingsToggleRow(
           title: "停顿候选重排",
-          isOn: state.settledRerankEnabled,
+          isOn: keyboard.settledRerankEnabled,
           palette: palette,
           accessibilityID: OwlAccessibilityID.Keyboard.settledRerank,
           onToggle: { toggleSettledRerank() }
@@ -751,7 +736,7 @@ struct OwlKeyboardPage: View {
       VStack(spacing: 0) {
         SettingsToggleRow(
           title: "中文下使用英文标点",
-          isOn: state.keyboardCJKPunctToggle,
+          isOn: keyboard.cjkPunctToggle,
           palette: palette,
           isEnabled: configBackedRowsEnabled,
           accessibilityID: OwlAccessibilityID.Keyboard.cjkPunctToggle,
@@ -760,7 +745,7 @@ struct OwlKeyboardPage: View {
         SettingsCardDivider(palette: palette)
         SettingsToggleRow(
           title: "输入中文时 “/” 弹出符号选单",
-          isOn: state.keyboardSlashSymbolMenu,
+          isOn: keyboard.slashSymbolMenu,
           palette: palette,
           isEnabled: symbolMenusEnabled,
           accessibilityID: OwlAccessibilityID.Keyboard.slashSymbolMenu,
@@ -775,7 +760,7 @@ struct OwlKeyboardPage: View {
         SettingsCardDivider(palette: palette)
         SettingsToggleRow(
           title: "输入中文时 “<” 弹出符号选单",
-          isOn: state.keyboardAngleSymbolMenu,
+          isOn: keyboard.angleSymbolMenu,
           palette: palette,
           isEnabled: symbolMenusEnabled,
           accessibilityID: OwlAccessibilityID.Keyboard.angleSymbolMenu,
@@ -800,18 +785,16 @@ struct OwlKeyboardPage: View {
       VStack(spacing: 0) {
         SettingsToggleRow(
           title: "在候选中显示 emoji",
-          isOn: state.candidateEmojiEnabled,
+          isOn: keyboard.candidateEmojiEnabled,
           palette: palette,
           accessibilityID: OwlAccessibilityID.Keyboard.candidateEmoji,
           onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.candidateEmojiEnabled) {
-              OwlEmojiPreferences.candidateEmojiEnabled = $0
-            }
-            NSApp.owlAppDelegate.applyEmojiSuggestionToLiveSession(state.candidateEmojiEnabled)
+            keyboard.candidateEmojiEnabled.toggle()
+            host.applyLiveOption(.emojiSuggestion, keyboard.candidateEmojiEnabled)
           }
         )
         SettingsToggleRow(
-          title: "普通候选中显示快捷短语", isOn: state.quickPhraseCandidates,
+          title: "普通候选中显示快捷短语", isOn: keyboard.quickPhraseCandidates,
           palette: palette, accessibilityID: OwlAccessibilityID.Keyboard.quickPhraseCandidates,
           onToggle: { toggle(.quickPhraseCandidates) }
         )
@@ -835,7 +818,7 @@ struct OwlKeyboardPage: View {
       VStack(spacing: 0) {
         SettingsToggleRow(
           title: "中文与英文间加入空格",
-          isOn: state.keyboardCJKAlnumSpacing,
+          isOn: keyboard.cjkAlnumSpacing,
           palette: palette,
           accessibilityID: OwlAccessibilityID.Keyboard.cjkAlnumSpacing,
           onToggle: { toggleCJKAlnumSpacing() }
@@ -846,7 +829,7 @@ struct OwlKeyboardPage: View {
         // 注释必须在 SettingsToggleRow( 之外——覆盖清单的提取正则不容 `(` 与 `title:` 之间有注释行。
         SettingsToggleRow(
           title: "成对输入",
-          isOn: state.keyboardAutoPairBrackets,
+          isOn: keyboard.autoPairBrackets,
           palette: palette,
           accessibilityID: OwlAccessibilityID.Keyboard.autoPairBrackets,
           onToggle: { toggle(.autoPairBrackets) }
@@ -867,9 +850,7 @@ struct OwlKeyboardPage: View {
   /// Reactive count of configured apps (reads the observed mirror, not prefs, so the row
   /// refreshes after the sheet closes). Phrased so the empty state still explains itself.
   private var appEnglishSummary: String {
-    let ids = OwlKeyboardPreferences.normalizedAppEnglishBundleIDs(
-      from: state.keyboardAppEnglishBundleIDsText
-    )
+    let ids = keyboard.appEnglishBundleIDs
     return ids.isEmpty ? "未指定应用（指定后该应用默认英文输入）" : "已指定 \(ids.count) 个应用"
   }
 
@@ -890,38 +871,22 @@ struct OwlKeyboardPage: View {
   /// Activate saved settings through the Rust plan. Safe options apply live; engine rebuilds
   /// and native session replacement wait for the current composition to finish.
   private func applyCurrentKeyboardSnapshot() {
-    applyKeyboardSnapshot(onApplyKeyboardConfigFast)
+    applyKeyboardSnapshot(.config)
   }
 
-  /// The Rust application plan preserves maintenance/join ordering and the idle boundary.
-  private func applyFuzzyKeyboardSnapshot() {
-    applyKeyboardSnapshot(onApplyFuzzyConfigFast)
-  }
-
-  private func applyKeyboardSnapshot(_ apply: @escaping () throws -> OwlKeyboardSettingsApplication.Outcome) {
+  private func applyKeyboardSnapshot(_ mode: OwlKeyboardApplyMode) {
     guard !isAutoApplyingConfig else { return }
     isAutoApplyingConfig = true
 
     DispatchQueue.main.async {
       do {
-        let outcome = try apply()
-        applyFailure = outcome.succeeded
-          ? nil
-          : Self.autoApplyStatusMessage(
-            written: outcome.written,
-            deploySucceeded: false
-          )
+        let succeeded = try host.applyKeyboardSettings(mode)
+        applyFailure = succeeded ? nil : Self.autoApplyStatusMessage(deploySucceeded: false)
       } catch {
         applyFailure = "应用失败，改动未生效，请查看诊断日志：\(error.localizedDescription)"
       }
       isAutoApplyingConfig = false
     }
-  }
-
-  private func refreshFuzzySnapshot() {
-    let current = OwlFuzzySnapshot.current()
-    fuzzySnapshot = current
-    fuzzyEnabledCount = current.enabledCount
   }
 
   private func startRerankStatusRefresh() {
@@ -940,7 +905,7 @@ struct OwlKeyboardPage: View {
   }
 
   private func rerankStatusLine(_ kind: OwlRerankModelKind) -> String {
-    guard OwlExperimentalPreferences.rerankEnabled(for: kind) else {
+    guard keyboard.rerankEnabled(for: kind) else {
       return "状态：已关闭"
     }
     if let runtime = rerankRuntimeStatuses[kind] {
@@ -980,7 +945,7 @@ struct OwlKeyboardPage: View {
   }
 
   private func rerankStatusValue(_ kind: OwlRerankModelKind) -> String {
-    guard OwlExperimentalPreferences.rerankEnabled(for: kind) else { return "disabled" }
+    guard keyboard.rerankEnabled(for: kind) else { return "disabled" }
     if let runtime = rerankRuntimeStatuses[kind] { return runtime.state }
     let descriptor = OwlRerankModelDescriptor.descriptor(for: kind)
     guard let url = descriptor.url(sharedSupportURL: Bundle.main.sharedSupportURL) else { return "unavailable" }
@@ -990,38 +955,24 @@ struct OwlKeyboardPage: View {
   }
 
   private func refreshFuzzySnapshotAndApplyIfNeeded() {
-    let previous = fuzzySnapshot
-    refreshFuzzySnapshot()
-    if fuzzySnapshot != previous {
-      applyFuzzyKeyboardSnapshot()
-    }
+    if keyboard.fuzzySnapshot != fuzzySnapshot { applyKeyboardSnapshot(.fuzzy) }
   }
 
-  static func autoApplyStatusMessage(
-    written: [String],
-    deploySucceeded: Bool
-  ) -> String {
-    let files = written.joined(separator: "、")
-    if deploySucceeded {
-      return files.isEmpty ? "配置已生效。" : "已生效：\(files)。"
-    }
+  static func autoApplyStatusMessage(deploySucceeded: Bool) -> String {
+    if deploySucceeded { return "配置已生效。" }
     return "应用失败，改动未生效，请查看诊断日志。"
   }
 
   // MARK: - Switch write path
 
-  /// The one write path for catalog switches: update the mirror, persist through the catalog,
+  /// The one write path for catalog switches: persist through the store,
   /// then re-apply the keyboard configuration when the row asks for it.
   func toggle(_ toggle: OwlKeyboardSwitch) {
-    setSwitch(toggle, !state[keyPath: toggle.row.mirror])
+    setSwitch(toggle, !keyboard[toggle])
   }
 
   func setSwitch(_ toggle: OwlKeyboardSwitch, _ value: Bool) {
-    let write = {
-      OwlSettingsActions.set(value, state: state, keyPath: toggle.row.mirror) {
-        OwlKeyboardSettingsCatalog.live.set(toggle, $0)
-      }
-    }
+    let write = { keyboard.set(toggle, value) }
     if toggle.row.reappliesConfiguration {
       persistAndApplyConfig(write)
     } else {
@@ -1035,24 +986,16 @@ struct OwlKeyboardPage: View {
 
   /// One UI switch over two catalog keys, so it is not a catalog row of its own.
   private func toggleCJKAlnumSpacing() {
-    OwlSettingsActions.toggle(state: state, keyPath: \.keyboardCJKAlnumSpacing) {
-      OwlKeyboardPreferences.cjkAlnumSpacing = $0
-      state.keyboardCJKEnglishSpacing = $0
-      state.keyboardCJKNumberSpacing = $0
-    }
+    keyboard.cjkAlnumSpacing.toggle()
   }
 
   private func toggleKeyboardRerank() {
-    OwlSettingsActions.toggle(state: state, keyPath: \.keyboardRerankEnabled) {
-      OwlExperimentalPreferences.keyboardRerankEnabled = $0
-    }
+    keyboard.keyboardRerankEnabled.toggle()
     rerankRuntimeStatuses = OwlRerankRuntimeStatusRegistry.shared.snapshot()
   }
 
   private func toggleSettledRerank() {
-    OwlSettingsActions.toggle(state: state, keyPath: \.settledRerankEnabled) {
-      OwlExperimentalPreferences.settledRerankEnabled = $0
-    }
+    keyboard.settledRerankEnabled.toggle()
     rerankRuntimeStatuses = OwlRerankRuntimeStatusRegistry.shared.snapshot()
   }
 }

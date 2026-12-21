@@ -162,21 +162,51 @@ final class EngineRuntime {
 
   // MARK: - Keyboard settings
 
-  /// Owns persistence and activation together; callers only choose the kind of edit.
-  /// `directory` overrides where the patches are written (tests); nil means `userDirectory`.
+  /// Execute the Rust-planned keyboard settings activation (`config` deploy or `fuzzy`
+  /// maintenance + join) and refresh style flags and idle live sessions.
+  @discardableResult
   func applyKeyboardSettings(
-    _ mode: OwlKeyboardSettingsApplication.Mode,
-    directory: URL? = nil
-  ) throws -> OwlKeyboardSettingsApplication.Outcome {
-    try OwlKeyboardSettingsApplication(
-      engine: engine,
-      directory: directory ?? userDirectory,
-      refresh: {
-        self.loadSettings()
-        MainActor.assumeIsolated { self.requestLiveSessionRefreshWhenIdle {} }
+    _ mode: OwlKeyboardApplyMode,
+    refresh: (() -> Void)? = nil
+  ) throws -> KeyboardApplyResult {
+    let plan: OwlAppCore.KeyboardApplication = OwlAppCore.required([
+      "operation": "keyboard_application",
+      "mode": mode == .config ? "config" : "fuzzy",
+      "recovery_pending": false
+    ])
+    guard !plan.blocked else {
+      throw OwlKeyboardApplyError.recoveryPending
+    }
+    let traceName: StaticString = mode == .config ? "deploy.fast.config" : "deploy.fast.fuzzy"
+    let trace = OwlLatencyTrace.begin(traceName)
+    let performance = OwlPerf.mark()
+    defer {
+      OwlPerf.since(performance, mode == .config ? "fastapply.config" : "fastapply.fuzzy")
+      OwlLatencyTrace.end(traceName, trace)
+    }
+    let onRefresh = refresh ?? {
+      self.loadSettings()
+      MainActor.assumeIsolated { _ = self.requestLiveSessionRefreshWhenIdle {} }
+    }
+    var succeeded = true
+    for effect in plan.effects {
+      switch effect {
+      case "deploy":
+        succeeded = engine.deployConfigFile("default.yaml", versionKey: "config_version")
+      case "maintenance":
+        succeeded = engine.startMaintenance(fullCheck: false)
+      case "join_if_succeeded":
+        if succeeded { engine.joinMaintenance() }
+      case "refresh":
+        onRefresh()
+      default:
+        preconditionFailure("Incompatible keyboard application plan")
       }
-    ).apply(mode: mode)
+    }
+    return KeyboardApplyResult(succeeded: succeeded)
   }
+
+  struct KeyboardApplyResult { let succeeded: Bool }
 
   // MARK: - Live sessions
 

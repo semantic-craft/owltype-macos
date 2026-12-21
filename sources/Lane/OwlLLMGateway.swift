@@ -1,40 +1,29 @@
 import Foundation
 
 enum OwlCloudPreferences {
-  static let enabledKey = "OwlCloudLaneEnabled"
-  static let modelKey = "OwlDeepSeekModel"
-  static let endpointKey = "OwlDeepSeekEndpoint"
-
-  static let defaultDeepSeekEndpoint = URL(string: "https://api.deepseek.com/chat/completions")!
-  static let defaultDeepSeekModel = "deepseek-flash"
+  static let enabledKey = OwlAISettingsStore.cloudEnabledKey
+  static let modelKey = OwlAISettingsStore.deepSeekModelKey
+  static let endpointKey = OwlAISettingsStore.deepSeekEndpointKey
+  static let defaultDeepSeekEndpoint = OwlAISettingsStore.defaultDeepSeekEndpoint
+  static let defaultDeepSeekModel = OwlAISettingsStore.defaultDeepSeekModel
 
   static var isEnabled: Bool {
-    get { OwlDefaults.standard.object(forKey: enabledKey) as? Bool ?? false }
-    set { OwlDefaults.standard.set(newValue, forKey: enabledKey) }
+    get { OwlAISettingsStore.live.cloudEnabled }
+    set { OwlAISettingsStore.live.cloudEnabled = newValue }
   }
 
   static var deepSeekModel: String {
-    get {
-      let stored = OwlDefaults.standard.string(forKey: modelKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
-      return canonicalDeepSeekModel(stored)
-    }
-    set { OwlDefaults.standard.set(canonicalDeepSeekModel(newValue), forKey: modelKey) }
+    get { OwlAISettingsStore.live.deepSeekModel }
+    set { OwlAISettingsStore.live.deepSeekModel = newValue }
   }
 
   static var deepSeekEndpoint: URL {
-    get {
-      guard let raw = OwlDefaults.standard.string(forKey: endpointKey),
-            let url = URL(string: raw),
-            url.scheme == "https" else {
-        return defaultDeepSeekEndpoint
-      }
-      return url
-    }
-    set { OwlDefaults.standard.set(newValue.absoluteString, forKey: endpointKey) }
+    get { OwlAISettingsStore.live.deepSeekEndpoint }
+    set { OwlAISettingsStore.live.deepSeekEndpoint = newValue }
   }
 
   static func canonicalDeepSeekModel(_ raw: String?) -> String {
-    OwlProviderCore.call("canonicalModel", ["model": raw ?? ""])
+    OwlAISettingsStore.canonicalDeepSeekModel(raw)
   }
 
   static func message(for error: Error) -> String {

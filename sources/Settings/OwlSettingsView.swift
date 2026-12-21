@@ -21,37 +21,9 @@
 import AppKit
 import SwiftUI
 
-/// Delegate-owned user-data actions exposed by the settings maintenance page.
-struct OwlSettingsUserDataActions {
-  let resetUserDict: () -> Void
-}
-
 struct OwlSettingsView: View {
-  @Bindable var state: OwlSettingsState
-
-  /// Tap a schema row → switch the active schema (`schema_id`). Wired to the
-  /// delegate's `selectSchema(_:)`.
-  let onSelectSchema: (String) -> Void
-  /// 应用配置改动 → delegate `deploy()` (the heavy full maintenance; 维护与诊断「重新部署」).
-  let onRedeploy: () -> Bool
-  /// 快捷片段变更 → refresh live sessions' host phrases without full engine shutdown.
-  let onTemplatesChanged: () -> Void
-  /// Track-2 config-only fast apply → shared settings application (deploy_config_file
-  /// + live reselect + replay; no engine shutdown). Used for 候选个数 / 键位 / 标点 / schema_list.
-  let onApplyKeyboardConfigFast: () throws -> OwlKeyboardSettingsApplication.Outcome
-  /// 模糊拼音 fast-ish apply → shared settings application (mtime-gated `fullCheck:false`
-  /// maintenance — rebuilds the affected schema prism, not octagram — + reselect + replay).
-  let onApplyFuzzyConfigFast: () throws -> OwlKeyboardSettingsApplication.Outcome
-  /// 迁移与重置 → delegate-owned user-data operations.
-  let userDataActions: OwlSettingsUserDataActions
-  /// 打开用户目录 → delegate `openDataFolder()`.
-  let onOpenDataFolder: () -> Void
-  /// 日志 → delegate `openLogFolder()`.
-  let onOpenLog: () -> Void
-  /// 欢迎与引导 → delegate `showOnboarding()`.
-  let onShowOnboarding: () -> Void
-  /// Candidate setting changed → refresh all live runtime consumers.
-  let onPanelPreferencesChanged: () -> Void
+  let session: OwlSettingsSession
+  let host: OwlSettingsHost
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -59,9 +31,9 @@ struct OwlSettingsView: View {
   @State private var isApplyingCandidatePageSize = false
   @State private var candidatePageSizeApplyStatus: String?
 
-  /// Active theme = the chosen skin (`皮肤外观` page). Writing `state.skin` re-skins the
+  /// Active theme = the chosen skin (`皮肤外观` page). Writing `host.panel.skin` re-skins the
   /// whole window. Shared palette/theme with the candidate panel.
-  private var theme: OwlCandidateTheme { state.skin.theme }
+  private var theme: OwlCandidateTheme { host.panel.skin.theme }
 
   /// Resolved palette for the window's active color scheme.
   private var palette: OwlCandidatePalette {
@@ -74,30 +46,12 @@ struct OwlSettingsView: View {
     } detail: {
       detail
     }
+    .defaultAppStorage(host.defaults)
     .navigationSplitViewStyle(.balanced)
     .background(windowBackground)
-    .animation(reduceMotion ? nil : .snappy(duration: 0.12), value: state.currentSchemaId)
-    .animation(reduceMotion ? nil : .snappy(duration: 0.15), value: state.skin)
+    .animation(reduceMotion ? nil : .snappy(duration: 0.12), value: session.currentSchemaId)
+    .animation(reduceMotion ? nil : .snappy(duration: 0.15), value: host.panel.skin)
     .accessibilityIdentifier(OwlAccessibilityID.Settings.window)
-    .onAppear {
-      // Delegate-free reseed so direct settings-view hosts and window reopen read the complete
-      // candidate appearance lifecycle from its module boundary.
-      OwlCandidatePanelSettings.live.seed(state)
-      state.candidateEmojiEnabled = OwlEmojiPreferences.candidateEmojiEnabled
-      state.quickPhraseCandidates = OwlKeyboardPreferences.quickPhraseCandidates
-      state.cloudEnabled = OwlCloudPreferences.isEnabled
-      state.cloudModel = OwlCloudPreferences.deepSeekModel
-      state.selectionMenuEnabled = OwlSelectionMenuPreferences.isEnabled
-      state.askAnythingSkillEnabled = OwlSelectionMenuPreferences.askEnabled
-      state.sourceVerificationSkillEnabled = OwlSelectionMenuPreferences.sourceVerificationEnabled
-      state.researchAssistSkillEnabled = OwlSelectionMenuPreferences.researchAssistEnabled
-      state.publishFormattingSkillEnabled = OwlSelectionMenuPreferences.publishFormattingEnabled
-      state.translationSkillEnabled = OwlSelectionMenuPreferences.translationEnabled
-      state.promptOptimizeSkillEnabled = OwlSelectionMenuPreferences.promptOptimizeEnabled
-      state.goalBriefSkillEnabled = OwlSelectionMenuPreferences.goalBriefEnabled
-      state.keyboardRerankEnabled = OwlExperimentalPreferences.keyboardRerankEnabled
-      state.settledRerankEnabled = OwlExperimentalPreferences.settledRerankEnabled
-    }
   }
 
   // MARK: - Sidebar
@@ -137,7 +91,7 @@ struct OwlSettingsView: View {
   }
 
   private var engineFooterText: String {
-    let version = state.engineVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+    let version = session.engineVersion.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !version.isEmpty else { return "Rust 引擎" }
     let prefix = "msime-rust-"
     if version.hasPrefix(prefix) {
@@ -161,8 +115,8 @@ struct OwlSettingsView: View {
 
   @ViewBuilder
   private func sidebarRow(_ page: OwlSettingsPage) -> some View {
-    let selected = page == state.selectedPage
-    Button { state.selectedPage = page } label: {
+    let selected = page == session.selectedPage
+    Button { session.selectedPage = page } label: {
       HStack(spacing: 10) {
         Image(systemName: page.symbol)
           .font(.system(size: 13, weight: .medium))
@@ -200,26 +154,20 @@ struct OwlSettingsView: View {
   @ViewBuilder
   private var detail: some View {
     Group {
-      switch state.selectedPage {
+      switch session.selectedPage {
       case .keyboard:
         OwlKeyboardPage(
-          state: state,
+          host: host,
           palette: palette,
           theme: theme,
-          reduceTransparency: reduceTransparency,
-          onSelectSchema: onSelectSchema,
-          onApplyKeyboardConfigFast: onApplyKeyboardConfigFast,
-          onApplyFuzzyConfigFast: onApplyFuzzyConfigFast
+          reduceTransparency: reduceTransparency
         )
       case .shortcuts:
         OwlKeyboardPage(
-          state: state,
+          host: host,
           palette: palette,
           theme: theme,
           reduceTransparency: reduceTransparency,
-          onSelectSchema: onSelectSchema,
-          onApplyKeyboardConfigFast: onApplyKeyboardConfigFast,
-          onApplyFuzzyConfigFast: onApplyFuzzyConfigFast,
           variant: .shortcuts
         )
       case .appearance:
@@ -231,7 +179,8 @@ struct OwlSettingsView: View {
           palette: palette,
           theme: theme,
           reduceTransparency: reduceTransparency,
-          onTemplatesChanged: onTemplatesChanged
+          defaults: host.defaults,
+          onTemplatesChanged: { host.perform(.templatesChanged) }
         )
       case .clipboard:
         OwlClipboardPage(
@@ -241,14 +190,14 @@ struct OwlSettingsView: View {
         )
       case .project:
         OwlSkillsPage(
-          state: state,
+          host: host,
           palette: palette,
           theme: theme,
           reduceTransparency: reduceTransparency
         )
       case .ai:
         OwlAIPage(
-          state: state,
+          host: host,
           palette: palette,
           theme: theme,
           reduceTransparency: reduceTransparency
@@ -261,11 +210,10 @@ struct OwlSettingsView: View {
         )
       case .skin:
         OwlSkinPage(
-          state: state,
+          host: host,
           palette: palette,
           theme: theme,
-          reduceTransparency: reduceTransparency,
-          onPanelPreferencesChanged: onPanelPreferencesChanged
+          reduceTransparency: reduceTransparency
         )
       case .diagnostics:
         OwlDiagnosticsPage(
@@ -275,7 +223,8 @@ struct OwlSettingsView: View {
         )
       case .about:
         OwlAboutPage(
-          state: state,
+          state: session,
+          host: host,
           palette: palette,
           theme: theme,
           reduceTransparency: reduceTransparency,
@@ -314,14 +263,14 @@ struct OwlSettingsView: View {
 
   private var schemaSection: some View {
     sectionCard(title: "方案切换") {
-      if state.schemas.isEmpty {
+      if session.schemas.isEmpty {
         Text("未找到已安装方案，请先应用配置改动。")
           .font(.system(size: 13))
           .foregroundStyle(palette.ink3)
           .frame(maxWidth: .infinity, alignment: .leading)
       } else {
         VStack(spacing: 6) {
-          ForEach(state.schemas) { schema in
+          ForEach(session.schemas) { schema in
             schemaRow(schema)
           }
         }
@@ -331,12 +280,12 @@ struct OwlSettingsView: View {
 
   @ViewBuilder
   private func schemaRow(_ schema: SchemaItem) -> some View {
-    let selected = schema.id == state.currentSchemaId
+    let selected = schema.id == session.currentSchemaId
     Button {
       OwlSettingsActions.selectSchemaRow(
         schema,
-        currentSchemaID: state.currentSchemaId,
-        onSelectSchema: onSelectSchema
+        currentSchemaID: session.currentSchemaId,
+        onSelectSchema: host.selectSchema
       )
     } label: {
       HStack(spacing: 10) {
@@ -381,12 +330,12 @@ struct OwlSettingsView: View {
           .frame(maxWidth: .infinity, alignment: .leading)
 
         actionButton(title: OwlInputMenuTitles.deploy, systemImage: "arrow.triangle.2.circlepath", accessibilityID: OwlAccessibilityID.About.deploy) {
-          _ = onRedeploy()
+          host.perform(.redeploy)
         }
-        actionButton(title: OwlInputMenuTitles.resetUserDict, systemImage: "trash", accessibilityID: OwlAccessibilityID.About.resetUserDict, action: userDataActions.resetUserDict)
-        actionButton(title: OwlInputMenuTitles.configFolder, systemImage: "folder", accessibilityID: OwlAccessibilityID.About.configFolder, action: onOpenDataFolder)
-        actionButton(title: OwlInputMenuTitles.logs, systemImage: "doc.text.magnifyingglass", accessibilityID: OwlAccessibilityID.About.logs, action: onOpenLog)
-        actionButton(title: OwlInputMenuTitles.onboarding, systemImage: "sparkles", accessibilityID: OwlAccessibilityID.About.onboarding, action: onShowOnboarding)
+        actionButton(title: OwlInputMenuTitles.resetUserDict, systemImage: "trash", accessibilityID: OwlAccessibilityID.About.resetUserDict, action: { host.perform(.resetUserDict) })
+        actionButton(title: OwlInputMenuTitles.configFolder, systemImage: "folder", accessibilityID: OwlAccessibilityID.About.configFolder, action: { host.perform(.openDataFolder) })
+        actionButton(title: OwlInputMenuTitles.logs, systemImage: "doc.text.magnifyingglass", accessibilityID: OwlAccessibilityID.About.logs, action: { host.perform(.openLogFolder) })
+        actionButton(title: OwlInputMenuTitles.onboarding, systemImage: "sparkles", accessibilityID: OwlAccessibilityID.About.onboarding, action: { host.perform(.showOnboarding) })
       }
     }
   }
@@ -451,78 +400,48 @@ struct OwlSettingsView: View {
   /// config_file apply (`onApplyKeyboardConfigFast`) — effective immediately, no full `deploy()`.
   private var candidateDisplaySection: some View {
     let orientationBinding = Binding(
-      get: { state.panelOrientation },
-      set: { newValue in
-        OwlCandidatePanelSettings.live.edit(
-          .orientation(newValue), state: state, onChange: onPanelPreferencesChanged)
-      }
+      get: { host.panel.orientation },
+      set: { host.editPanel(.orientation($0)) }
     )
     let fontSelectionBinding = Binding(
-      get: { state.candidateFont.selection },
-      set: { newValue in
-        OwlCandidatePanelSettings.live.edit(
-          .font(newValue), state: state, onChange: onPanelPreferencesChanged)
-      }
+      get: { host.panel.candidateFont.selection },
+      set: { host.editPanel(.font($0)) }
     )
     let fontSizeBinding = Binding(
-      get: { state.panelFontSize },
-      set: { newValue in
-        OwlCandidatePanelSettings.live.edit(
-          .size(newValue), state: state, onChange: onPanelPreferencesChanged)
-      }
+      get: { host.panel.size },
+      set: { host.editPanel(.size($0)) }
     )
     let animationsBinding = Binding(
-      get: { state.panelAnimationsEnabled },
-      set: { newValue in
-        OwlCandidatePanelSettings.live.edit(
-          .animationsEnabled(newValue), state: state, onChange: onPanelPreferencesChanged)
-      }
+      get: { host.panel.animationsEnabled },
+      set: { host.editPanel(.animationsEnabled($0)) }
     )
     let showPreeditBinding = Binding(
-      get: { state.panelShowPreedit },
-      set: { newValue in
-        OwlCandidatePanelSettings.live.edit(
-          .showPreedit(newValue), state: state, onChange: onPanelPreferencesChanged)
-      }
+      get: { host.panel.showPreedit },
+      set: { host.editPanel(.showPreedit($0)) }
     )
     let pageSizeBinding = Binding(
-      get: { state.candidatePageSize },
+      get: { host.keyboard.pageSize },
       set: { persistAndApplyCandidatePageSize($0) }
     )
     let inlineCandidateBinding = Binding(
-      get: { state.panelInlineCandidate },
-      set: { newValue in
-        OwlCandidatePanelSettings.live.edit(
-          .inlineCandidate(newValue), state: state, onChange: onPanelPreferencesChanged)
-      }
+      get: { host.panel.inlineCandidate },
+      set: { host.editPanel(.inlineCandidate($0)) }
     )
     let showPagingBinding = Binding(
-      get: { state.panelShowPaging },
-      set: { newValue in
-        OwlCandidatePanelSettings.live.edit(
-          .showPaging(newValue), state: state, onChange: onPanelPreferencesChanged)
-      }
+      get: { host.panel.showPaging },
+      set: { host.editPanel(.showPaging($0)) }
     )
     let notificationsBinding = Binding(
-      get: { state.panelShowNotificationsWhen },
-      set: { newValue in
-        OwlCandidatePanelSettings.live.edit(
-          .showNotificationsWhen(newValue), state: state, onChange: onPanelPreferencesChanged)
-      }
+      get: { host.panel.showNotificationsWhen },
+      set: { host.editPanel(.showNotificationsWhen($0)) }
     )
     let candidateFormatBinding = Binding(
-      get: { state.panelCandidateFormat },
-      set: { newValue in
-        OwlCandidatePanelSettings.live.edit(
-          .candidateFormat(newValue), state: state, onChange: onPanelPreferencesChanged)
-      }
+      get: { host.panel.candidateFormat },
+      set: { host.editPanel(.candidateFormat($0)) }
     )
     let scrollRowsBinding = Binding(
-      get: { state.panelScrollRows },
-      set: { newValue in
-        OwlCandidatePanelSettings.live.edit(
-          .scrollRows(newValue), state: state, onChange: onPanelPreferencesChanged)
-      }
+      get: { host.panel.scrollRows },
+      set: { host.editPanel(.scrollRows($0)) }
     )
     return sectionCard(title: "候选显示") {
       VStack(alignment: .leading, spacing: 12) {
@@ -540,7 +459,7 @@ struct OwlSettingsView: View {
           Text("横排显示单行候选，竖排显示纵向列表。多行在翻页后显示多页候选，上方保留上一页，下方显示后续页，各列对齐。点击候选区的展开箭头可临时切换为列表。")
             .font(.system(size: 11))
             .foregroundStyle(palette.ink3)
-          if state.panelOrientation == .scroll {
+          if host.panel.orientation == .scroll {
             OwlSegmentedControl(
               selection: scrollRowsBinding,
               options: [("跟 1 页", 1), ("跟 2 页", 2), ("跟 3 页", 3), ("跟 4 页", 4)],
@@ -565,10 +484,10 @@ struct OwlSettingsView: View {
             accessibilityID: OwlAccessibilityID.Appearance.font,
             segmentID: { OwlAccessibilityID.Appearance.fontOption($0.rawValue) }
           )
-          if state.candidateFont.unavailableSelection == .notoSerifSC {
+          if host.panel.candidateFont.unavailableSelection == .notoSerifSC {
             notoSerifSCDownloadPrompt
           }
-          if state.candidateFont.unavailableSelection == .mapleMono {
+          if host.panel.candidateFont.unavailableSelection == .mapleMono {
             mapleMonoDownloadPrompt
           }
         }
@@ -697,9 +616,7 @@ struct OwlSettingsView: View {
 
   private func persistAndApplyCandidatePageSize(_ value: Int) {
     guard !isApplyingCandidatePageSize else { return }
-    OwlSettingsActions.set(value, state: state, keyPath: \.candidatePageSize) {
-      OwlKeyboardPreferences.pageSize = $0
-    }
+    host.keyboard.pageSize = value
     applyCandidatePageSize()
   }
 
@@ -711,11 +628,8 @@ struct OwlSettingsView: View {
     DispatchQueue.main.async {
       do {
         // Saving and activation belong to the shared settings application.
-        let outcome = try onApplyKeyboardConfigFast()
-        candidatePageSizeApplyStatus = Self.candidatePageSizeApplyStatusMessage(
-          written: outcome.written,
-          deploySucceeded: outcome.succeeded
-        )
+        let succeeded = try host.applyKeyboardSettings(.config)
+        candidatePageSizeApplyStatus = Self.candidatePageSizeApplyStatusMessage(deploySucceeded: succeeded)
       } catch {
         candidatePageSizeApplyStatus = "应用失败，候选个数未生效，请查看诊断日志：\(error.localizedDescription)"
       }
@@ -723,21 +637,15 @@ struct OwlSettingsView: View {
     }
   }
 
-  static func candidatePageSizeApplyStatusMessage(
-    written: [String],
-    deploySucceeded: Bool
-  ) -> String {
-    let files = written.joined(separator: "、")
-    if deploySucceeded {
-      return files.isEmpty ? "候选个数已生效。" : "候选个数已生效：\(files)。"
-    }
+  static func candidatePageSizeApplyStatusMessage(deploySucceeded: Bool) -> String {
+    if deploySucceeded { return "候选个数已生效。" }
     return "应用失败，候选个数未生效，请查看诊断日志。"
   }
 
   // MARK: - Status line
 
   private var statusLine: some View {
-    Text(state.statusMessage)
+    Text(session.statusMessage)
       .font(.system(size: 12))
       .foregroundStyle(palette.ink2)
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -748,7 +656,7 @@ struct OwlSettingsView: View {
           .fill(palette.card2)
       }
       .accessibilityIdentifier(OwlAccessibilityID.Settings.statusLine)
-      .accessibilityValue(state.statusMessage)
+      .accessibilityValue(session.statusMessage)
   }
 
   // MARK: - Shared chrome

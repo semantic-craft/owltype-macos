@@ -612,6 +612,13 @@
       "reason": "Native DTOs, UI and URLSession/Keychain/preferences/filesystem effects; provider_store/provider_wire/provider_search and owned Rust sessions own provider rules, protocol and transactions"
     },
     {
+      "path": "sources/Settings/OwlAISettingsStore.swift",
+      "role": "adapter",
+      "target": "Swift",
+      "issue": null,
+      "reason": "Observable AI preference IO with Rust provider model normalization"
+    },
+    {
       "path": "sources/Settings/OwlAgentPage.swift",
       "role": "native",
       "target": "Swift",
@@ -654,27 +661,6 @@
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/Settings/OwlEmojiPreferences.swift",
-      "role": "adapter",
-      "target": "Swift",
-      "issue": null,
-      "reason": "Raw UserDefaults IO using the Rust auxiliary preference default"
-    },
-    {
-      "path": "sources/Settings/OwlExperimentalPreferences.swift",
-      "role": "adapter",
-      "target": "Swift",
-      "issue": null,
-      "reason": "Raw preference IO, model DTOs and synchronized Rust model-status handle; catalog metadata and status state live in Rust"
-    },
-    {
-      "path": "sources/Settings/OwlFuzzyPreferences.swift",
-      "role": "adapter",
-      "target": "Swift",
-      "issue": null,
-      "reason": "Raw UserDefaults IO and native snapshot binding; defaults and engine bitmask are Rust-owned"
-    },
-    {
       "path": "sources/Settings/OwlFuzzySheet.swift",
       "role": "native",
       "target": "Swift",
@@ -703,25 +689,11 @@
       "reason": "SwiftUI controls, native model-file facts and status presentation; invokes Rust-owned settings and application plans"
     },
     {
-      "path": "sources/Settings/OwlKeyboardPreferences.swift",
+      "path": "sources/Settings/OwlKeyboardSettings.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
-      "reason": "UserDefaults keyboard settings adapter and schema options mapping; commit spacing transformation algorithm (OwlCommitTransform) and keyboard normalization are Rust-owned"
-    },
-    {
-      "path": "sources/Settings/OwlKeyboardSettingsApplication.swift",
-      "role": "adapter",
-      "target": "Swift",
-      "issue": null,
-      "reason": "Native engine-effect executor for the Rust application plan; recovery fact capture and native diagnostics"
-    },
-    {
-      "path": "sources/Settings/OwlKeyboardSettingsCatalog.swift",
-      "role": "adapter",
-      "target": "Swift",
-      "issue": null,
-      "reason": "Native key-path bindings, raw UserDefaults IO and cached projection of the Rust catalog"
+      "reason": "Observable keyboard, fuzzy and rerank preferences backed by the Rust catalog and normalization rules"
     },
     {
       "path": "sources/Settings/OwlOnboardingPractice.swift",
@@ -787,18 +759,18 @@
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
+      "path": "sources/Settings/OwlSettingsHost.swift",
+      "role": "adapter",
+      "target": "Swift",
+      "issue": null,
+      "reason": "Native window session and settings runtime actions"
+    },
+    {
       "path": "sources/Settings/OwlSettingsPages.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
-    },
-    {
-      "path": "sources/Settings/OwlSettingsState.swift",
-      "role": "adapter",
-      "target": "Swift",
-      "issue": null,
-      "reason": "SwiftUI observable settings state and UI event coordinator adapter; settings schema validation, quick-send edits and configuration plans are Rust-owned"
     },
     {
       "path": "sources/Settings/OwlSettingsView.swift",
@@ -820,6 +792,13 @@
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
+    },
+    {
+      "path": "sources/Settings/OwlSkillsSettingsStore.swift",
+      "role": "adapter",
+      "target": "Swift",
+      "issue": null,
+      "reason": "Observable selection menu and skill preference IO"
     },
     {
       "path": "sources/Settings/OwlSkinPage.swift",

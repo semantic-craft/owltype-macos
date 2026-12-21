@@ -112,52 +112,32 @@ extension OwlAppCore {
     let pageSize: Int
     let preferredSchemaID: String
   }
-  private struct RawKeyboard: Equatable, Sendable {
-    let inputMethod: String?
-    let wubiScheme: String?
-    let doublePinyin: String?
-    let candidateMode: String?
-    let pageSize: Int
-    var payload: [String: Any] {
-      ["inputMethod": inputMethod as Any? ?? NSNull(), "wubiScheme": wubiScheme as Any? ?? NSNull(),
-       "doublePinyin": doublePinyin as Any? ?? NSNull(), "candidateMode": candidateMode as Any? ?? NSNull(),
-       "pageSize": pageSize]
-    }
-  }
-  // The host caches a value projection, not a second policy. External defaults writes are
-  // visible on the next read, without decoding a JSON response for each setting or keystroke.
-  private static let keyboardCache = OSAllocatedUnfairLock<(raw: RawKeyboard, effective: EffectiveKeyboard)?>(initialState: nil)
-  static var effectiveKeyboard: EffectiveKeyboard {
-    let defaults = OwlDefaults.standard
-    let raw = RawKeyboard(inputMethod: defaults.string(forKey: "OwlKeyboardInputMethod"),
-                          wubiScheme: defaults.string(forKey: "OwlKeyboardWubiScheme"),
-                          doublePinyin: defaults.string(forKey: "OwlKeyboardDoublePinyin"),
-                          candidateMode: defaults.string(forKey: "OwlKeyboardWubiCandidateMode"),
-                          pageSize: defaults.integer(forKey: "OwlKeyboardPageSize"))
-    let cached = keyboardCache.withLock { cache -> EffectiveKeyboard? in
-      guard let cache, cache.raw == raw else { return nil }
-      return cache.effective
-    }
-    if let cached { return cached }
 
-    let value: EffectiveKeyboard = required(["operation": "keyboard_effective", "raw": raw.payload])
-    keyboardCache.withLock { $0 = (raw, value) }
-    return value
+  static func resolveEffectiveKeyboard(
+    inputMethod: String?,
+    wubiScheme: String?,
+    doublePinyin: String?,
+    candidateMode: String?,
+    pageSize: Int
+  ) -> EffectiveKeyboard {
+    required([
+      "operation": "keyboard_effective",
+      "raw": [
+        "inputMethod": inputMethod as Any? ?? NSNull(),
+        "wubiScheme": wubiScheme as Any? ?? NSNull(),
+        "doublePinyin": doublePinyin as Any? ?? NSNull(),
+        "candidateMode": candidateMode as Any? ?? NSNull(),
+        "pageSize": pageSize
+      ]
+    ])
   }
 
-  private static let fuzzyCache = OSAllocatedUnfairLock<(snapshot: OwlFuzzySnapshot, mask: UInt32)?>(initialState: nil)
   static func fuzzyMask(_ snapshot: OwlFuzzySnapshot) -> UInt32 {
-    let cached = fuzzyCache.withLock { cache -> UInt32? in
-      guard let cache, cache.snapshot == snapshot else { return nil }
-      return cache.mask
-    }
-    if let cached { return cached }
+    OwlKeyboardSettings.live.fuzzyMask(for: snapshot)
+  }
 
-    let mask: UInt32 = required(["operation": "keyboard_fuzzy_mask", "values":
-      [snapshot.zhz, snapshot.chc, snapshot.shs, snapshot.nl, snapshot.rl, snapshot.fh,
-       snapshot.anang, snapshot.eneng, snapshot.ining]])
-    fuzzyCache.withLock { $0 = (snapshot, mask) }
-    return mask
+  static func resolveFuzzyMask(_ snapshot: OwlFuzzySnapshot) -> UInt32 {
+    required(["operation": "keyboard_fuzzy_mask", "values": snapshot.orderedValues])
   }
 
   struct KeyboardSelection: Decodable { let schema: String? }

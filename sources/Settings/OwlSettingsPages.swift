@@ -29,7 +29,8 @@ import SwiftUI
 /// `OwlSettingsView`'s v0.2.x section builders verbatim (same callbacks/state),
 /// rather than duplicating the button chrome.
 struct OwlAboutPage: View {
-  @Bindable var state: OwlSettingsState
+  let state: OwlSettingsSession
+  let host: OwlSettingsHost
   let palette: OwlCandidatePalette
   let theme: OwlCandidateTheme
   let reduceTransparency: Bool
@@ -90,8 +91,8 @@ struct OwlAboutPage: View {
         .font(.system(size: 14))
         .foregroundStyle(palette.ink)
       Spacer(minLength: 8)
-      Button("检查更新") { NSApp.owlAppDelegate.checkForUpdates() }
-        .disabled(!NSApp.owlAppDelegate.updateController.updater.canCheckForUpdates)
+      Button("检查更新") { host.perform(.checkForUpdates) }
+        .disabled(!host.canCheckForUpdates())
         .accessibilityIdentifier(OwlAccessibilityID.About.checkForUpdates)
     }
     .padding(.vertical, 8)

@@ -21,14 +21,12 @@ import Foundation
 
 /// 任意提问「联网搜索」总开关。默认 **关**（opt-in）：开启后这一问会发给 DeepSeek 的联网搜索工具。
 enum OwlAskWebSearchSettings {
-  static let key = "OwlAskWebSearchEnabled"
+  static let key = OwlAISettingsStore.askWebSearchEnabledKey
 
-  /// Default false — a user must explicitly opt in before any question reaches a search tool.
   static var isEnabled: Bool {
-    get { OwlDefaults.standard.object(forKey: key) as? Bool ?? false }
-    set { OwlDefaults.standard.set(newValue, forKey: key) }
+    get { OwlAISettingsStore.live.askWebSearchEnabled }
+    set { OwlAISettingsStore.live.askWebSearchEnabled = newValue }
   }
-
 }
 
 // MARK: - Resolved route

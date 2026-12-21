@@ -1118,7 +1118,7 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     defer { OwlKeyboardPreferences.pageSize = previousPageSize }
     let previousSession = try XCTUnwrap(controller.engineSession)
     OwlKeyboardPreferences.pageSize = 3
-    let applied = try delegate.runtime.applyKeyboardSettings(.config, directory: root)
+    let applied = try delegate.runtime.applyKeyboardSettings(.config)
     XCTAssertTrue(applied.succeeded)
     XCTAssertTrue(previousSession.isValid, "A composing session remains live until idle")
     XCTAssertTrue(controller.engineSession === previousSession)
@@ -1135,10 +1135,8 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     clear(client)
     try type("nihao", into: controller, client: client)
     let selectionSession = try XCTUnwrap(controller.engineSession)
-    let state = OwlSettingsState()
-    state.keyboardDoublePinyin = OwlKeyboardPreferences.doublePinyin
-    OwlSettingsActions.selectInputMethod(.doublePinyin, state: state, applyConfig: {
-      do { _ = try delegate.runtime.applyKeyboardSettings(.config, directory: root) }
+    OwlKeyboardSettings.live.selectInputMethod(.doublePinyin, applyConfig: {
+      do { _ = try delegate.runtime.applyKeyboardSettings(.config) }
       catch { XCTFail("Applying settings failed: \(error)") }
     }, onSelectSchema: { delegate.selectSettingsSchema($0) })
     XCTAssertEqual(selectionSession.input(), "nihao", "Changing the scheme must preserve the active composition")

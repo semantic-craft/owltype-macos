@@ -14,13 +14,10 @@ import SwiftUI
 /// Skin selection: a 2-column grid of the 皮肤 cards + a 明暗 segment (the candidate
 /// panel's appearance mode, the same preference surfaced on 候选窗外观).
 struct OwlSkinPage: View {
-  @Bindable var state: OwlSettingsState
+  let host: OwlSettingsHost
   let palette: OwlCandidatePalette
   let theme: OwlCandidateTheme
   let reduceTransparency: Bool
-  /// Refresh a currently-visible candidate panel immediately, exactly like the 候选窗外观 page —
-  /// without it a skin / 明暗 change only takes effect on the next composition.
-  var onPanelPreferencesChanged: () -> Void = {}
 
   var body: some View {
     ScrollView {
@@ -46,10 +43,9 @@ struct OwlSkinPage: View {
   }
 
   private func skinCardCell(_ skin: OwlSkin) -> some View {
-    let selected = skin == state.skin
+    let selected = skin == host.panel.skin
     return Button {
-      OwlCandidatePanelSettings.live.edit(
-        .skin(skin), state: state, onChange: onPanelPreferencesChanged)
+      host.editPanel(.skin(skin))
     } label: {
       HStack(spacing: 12) {
         RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -93,11 +89,8 @@ struct OwlSkinPage: View {
   /// 明暗: the candidate panel's appearance mode, edited through the appearance lifecycle module.
   private var appearanceCard: some View {
     let binding = Binding(
-      get: { state.panelAppearance },
-      set: { newValue in
-        OwlCandidatePanelSettings.live.edit(
-          .appearance(newValue), state: state, onChange: onPanelPreferencesChanged)
-      }
+      get: { host.panel.appearance },
+      set: { host.editPanel(.appearance($0)) }
     )
     return SettingsCard(title: "明暗", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
       VStack(alignment: .leading, spacing: 8) {

@@ -45,14 +45,14 @@ final class OwlAICandidateTests: XCTestCase {
     XCTAssertFalse(OwlAICandidatePreferences.jevDiscriminativeRerankEnabled)
   }
 
-  func testSettingsStateMirrorsPreferences() {
-    let state = OwlSettingsState()
+  func testSettingsStoreReflectsLivePreferences() {
+    let state = OwlAISettingsStore.live
     XCTAssertFalse(state.aiAssociationEnabled)
     XCTAssertFalse(state.aiEnglishCandidateEnabled)
     XCTAssertFalse(state.jevDiscriminativeRerankEnabled)
 
     OwlAICandidatePreferences.aiAssociationEnabled = true
-    let updated = OwlSettingsState()
+    let updated = OwlAISettingsStore.live
     XCTAssertTrue(updated.aiAssociationEnabled)
   }
 

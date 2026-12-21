@@ -44,7 +44,6 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
   func testAppearanceFieldsEditPersistReseedSnapshotAndApplyToObservablePanel() {
     let catalog = AppearanceLifecycleFontCatalog(["Noto Serif CJK SC"])
     let settings = OwlCandidatePanelSettings(defaults: defaults, fontCatalog: catalog)
-    let editingState = OwlSettingsState()
     let panelState = CandidatePanelState()
     var appliedAppearance: NSAppearance?
     var applyCount = 0
@@ -57,19 +56,19 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
       applyCount += 1
     }
 
-    settings.edit(.appearance(.dark), state: editingState, onChange: applyRuntimeSnapshot)
-    settings.edit(.skin(.wuda), state: editingState, onChange: applyRuntimeSnapshot)
-    settings.edit(.font(.notoSerifSC), state: editingState, onChange: applyRuntimeSnapshot)
-    settings.edit(.animationsEnabled(false), state: editingState, onChange: applyRuntimeSnapshot)
+    settings.edit(.appearance(.dark), onChange: applyRuntimeSnapshot)
+    settings.edit(.skin(.wuda), onChange: applyRuntimeSnapshot)
+    settings.edit(.font(.notoSerifSC), onChange: applyRuntimeSnapshot)
+    settings.edit(.animationsEnabled(false), onChange: applyRuntimeSnapshot)
 
     let expectedFont = OwlCandidateFont(
       selection: .notoSerifSC,
       resolution: .installedFamily("Noto Serif CJK SC")
     )
-    XCTAssertEqual(editingState.panelAppearance, .dark)
-    XCTAssertEqual(editingState.skin, .wuda)
-    XCTAssertEqual(editingState.candidateFont, expectedFont)
-    XCTAssertFalse(editingState.panelAnimationsEnabled)
+    XCTAssertEqual(settings.appearance, .dark)
+    XCTAssertEqual(settings.skin, .wuda)
+    XCTAssertEqual(settings.candidateFont, expectedFont)
+    XCTAssertFalse(settings.animationsEnabled)
     XCTAssertEqual(defaults.string(forKey: "OwlPanelAppearance"), OwlPanelAppearance.dark.rawValue)
     XCTAssertEqual(defaults.string(forKey: "OwlSkin"), OwlSkin.wuda.rawValue)
     XCTAssertEqual(defaults.string(forKey: "OwlPanelFontDesign"), OwlCandidateFontSelection.notoSerifSC.rawValue)
@@ -82,12 +81,12 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
     XCTAssertEqual(appliedAppearance?.name, .darkAqua)
     XCTAssertEqual(applyCount, 4, "every edit must trigger one immediate runtime apply")
 
-    let reopenedState = OwlSettingsState()
-    settings.seed(reopenedState)
-    XCTAssertEqual(reopenedState.panelAppearance, .dark)
+    settings.refresh()
+    let reopenedState = settings
+    XCTAssertEqual(reopenedState.appearance, .dark)
     XCTAssertEqual(reopenedState.skin, .wuda)
     XCTAssertEqual(reopenedState.candidateFont, expectedFont)
-    XCTAssertFalse(reopenedState.panelAnimationsEnabled)
+    XCTAssertFalse(reopenedState.animationsEnabled)
 
     let restartedSettings = OwlCandidatePanelSettings(defaults: defaults, fontCatalog: catalog)
     let restartedRuntime = restartedSettings.snapshot()
@@ -124,8 +123,7 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
     XCTAssertEqual(snapshot.font, .systemDefault)
     XCTAssertTrue(snapshot.animationsEnabled)
 
-    let editingState = OwlSettingsState()
-    settings.edit(.appearance(.system), state: editingState, onChange: {})
+    settings.edit(.appearance(.system))
     let panelState = CandidatePanelState()
     var appliedAppearance = NSAppearance(named: .darkAqua)
     settings.apply(settings.snapshot(), to: panelState) {
@@ -135,7 +133,7 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
     XCTAssertEqual(panelState.appearance, .system)
     XCTAssertNil(appliedAppearance, "following the system must clear a previously forced appearance")
 
-    settings.edit(.appearance(.light), state: editingState, onChange: {})
+    settings.edit(.appearance(.light))
     settings.apply(settings.snapshot(), to: panelState) {
       appliedAppearance = $0
     }
@@ -148,10 +146,9 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
       defaults: defaults,
       fontCatalog: AppearanceLifecycleFontCatalog([])
     )
-    let editingState = OwlSettingsState()
     let panelState = CandidatePanelState()
 
-    settings.edit(.animationsEnabled(true), state: editingState) {
+    settings.edit(.animationsEnabled(true)) {
       settings.apply(settings.snapshot(), to: panelState)
     }
 
@@ -402,21 +399,9 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
     onboarding.close()
 
     let settings = OwlSettingsWindow()
-    let firstState = OwlSettingsState()
+    let firstState = OwlSettingsSession()
     firstState.schemas = [SchemaItem(id: "rime_ice", name: "雾凇拼音")]
-    settings.show(
-      state: firstState,
-      onSelectSchema: { _ in },
-      onRedeploy: { true },
-      onTemplatesChanged: {},
-      onApplyKeyboardConfigFast: { .init(written: [], succeeded: true) },
-      onApplyFuzzyConfigFast: { .init(written: [], succeeded: true) },
-      userDataActions: .init(resetUserDict: {}),
-      onOpenDataFolder: {},
-      onOpenLog: {},
-      onShowOnboarding: {},
-      onPanelPreferencesChanged: {}
-    )
+    settings.show(session: firstState, host: .stub())
     XCTAssertNotNil(settings.window?.contentView)
     XCTAssertTrue(settings.restoreIfOpen(selectedPage: .ai))
     XCTAssertEqual(firstState.selectedPage, .ai)
@@ -425,21 +410,9 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
     XCTAssertNil(settings.window?.contentView, "closing settings must detach its SwiftUI hosting view")
     XCTAssertFalse(settings.restoreIfOpen(), "closed settings window must not report as open")
 
-    let secondState = OwlSettingsState()
+    let secondState = OwlSettingsSession()
     secondState.schemas = [SchemaItem(id: "rime_ice", name: "雾凇拼音")]
-    settings.show(
-      state: secondState,
-      onSelectSchema: { _ in },
-      onRedeploy: { true },
-      onTemplatesChanged: {},
-      onApplyKeyboardConfigFast: { .init(written: [], succeeded: true) },
-      onApplyFuzzyConfigFast: { .init(written: [], succeeded: true) },
-      userDataActions: .init(resetUserDict: {}),
-      onOpenDataFolder: {},
-      onOpenLog: {},
-      onShowOnboarding: {},
-      onPanelPreferencesChanged: {}
-    )
+    settings.show(session: secondState, host: .stub())
     XCTAssertNotNil(settings.window?.contentView, "reopening settings must reattach its content view")
     XCTAssertTrue(settings.restoreIfOpen(selectedPage: .keyboard))
     XCTAssertEqual(secondState.selectedPage, .keyboard)
@@ -451,21 +424,9 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
     let window = try XCTUnwrap(settings.window)
     XCTAssertTrue(window.styleMask.contains(.miniaturizable))
 
-    let state = OwlSettingsState()
+    let state = OwlSettingsSession()
     state.schemas = [SchemaItem(id: "rime_ice", name: "雾凇拼音")]
-    settings.show(
-      state: state,
-      onSelectSchema: { _ in },
-      onRedeploy: { true },
-      onTemplatesChanged: {},
-      onApplyKeyboardConfigFast: { .init(written: [], succeeded: true) },
-      onApplyFuzzyConfigFast: { .init(written: [], succeeded: true) },
-      userDataActions: .init(resetUserDict: {}),
-      onOpenDataFolder: {},
-      onOpenLog: {},
-      onShowOnboarding: {},
-      onPanelPreferencesChanged: {}
-    )
+    settings.show(session: state, host: .stub())
     defer { settings.close() }
 
     let initialContentView = try XCTUnwrap(window.contentView)

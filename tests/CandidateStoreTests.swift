@@ -250,42 +250,14 @@ final class OwlModernUISmokeTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(panelSize.width, 196)
     XCTAssertGreaterThan(panelSize.height, 0)
 
-    let settingsState = OwlSettingsState()
+    let settingsState = OwlSettingsSession()
     settingsState.schemas = [SchemaItem(id: "rime_ice", name: "雾凇拼音")]
-    let settingsSize = fittingSize(of: OwlSettingsView(
-      state: settingsState,
-      onSelectSchema: { _ in },
-      onRedeploy: { true },
-      onTemplatesChanged: {},
-      onApplyKeyboardConfigFast: { .init(written: [], succeeded: true) },
-      onApplyFuzzyConfigFast: { .init(written: [], succeeded: true) },
-      userDataActions: .init(
-        resetUserDict: {}
-      ),
-      onOpenDataFolder: {},
-      onOpenLog: {},
-      onShowOnboarding: {},
-      onPanelPreferencesChanged: {}
-    ))
+    let settingsSize = fittingSize(of: OwlSettingsView(session: settingsState, host: .stub()))
     XCTAssertGreaterThan(settingsSize.width, 0)
     XCTAssertGreaterThan(settingsSize.height, 0)
 
     settingsState.selectedPage = .ai
-    let aiSettingsSize = fittingSize(of: OwlSettingsView(
-      state: settingsState,
-      onSelectSchema: { _ in },
-      onRedeploy: { true },
-      onTemplatesChanged: {},
-      onApplyKeyboardConfigFast: { .init(written: [], succeeded: true) },
-      onApplyFuzzyConfigFast: { .init(written: [], succeeded: true) },
-      userDataActions: .init(
-        resetUserDict: {}
-      ),
-      onOpenDataFolder: {},
-      onOpenLog: {},
-      onShowOnboarding: {},
-      onPanelPreferencesChanged: {}
-    ))
+    let aiSettingsSize = fittingSize(of: OwlSettingsView(session: settingsState, host: .stub()))
     XCTAssertGreaterThan(aiSettingsSize.width, 0)
     XCTAssertGreaterThan(aiSettingsSize.height, 0)
 
@@ -443,16 +415,14 @@ final class OwlCandidateDisplayTests: XCTestCase {
 
   func testPanelDisplayPrefsDefaultsAndRoundTrip() {
     let settings = OwlCandidatePanelSettings.live
-    let state = OwlSettingsState()
     // Defaults.
     XCTAssertEqual(settings.snapshot().orientation, .vertical)
-    settings.seed(state)
-    XCTAssertEqual(state.candidateFont.selection, .default)
+    XCTAssertEqual(settings.candidateFont.selection, .default)
     XCTAssertTrue(settings.snapshot().animationsEnabled)
     // Round-trip.
-    settings.edit(.orientation(.horizontal), state: state, onChange: {})
-    settings.edit(.font(.mapleMono), state: state, onChange: {})
-    settings.edit(.animationsEnabled(false), state: state, onChange: {})
+    settings.edit(.orientation(.horizontal))
+    settings.edit(.font(.mapleMono))
+    settings.edit(.animationsEnabled(false))
     XCTAssertEqual(settings.snapshot().orientation, .horizontal)
     XCTAssertEqual(settings.snapshot().font.selection, .mapleMono)
     XCTAssertFalse(settings.snapshot().animationsEnabled)
@@ -462,10 +432,9 @@ final class OwlCandidateDisplayTests: XCTestCase {
   /// 越界值）；老用户存过的 1/2 落在新区间内原样生效。
   func testScrollRowsDefaultAndClamp() {
     let settings = OwlCandidatePanelSettings.live
-    let state = OwlSettingsState()
     OwlDefaults.standard.removeObject(forKey: "OwlPanelPreviewRows")
     XCTAssertEqual(settings.snapshot().scrollRows, 4)
-    settings.edit(.scrollRows(1), state: state, onChange: {})
+    settings.edit(.scrollRows(1))
     XCTAssertEqual(settings.snapshot().scrollRows, 1)
     OwlDefaults.standard.set(9, forKey: "OwlPanelPreviewRows")
     XCTAssertEqual(settings.snapshot().scrollRows, 4)
@@ -527,7 +496,6 @@ final class OwlCandidateDisplayTests: XCTestCase {
 
   func testCandidatePageSizeApplyStatusReportsDeployFailureAsNotEffective() {
     let status = OwlSettingsView.candidatePageSizeApplyStatusMessage(
-      written: ["default.custom.yaml"],
       deploySucceeded: false
     )
 

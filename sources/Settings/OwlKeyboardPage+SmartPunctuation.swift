@@ -5,7 +5,7 @@ extension OwlKeyboardPage {
   var smartPunctuationRows: some View {
         SettingsToggleRow(
           title: "智能标点",
-          isOn: state.keyboardSmartPunctuation,
+          isOn: keyboard.smartPunctuation,
           palette: palette,
           accessibilityID: OwlAccessibilityID.Keyboard.smartPunctuation,
           onToggle: { toggle(.smartPunctuation) }
@@ -13,7 +13,7 @@ extension OwlKeyboardPage {
         SettingsCardDivider(palette: palette)
         SettingsToggleRow(
           title: "重复标点改为中文",
-          isOn: state.keyboardSmartPunctuationRepeat,
+          isOn: keyboard.smartPunctuationRepeat,
           palette: palette,
           accessibilityID: OwlAccessibilityID.Keyboard.smartPunctuationRepeat,
           onToggle: { toggle(.smartPunctuationRepeat) }
@@ -21,7 +21,7 @@ extension OwlKeyboardPage {
         SettingsCardDivider(palette: palette)
         SettingsToggleRow(
           title: "标点后空格改为英文",
-          isOn: state.keyboardSmartPunctuationSpace,
+          isOn: keyboard.smartPunctuationSpace,
           palette: palette,
           accessibilityID: OwlAccessibilityID.Keyboard.smartPunctuationSpace,
           onToggle: { toggle(.smartPunctuationSpace) }

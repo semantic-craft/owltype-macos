@@ -59,9 +59,8 @@ final class OwlM3EmojiSkinTests: XCTestCase {
 
   func testDeepredIsTheDefaultSkin() {
     let settings = OwlCandidatePanelSettings.live
-    let state = OwlSettingsState()
     XCTAssertEqual(settings.snapshot().skin, .deepred)
-    settings.edit(.skin(.wuda), state: state, onChange: {})
+    settings.edit(.skin(.wuda))
     XCTAssertEqual(settings.snapshot().skin, .wuda)
   }
 

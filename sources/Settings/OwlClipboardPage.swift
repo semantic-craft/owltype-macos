@@ -108,7 +108,7 @@ struct OwlClipboardPage: View {
   let theme: OwlCandidateTheme
   let reduceTransparency: Bool
 
-  @State private var enabled = OwlClipboardStore.isEnabled()
+  @AppStorage(OwlClipboardStore.enabledKey) private var enabled = false
   @State private var entries: [OwlClipboardEntry] = []
   @State private var historyEdited = false
   @State private var status = ""
@@ -140,7 +140,6 @@ struct OwlClipboardPage: View {
           onToggle: {
             status = OwlSettingsActions.setClipboardEnabled(!enabled) {
               enabled = $0
-              OwlClipboardStore.setEnabled($0)
             }
           }
         )

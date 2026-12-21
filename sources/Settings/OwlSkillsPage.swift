@@ -36,7 +36,7 @@ enum OwlAccessibilitySettings {
 /// Selection-menu skill platform. This page only writes preferences and opens the
 /// macOS Accessibility pane; the global selection watcher owns runtime permission checks.
 struct OwlSkillsPage: View {
-  @Bindable var state: OwlSettingsState
+  let host: OwlSettingsHost
   let palette: OwlCandidatePalette
   let theme: OwlCandidateTheme
   let reduceTransparency: Bool
@@ -65,15 +65,12 @@ struct OwlSkillsPage: View {
         SettingsToggleRow(
           title: "启用划词工具箱",
           subtitle: "开启后，在任意 App 里选中文字、快速双击 ⌥（Option）键即可呼出工具箱：用下方技能加工选中文本，或直接下指令。不会一选中就自动弹出；关闭后双击不响应，仍可用录制的召唤快捷键呼出。",
-          isOn: state.selectionMenuEnabled,
+          isOn: host.skills.isEnabled,
           palette: palette,
           accessibilityID: OwlAccessibilityID.Skills.selectionMenuEnabled,
           onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.selectionMenuEnabled) {
-              OwlSelectionMenuPreferences.isEnabled = $0
-              // 用时申请：仅在用户开启划词工具箱时请求授权，不在启动/更新时弹。
-              if $0 { OwlAccessibilitySettings.request() }
-            }
+            host.skills.isEnabled.toggle()
+            if host.skills.isEnabled { host.perform(.requestAccessibility) }
           }
         )
         SettingsCardDivider(palette: palette)
@@ -123,13 +120,11 @@ struct OwlSkillsPage: View {
         SettingsToggleRow(
           title: "启用云端 AI",
           subtitle: "下方全部内置技能都要联网，都归这个开关管。关闭后技能列表整体停用，双击 ⌥ 与召唤快捷键都不再打开工具箱，「任意提问」也一并停用。",
-          isOn: state.cloudEnabled,
+          isOn: host.ai.cloudEnabled,
           palette: palette,
           accessibilityID: OwlAccessibilityID.Skills.cloudEnabled,
           onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.cloudEnabled) {
-              OwlCloudPreferences.isEnabled = $0
-            }
+            host.ai.cloudEnabled.toggle()
           }
         )
         SettingsCardDivider(palette: palette)
@@ -154,14 +149,12 @@ struct OwlSkillsPage: View {
           title: "任意提问",
           subtitle: "全部技能的兜底，也是工具箱的输入框：对选中文本直接下指令（改写、排版、拟回复…）或提问；只回结果、一键复制，不改动原文",
           systemImage: "text.bubble",
-          isOn: state.askAnythingSkillEnabled,
+          isOn: host.skills.askEnabled,
           palette: palette,
-          isEnabled: state.cloudEnabled,
+          isEnabled: host.ai.cloudEnabled,
           accessibilityID: OwlAccessibilityID.Skills.askAnything,
           onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.askAnythingSkillEnabled) {
-              OwlSelectionMenuPreferences.askEnabled = $0
-            }
+            host.skills.askEnabled.toggle()
           }
         )
         SettingsCardDivider(palette: palette)
@@ -169,14 +162,12 @@ struct OwlSkillsPage: View {
           title: "来源核验",
           subtitle: "选中引文或法条，核验来源与版本是否一致",
           systemImage: "checkmark.shield",
-          isOn: state.sourceVerificationSkillEnabled,
+          isOn: host.skills.sourceVerificationEnabled,
           palette: palette,
-          isEnabled: state.cloudEnabled,
+          isEnabled: host.ai.cloudEnabled,
           accessibilityID: OwlAccessibilityID.Skills.sourceVerification,
           onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.sourceVerificationSkillEnabled) {
-              OwlSelectionMenuPreferences.sourceVerificationEnabled = $0
-            }
+            host.skills.sourceVerificationEnabled.toggle()
           }
         )
         SettingsCardDivider(palette: palette)
@@ -184,14 +175,12 @@ struct OwlSkillsPage: View {
           title: "辅助检索",
           subtitle: "选中关键词，生成检索式与可查线索",
           systemImage: "magnifyingglass",
-          isOn: state.researchAssistSkillEnabled,
+          isOn: host.skills.researchAssistEnabled,
           palette: palette,
-          isEnabled: state.cloudEnabled,
+          isEnabled: host.ai.cloudEnabled,
           accessibilityID: OwlAccessibilityID.Skills.researchAssist,
           onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.researchAssistSkillEnabled) {
-              OwlSelectionMenuPreferences.researchAssistEnabled = $0
-            }
+            host.skills.researchAssistEnabled.toggle()
           }
         )
         SettingsCardDivider(palette: palette)
@@ -199,14 +188,12 @@ struct OwlSkillsPage: View {
           title: "规范排版",
           subtitle: "选中从 PDF/网页复制的中文，修正冗余换行、引号与全半角，规范为大陆出版排版；内容一字不改",
           systemImage: "text.justify",
-          isOn: state.publishFormattingSkillEnabled,
+          isOn: host.skills.publishFormattingEnabled,
           palette: palette,
-          isEnabled: state.cloudEnabled,
+          isEnabled: host.ai.cloudEnabled,
           accessibilityID: OwlAccessibilityID.Skills.publishFormatting,
           onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.publishFormattingSkillEnabled) {
-              OwlSelectionMenuPreferences.publishFormattingEnabled = $0
-            }
+            host.skills.publishFormattingEnabled.toggle()
           }
         )
         SettingsCardDivider(palette: palette)
@@ -214,14 +201,12 @@ struct OwlSkillsPage: View {
           title: "划词翻译",
           subtitle: "选中文本，意译成中/英，结果在窗口显示、可复制，不改动原文",
           systemImage: "globe",
-          isOn: state.translationSkillEnabled,
+          isOn: host.skills.translationEnabled,
           palette: palette,
-          isEnabled: state.cloudEnabled,
+          isEnabled: host.ai.cloudEnabled,
           accessibilityID: OwlAccessibilityID.Skills.translation,
           onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.translationSkillEnabled) {
-              OwlSelectionMenuPreferences.translationEnabled = $0
-            }
+            host.skills.translationEnabled.toggle()
           }
         )
         SettingsCardDivider(palette: palette)
@@ -229,14 +214,12 @@ struct OwlSkillsPage: View {
           title: "润色",
           subtitle: "选中文本，AI 改写一版并直接替换原文；宿主不允许替换时改为复制到剪贴板",
           systemImage: "wand.and.stars",
-          isOn: state.polishSkillEnabled,
+          isOn: host.skills.polishEnabled,
           palette: palette,
-          isEnabled: state.cloudEnabled,
+          isEnabled: host.ai.cloudEnabled,
           accessibilityID: OwlAccessibilityID.Skills.polish,
           onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.polishSkillEnabled) {
-              OwlSelectionMenuPreferences.polishEnabled = $0
-            }
+            host.skills.polishEnabled.toggle()
           }
         )
         SettingsCardDivider(palette: palette)
@@ -244,14 +227,12 @@ struct OwlSkillsPage: View {
           title: "提示词优化",
           subtitle: "选中写给 AI 的草稿提示词，改写成结构化提示词：补齐意图、目标、约束、产出形态，并按语义加上成对 XML 标签；预览确认后替换原文。用系统听写口述出草稿后选中即可",
           systemImage: "sparkles",
-          isOn: state.promptOptimizeSkillEnabled,
+          isOn: host.skills.promptOptimizeEnabled,
           palette: palette,
-          isEnabled: state.cloudEnabled,
+          isEnabled: host.ai.cloudEnabled,
           accessibilityID: OwlAccessibilityID.Skills.promptOptimize,
           onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.promptOptimizeSkillEnabled) {
-              OwlSelectionMenuPreferences.promptOptimizeEnabled = $0
-            }
+            host.skills.promptOptimizeEnabled.toggle()
           }
         )
         SettingsCardDivider(palette: palette)
@@ -259,14 +240,12 @@ struct OwlSkillsPage: View {
           title: "任务书",
           subtitle: "选中口述的模糊需求，按「目标七问」整理成 AI Agent 可独立执行的目标任务书：目的、完成态、证据、反作弊、边界、取舍逐节补齐，说不清的列进「未知」待你裁决；预览确认后替换原文",
           systemImage: "checklist",
-          isOn: state.goalBriefSkillEnabled,
+          isOn: host.skills.goalBriefEnabled,
           palette: palette,
-          isEnabled: state.cloudEnabled,
+          isEnabled: host.ai.cloudEnabled,
           accessibilityID: OwlAccessibilityID.Skills.goalBrief,
           onToggle: {
-            OwlSettingsActions.toggle(state: state, keyPath: \.goalBriefSkillEnabled) {
-              OwlSelectionMenuPreferences.goalBriefEnabled = $0
-            }
+            host.skills.goalBriefEnabled.toggle()
           }
         )
         SettingsCardDivider(palette: palette)

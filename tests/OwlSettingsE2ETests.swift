@@ -7,24 +7,14 @@
 //
 
 import Foundation
+import Observation
 import XCTest
 @testable import Owltype
 
-final class OwlSettingsE2EContractTests: XCTestCase {
-  private var savedDefaults: [StoredDefault] = []
+final class OwlSettingsE2ETests: XCTestCase {
   private var tempDirs: [URL] = []
 
-  override func setUp() {
-    super.setUp()
-    savedDefaults = Self.preferenceKeys.map { key in
-      let value = OwlDefaults.standard.object(forKey: key)
-      return StoredDefault(key: key, value: value, hadValue: value != nil)
-    }
-    setKnownPreferenceBaseline()
-  }
-
   override func tearDown() {
-    restoreUserDefaults()
     for dir in tempDirs {
       try? FileManager.default.removeItem(at: dir)
     }
@@ -33,59 +23,113 @@ final class OwlSettingsE2EContractTests: XCTestCase {
   }
 
   func testKeyboardSettingsPersistAndReachRimePatchAndRuntimeTransforms() throws {
-    OwlKeyboardPreferences.inputMethod = .wubi
-    OwlKeyboardPreferences.wubiScheme = .pinyinMix
-    OwlKeyboardPreferences.doublePinyin = .mspy
-    OwlKeyboardPreferences.shiftSwitchCJK = false
-    OwlKeyboardPreferences.cjkPunctToggle = true
-    OwlKeyboardPreferences.pageSize = 9
-    OwlKeyboardPreferences.pageMinusEquals = true
-    OwlKeyboardPreferences.pageBrackets = true
-    OwlKeyboardPreferences.pageCommaPeriod = true
-    OwlKeyboardPreferences.select23Semicolon = true
-    OwlKeyboardPreferences.slashSymbolMenu = true
-    OwlKeyboardPreferences.cjkAlnumSpacing = true
-    OwlKeyboardPreferences.appEnglishBundleIDs = ["com.apple.Terminal", "bad:key", "com.apple.Terminal"]
-    OwlKeyboardSettingsCatalog.live.set(.wubiCodeHint, true)
-    OwlKeyboardSettingsCatalog.live.set(.wubiAutoClear, true)
-    OwlKeyboardPreferences.wubiCandidateMode = .singleOnly
-    OwlFuzzyPreferences.zhz = true
-    OwlFuzzyPreferences.chc = true
-    OwlFuzzyPreferences.anang = true
+    let defaults = makeIsolatedDefaults(prefix: "KeyboardE2E")
+    let keyboard = OwlKeyboardSettings(defaults: defaults)
+    keyboard.inputMethod = .wubi
+    keyboard.wubiScheme = .pinyinMix
+    keyboard.doublePinyin = .mspy
+    keyboard.shiftSwitchCJK = false
+    keyboard.cjkPunctToggle = true
+    keyboard.pageSize = 9
+    keyboard.pageMinusEquals = true
+    keyboard.pageBrackets = true
+    keyboard.pageCommaPeriod = true
+    keyboard.select23Semicolon = true
+    keyboard.slashSymbolMenu = true
+    keyboard.cjkAlnumSpacing = true
+    keyboard.appEnglishBundleIDs = ["com.apple.Terminal", "bad:key", "com.apple.Terminal"]
+    keyboard.set(.wubiCodeHint, true)
+    keyboard.set(.wubiAutoClear, true)
+    keyboard.wubiCandidateMode = .singleOnly
+    keyboard.zhz = true
+    keyboard.chc = true
+    keyboard.anang = true
 
-    XCTAssertEqual(OwlKeyboardPreferences.inputMethod, .wubi)
-    XCTAssertEqual(OwlKeyboardPreferences.wubiScheme, .pinyinMix)
-    XCTAssertEqual(OwlKeyboardPreferences.doublePinyin, .mspy)
-    XCTAssertFalse(OwlKeyboardPreferences.shiftSwitchCJK)
-    XCTAssertEqual(OwlKeyboardPreferences.pageSize, 9)
-    XCTAssertTrue(OwlKeyboardPreferences.slashSymbolMenu)
-    XCTAssertEqual(OwlKeyboardPreferences.appEnglishBundleIDs, ["com.apple.Terminal"])
-    XCTAssertEqual(OwlFuzzySnapshot.current().enabledCount, 3)
+    let reopened = OwlKeyboardSettings(defaults: defaults)
+    XCTAssertEqual(reopened.inputMethod, .wubi)
+    XCTAssertEqual(reopened.wubiScheme, .pinyinMix)
+    XCTAssertEqual(reopened.doublePinyin, .mspy)
+    XCTAssertFalse(reopened.shiftSwitchCJK)
+    XCTAssertEqual(reopened.pageSize, 9)
+    XCTAssertTrue(reopened.slashSymbolMenu)
+    XCTAssertEqual(reopened.appEnglishBundleIDs, ["com.apple.Terminal"])
+    XCTAssertEqual(reopened.fuzzySnapshot.enabledCount, 3)
 
-    XCTAssertEqual(OwlCommitTransform.apply(to: "法墨AI第3条"), "法墨 AI 第 3 条")
-    XCTAssertEqual(OwlCommitTransform.apply(to: "1. 第一项\n"), "1. 第一项\n")
+    XCTAssertEqual(OwlCommitTransform.apply(to: "法墨AI第3条", settings: reopened), "法墨 AI 第 3 条")
+    XCTAssertEqual(OwlCommitTransform.apply(to: "1. 第一项\n", settings: reopened), "1. 第一项\n")
   }
 
   func testPanelEmojiSkinAIAndExperimentalSettingsPersistToRuntimeHomes() throws {
-    let panelEditingState = OwlSettingsState()
-    let panelSettings = OwlCandidatePanelSettings.live
-    panelSettings.edit(.appearance(.dark), state: panelEditingState, onChange: {})
-    panelSettings.edit(.size(.large), state: panelEditingState, onChange: {})
-    panelSettings.edit(.orientation(.vertical), state: panelEditingState, onChange: {})
-    panelSettings.edit(.font(.notoSerifSC), state: panelEditingState, onChange: {})
-    panelSettings.edit(.animationsEnabled(false), state: panelEditingState, onChange: {})
-    panelSettings.edit(.skin(.wuda), state: panelEditingState, onChange: {})
-    OwlCloudPreferences.isEnabled = true
-    OwlCloudPreferences.deepSeekModel = "deepseek-reasoner"
+    let defaults = makeIsolatedDefaults(prefix: "SettingsE2E")
+    let host = OwlSettingsHost.stub(defaults: defaults)
+    let panelSettings = host.panel
+    panelSettings.edit(.appearance(.dark))
+    panelSettings.edit(.size(.large))
+    panelSettings.edit(.orientation(.vertical))
+    panelSettings.edit(.font(.notoSerifSC))
+    panelSettings.edit(.animationsEnabled(false))
+    panelSettings.edit(.skin(.wuda))
+    host.ai.cloudEnabled = true
+    host.ai.deepSeekModel = "deepseek-reasoner"
 
-    XCTAssertEqual(panelSettings.snapshot().appearance, .dark)
-    XCTAssertEqual(panelSettings.snapshot().size, .large)
-    XCTAssertTrue(panelSettings.snapshot().orientation.isVertical(engineVertical: false, schemaID: "rime_ice"))
-    XCTAssertEqual(panelSettings.snapshot().font.selection, .notoSerifSC)
-    XCTAssertFalse(panelSettings.snapshot().animationsEnabled)
-    XCTAssertEqual(panelSettings.snapshot().skin, .wuda)
-    XCTAssertTrue(OwlCloudPreferences.isEnabled)
-    XCTAssertEqual(OwlCloudPreferences.deepSeekModel, "deepseek-v4-pro")
+    host.skills.polishEnabled = false
+    host.ai.aiAssociationEnabled = true
+    host.ai.aiEnglishCandidateEnabled = true
+    host.ai.jevDiscriminativeRerankEnabled = true
+    host.ai.aiWritingPanelEnabled = false
+    host.ai.askWebSearchEnabled = true
+    host.keyboard.candidateEmojiEnabled = false
+    host.keyboard.keyboardRerankEnabled = true
+    host.keyboard.settledRerankEnabled = true
+
+    let reopened = OwlSettingsHost.stub(defaults: defaults)
+    XCTAssertFalse(reopened.skills.polishEnabled)
+    XCTAssertTrue(reopened.ai.aiAssociationEnabled)
+    XCTAssertTrue(reopened.ai.aiEnglishCandidateEnabled)
+    XCTAssertTrue(reopened.ai.jevDiscriminativeRerankEnabled)
+    XCTAssertFalse(reopened.ai.aiWritingPanelEnabled)
+    XCTAssertTrue(reopened.ai.askWebSearchEnabled)
+    XCTAssertFalse(reopened.keyboard.candidateEmojiEnabled)
+    XCTAssertTrue(reopened.keyboard.keyboardRerankEnabled)
+    XCTAssertTrue(reopened.keyboard.settledRerankEnabled)
+    XCTAssertEqual(reopened.panel.snapshot().appearance, .dark)
+    XCTAssertEqual(reopened.panel.snapshot().size, .large)
+    XCTAssertTrue(reopened.panel.snapshot().orientation.isVertical(engineVertical: false, schemaID: "rime_ice"))
+    XCTAssertEqual(reopened.panel.snapshot().font.selection, .notoSerifSC)
+    XCTAssertFalse(reopened.panel.snapshot().animationsEnabled)
+    XCTAssertEqual(reopened.panel.snapshot().skin, .wuda)
+    XCTAssertTrue(reopened.ai.cloudEnabled)
+    XCTAssertEqual(reopened.ai.deepSeekModel, "deepseek-v4-pro")
+  }
+
+  func testIsolatedRerankChangesDoNotRefreshLiveInputSessions() {
+    let keyboard = OwlKeyboardSettings(defaults: makeIsolatedDefaults())
+    let observer = NotificationCenter.default.addObserver(
+      forName: .owlRerankPreferencesDidChange, object: nil, queue: nil
+    ) { _ in XCTFail("Isolated writes must not reach the live controller") }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    keyboard.keyboardRerankEnabled.toggle()
+    keyboard.settledRerankEnabled.toggle()
+  }
+
+  func testOpenSettingsObservesExternalEdits() {
+    let defaults = makeIsolatedDefaults()
+    let host = OwlSettingsHost.stub(defaults: defaults)
+    let changes = expectation(description: "Views invalidated")
+    changes.expectedFulfillmentCount = 4
+    withObservationTracking { _ = host.keyboard.traditionalOutput } onChange: { changes.fulfill() }
+    withObservationTracking { _ = host.panel.skin } onChange: { changes.fulfill() }
+    withObservationTracking { _ = host.ai.aiWritingPanelEnabled } onChange: { changes.fulfill() }
+    withObservationTracking { _ = host.skills.polishEnabled } onChange: { changes.fulfill() }
+    defaults.set(true, forKey: "OwlKeyboardTraditionalOutput")
+    defaults.set("wuda", forKey: "OwlSkin")
+    defaults.set(false, forKey: "OwlAIWritingPanelEnabled")
+    defaults.set(false, forKey: "OwlSkillPolishEnabled")
+    wait(for: [changes], timeout: 1)
+    XCTAssertTrue(host.keyboard.traditionalOutput)
+    XCTAssertEqual(host.panel.skin, .wuda)
+    XCTAssertFalse(host.ai.aiWritingPanelEnabled)
+    XCTAssertFalse(host.skills.polishEnabled)
   }
 
   func testStoreBackedSettingsUseIsolatedLocalStorage() throws {
@@ -118,125 +162,4 @@ final class OwlSettingsE2EContractTests: XCTestCase {
     tempDirs.append(dir)
     return dir
   }
-
-  private func setKnownPreferenceBaseline() {
-    OwlKeyboardPreferences.inputMethod = .pinyin
-    OwlKeyboardPreferences.doublePinyin = .flypy
-    OwlKeyboardPreferences.shiftSwitchCJK = true
-    OwlKeyboardPreferences.cjkPunctToggle = false
-    OwlKeyboardPreferences.pageSize = 8
-    OwlKeyboardPreferences.pageMinusEquals = true
-    OwlKeyboardPreferences.pageBrackets = true
-    OwlKeyboardPreferences.pageCommaPeriod = false
-    OwlKeyboardPreferences.select23Semicolon = false
-    OwlKeyboardPreferences.slashSymbolMenu = false
-    OwlKeyboardPreferences.cjkAlnumSpacing = false
-    OwlKeyboardPreferences.appEnglishBundleIDs = []
-    OwlKeyboardSettingsCatalog.live.set(.wubiCodeHint, false)
-    OwlKeyboardSettingsCatalog.live.set(.wubiAutoClear, false)
-    OwlKeyboardPreferences.wubiCandidateMode = .normal
-    resetFuzzyPreferences()
-    let panelSettings = OwlCandidatePanelSettings.live
-    let panelState = OwlSettingsState()
-    panelSettings.edit(.appearance(.system), state: panelState, onChange: {})
-    panelSettings.edit(.size(.medium), state: panelState, onChange: {})
-    panelSettings.edit(.orientation(.auto), state: panelState, onChange: {})
-    panelSettings.edit(.font(.default), state: panelState, onChange: {})
-    panelSettings.edit(.animationsEnabled(true), state: panelState, onChange: {})
-    panelSettings.edit(.skin(.deepred), state: panelState, onChange: {})
-    OwlCloudPreferences.resetForTesting()
-    OwlExperimentalPreferences.resetForTesting()
-  }
-
-  private func resetFuzzyPreferences() {
-    OwlFuzzyPreferences.zhz = false
-    OwlFuzzyPreferences.chc = false
-    OwlFuzzyPreferences.shs = false
-    OwlFuzzyPreferences.nl = false
-    OwlFuzzyPreferences.rl = false
-    OwlFuzzyPreferences.fh = false
-    OwlFuzzyPreferences.anang = false
-    OwlFuzzyPreferences.eneng = false
-    OwlFuzzyPreferences.ining = false
-  }
-
-  private func restoreUserDefaults() {
-    for item in savedDefaults {
-      if item.hadValue, let value = item.value {
-        OwlDefaults.standard.set(value, forKey: item.key)
-      } else {
-        OwlDefaults.standard.removeObject(forKey: item.key)
-      }
-    }
-    restoreCachedBool("OwlKeyboardCJKEnglishSpacing", default: false) {
-      OwlKeyboardPreferences.cjkEnglishSpacing = $0
-    }
-    restoreCachedBool("OwlKeyboardCJKNumberSpacing", default: false) {
-      OwlKeyboardPreferences.cjkNumberSpacing = $0
-    }
-    restoreCachedBool("OwlKeyboardSlashSymbolMenu", default: false) {
-      OwlKeyboardPreferences.slashSymbolMenu = $0
-    }
-  }
-
-  private func restoreCachedBool(_ key: String, default defaultValue: Bool, set: (Bool) -> Void) {
-    guard let item = savedDefaults.first(where: { $0.key == key }) else { return }
-    if item.hadValue {
-      set(Self.boolValue(item.value) ?? defaultValue)
-    } else {
-      set(defaultValue)
-      OwlDefaults.standard.removeObject(forKey: key)
-    }
-  }
-
-  private struct StoredDefault {
-    let key: String
-    let value: Any?
-    let hadValue: Bool
-  }
-
-  private static func boolValue(_ value: Any?) -> Bool? {
-    if let value = value as? Bool { return value }
-    if let value = value as? NSNumber { return value.boolValue }
-    return nil
-  }
-
-  private static let preferenceKeys = [
-    "OwlKeyboardInputMethod",
-    "OwlKeyboardPageSize",
-    "OwlKeyboardDoublePinyin",
-    "OwlKeyboardWubiCodeHint",
-    "OwlKeyboardWubiAutoClear",
-    "OwlKeyboardWubiCandidateMode",
-    "OwlKeyboardShiftSwitchCJK",
-    "OwlKeyboardFullShapeToggle",
-    "OwlKeyboardCJKPunctToggle",
-    "OwlKeyboardPageMinusEquals",
-    "OwlKeyboardPageBrackets",
-    "OwlKeyboardPageCommaPeriod",
-    "OwlKeyboardSelect23Semicolon",
-    "OwlKeyboardSelect23Command",
-    "OwlKeyboardSlashSymbolMenu",
-    "OwlKeyboardCJKEnglishSpacing",
-    "OwlKeyboardCJKNumberSpacing",
-    "OwlKeyboardAppEnglishBundleIDs",
-    "OwlFuzzyZhZ",
-    "OwlFuzzyChC",
-    "OwlFuzzyShS",
-    "OwlFuzzyNL",
-    "OwlFuzzyRL",
-    "OwlFuzzyFH",
-    "OwlFuzzyAnAng",
-    "OwlFuzzyEnEng",
-    "OwlFuzzyInIng",
-    "OwlPanelAppearance",
-    "OwlPanelFontSize",
-    "OwlPanelOrientation",
-    "OwlPanelFontDesign",
-    "OwlPanelAnimations",
-    "OwlSkin",
-    "OwlCloudLaneEnabled",
-    "OwlDeepSeekModel",
-    "OwlDeepSeekEndpoint",
-  ]
 }
