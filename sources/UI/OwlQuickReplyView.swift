@@ -21,7 +21,7 @@ final class OwlQuickReplyViewModel: ObservableObject {
 
   let contextText: String
   let invocationContext: OwlAIInvocationContext
-  private let generator: OwlReplyGeneratorProtocol
+  private let generator: OwlAIPolishService
   nonisolated(unsafe) private var activeTask: Task<Void, Never>?
 
   deinit {
@@ -32,7 +32,7 @@ final class OwlQuickReplyViewModel: ObservableObject {
   init(
     contextText: String,
     invocationContext: OwlAIInvocationContext,
-    generator: OwlReplyGeneratorProtocol = OwlAIPolishService.shared
+    generator: OwlAIPolishService = OwlAIPolishService.shared
   ) {
     self.contextText = contextText
     self.invocationContext = invocationContext
@@ -71,7 +71,14 @@ final class OwlQuickReplyViewModel: ObservableObject {
         // Discard cleanly
       } catch {
         guard currentEpoch == self.generationEpoch else { return }
-        self.errorMessage = error.localizedDescription
+        switch error {
+        case OwlSelectionPolishError.selectionTooLong:
+          self.errorMessage = "回复上下文过长，请缩短至 \(OwlSelectionPolish.maxSelectionLength) 字以内。"
+        case let polishError as OwlSelectionPolishError:
+          self.errorMessage = polishError.userMessage
+        default:
+          self.errorMessage = error.localizedDescription
+        }
         self.isLoading = false
       }
     }

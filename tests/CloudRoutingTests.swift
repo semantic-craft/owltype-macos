@@ -2,7 +2,7 @@
 //  CloudRoutingTests.swift
 //  OwltypeTests — multi-provider fetcher routing (task 06-22-owl-multi-provider-keychain-foundation, B1)
 //
-//  Contracts: cloud requests route endpoint / model + the API key through the ACTIVE provider
+//  Contracts: cloud requests route endpoint / model + the secret name through the ACTIVE provider
 //  profile, falling back to the legacy DeepSeek globals when no profile is configured.
 //
 //  Pure value + injected-fake logic: no network, no real Keychain, no real providers.json, no engine.
@@ -60,7 +60,7 @@ final class CloudRoutingTests: XCTestCase {
     XCTAssertEqual(routing.providerID, "deepseek")
     XCTAssertEqual(routing.endpoint, OwlCloudPreferences.deepSeekEndpoint)
     XCTAssertEqual(routing.model, OwlCloudPreferences.deepSeekModel)
-    XCTAssertNil(routing.secretName, "legacy fallback uses the global DeepSeek key, not a per-profile secretName")
+    XCTAssertNil(routing.secretName, "fallback routing does not supply credentials")
     XCTAssertEqual(routing.authHeaderStyle, .bearer)
   }
 

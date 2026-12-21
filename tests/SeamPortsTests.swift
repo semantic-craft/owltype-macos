@@ -65,22 +65,6 @@ final class FakeSnapshotEmitter: SnapshotEmitting {
   }
 }
 
-/// A scripted `SelectionPolishing` with no service/keychain/network. Records the selection it
-/// was asked to polish and returns scripted rewrites so a test can assert the controller's
-/// 润色选中 trigger forwarded the selection and consumed the rewrites — without DeepSeek.
-@MainActor
-final class FakeSelectionPolish: SelectionPolishing {
-  var scriptedRewrites: [String]
-  private(set) var polished: [String] = []
-
-  init(rewrites: [String] = []) { self.scriptedRewrites = rewrites }
-
-  func polishSelection(_ selection: String) async throws -> [String] {
-    polished.append(selection)
-    return scriptedRewrites
-  }
-}
-
 // MARK: - Tests
 
 @MainActor
@@ -139,27 +123,18 @@ final class SeamPortsTests: XCTestCase {
     XCTAssertTrue(delegate.snapshots === store)
   }
 
-  // MARK: 3. The 2 controller→service ports (snapshot emitter / selection polish)
-
-  // Each port mirrors the SnapshotReading cases above: prove the
-  // delegate runtime default IS the `.shared` singleton, prove the property is swappable to a
-  // fake, and drive the controller's trigger SEQUENCE through ONLY the injected port (no
-  // the engine, no network, headless `IMKInputController` not constructed — see file header).
+  // MARK: - Snapshot emitter
 
   func testDelegatePortDefaultsAreTheSharedSingletons() {
     let delegate = OwlApplicationDelegate()
     XCTAssertTrue(delegate.snapshotEmitter === OwlSnapshotEmitter.shared)
-    XCTAssertTrue(delegate.selectionPolish === OwlSelectionPolishService.shared)
   }
 
   func testDelegateControllerPortsAreSwappableToFakes() {
     let delegate = OwlApplicationDelegate()
     let emitter = FakeSnapshotEmitter()
-    let polish = FakeSelectionPolish()
     delegate.snapshotEmitter = emitter
-    delegate.selectionPolish = polish
     XCTAssertTrue(delegate.snapshotEmitter === emitter)
-    XCTAssertTrue(delegate.selectionPolish === polish)
   }
 
   func testSnapshotEmitterTriggerFlowsThroughInjectedPort() {

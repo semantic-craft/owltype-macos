@@ -96,11 +96,19 @@ final class OwlAICandidateTests: XCTestCase {
 
   // MARK: - 3. Service Execution & Mock Transport
 
-  func testServiceWithCustomGeneratorReturnsCandidates() async {
-    let service = OwlAICandidateService(customGenerator: { ticket, _ in
-      XCTAssertEqual(ticket.rawInput, "nihao")
-      return ["你好啊", "你好呀"]
-    })
+  private func service(_ answer: @escaping (String) -> String) -> OwlAICandidateService {
+    let previous = OwlAISettingsStore.live.cloudEnabled
+    OwlAISettingsStore.live.cloudEnabled = true
+    addTeardownBlock { OwlAISettingsStore.live.cloudEnabled = previous }
+    let transport = OwlRecordingTransport.chat { _, user in answer(user) }
+    return OwlAICandidateService(gateway: OwlLLMGateway(transport: transport), gate: .offline)
+  }
+
+  func testServiceGeneratesCandidatesThroughGateway() async {
+    let service = service { user in
+      XCTAssertEqual(user, "Context: 前文\nInput: nihao")
+      return "1. 你好啊\n2. 你好呀"
+    }
 
     let ticket = OwlAICandidateTicket(sessionID: 1, generation: 1, rawInput: "nihao", actionEpoch: 1)
     let candidates = await service.generateCandidates(ticket: ticket, preContext: "前文")
@@ -108,13 +116,34 @@ final class OwlAICandidateTests: XCTestCase {
   }
 
   func testServiceUnconfiguredReturnsEmptyArray() async {
-    let service = OwlAICandidateService(
-      authGateProvider: { .unconfigured },
-      customGenerator: nil
-    )
+    let previous = OwlAISettingsStore.live.cloudEnabled
+    OwlAISettingsStore.live.cloudEnabled = true
+    defer { OwlAISettingsStore.live.cloudEnabled = previous }
+    let service = OwlAICandidateService(gate: OwlProviderAuthGate(
+      profileProvider: { nil }, profileSecretProvider: { _ in XCTFail("No profile"); return nil }))
     let ticket = OwlAICandidateTicket(sessionID: 1, generation: 1, rawInput: "nihao", actionEpoch: 1)
     let candidates = await service.generateCandidates(ticket: ticket, preContext: nil)
     XCTAssertTrue(candidates.isEmpty)
+  }
+
+  func testDisabledAndOversizedCandidatesStopBeforeAuth() async throws {
+    let previous = OwlAISettingsStore.live.cloudEnabled
+    defer { OwlAISettingsStore.live.cloudEnabled = previous }
+    let gate = OwlProviderAuthGate(profileProvider: {
+      XCTFail("Rejected input reached authorization")
+      return nil
+    }, profileSecretProvider: { _ in nil })
+    let client = OwlAICandidateService(gate: gate)
+    for enabled in [false, true] {
+      OwlAISettingsStore.live.cloudEnabled = enabled
+      let input = enabled ? String(repeating: "a", count: OwlSelectionPolish.maxSelectionLength + 1) : "ni"
+      let ticket = OwlAICandidateTicket(sessionID: 1, generation: 1, rawInput: input, actionEpoch: 1)
+      let generated = await client.generateCandidates(ticket: ticket, preContext: nil)
+      let ranked = await client.rerankCandidates(
+        preContext: nil, pinyin: input, localCandidates: ["你", "泥"])
+      XCTAssertTrue(generated.isEmpty)
+      XCTAssertNil(ranked)
+    }
   }
 
   // MARK: - 4. 120ms Debounce & Epoch Invalidation
@@ -158,17 +187,17 @@ final class OwlAICandidateTests: XCTestCase {
     let expected = String(preceding.suffix(100))
     let generated = expectation(description: "generative context")
     let reranked = expectation(description: "discriminative context")
-    controller.aiCandidateService = OwlAICandidateService(
-      customGenerator: { _, context in
-        XCTAssertEqual(context, expected)
-        generated.fulfill()
-        return []
-      },
-      customReranker: { context, _, _, _ in
-        XCTAssertEqual(context, expected)
+    controller.aiCandidateService = service { user in
+      XCTAssertFalse(user.contains("后文不能发送"))
+      if user.contains("Pinyin:") {
+        XCTAssertTrue(user.hasPrefix("Context: \(expected)\nPinyin: nihao\nCandidates:\n"))
         reranked.fulfill()
-        return nil
-      })
+      } else {
+        XCTAssertEqual(user, "Context: \(expected)\nInput: nihao")
+        generated.fulfill()
+      }
+      return "none"
+    }
     controller.aiCandidateDebounceFired()
     await fulfillment(of: [generated, reranked], timeout: 2)
   }
@@ -187,11 +216,11 @@ final class OwlAICandidateTests: XCTestCase {
     for exposesText in [true, false] {
       client.exposesText = exposesText
       let generated = expectation(description: "no preceding text")
-      controller.aiCandidateService = OwlAICandidateService(customGenerator: { _, context in
-        XCTAssertNil(context)
+      controller.aiCandidateService = service { user in
+        XCTAssertEqual(user, "Input: ni")
         generated.fulfill()
-        return []
-      })
+        return "ni"
+      }
       controller.aiCandidateDebounceFired()
       await fulfillment(of: [generated], timeout: 2)
     }
@@ -491,21 +520,18 @@ final class OwlAICandidateTests: XCTestCase {
     XCTAssertTrue(key.contains("候选31"))
   }
 
-  func testJevDiscriminativeRerankServiceExecution() async throws {
-    let ticket = OwlAICandidateTicket(sessionID: 1, generation: 1, rawInput: "nihao", actionEpoch: 1)
-    let service = OwlAICandidateService(customReranker: { preContext, pinyin, localCandidates, ticket in
-      XCTAssertEqual(preContext, "测试前文")
-      XCTAssertEqual(pinyin, "nihao")
-      XCTAssertEqual(localCandidates.count, 5)
-      XCTAssertEqual(ticket.rawInput, "nihao")
-      return 2
-    })
+  func testJevDiscriminativeRerankServiceExecution() async {
+    let service = service { user in
+      XCTAssertTrue(user.hasPrefix("Context: 测试前文\nPinyin: nihao\nCandidates:\n"))
+      XCTAssertTrue(user.contains("c2: 妮好\n"))
+      XCTAssertTrue(user.contains("c4: 尼豪\n"))
+      return "c2"
+    }
 
-    let selectedIndex = try await service.rerankCandidates(
+    let selectedIndex = await service.rerankCandidates(
       preContext: "测试前文",
       pinyin: "nihao",
-      localCandidates: ["你好", "拟好", "妮好", "泥好", "尼豪"],
-      ticket: ticket
+      localCandidates: ["你好", "拟好", "妮好", "泥好", "尼豪"]
     )
     XCTAssertEqual(selectedIndex, 2)
   }

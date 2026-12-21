@@ -10,7 +10,7 @@
 //    A. SSE 流式（OwlResponsesStreamingClient）—— 翻译 / 润色·多版本 / 润色·仿范例 / 公文排版 /
 //       辅助检索共用的传输，逐技能用真实 prompt 打，断言产出符合各自的输出契约。
 //    B. Responses 内置 web_search —— 同一 Responses 客户端 + Qwen web_search（来源核验共用这条传输）。
-//    C. 划词润色（OwlSelectionPolishClient 经 LLM gateway）—— 非流式 json_object 候选契约，v1/v2 变体各一发。
+//    C. 划词润色（OwlSelectionPolishService 经 LLM gateway）—— 非流式 json_object 候选契约，v1/v2 变体各一发。
 //    D. 来源核验（OwlSourceVerificationService）—— 豆包搜索取来源 + 默认供应商对照判断。
 //    E. DeepSeek 搜索接口 + deepseek-flash —— 来源核验、任意提问联网。
 //
@@ -96,7 +96,6 @@ private enum OwlLiveEvalSupport {
       deepSeekRoutesProvider: { [] },
       profileProvider: { profile },
       profileSecretProvider: { _ in "sk-eval" },
-      legacyKeyProvider: { nil },
       transport: transport
     )
     _ = try await service.verifyStructured(claim)
@@ -233,11 +232,11 @@ final class OwlSkillsLiveTests: XCTestCase {
       "v2-responsay-aligned"
     ] {
       OwlExperimentalPreferences.selectionPolishPromptVariant = variantID
-      let client = OwlSelectionPolishClient(routing: OwlCloudRouting(
+      let routing = OwlCloudRouting(
         providerID: "qwen", endpoint: Self.endpoint, model: Self.model,
-        secretName: nil, authHeaderStyle: .bearer))
-      let rewrites = try await client.fetchPolishedRewrites(
-        for: "这个事情我们得赶紧弄一下，不然要出问题。", apiKey: apiKey)
+        secretName: nil, authHeaderStyle: .bearer)
+      let rewrites = try await OwlSelectionPolishService.shared.fetchPolishedRewrites(
+        for: "这个事情我们得赶紧弄一下，不然要出问题。", routing: routing, apiKey: apiKey)
 
       XCTAssertFalse(rewrites.isEmpty, "变体 \(variantID) 未产出任何改写")
       XCTAssertFalse(
@@ -265,9 +264,7 @@ final class OwlSkillsLiveTests: XCTestCase {
       searchKeyProvider: { searchKey },
       // 这条只测「豆包搜索 + 默认供应商」；不让本机已配的 DeepSeek 档案加入检索和判断。
       deepSeekRoutesProvider: { [] },
-      profileProvider: { profile },
-      profileSecretProvider: { _ in apiKey },
-      legacyKeyProvider: { nil })
+      gate: OwlProviderAuthGate(profileProvider: { profile }, profileSecretProvider: { _ in apiKey }))
 
     let outcome = try await service.verifyStructured(
       "《中华人民共和国民法典》自2021年1月1日起施行。")
@@ -299,9 +296,7 @@ final class OwlSkillsLiveTests: XCTestCase {
     let service = OwlSourceVerificationService(
       searchKeyProvider: { nil },
       deepSeekRoutesProvider: { [route] },
-      profileProvider: { nil },
-      profileSecretProvider: { _ in nil },
-      legacyKeyProvider: { nil })
+      gate: OwlProviderAuthGate(profileProvider: { nil }, profileSecretProvider: { _ in nil }))
 
     let started = Date()
     let outcome = try await service.verifyStructured(
@@ -327,9 +322,7 @@ final class OwlSkillsLiveTests: XCTestCase {
     let service = OwlSourceVerificationService(
       searchKeyProvider: { searchKey },
       deepSeekRoutesProvider: { [route] },
-      profileProvider: { nil },
-      profileSecretProvider: { _ in nil },
-      legacyKeyProvider: { nil })
+      gate: OwlProviderAuthGate(profileProvider: { nil }, profileSecretProvider: { _ in nil }))
 
     let outcome = try await service.verifyStructured(
       "《中华人民共和国民法典》自2021年1月1日起施行。")
@@ -452,7 +445,7 @@ final class OwlSkillsLiveTests: XCTestCase {
       """
 
     let client = OwlStructuredDrafting.live(
-      OwlGoalBrief.structuredDraftingConfiguration,
+      .goalBrief,
       routing: OwlCloudRouting(providerID: "qwen", endpoint: Self.endpoint, model: Self.model,
                                secretName: nil, authHeaderStyle: .bearer),
       apiKey: apiKey)
@@ -743,11 +736,11 @@ final class OwlResponsesPromptEvaluationLiveTests: XCTestCase {
     let optimizeDraft =
       "给深圳大学法学院研究助理写提示词，把裁判文书争议焦点整理成表格，供实证研究编码。"
     let optimizeRequest = OwlStructuredDrafting.chatRequest(
-      systemPrompt: OwlPromptOptimizer.systemPrompt,
+      systemPrompt: OwlDraftingMode.promptOptimize.systemPrompt,
       draft: optimizeDraft,
       model: Self.model,
       providerID: "qwen",
-      temperature: OwlPromptOptimizer.structuredDraftingConfiguration.temperature)
+      temperature: OwlDraftingMode.promptOptimize.temperature)
     await evaluate(
       "prompt-optimize",
       tier: .quality,
@@ -801,11 +794,11 @@ final class OwlResponsesPromptEvaluationLiveTests: XCTestCase {
     let goalDraft =
       "把词库下载做稳：支持断点续传，下载后做 SHA-256 校验，60 秒内给出可执行方案。"
     let goalRequest = OwlStructuredDrafting.chatRequest(
-      systemPrompt: OwlGoalBrief.systemPrompt,
+      systemPrompt: OwlDraftingMode.goalBrief.systemPrompt,
       draft: goalDraft,
       model: Self.model,
       providerID: "qwen",
-      temperature: OwlGoalBrief.structuredDraftingConfiguration.temperature)
+      temperature: OwlDraftingMode.goalBrief.temperature)
     await evaluate(
       "goal-brief",
       tier: .quality,
@@ -1212,11 +1205,11 @@ final class OwlTriModelSelectionMatrixLiveTests: XCTestCase {
 
     // 6. 提示词优化（质量档）：四要素 + XML 分区 + 反元循环。
     let optimizeRequest = OwlStructuredDrafting.chatRequest(
-      systemPrompt: OwlPromptOptimizer.systemPrompt,
+      systemPrompt: OwlDraftingMode.promptOptimize.systemPrompt,
       draft: "给深圳大学法学院研究助理写提示词，把裁判文书争议焦点整理成表格，供实证研究编码。",
       model: model,
       providerID: providerID,
-      temperature: OwlPromptOptimizer.structuredDraftingConfiguration.temperature)
+      temperature: OwlDraftingMode.promptOptimize.temperature)
     cases.append(MatrixCase(
       id: "prompt-optimize", tier: .quality,
       temperature: optimizeRequest.temperature, webSearch: false,
@@ -1243,11 +1236,11 @@ final class OwlTriModelSelectionMatrixLiveTests: XCTestCase {
 
     // 7. 任务书（质量档）：七问齐全 + 事实保留 + 推断边界（不许凭空指定草稿没提的技术栈）。
     let goalRequest = OwlStructuredDrafting.chatRequest(
-      systemPrompt: OwlGoalBrief.systemPrompt,
+      systemPrompt: OwlDraftingMode.goalBrief.systemPrompt,
       draft: "把词库下载做稳：支持断点续传，下载后做 SHA-256 校验，60 秒内给出可执行方案。",
       model: model,
       providerID: providerID,
-      temperature: OwlGoalBrief.structuredDraftingConfiguration.temperature)
+      temperature: OwlDraftingMode.goalBrief.temperature)
     cases.append(MatrixCase(
       id: "goal-brief", tier: .quality,
       temperature: goalRequest.temperature, webSearch: false,

@@ -1,17 +1,7 @@
-//
-//  OwlStructuredDrafting.swift
-//  法墨输入法 (Owltype) — structured drafting seam
-//
-//  A deep module for explicit cloud skills that turn a protected draft into either a safe final
-//  document or a bounded clarification request. Admission, auth ordering, request assembly,
-//  transport, and outcome parsing stay behind one interface; feature files supply only their prompt
-//  contract and user-facing admission errors.
-//
-
 import Foundation
 
 /// A structured-drafting result: either a non-empty final document or questions for the user.
-enum OwlPromptOptimizeOutcome: Equatable {
+enum OwlDraftingOutcome: Equatable {
   case ready(String)
   case needsClarification([String])
 }
@@ -22,98 +12,83 @@ struct OwlPromptClarification: Codable, Equatable, Sendable {
   let answer: String
 }
 
-/// Feature-neutral admission reasons. A feature maps them to its own user-facing error type.
-enum OwlStructuredDraftingAdmission: Equatable {
-  case disabled
-  case emptyDraft
-  case draftTooLong(Int)
+enum OwlDraftingMode: String, CaseIterable {
+  case promptOptimize = "optimizer"
+  case goalBrief
+
+  var systemPrompt: String { OwlAIBusinessCore.call("prompt", ["id": rawValue]) }
+  var temperature: Double { 0.2 }
+  var traceName: String { self == .goalBrief ? "goal-brief" : "prompt-optimize" }
+}
+
+enum OwlDraftingError: Error, Equatable {
+  case disabled(OwlDraftingMode)
+  case emptyDraft(OwlDraftingMode)
+  case draftTooLong(OwlDraftingMode, Int)
   case missingAPIKey
+
+  var userMessage: String {
+    switch self {
+    case .disabled(.goalBrief): return "云端 AI 已关闭，无法整理任务书。"
+    case .disabled(.promptOptimize): return "云端 AI 已关闭，无法优化提示词。"
+    case .emptyDraft(.goalBrief): return "请先选中要整理的需求描述。"
+    case .emptyDraft(.promptOptimize): return "请先选中要优化的提示词草稿。"
+    case let .draftTooLong(mode, count):
+      let subject = mode == .goalBrief ? "选中内容" : "草稿"
+      return "\(subject)过长（\(count) 字），请选中不超过 \(OwlSelectionPolish.maxSelectionLength) 字的内容。"
+    case .missingAPIKey: return "尚未配置可用 AI 供应商或 API Key。"
+    }
+  }
 }
 
-/// The domain contract supplied by a structured-drafting feature.
-struct OwlStructuredDraftingConfiguration {
-  let systemPrompt: String
-  let maxDraftLength: Int
-  let temperature: Double
-  let traceName: String
-  let admissionError: (OwlStructuredDraftingAdmission) -> Error
-}
-
-/// Everything the remote adapter needs after admission and auth have succeeded.
-struct OwlStructuredDraftingRemoteRequest {
-  let routing: OwlCloudRouting
-  let apiKey: String
-  let payload: OwlDeepSeekChatRequest
-  let traceName: String
-  let clarificationCount: Int
-}
-
-/// The only remote dependency of the module. Tests replace it with an in-memory adapter.
 @MainActor
-protocol OwlStructuredDraftingRemote {
-  func fetch(_ request: OwlStructuredDraftingRemoteRequest) async throws -> String
-}
-
-/// Admission -> auth -> protected request -> remote adapter -> safe outcome.
-@MainActor
-final class OwlStructuredDrafting {
-  private let configuration: OwlStructuredDraftingConfiguration
+struct OwlStructuredDrafting {
+  private let mode: OwlDraftingMode
+  private let gateway: OwlLLMGateway
   private let cloudEnabled: () -> Bool
-  private let authorization: () -> OwlProviderAuthOutcome
-  private let remote: OwlStructuredDraftingRemote
+  private let authorization: @MainActor () -> OwlProviderAuthOutcome
 
   init(
-    configuration: OwlStructuredDraftingConfiguration,
-    cloudEnabled: @escaping () -> Bool,
-    authorization: @escaping () -> OwlProviderAuthOutcome,
-    remote: OwlStructuredDraftingRemote
+    mode: OwlDraftingMode,
+    gateway: OwlLLMGateway = OwlLLMGateway(),
+    cloudEnabled: @escaping () -> Bool = { OwlAISettingsStore.live.cloudEnabled },
+    authorization: @escaping @MainActor () -> OwlProviderAuthOutcome = { OwlProviderAuthGate.live.resolve() }
   ) {
-    self.configuration = configuration
+    self.mode = mode
+    self.gateway = gateway
     self.cloudEnabled = cloudEnabled
     self.authorization = authorization
-    self.remote = remote
   }
 
-  /// Runs the entire structured-drafting flow. Admission always precedes Keychain/auth resolution;
-  /// the remote adapter is unreachable until both have succeeded.
   func draft(
     _ draft: String,
     clarifications: [OwlPromptClarification] = []
-  ) async throws -> OwlPromptOptimizeOutcome {
+  ) async throws -> OwlDraftingOutcome {
     let admission: OwlAIAdmission = OwlAIBusinessCore.call("admission", ["enabled": cloudEnabled(),
-      "text": draft, "limit": configuration.maxDraftLength, "trimCount": true])
+      "text": draft, "limit": OwlSelectionPolish.maxSelectionLength, "trimCount": true])
     switch admission.error {
-    case "disabled": throw configuration.admissionError(.disabled)
-    case "empty": throw configuration.admissionError(.emptyDraft)
-    case "tooLong": throw configuration.admissionError(.draftTooLong(admission.count))
+    case "disabled": throw OwlDraftingError.disabled(mode)
+    case "empty": throw OwlDraftingError.emptyDraft(mode)
+    case "tooLong": throw OwlDraftingError.draftTooLong(mode, admission.count)
     default: break
     }
 
-    let routing: OwlCloudRouting
-    let apiKey: String
-    switch authorization() {
-    case let .ready(resolvedRouting, resolvedKey):
-      routing = resolvedRouting
-      apiKey = resolvedKey
-    case .unconfigured, .missingKey:
-      throw configuration.admissionError(.missingAPIKey)
+    guard case let .ready(routing, apiKey) = authorization() else {
+      throw OwlDraftingError.missingAPIKey
     }
 
     let payload = Self.chatRequest(
-      systemPrompt: configuration.systemPrompt,
+      systemPrompt: mode.systemPrompt,
       draft: draft,
       clarifications: clarifications,
       model: routing.model,
       providerID: routing.providerID,
-      temperature: configuration.temperature
+      temperature: mode.temperature
     )
-    let raw = try await remote.fetch(OwlStructuredDraftingRemoteRequest(
-      routing: routing,
-      apiKey: apiKey,
-      payload: payload,
-      traceName: configuration.traceName,
-      clarificationCount: clarifications.count
-    ))
+    OwlLiveInputTrace.write {
+      "\(mode.traceName) model=\(routing.model) clarifications=\(clarifications.count)"
+    }
+    let raw = try await gateway.complete(payload, routing: routing, apiKey: apiKey, purpose: .drafting)
     return Self.parse(raw)
   }
 
@@ -132,29 +107,11 @@ final class OwlStructuredDrafting {
   }
 
   /// Model reply -> safe outcome. Degraded JSON never reaches the replacement path.
-  nonisolated static func parse(_ raw: String) -> OwlPromptOptimizeOutcome {
+  nonisolated static func parse(_ raw: String) -> OwlDraftingOutcome {
     struct Outcome: Decodable { let prompt: String?; let questions: [String]? }
     let outcome: Outcome = OwlAIBusinessCore.call("structuredParse", ["text": raw])
     if let prompt = outcome.prompt { return .ready(prompt) }
     return .needsClarification(outcome.questions!)
-  }
-}
-
-/// Live adapter: the module's authorized request through the LLM gateway, which owns provider
-/// routing, the wire dialects and the drafting timeout.
-struct OwlStructuredDraftingClient: OwlStructuredDraftingRemote {
-  let gateway: OwlLLMGateway
-
-  init(gateway: OwlLLMGateway = OwlLLMGateway()) {
-    self.gateway = gateway
-  }
-
-  func fetch(_ request: OwlStructuredDraftingRemoteRequest) async throws -> String {
-    OwlLiveInputTrace.write {
-      "\(request.traceName) model=\(request.routing.model) clarifications=\(request.clarificationCount)"
-    }
-    return try await gateway.complete(
-      request.payload, routing: request.routing, apiKey: request.apiKey, purpose: .drafting)
   }
 }
 

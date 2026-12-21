@@ -15,147 +15,55 @@ import Foundation
 
 enum OwlDualPolishParser {
 
-  // MARK: - Dual Polish Parsing (Exactly 2 Candidates)
+  /// Exact XML, loose XML, numbered lists, then untagged lines.
+  private static func candidates(from raw: String, count: Int, ordered: Bool) -> [String] {
+    let text = stripMarkdownFences(raw)
+    var result = taggedCandidates(in: text, count: count, ordered: ordered)
+    if result.count == count { return result }
 
-  static func parse(raw: String, originalText: String) -> [String] {
-    let sanitized = stripMarkdownFences(raw)
-    var candidates: [String] = []
-
-    // Tier 1: Exact XML tags (<candidate_1> and <candidate_2>)
-    if let c1 = extractTagContent(from: sanitized, tag: "candidate_1"), !c1.isEmpty {
-      candidates.append(c1)
+    for item in extractNumberedList(from: text) where !result.contains(item) {
+      result.append(item)
+      if result.count == count { return result }
     }
-    if let c2 = extractTagContent(from: sanitized, tag: "candidate_2"), !c2.isEmpty {
-      candidates.append(c2)
+    for line in text.components(separatedBy: "\n") {
+      let item = line.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !item.isEmpty, !item.hasPrefix("<"), !item.hasSuffix(">"), !result.contains(item) else { continue }
+      result.append(item)
+      if result.count == count { break }
     }
-
-    // Also check <reply_1> and <reply_2> if candidate tags were not found
-    if candidates.isEmpty {
-      if let c1 = extractTagContent(from: sanitized, tag: "reply_1"), !c1.isEmpty {
-        candidates.append(c1)
-      }
-      if let c2 = extractTagContent(from: sanitized, tag: "reply_2"), !c2.isEmpty {
-        candidates.append(c2)
-      }
-    }
-
-    // Tier 2: XML tag variations (<candidate1>, <candidate 1>, <candidate-1>, etc.)
-    if candidates.count < 2 {
-      let variations = [
-        ("candidate1", "candidate2"),
-        ("candidate 1", "candidate 2"),
-        ("candidate-1", "candidate-2"),
-        ("reply1", "reply2"),
-        ("reply 1", "reply 2"),
-        ("reply-1", "reply-2")
-      ]
-      for (t1, t2) in variations {
-        if candidates.isEmpty, let c1 = extractTagContent(from: sanitized, tag: t1), !c1.isEmpty {
-          candidates.append(c1)
-        }
-        if candidates.count == 1, let c2 = extractTagContent(from: sanitized, tag: t2), !c2.isEmpty {
-          candidates.append(c2)
-        }
-        if candidates.count == 2 { break }
-      }
-    }
-
-    // Tier 3: Numbered list fallback (1. ..., 2. ..., 1、 ...)
-    if candidates.count < 2 {
-      let numbered = extractNumberedList(from: sanitized)
-      for item in numbered where !candidates.contains(item) {
-        candidates.append(item)
-        if candidates.count == 2 { break }
-      }
-    }
-
-    // Tier 4: Double-newline or clean lines
-    if candidates.count < 2 {
-      let cleanLines = sanitized.components(separatedBy: "\n")
-        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .filter { !$0.isEmpty && !$0.hasPrefix("<") && !$0.hasSuffix(">") }
-      for line in cleanLines where !candidates.contains(line) {
-        candidates.append(line)
-        if candidates.count == 2 { break }
-      }
-    }
-
-    // Tier 5: Invariant guarantee (strictly 2 distinct candidates)
-    if candidates.count == 1 {
-      let first = candidates[0]
-      if first != originalText && !originalText.isEmpty {
-        candidates.append(originalText)
-      } else {
-        candidates.append(first)
-      }
-    }
-
-    if candidates.isEmpty {
-      let fallback = originalText.isEmpty ? "（未能生成润色候选）" : originalText
-      candidates = [fallback, fallback]
-    }
-
-    // Ensure distinctness if original text differs
-    if candidates.count >= 2 && candidates[0] == candidates[1] && candidates[0] != originalText && !originalText.isEmpty {
-      candidates[1] = originalText
-    }
-
-    return Array(candidates.prefix(2))
+    return result
   }
 
-  // MARK: - Reply Parsing (Exactly 3 Candidates)
+  private static func taggedCandidates(in text: String, count: Int, ordered: Bool) -> [String] {
+    var result: [String] = []
+    let prefixes = [
+      "candidate_", "reply_", "candidate", "candidate ", "candidate-", "reply", "reply ", "reply-"
+    ]
+    // Polish prefers one exact tag family and only fills the next missing
+    // slot from loose tags. Replies collect distinct alternatives across families.
+    for prefix in prefixes {
+      let exact = prefix.hasSuffix("_")
+      if ordered && prefix == "reply_" && !result.isEmpty { continue }
+      for index in 1...count {
+        if ordered && !exact && index != result.count + 1 { continue }
+        guard let item = extractTagContent(from: text, tag: "\(prefix)\(index)") else { continue }
+        if !ordered && result.contains(item) { continue }
+        result.append(item)
+        if result.count == count { return result }
+      }
+    }
+    return result
+  }
+
+  static func parse(raw: String, originalText: String) -> [String] {
+    let values = candidates(from: raw, count: 2, ordered: true)
+    let first = values.first ?? (originalText.isEmpty ? "（未能生成润色候选）" : originalText)
+    if values.count == 2 && values[1] != first { return values }
+    return [first, originalText.isEmpty ? first : originalText]
+  }
 
   static func parseReplies(raw: String) -> [String] {
-    let sanitized = stripMarkdownFences(raw)
-    var candidates: [String] = []
-
-    // Tier 1: Exact XML tags
-    for tag in ["candidate_1", "candidate_2", "candidate_3", "reply_1", "reply_2", "reply_3"] {
-      if let c = extractTagContent(from: sanitized, tag: tag), !c.isEmpty, !candidates.contains(c) {
-        candidates.append(c)
-        if candidates.count == 3 { break }
-      }
-    }
-
-    // Tier 2: Tag variants (<candidate1>, <reply1>, etc.)
-    if candidates.count < 3 {
-      let variantTags = [
-        "candidate1", "candidate2", "candidate3",
-        "candidate 1", "candidate 2", "candidate 3",
-        "candidate-1", "candidate-2", "candidate-3",
-        "reply1", "reply2", "reply3",
-        "reply 1", "reply 2", "reply 3",
-        "reply-1", "reply-2", "reply-3"
-      ]
-      for tag in variantTags {
-        if let c = extractTagContent(from: sanitized, tag: tag), !c.isEmpty, !candidates.contains(c) {
-          candidates.append(c)
-          if candidates.count == 3 { break }
-        }
-      }
-    }
-
-    // Tier 3: Numbered list fallback
-    if candidates.count < 3 {
-      let numbered = extractNumberedList(from: sanitized)
-      for item in numbered where !candidates.contains(item) {
-        candidates.append(item)
-        if candidates.count == 3 { break }
-      }
-    }
-
-    // Tier 4: Clean lines
-    if candidates.count < 3 {
-      let cleanLines = sanitized.components(separatedBy: "\n")
-        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .filter { !$0.isEmpty && !$0.hasPrefix("<") && !$0.hasSuffix(">") }
-      for line in cleanLines where !candidates.contains(line) {
-        candidates.append(line)
-        if candidates.count == 3 { break }
-      }
-    }
-
-    // Tier 5: Invariant guarantee (strictly 3 candidates)
+    var candidates = candidates(from: raw, count: 3, ordered: false)
     let defaultTemplates = [
       "好的，收到，完全赞同您的安排。",
       "收到，我已了解相关情况，稍后给您详细答复。",
@@ -173,7 +81,7 @@ enum OwlDualPolishParser {
       defaultIdx += 1
     }
 
-    return Array(candidates.prefix(3))
+    return candidates
   }
 
   // MARK: - Internal Helpers

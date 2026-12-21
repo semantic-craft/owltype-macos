@@ -1,17 +1,8 @@
-//
-//  OwlPolishPromptCatalogTests.swift
-//  OwltypeTests — 润色提示词变体注册表 (issue #136)
-//
-//  测试红线（项目记忆 owl-app-options-test-fake-coverage）：断言必须「真读回」——通过
-//  OwlExperimentalPreferences 设置 variant 后走到请求构造层（chatRequest 默认参数解析），
-//  断言请求体里的 system prompt / temperature 真的切换了；只断言 catalog 常量文本是假覆盖。
-//
-
 import Foundation
 import XCTest
 @testable import Owltype
 
-final class OwlPolishPromptCatalogTests: XCTestCase {
+final class OwlSelectionPolishTests: XCTestCase {
 
   override func setUp() {
     super.setUp()
@@ -66,33 +57,30 @@ final class OwlPolishPromptCatalogTests: XCTestCase {
     XCTAssertTrue(v2System.contains("撤销 / 解除"), "v2 必须点名互不替换的动作词")
   }
 
-  // MARK: - True read-back: preference → request body
-
-  func testVariantSwitchReachesRequestBody() throws {
-    // 真读回：设置偏好（不直接传 variant 参数）→ chatRequest 默认参数解析 → 请求体切到 v2。
-    OwlExperimentalPreferences.selectionPolishPromptVariant = "v2-responsay-aligned"
-
-    let request = try OwlSelectionPolish.chatRequest(for: "他撤销了合同")
-    let system = request.messages.first?.content ?? ""
-    XCTAssertEqual(system, OwlPolishPromptCatalog.variant(id: "v2-responsay-aligned").systemPrompt)
-    XCTAssertEqual(request.temperature, 0.2, "v2 对齐 Responsay rewrite 线 temp 0.2")
-
-    // 三块硬护栏都在 system prompt 里（spec §2.2）。
-    XCTAssertTrue(system.contains("byte-for-byte"), "护栏①: preserve 清单")
-    XCTAssertTrue(system.contains("Keep hedges as hedges"), "护栏②: 忠实度红线（不改确定度）")
-    XCTAssertTrue(system.contains("Work only with the selected text"), "护栏③: 只处理明确选区")
-    XCTAssertTrue(system.contains("Never translate"), "同语种硬规则独立成段")
-
-    // 编码后的实际 HTTP 请求体也切换了（不是只有内存对象）。
-    let body = String(data: try JSONEncoder().encode(request), encoding: .utf8) ?? ""
-    XCTAssertTrue(body.contains("Heavy Rewriter"))
-    XCTAssertTrue(body.contains("0.2"))
-
-    // 切回 v1 → 请求体还原。
-    OwlExperimentalPreferences.selectionPolishPromptVariant = "v1-legacy"
-    let reverted = try OwlSelectionPolish.chatRequest(for: "他撤销了合同")
-    XCTAssertEqual(reverted.messages.first?.content, OwlPolishPromptCatalog.variant(id: "v1-legacy").systemPrompt)
-    XCTAssertEqual(reverted.temperature, 0.3)
+  @MainActor
+  func testVariantSwitchReachesGateway() async throws {
+    let previous = OwlAISettingsStore.live.cloudEnabled
+    OwlAISettingsStore.live.cloudEnabled = true
+    defer { OwlAISettingsStore.live.cloudEnabled = previous }
+    let transport = OwlRecordingTransport.chat { _, _ in #"{"candidates":["改写"]}"# }
+    let service = OwlSelectionPolishService(gateway: OwlLLMGateway(transport: transport), gate: .offline)
+    for (id, temperature) in [("v2-responsay-aligned", 0.2), ("v1-legacy", 0.3), ("unknown", 0.3)] {
+      OwlAISettingsStore.live.selectionPolishPromptVariant = id
+      let result = try await service.polishSelection("他撤销了合同")
+      XCTAssertEqual(result, ["改写"])
+      let data = try XCTUnwrap(transport.requests.last?.httpBody)
+      let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+      XCTAssertEqual(body["temperature"] as? Double, temperature)
+      let messages = try XCTUnwrap(body["messages"] as? [[String: Any]])
+      let system = try XCTUnwrap(messages.first?["content"] as? String)
+      if id == "v2-responsay-aligned" {
+        for rule in ["byte-for-byte", "Keep hedges as hedges", "Work only with the selected text", "Never translate"] {
+          XCTAssertTrue(system.contains(rule))
+        }
+      } else {
+        XCTAssertTrue(system.contains("degree of certainty"))
+      }
+    }
   }
 
   func testV2KeepsCandidatesJSONContract() {

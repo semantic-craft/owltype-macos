@@ -34,11 +34,11 @@ final class OwlGoalBriefLiveTests: XCTestCase {
   @discardableResult
   private func dumpRawResponse(draft: String, apiKey: String, label: String) async throws -> String {
     let payload = OwlStructuredDrafting.chatRequest(
-      systemPrompt: OwlGoalBrief.systemPrompt,
+      systemPrompt: OwlDraftingMode.goalBrief.systemPrompt,
       draft: draft,
       model: model,
       providerID: "doubao",
-      temperature: OwlGoalBrief.structuredDraftingConfiguration.temperature)
+      temperature: OwlDraftingMode.goalBrief.temperature)
     let request = try OwlResponsesWire.request(
       endpoint: endpoint,
       model: model,
@@ -86,7 +86,7 @@ final class OwlGoalBriefLiveTests: XCTestCase {
 
     // 真实客户端全链路（编码 → POST → 解码 → 解析 → 遥测）。
     let client = OwlStructuredDrafting.live(
-      OwlGoalBrief.structuredDraftingConfiguration,
+      .goalBrief,
       routing: OwlCloudRouting(providerID: "", endpoint: endpoint, model: model,
                                secretName: nil, authHeaderStyle: .bearer),
       apiKey: apiKey)
@@ -115,7 +115,7 @@ final class OwlGoalBriefLiveTests: XCTestCase {
     XCTAssertFalse(content.isEmpty)
 
     let client = OwlStructuredDrafting.live(
-      OwlGoalBrief.structuredDraftingConfiguration,
+      .goalBrief,
       routing: OwlCloudRouting(providerID: "", endpoint: endpoint, model: model,
                                secretName: nil, authHeaderStyle: .bearer),
       apiKey: apiKey)

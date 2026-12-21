@@ -211,7 +211,7 @@ struct OwlProviderProfile: Codable, Identifiable, Equatable, Sendable {
 // MARK: - Secret store
 
 /// Narrow secret port so the migration / fetcher can be unit-tested with an in-memory fake instead
-/// of the real Keychain (mirrors how `OwlSelectionPolishService` injects its `apiKeyProvider`).
+/// of the real Keychain.
 protocol OwlSecretStoring {
   func secret(named name: String) throws -> String?
   func setSecret(_ value: String, named name: String) throws

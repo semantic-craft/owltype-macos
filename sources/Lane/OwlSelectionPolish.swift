@@ -10,12 +10,35 @@
 //  place (or dropped onto the clipboard to ⌘V).
 //
 //  Enforced here (OwlSelectionPolishService.polishSelection):
-//    - require OwlCloudPreferences.isEnabled;
+//    - require OwlAISettingsStore.live.cloudEnabled;
 //    - cap the selection length (reject > maxSelectionLength chars — never ship huge uploads);
 //    - reuse the Keychain key + json_object contract + bounded retry + OwlNumberedRewriteParser;
 //
 
 import Foundation
+
+/// One resolved polish prompt variant: id + system prompt + sampling temperature. Pure value so
+/// the request-construction layer (`OwlSelectionPolish.chatRequest`) stays unit-testable.
+struct OwlPolishPromptVariant: Codable, Equatable, Sendable {
+  let id: String
+  let systemPrompt: String
+  let temperature: Double
+}
+
+/// The variant registry. Resolution is total: any id (nil, unknown, future) maps to a variant,
+/// falling back to `legacy` — a mis-set preference can never crash or blank the prompt.
+enum OwlPolishPromptCatalog {
+  /// Total lookup: known id → its variant; nil / unknown → v1-legacy (never throws, never blank).
+  static func variant(id: String?) -> OwlPolishPromptVariant {
+    OwlAIBusinessCore.call("polishVariant", ["id": id as Any? ?? NSNull()])
+  }
+
+  /// Resolve the active variant from the experimental preference — the ONE seam the request path
+  /// reads, so a test that sets the preference and builds a request exercises true read-back.
+  static func resolveActive() -> OwlPolishPromptVariant {
+    variant(id: OwlAISettingsStore.live.selectionPolishPromptVariant)
+  }
+}
 
 /// Errors specific to the B4 selection-polish op. They carry a user-facing message so the
 /// controller can surface a precise reason without ever echoing the selected text.
@@ -63,7 +86,7 @@ enum OwlSelectionPolish {
   /// messages + temperature via `OwlResponsesWire`). Same json_object response format the parser
   /// expects. No snapshot involved — this is a standalone text op. The selected document text is
   /// sent verbatim (raw). System prompt + temperature come from the active A/B variant
-  /// (issue #136); the default resolves `OwlExperimentalPreferences` per call so flipping the
+  /// (issue #136); the default resolves `OwlAISettingsStore.live` per call so flipping the
   /// preference reaches the request body without restarts.
   static func chatRequest(
     for selection: String,
@@ -77,19 +100,36 @@ enum OwlSelectionPolish {
   }
 }
 
-/// Selection-polish request through the LLM gateway: the active variant's prompt, JSON-mode
-/// candidates, and `OwlNumberedRewriteParser`. The payload is the user's selected text (see the
-/// privacy header above).
-struct OwlSelectionPolishClient {
-  let routing: OwlCloudRouting
-  let gateway: OwlLLMGateway
+/// Shared admission for explicit writing and background candidates. Never read
+/// credentials until the current cloud setting and outbound text have passed.
+extension OwlProviderAuthGate {
+  @MainActor
+  func authorize(_ text: String) throws -> (OwlCloudRouting, String) {
+    guard OwlAISettingsStore.live.cloudEnabled else { throw OwlSelectionPolishError.disabled }
+    if let reason = OwlSelectionPolish.rejectionReason(for: text) { throw reason }
+    guard case let .ready(routing, key) = resolve() else { throw OwlSelectionPolishError.missingAPIKey }
+    return (routing, key)
+  }
+}
 
-  init(routing: OwlCloudRouting, gateway: OwlLLMGateway = OwlLLMGateway()) {
-    self.routing = routing
+@MainActor
+final class OwlSelectionPolishService {
+  static let shared = OwlSelectionPolishService()
+
+  private let gateway: OwlLLMGateway
+  private let gate: OwlProviderAuthGate
+
+  init(gateway: OwlLLMGateway = OwlLLMGateway(), gate: OwlProviderAuthGate = .live) {
     self.gateway = gateway
+    self.gate = gate
   }
 
-  func fetchPolishedRewrites(for selection: String, apiKey: String) async throws -> [String] {
+  func polishSelection(_ selection: String) async throws -> [String] {
+    let (routing, apiKey) = try gate.authorize(selection)
+    return try await fetchPolishedRewrites(for: selection, routing: routing, apiKey: apiKey)
+  }
+
+  func fetchPolishedRewrites(for selection: String, routing: OwlCloudRouting, apiKey: String) async throws -> [String] {
     let variant = OwlPolishPromptCatalog.resolveActive()
     // 请求侧观测（issue #136）：沿现有 trace 开关体系只落 variant id + model，绝不落选中文本。
     OwlLiveInputTrace.write { "selection-polish variant=\(variant.id) model=\(routing.model)" }
@@ -98,60 +138,5 @@ struct OwlSelectionPolishClient {
     let text = try await gateway.complete(
       payload, routing: routing, apiKey: apiKey, purpose: .interactiveRewrite)
     return OwlNumberedRewriteParser.parse(text)
-  }
-}
-
-/// B4 service: applies the privacy guards, then fetches rewrites through the LLM gateway, which owns
-/// the bounded retry. Returns rewrites (best-first) or throws a `OwlSelectionPolishError` the
-/// controller can surface. This is a clipboard text op, not a candidate.
-@MainActor
-final class OwlSelectionPolishService {
-  static let shared = OwlSelectionPolishService()
-
-  /// Tests inject a gateway over a recording transport; production uses URLSession.
-  private let gateway: OwlLLMGateway
-  /// Resolves the active profile → routing + key. Built from the injected profile/secret/legacy
-  /// (`apiKeyProvider`) closures so tests keep injecting exactly as before. Polish keeps the legacy
-  /// DeepSeek fallback (used when NO provider profile is active).
-  private let gate: OwlProviderAuthGate
-
-  init(
-    gateway: OwlLLMGateway = OwlLLMGateway(),
-    apiKeyProvider: @escaping () throws -> String? = { nil },
-    profileProvider: @escaping () -> OwlProviderProfile? = { OwlProviderProfileStore.shared.defaultProfile },
-    profileSecretProvider: @escaping (String) throws -> String? = { try OwlProviderKeychain().secret(named: $0) }
-  ) {
-    self.gateway = gateway
-    self.gate = OwlProviderAuthGate(
-      profileProvider: profileProvider,
-      profileSecretProvider: profileSecretProvider,
-      legacyKeyProvider: apiKeyProvider
-    )
-  }
-
-  /// Polish the selected text. Guards run BEFORE any keychain / network touch:
-  ///   1. isEnabled (default-off cloud gate);
-  ///   2. length / emptiness policy (`OwlSelectionPolish.rejectionReason`).
-  /// Only then is the active provider routed, its key read, and the gateway call issued.
-  func polishSelection(_ selection: String) async throws -> [String] {
-    guard OwlCloudPreferences.isEnabled else { throw OwlSelectionPolishError.disabled }
-    if let reason = OwlSelectionPolish.rejectionReason(for: selection) { throw reason }
-
-    // OWL-098: route through the active provider profile (its endpoint/model + per-profile key)
-    // via the shared OwlProviderAuthGate, so 润色选中 works with whatever provider the user
-    // configured (OpenAI / Gemini / 自定义 / …), falling back to the legacy DeepSeek key when no
-    // profile is set (the gate's `legacyKeyProvider` == this service's `apiKeyProvider`).
-    let routing: OwlCloudRouting
-    let apiKey: String
-    switch gate.resolve() {
-    case let .ready(resolvedRouting, resolvedKey):
-      routing = resolvedRouting
-      apiKey = resolvedKey
-    case .unconfigured, .missingKey:
-      throw OwlSelectionPolishError.missingAPIKey
-    }
-
-    return try await OwlSelectionPolishClient(routing: routing, gateway: gateway)
-      .fetchPolishedRewrites(for: selection, apiKey: apiKey)
   }
 }

@@ -52,19 +52,42 @@ final class OwlRecordingTransport: OwlLLMTransport, @unchecked Sendable {
   }
 }
 
+extension OwlProviderAuthGate {
+  static let offline = OwlProviderAuthGate(
+    profileProvider: {
+      OwlProviderProfile(id: "unit", displayName: "unit",
+        endpoint: URL(string: "https://example.test/v1/chat/completions")!,
+        model: "gpt-4o", providerID: "openai", secretName: "unit.key", isDefault: true)
+    },
+    profileSecretProvider: { _ in "sk-test" })
+}
+
+extension OwlRecordingTransport {
+  static func chat(_ answer: @escaping (String, String) async throws -> String) -> OwlRecordingTransport {
+    OwlRecordingTransport { request in
+      let body = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+      let messages = try XCTUnwrap(body?["messages"] as? [[String: Any]])
+      let content = try await answer(
+        XCTUnwrap(messages.first?["content"] as? String),
+        XCTUnwrap(messages.last?["content"] as? String))
+      let data = try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": content]]]])
+      return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
+  }
+}
+
 extension OwlStructuredDrafting {
-  /// The production adapter over a fixed routing, as the live tests drive it.
+  /// The drafting module over a fixed routing, as the live tests drive it.
   static func live(
-    _ configuration: OwlStructuredDraftingConfiguration,
+    _ mode: OwlDraftingMode,
     routing: OwlCloudRouting,
     apiKey: String,
     gateway: OwlLLMGateway = OwlLLMGateway()
   ) -> OwlStructuredDrafting {
     OwlStructuredDrafting(
-      configuration: configuration,
+      mode: mode, gateway: gateway,
       cloudEnabled: { true },
-      authorization: { .ready(routing: routing, apiKey: apiKey) },
-      remote: OwlStructuredDraftingClient(gateway: gateway)
+      authorization: { .ready(routing: routing, apiKey: apiKey) }
     )
   }
 }
@@ -161,14 +184,14 @@ final class OwlLLMGatewayTests: XCTestCase {
       let suffix = "\(providerID)|\(model)"
 
       let polish = OwlRecordingTransport.replying(Self.bothShells)
-      _ = try await OwlSelectionPolishClient(routing: routing, gateway: OwlLLMGateway(transport: polish))
-        .fetchPolishedRewrites(for: "他撤销了合同", apiKey: "sk-test")
+      _ = try await OwlSelectionPolishService(gateway: OwlLLMGateway(transport: polish))
+        .fetchPolishedRewrites(for: "他撤销了合同", routing: routing, apiKey: "sk-test")
       XCTAssertEqual(polish.requests.count, 1)
       try assertMatchesRecording(try XCTUnwrap(polish.requests.first), "polish|\(suffix)")
 
       let drafting = OwlRecordingTransport.replying(Self.bothShells)
       _ = try await OwlStructuredDrafting.live(
-        OwlPromptOptimizer.structuredDraftingConfiguration, routing: routing, apiKey: "sk-test",
+        .promptOptimize, routing: routing, apiKey: "sk-test",
         gateway: OwlLLMGateway(transport: drafting)
       ).draft("帮我写个爬虫")
       XCTAssertEqual(drafting.requests.count, 1)

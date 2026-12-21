@@ -29,10 +29,6 @@ final class OwlApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandard
   /// production `.shared` emitter; swappable so tests can drive the snapshot path and assert
   /// the emitted call/args without an engine session.
   var snapshotEmitter: SnapshotEmitting = OwlSnapshotEmitter.shared
-  /// The controller's explicit 润色选中 rewrite, behind the narrow `SelectionPolishing` port.
-  /// Default is the production `.shared` service; swappable so tests can return scripted
-  /// rewrites without DeepSeek or the keychain.
-  var selectionPolish: SelectionPolishing = OwlSelectionPolishService.shared
   /// Central host-client compatibility policy. Pure and swappable in tests; controller code asks
   /// it before risky IMK/AX host reads.
   var clientCapabilityPolicy = OwlClientCapabilityPolicy()

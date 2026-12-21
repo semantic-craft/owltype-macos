@@ -23,68 +23,21 @@ struct OwlAICandidateTicket: Equatable, Sendable {
   }
 }
 
-protocol OwlAICandidateServiceProtocol: Sendable {
-  func generateCandidates(ticket: OwlAICandidateTicket, preContext: String?) async -> [String]
-  func rerankCandidates(
-    preContext: String?,
-    pinyin: String,
-    localCandidates: [String],
-    ticket: OwlAICandidateTicket
-  ) async throws -> Int?
-}
-
-extension OwlAICandidateServiceProtocol {
-  func rerankCandidates(
-    preContext: String?,
-    pinyin: String,
-    localCandidates: [String],
-    ticket: OwlAICandidateTicket
-  ) async throws -> Int? {
-    nil
-  }
-}
-
-final class OwlAICandidateService: OwlAICandidateServiceProtocol, @unchecked Sendable {
+final class OwlAICandidateService: Sendable {
   static let shared = OwlAICandidateService()
 
   private let gateway: OwlLLMGateway
-  private let authGateProvider: @Sendable () async -> OwlProviderAuthOutcome
-  private let customGenerator: (@Sendable (OwlAICandidateTicket, String?) async -> [String])?
-  private let customReranker: (@Sendable (String?, String, [String], OwlAICandidateTicket) async throws -> Int?)?
+  private let gate: OwlProviderAuthGate
   private let rerankCache = OwlCandidateRerankCache()
 
-  init(
-    gateway: OwlLLMGateway = OwlLLMGateway(),
-    authGateProvider: (@Sendable () async -> OwlProviderAuthOutcome)? = nil,
-    customGenerator: (@Sendable (OwlAICandidateTicket, String?) async -> [String])? = nil,
-    customReranker: (@Sendable (String?, String, [String], OwlAICandidateTicket) async throws -> Int?)? = nil
-  ) {
+  init(gateway: OwlLLMGateway = OwlLLMGateway(), gate: OwlProviderAuthGate = .live) {
     self.gateway = gateway
-    self.authGateProvider = authGateProvider ?? {
-      await MainActor.run {
-        let gate = OwlProviderAuthGate(
-          profileProvider: { OwlProviderProfileStore.shared.defaultProfile },
-          profileSecretProvider: { try OwlProviderKeychain().secret(named: $0) },
-          legacyKeyProvider: nil
-        )
-        return gate.resolve()
-      }
-    }
-    self.customGenerator = customGenerator
-    self.customReranker = customReranker
+    self.gate = gate
   }
 
   func generateCandidates(ticket: OwlAICandidateTicket, preContext: String?) async -> [String] {
-    if let customGenerator {
-      return await customGenerator(ticket, preContext)
-    }
-
-    if Task.isCancelled { return [] }
-
-    let auth = await authGateProvider()
-    guard case let .ready(routing, apiKey) = auth else {
-      return []
-    }
+    guard !Task.isCancelled,
+          let (routing, apiKey) = try? await gate.authorize((preContext ?? "") + ticket.rawInput) else { return [] }
 
     let systemPrompt = "You are an intelligent input method AI completion assistant. Provide 1 to 3 natural, concise completions or associations continuing from the user's input/context. Return each completion on a separate line, without numbering, explanation, or quotes."
     var userContent = ""
@@ -93,31 +46,9 @@ final class OwlAICandidateService: OwlAICandidateServiceProtocol, @unchecked Sen
     }
     userContent += "Input: \(ticket.rawInput)"
 
-    let messages = [
-      OwlDeepSeekMessage(role: "system", content: systemPrompt),
-      OwlDeepSeekMessage(role: "user", content: userContent)
-    ]
-
-    let thinkingFields = OwlThinkingControl.offFields(providerID: routing.providerID, model: routing.model)
-    let payload = OwlDeepSeekChatRequest(
-      model: routing.model,
-      messages: messages,
-      temperature: 0.3,
-      stream: false,
-      responseFormat: nil,
-      thinking: thinkingFields.thinking,
-      enableThinking: thinkingFields.enableThinking,
-      reasoningEffort: thinkingFields.reasoningEffort,
-      reasoningSplit: thinkingFields.reasoningSplit
-    )
-
     do {
-      let rawResponse = try await gateway.complete(
-        payload,
-        routing: routing,
-        apiKey: apiKey,
-        purpose: .interactiveRewrite
-      )
+      let rawResponse = try await gateway.completeInteractive(
+        systemPrompt: systemPrompt, userPrompt: userContent, temperature: 0.3, routing: routing, apiKey: apiKey)
       if Task.isCancelled { return [] }
       return Self.parseCandidates(rawResponse, rawInput: ticket.rawInput)
     } catch {
@@ -149,13 +80,8 @@ final class OwlAICandidateService: OwlAICandidateServiceProtocol, @unchecked Sen
   func rerankCandidates(
     preContext: String?,
     pinyin: String,
-    localCandidates: [String],
-    ticket: OwlAICandidateTicket
-  ) async throws -> Int? {
-    if let customReranker {
-      return try await customReranker(preContext, pinyin, localCandidates, ticket)
-    }
-
+    localCandidates: [String]
+  ) async -> Int? {
     if Task.isCancelled { return nil }
     guard localCandidates.count >= 2 else { return nil }
 
@@ -168,6 +94,8 @@ final class OwlAICandidateService: OwlAICandidateServiceProtocol, @unchecked Sen
     // Local candidates: up to 32 items
     let candidatePool = Array(localCandidates.prefix(32))
 
+    guard OwlAISettingsStore.live.cloudEnabled else { return nil }
+
     // Check in-memory cache
     let key = Self.cacheKey(preContext: trimmedContext, pinyin: pinyin, candidates: candidatePool)
     let cached = rerankCache.get(key)
@@ -175,10 +103,8 @@ final class OwlAICandidateService: OwlAICandidateServiceProtocol, @unchecked Sen
       return cached.value
     }
 
-    let auth = await authGateProvider()
-    guard case let .ready(routing, apiKey) = auth else {
-      return nil
-    }
+    let input = (trimmedContext ?? "") + pinyin + candidatePool.joined()
+    guard let (routing, apiKey) = try? await gate.authorize(input) else { return nil }
 
     let systemPrompt = """
       You are a discriminative Chinese input method candidate reranker. \
@@ -199,31 +125,9 @@ final class OwlAICandidateService: OwlAICandidateServiceProtocol, @unchecked Sen
     }
     userContent += "none: keep original order"
 
-    let messages = [
-      OwlDeepSeekMessage(role: "system", content: systemPrompt),
-      OwlDeepSeekMessage(role: "user", content: userContent)
-    ]
-
-    let thinkingFields = OwlThinkingControl.offFields(providerID: routing.providerID, model: routing.model)
-    let payload = OwlDeepSeekChatRequest(
-      model: routing.model,
-      messages: messages,
-      temperature: 0.0,
-      stream: false,
-      responseFormat: nil,
-      thinking: thinkingFields.thinking,
-      enableThinking: thinkingFields.enableThinking,
-      reasoningEffort: thinkingFields.reasoningEffort,
-      reasoningSplit: thinkingFields.reasoningSplit
-    )
-
     do {
-      let rawResponse = try await gateway.complete(
-        payload,
-        routing: routing,
-        apiKey: apiKey,
-        purpose: .interactiveRewrite
-      )
+      let rawResponse = try await gateway.completeInteractive(
+        systemPrompt: systemPrompt, userPrompt: userContent, temperature: 0.0, routing: routing, apiKey: apiKey)
       if Task.isCancelled { return nil }
       let result = Self.parseRerankResponse(rawResponse, candidateCount: candidatePool.count)
       rerankCache.set(key, value: result)

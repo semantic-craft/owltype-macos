@@ -244,7 +244,7 @@ pub(crate) fn effective_temperature(model: &str, value: Value) -> Value {
 pub(super) fn rule(op: &str, a: Value) -> Value {
     match op {
         "authPlan" => {
-            json!({"source":if a["secretName"].is_string(){"profile"}else if a["hasLegacy"]==true{"legacy"}else{"none"},"missing":if a["hasProfile"]==true{"missingKey"}else{"unconfigured"}})
+            json!({"source":if a["secretName"].is_string(){"profile"}else{"none"},"missing":if a["hasProfile"]==true{"missingKey"}else{"unconfigured"}})
         }
         "authKey" => json!(trim(s(&a, "key"))),
         "canonicalModel" => json!(match trim(s(&a, "model")) {

@@ -199,9 +199,7 @@ final class OwlSourceVerificationService {
     deepSeekRoutesProvider: @escaping @MainActor () -> [OwlAskSearchRoute] = {
       @MainActor in OwlSourceVerificationService.deepSeekSearchRoutes()
     },
-    profileProvider: @escaping () -> OwlProviderProfile? = { OwlProviderProfileStore.shared.defaultProfile },
-    profileSecretProvider: @escaping (String) throws -> String? = { try OwlProviderKeychain().secret(named: $0) },
-    legacyKeyProvider: @escaping () throws -> String? = { nil },
+    gate: OwlProviderAuthGate = .live,
     gateway: OwlLLMGateway = OwlLLMGateway()
   ) {
     let search = OwlWebSearch(transport: gateway.transport)
@@ -209,11 +207,7 @@ final class OwlSourceVerificationService {
     self.searchKeyProvider = searchKeyProvider
     self.deepSeekSearchClient = deepSeekSearchClient ?? search
     self.deepSeekRoutesProvider = deepSeekRoutesProvider
-    self.gate = OwlProviderAuthGate(
-      profileProvider: profileProvider,
-      profileSecretProvider: profileSecretProvider,
-      legacyKeyProvider: legacyKeyProvider
-    )
+    self.gate = gate
     self.gateway = gateway
   }
 

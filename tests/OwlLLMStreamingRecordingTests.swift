@@ -228,8 +228,7 @@ final class OwlLLMStreamingRecordingTests: XCTestCase {
 
       // Plain streaming (划词技能 / 普通生成): the gate resolves the profile and streams.
       let gate = OwlProviderAuthGate(
-        profileProvider: { profile }, profileSecretProvider: { _ in "sk-test" },
-        legacyKeyProvider: { nil })
+        profileProvider: { profile }, profileSecretProvider: { _ in "sk-test" })
       guard case let .success(plainStream) = gateway.stream(messages: Self.messages, gate: gate) else {
         return XCTFail("plain not ready: \(suffix)")
       }
@@ -240,8 +239,7 @@ final class OwlLLMStreamingRecordingTests: XCTestCase {
       // every other provider falls back to the plain answer.
       let ask = OwlAskAnythingModule(
         gateway: gateway,
-        profileProvider: { profile }, profileSecretProvider: { _ in "sk-test" },
-        legacyKeyProvider: { nil },
+        gate: OwlProviderAuthGate(profileProvider: { profile }, profileSecretProvider: { _ in "sk-test" }),
         searchResolver: OwlAskSearchResolver(
           isEnabled: { true }, profilesProvider: { [profile] },
           defaultProfileProvider: { profile }, secretProvider: { _ in "sk-test" }),

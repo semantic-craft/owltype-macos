@@ -604,10 +604,11 @@ final class OwlSelectionPolishServiceTests: XCTestCase {
       XCTFail("Default-off polish must not reach the network")
       return (Data(), URLResponse())
     }
-    let service = OwlSelectionPolishService(gateway: OwlLLMGateway(transport: transport), apiKeyProvider: {
+    let gate = OwlProviderAuthGate(profileProvider: {
       keychainCalls += 1
-      return "sk-test"
-    })
+      return nil
+    }, profileSecretProvider: { _ in XCTFail("Unexpected secret read"); return nil })
+    let service = OwlSelectionPolishService(gateway: OwlLLMGateway(transport: transport), gate: gate)
 
     do {
       _ = try await service.polishSelection("他撤销了合同")
@@ -628,10 +629,11 @@ final class OwlSelectionPolishServiceTests: XCTestCase {
       XCTFail("Over-cap selection must not be uploaded")
       return (Data(), URLResponse())
     }
-    let service = OwlSelectionPolishService(gateway: OwlLLMGateway(transport: transport), apiKeyProvider: {
+    let gate = OwlProviderAuthGate(profileProvider: {
       keychainCalls += 1
-      return "sk-test"
-    })
+      return nil
+    }, profileSecretProvider: { _ in XCTFail("Unexpected secret read"); return nil })
+    let service = OwlSelectionPolishService(gateway: OwlLLMGateway(transport: transport), gate: gate)
 
     let tooLong = String(repeating: "甲", count: OwlSelectionPolish.maxSelectionLength + 1)
     do {
@@ -653,7 +655,7 @@ final class OwlSelectionPolishServiceTests: XCTestCase {
       return (Data(), URLResponse())
     }
     let service = OwlSelectionPolishService(
-      gateway: OwlLLMGateway(transport: transport), apiKeyProvider: { nil }, profileProvider: { nil })
+      gateway: OwlLLMGateway(transport: transport), gate: OwlProviderAuthGate(profileProvider: { nil }, profileSecretProvider: { _ in nil }))
 
     do {
       _ = try await service.polishSelection("他撤销了合同")
@@ -671,7 +673,7 @@ final class OwlSelectionPolishServiceTests: XCTestCase {
     let transport = OwlRecordingTransport.replying(
       polishReply(#"{"candidates": ["他解除了合同", "合同被其解除"]}"#))
     let service = OwlSelectionPolishService(
-      gateway: OwlLLMGateway(transport: transport), apiKeyProvider: { "sk-test" }, profileProvider: { nil })
+      gateway: OwlLLMGateway(transport: transport), gate: .offline)
 
     let rewrites = try await service.polishSelection("他撤销了合同")
 
@@ -683,9 +685,6 @@ final class OwlSelectionPolishServiceTests: XCTestCase {
   }
 
   func testPolishRoutesThroughActiveProviderProfileKey() async throws {
-    // OWL-098: 润色选中 must use the ACTIVE provider profile's key (not only the legacy DeepSeek
-    // key), so a user configured with OpenAI / Gemini / 自定义 can polish selections. The legacy
-    // key reader must NOT be consulted when a profile with a secret is active.
     OwlCloudPreferences.isEnabled = true
     let transport = OwlRecordingTransport.replying(polishReply(#"{"candidates": ["他解除了合同"]}"#))
     let profile = OwlProviderProfile(
@@ -698,17 +697,14 @@ final class OwlSelectionPolishServiceTests: XCTestCase {
     )
     let service = OwlSelectionPolishService(
       gateway: OwlLLMGateway(transport: transport),
-      apiKeyProvider: { XCTFail("active profile must not read the legacy DeepSeek key"); return nil },
-      profileProvider: { profile },
-      profileSecretProvider: { _ in "sk-profile" }
-    )
+      gate: OwlProviderAuthGate(profileProvider: { profile }, profileSecretProvider: { _ in "sk-profile" }))
 
     let rewrites = try await service.polishSelection("他撤销了合同")
 
     let request = try XCTUnwrap(transport.requests.first)
     XCTAssertEqual(request.url, profile.endpoint)
     XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sk-profile",
-                   "must use the per-profile key, not the legacy key")
+                   "must use the per-profile key")
     XCTAssertEqual(rewrites, ["他解除了合同"])
   }
 
@@ -717,7 +713,7 @@ final class OwlSelectionPolishServiceTests: XCTestCase {
     OwlCloudPreferences.isEnabled = true
     let transport = OwlRecordingTransport.replying(Data(#"{"choices":[]}"#.utf8))
     let service = OwlSelectionPolishService(
-      gateway: OwlLLMGateway(transport: transport), apiKeyProvider: { "sk-test" }, profileProvider: { nil })
+      gateway: OwlLLMGateway(transport: transport), gate: .offline)
 
     do {
       _ = try await service.polishSelection("他撤销了合同")

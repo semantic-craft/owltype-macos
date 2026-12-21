@@ -9,7 +9,6 @@
 //    2. Exactly-one-default invariant across add / setDefault / delete.
 //    3. A malformed providers.json reads back as empty (no crash); missing schemaVersion defaults.
 //    4. The key NEVER appears in providers.json; it lives only in the secret store under secretName.
-//    5. Legacy DeepSeek migration is idempotent and only fires when a legacy key exists.
 //
 //  No network, no engine.
 //
@@ -530,7 +529,7 @@ final class ProviderProfileStoreTests: XCTestCase {
     // A profile saved by an older build whose providerID is no longer in the preset catalog must
     // still decode (providerID is a free-form string, not a rawValue enum), but it is no longer a
     // usable default: the store reports no active profile, routing falls back to the legacy DeepSeek
-    // config (endpoint + legacy key), and the settings form shows it as a custom entry. The flagged
+    // endpoint and model, and the settings form shows it as a custom entry. The flagged
     // profile itself stays intact — nothing is dropped, rewritten, or deleted.
     let store = makeStore()
     let legacy = """
@@ -556,7 +555,7 @@ final class ProviderProfileStoreTests: XCTestCase {
     let routing = OwlCloudRouting.resolve(profile: store.defaultProfile)
     XCTAssertEqual(routing.providerID, "deepseek")
     XCTAssertNotEqual(routing.endpoint, profile.endpoint, "must not route to the retired endpoint")
-    XCTAssertNil(routing.secretName, "the legacy key is used, not the retired profile's secretName")
+    XCTAssertNil(routing.secretName, "a retired profile must not supply credentials")
 
     // 设置读取路径：编辑该档案时按 custom 展示（端点可改），不出现悬空的预设 id。
     XCTAssertEqual(
