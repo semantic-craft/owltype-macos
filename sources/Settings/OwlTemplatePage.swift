@@ -8,11 +8,11 @@ final class OwlTemplateEditorModel: ObservableObject {
   @Published var library = OwlTemplateLibrary() { didSet { refreshLibrary() } }
   @Published private(set) var entries: [OwlTemplateEntry] = []
   private(set) var tags: [String] = []
-  private var filterArgs: [String: Any] = [:]
+  private var filterArgs: OwlFields = [:]
   private var indexed: [UUID: OwlTemplateEntry] = [:]
   var draft: OwlTemplateEntry {
     get { snapshot.draft }
-    set { apply(session.call("replace", ["draft": OwlAppCore.payload(newValue)])) }
+    set { apply(session.call("replace", ["draft": newValue])) }
   }
   var previewValues: [String: String] = [:] { didSet { render() } }
   @Published private(set) var preview = OwlTemplateEngine.Evaluation(previewText: "", diagnostics: [], missingKeys: [])
@@ -63,13 +63,13 @@ final class OwlTemplateEditorModel: ObservableObject {
   @discardableResult func convertBracketsToParameters() -> Bool { edit("convert_brackets") }
   private func refreshLibrary() {
     struct ListState: Decodable { let tags: [String]; let count: Int; let unsaved: Bool }
-    let state: ListState = session.call("library", ["library": OwlAppCore.payload(library)])
+    let state: ListState = session.call("library", ["library": library])
     tags = state.tags; migratableAutomaticCount = state.count; snapshot.unsaved = state.unsaved
     indexed = Dictionary(library.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     refreshEntries()
   }
   func filter(_ query: String, tag: String?, promptOnly: Bool) {
-    filterArgs = ["query": query, "tag": tag as Any? ?? NSNull(), "promptOnly": promptOnly]
+    filterArgs = ["query": query, "tag": tag, "promptOnly": promptOnly]
     refreshEntries()
   }
   private func refreshEntries() {
@@ -107,12 +107,12 @@ final class OwlTemplateEditorModel: ObservableObject {
   func setAutomaticEnabled(_ enabled: Bool) { automaticEnabled = enabled; defaults.set(enabled, forKey: OwlAutomaticExpansionRuntime.enabledKey); reloadAutomaticConfiguration() }
   @discardableResult func addDisabledBundleID(_ text: String) -> Bool {
     do {
-      disabledBundleIDs = try OwlTemplateStore.tryCore("editor_disabled_apps", ["values": disabledBundleIDs, "text": text, "remove": false])
+      disabledBundleIDs = try OwlAppCore.call(.template, "editor_disabled_apps", ["values": disabledBundleIDs, "text": text, "remove": false])
       defaults.set(disabledBundleIDs, forKey: OwlAutomaticExpansionRuntime.disabledBundleIDsKey); reloadAutomaticConfiguration(); return true
     } catch { status = OwlTemplateStore.message(error); return false }
   }
   func removeDisabledBundleID(_ value: String) {
-    disabledBundleIDs = OwlTemplateStore.core("editor_disabled_apps", ["values": disabledBundleIDs, "text": value, "remove": true])
+    disabledBundleIDs = OwlAppCore.required(.template, "editor_disabled_apps", ["values": disabledBundleIDs, "text": value, "remove": true])
     defaults.set(disabledBundleIDs, forKey: OwlAutomaticExpansionRuntime.disabledBundleIDsKey); reloadAutomaticConfiguration()
   }
   var hasUnsavedChanges: Bool { snapshot.unsaved }
@@ -121,7 +121,7 @@ final class OwlTemplateEditorModel: ObservableObject {
   var parsed: OwlTemplateEngine.Parsed { snapshot.parsed }
   var issues: [OwlTemplateEngine.Diagnostic] { snapshot.issues }
   var automaticTriggerSuggestion: String? { if case .searchOnly(let suggestion) = presentation.triggerStatus { return suggestion }; return nil }
-  @discardableResult fileprivate func edit(_ action: String, _ values: [String: Any] = [:]) -> Bool {
+  @discardableResult fileprivate func edit(_ action: String, _ values: OwlFields = [:]) -> Bool {
     var args = values; args["action"] = action
     do {
       let result: OwlEditorSnapshot = try session.request("edit", args)
@@ -139,7 +139,7 @@ final class OwlTemplateEditorModel: ObservableObject {
   private func render() {
     preview = snapshot.render(session, values: previewValues)
   }
-  private func mergedRange(_ base: [String: Any], at range: NSRange?) -> [String: Any] {
+  private func mergedRange(_ base: OwlFields, at range: NSRange?) -> OwlFields {
     guard let range, range.location != NSNotFound, range.length != NSNotFound else { return base }
     var args = base; args["range"] = [range.location, range.length]; return args
   }
@@ -149,10 +149,10 @@ final class OwlTemplateEditorModel: ObservableObject {
     edit("temporal", mergedRange(["kind": kind.rawValue, "format": format, "offset": offset], at: range))
   }
   @discardableResult func insertParameter(name: String, required: Bool, defaultValue: String?, options: String, at range: NSRange? = nil) -> Bool {
-    edit("insert_parameter", mergedRange(["name": name, "required": required, "defaultValue": defaultValue as Any? ?? NSNull(), "options": options], at: range))
+    edit("insert_parameter", mergedRange(["name": name, "required": required, "defaultValue": defaultValue, "options": options], at: range))
   }
   func updateParameter(_ parameter: OwlTemplateEngine.Parameter, required: Bool, defaultValue: String?, options: String) -> Bool {
-    edit("update_parameter", ["parameter": OwlAppCore.payload(parameter), "required": required, "defaultValue": defaultValue as Any? ?? NSNull(), "options": options])
+    edit("update_parameter", ["parameter": parameter, "required": required, "defaultValue": defaultValue, "options": options])
   }
   func delete(_ entry: OwlTemplateEntry) -> Bool {
     do {

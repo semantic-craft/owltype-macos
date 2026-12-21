@@ -45,12 +45,12 @@ final class OwlPickerPanelModel: ObservableObject {
   var selectedRow: OwlPickerRow? { visible.indices.contains(selection) ? visible[selection] : nil }
 
   convenience init(rows: [OwlPickerRow], query: String = "") {
-    self.init(["rows": OwlAppCore.payload(rows), "query": query])
+    self.init(["rows": rows, "query": query])
   }
   convenience init(entries: [OwlTemplateEntry], promptOnly: Bool) {
-    self.init(["entries": OwlAppCore.payload(entries), "promptOnly": promptOnly])
+    self.init(["entries": entries, "promptOnly": promptOnly])
   }
-  private init(_ args: [String: Any]) {
+  private init(_ args: OwlFields) {
     session = try! OwlAppSession("templatePicker", args: args)
     let initial: Projection = session.call("snapshot")
     let all = initial.rows ?? []
@@ -60,7 +60,7 @@ final class OwlPickerPanelModel: ObservableObject {
     projection = initial
   }
   func isSelected(_ index: Int) -> Bool { index == selection }
-  private func update(_ event: String, _ args: [String: Any]) {
+  private func update(_ event: String, _ args: OwlFields) {
     let next: Projection = session.call(event, args)
     if let indices = next.visible { visible = indices.map { rows[$0] } }
     projection = next
@@ -74,7 +74,7 @@ final class OwlPickerPanelModel: ObservableObject {
   }
   func setQuery(_ newQuery: String) { update("query", ["query": newQuery]) }
   func scope(tag: String?, promptOnly: Bool) {
-    update("scope", ["tag": tag as Any? ?? NSNull(), "promptOnly": promptOnly])
+    update("scope", ["tag": tag, "promptOnly": promptOnly])
   }
 }
 

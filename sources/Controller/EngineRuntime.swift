@@ -169,11 +169,10 @@ final class EngineRuntime {
     _ mode: OwlKeyboardApplyMode,
     refresh: (() -> Void)? = nil
   ) throws -> KeyboardApplyResult {
-    let plan: OwlAppCore.KeyboardApplication = OwlAppCore.required([
-      "operation": "keyboard_application",
+    let plan: OwlKeyboardCore.KeyboardApplication = OwlAppCore.required(["operation": "keyboard_application",
       "mode": mode == .config ? "config" : "fuzzy",
       "recovery_pending": false
-    ])
+    ] as OwlFields)
     guard !plan.blocked else {
       throw OwlKeyboardApplyError.recoveryPending
     }

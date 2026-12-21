@@ -29,32 +29,24 @@ enum AppRequest {
     },
     UserDataRule {
         rule: String,
-        args: Value,
+        args: serde_json::Map<String, Value>,
     },
     AgentRule {
         rule: String,
-        #[serde(default)]
-        args: Value,
+        args: serde_json::Map<String, Value>,
     },
     AiRule {
         rule: String,
-        #[serde(default)]
-        args: Value,
+        args: serde_json::Map<String, Value>,
     },
-    PureRule {
-        rule: String,
-        #[serde(default)]
-        args: Value,
-    },
+    PureRule(owl_app_core::pure_rules::PureRule),
     ProviderRule {
         rule: String,
-        #[serde(default)]
-        args: Value,
+        args: serde_json::Map<String, Value>,
     },
     TemplateRule {
         rule: String,
-        #[serde(default)]
-        args: Value,
+        args: serde_json::Map<String, Value>,
     },
     ResourceCatalog,
     KeyboardSelection {
@@ -99,11 +91,6 @@ enum AppRequest {
         english_bundle_ids: Vec<String>,
         default_ascii: bool,
     },
-    Utf16Range {
-        text: String,
-        location: usize,
-        length: usize,
-    },
 }
 
 fn app_error(code: &str) -> Value {
@@ -138,21 +125,19 @@ fn app_dispatch(bytes: &[u8]) -> Value {
         AppRequest::ClientCapabilities { input } => {
             owl_app_core::client_capability::evaluate(&input)
         }
-        AppRequest::UserDataRule { rule, args } => owl_app_core::user_data::rule(&rule, args),
-        AppRequest::AgentRule { rule, args } => match owl_app_core::agent::rule(&rule, args) {
+        AppRequest::UserDataRule { rule, args } => owl_app_core::user_data::rule(&rule, Value::Object(args)),
+        AppRequest::AgentRule { rule, args } => match owl_app_core::agent::rule(&rule, Value::Object(args)) {
             Ok(value) => value,
             Err(code) => return app_error(&code),
         },
-        AppRequest::AiRule { rule, args } => owl_app_core::ai::business::rule(&rule, args),
-        AppRequest::PureRule { rule, args } => {
-            match owl_app_core::pure_rules::dispatch(&rule, args) {
-                Ok(value) => value,
-                Err(code) => return app_error(&code),
-            }
-        }
-        AppRequest::ProviderRule { rule, args } => owl_app_core::provider::rule(&rule, args),
+        AppRequest::AiRule { rule, args } => owl_app_core::ai::business::rule(&rule, Value::Object(args)),
+        AppRequest::PureRule(rule) => match rule.dispatch() {
+            Ok(value) => value,
+            Err(code) => return app_error(&code),
+        },
+        AppRequest::ProviderRule { rule, args } => owl_app_core::provider::rule(&rule, Value::Object(args)),
         AppRequest::TemplateRule { rule, args } => {
-            match template::rule(&rule, args) {
+            match template::rule(&rule, Value::Object(args)) {
                 Ok(value) => value,
                 Err(code) => return app_error(&code),
             }
@@ -200,16 +185,6 @@ fn app_dispatch(bytes: &[u8]) -> Value {
             &english_bundle_ids,
             default_ascii
         )),
-        AppRequest::Utf16Range {
-            text,
-            location,
-            length,
-        } => {
-            let Some(range) = owl_app_core::utf16_range(&text, location, length) else {
-                return app_error("invalid_range");
-            };
-            json!({"start": range.start, "end": range.end})
-        }
     };
     json!({"ok": true, "value": result})
 }
@@ -464,7 +439,33 @@ mod app_ffi_tests {
     }
 
     #[test]
-    fn rejects_version_bad_payload_and_range_without_echoing_content() {
+    fn rule_arguments_are_objects_and_pure_results_can_be_null() {
+        let request = br#"{"operation":"provider_rule","rule":"httpAccepted","args":42}"#;
+        assert_eq!(call(1, request), app_error("invalid_request"));
+        let request = br#"{"operation":"pure_rule","rule":"onboarding_practice_hint","args":{"has_other_source":false}}"#;
+        assert_eq!(call(1, request), json!({"ok":true,"value":null}));
+    }
+
+    #[test]
+    fn rejects_noncanonical_pure_rules() {
+        for (rule, args) in [
+            ("emoji_push_recent", json!({"recents": [], "item": "中", "cap": 2})),
+            ("hotkey_encode", json!({"event_key_code": 1, "flags": 1})),
+            ("hotkey_decode", json!({"raw": "", "legacy": {}})),
+            ("logout_prompt_should_suggest", json!({"current_version": "1"})),
+            ("emoji_search", json!({"query": 123})),
+            ("input_source_diag_classify_claims", json!({
+                "bundle_id":"test", "claims":[{"path":"/x", "teamID":"ABC"}]
+            })),
+            ("dollar_fragment", json!({"token": "", "key": 36})),
+        ] {
+            let request = json!({"operation":"pure_rule", "rule":rule, "args":args});
+            assert_eq!(call(1, request.to_string().as_bytes()), app_error("invalid_request"), "{rule}");
+        }
+    }
+
+    #[test]
+    fn rejects_version_and_bad_payload_without_echoing_content() {
         assert_eq!(call(2, b"private text"), app_error("abi_mismatch"));
         assert_eq!(call(1, b"private text"), app_error("invalid_request"));
         assert_eq!(call(1, &[0xff]), app_error("invalid_request"));
@@ -473,7 +474,7 @@ mod app_ffi_tests {
                 1,
                 br#"{"operation":"utf16_range","text":"x","location":2,"length":0}"#
             ),
-            app_error("invalid_range")
+            app_error("invalid_request")
         );
         unsafe {
             let result = owl_app_call(1, std::ptr::null(), 0);

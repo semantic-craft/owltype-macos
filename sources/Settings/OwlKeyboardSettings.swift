@@ -130,8 +130,8 @@ enum OwlKeyboardSwitch: Int, CaseIterable, Sendable {
     let requiresIdle: Bool
   }
 
-  private static let metadataByID: [String: OwlAppCore.KeyboardSwitch] = Dictionary(
-    uniqueKeysWithValues: OwlAppCore.keyboardCatalog.switches.map { ($0.id, $0) }
+  private static let metadataByID: [String: OwlKeyboardCore.KeyboardSwitch] = Dictionary(
+    uniqueKeysWithValues: OwlKeyboardCore.keyboardCatalog.switches.map { ($0.id, $0) }
   )
 
   private static let rows: [Metadata] = allCases.map(\.makeRow)
@@ -184,7 +184,7 @@ enum OwlFuzzyPair: String, CaseIterable, Sendable {
   case ining
 
   private static let defaultsByKey: [String: Bool] = Dictionary(
-    uniqueKeysWithValues: OwlAppCore.keyboardCatalog.fuzzy.map { ($0.key, $0.defaultValue) }
+    uniqueKeysWithValues: OwlKeyboardCore.keyboardCatalog.fuzzy.map { ($0.key, $0.defaultValue) }
   )
 
   var key: String {
@@ -242,61 +242,74 @@ struct OwlFuzzySnapshot: Sendable, Equatable, Encodable {
   }
 }
 
-// MARK: - Local rerank metadata & runtime status
+enum OwlKeyboardCore {
+  struct KeyboardSwitch: Decodable {
+    let id: String
+    let key: String
+    let defaultValue: Bool
+    let application: String
+    let option: String
+    let requiresIdle: Bool
+    let reappliesConfiguration: Bool
+  }
+  struct FuzzySwitch: Decodable {
+    let key: String
+    let defaultValue: Bool
+  }
+  struct SchemaConfiguration: Decodable {
+    let id: String
+    let name: String
+    let inputMode: String
+    let wubiProfile: String
+    let pinyinScheme: String
+    let traditional: Bool
+    let customProfile: [String: [[String]]]?
+  }
+  struct KeyboardCatalog: Decodable {
+    let idleSettings: Set<String>
+    let auxiliaryDefaults: [String: Bool]
+    let switches: [KeyboardSwitch]
+    let fuzzy: [FuzzySwitch]
+    let schemas: [SchemaConfiguration]
+  }
+  static let keyboardCatalog: KeyboardCatalog = OwlAppCore.required(["operation": "keyboard_catalog"] as OwlFields)
 
-enum OwlRerankModelKind: String, CaseIterable, Codable, Hashable, Sendable {
-  case keyboard
-  case settled
-}
-
-struct OwlRerankModelDescriptor: Codable, Equatable, Sendable {
-  let kind: OwlRerankModelKind
-  let fileName: String
-  let expectedSize: UInt64
-  let expectedSHA256: String
-  let source: String
-  let version: String
-  let license: String
-
-  static func descriptor(for kind: OwlRerankModelKind) -> Self {
-    OwlRustCompatibleResources.models.first { $0.kind == kind }!
+  struct EffectiveKeyboard: Decodable, Sendable {
+    let inputMethod: String
+    let wubiScheme: String
+    let doublePinyin: String
+    let candidateMode: String
+    let pageSize: Int
+    let preferredSchemaID: String
   }
 
-  var sha256Prefix: String {
-    String(expectedSHA256.prefix(12))
+  static func resolveEffectiveKeyboard(
+    inputMethod: String?,
+    wubiScheme: String?,
+    doublePinyin: String?,
+    candidateMode: String?,
+    pageSize: Int
+  ) -> EffectiveKeyboard {
+    OwlAppCore.required(["operation": "keyboard_effective",
+      "raw": [
+        "inputMethod": inputMethod,
+        "wubiScheme": wubiScheme,
+        "doublePinyin": doublePinyin,
+        "candidateMode": candidateMode,
+        "pageSize": pageSize
+      ] as OwlFields
+    ] as OwlFields)
   }
 
-  func url(sharedSupportURL: URL?) -> URL? {
-    sharedSupportURL?
-      .appendingPathComponent("msime", isDirectory: true)
-      .appendingPathComponent("models", isDirectory: true)
-      .appendingPathComponent(fileName, isDirectory: false)
-  }
-}
-
-struct OwlRerankRuntimeModelStatus: Equatable, Sendable {
-  let state: String
-}
-
-/// Thread-safe latest model state published by the input session that owns the FFI handle.
-final class OwlRerankRuntimeStatusRegistry: @unchecked Sendable {
-  static let shared = OwlRerankRuntimeStatusRegistry()
-
-  let lock = NSLock()
-  var statuses: [OwlRerankModelKind: OwlRerankRuntimeModelStatus] = [:]
-
-  private init() {}
-
-  func update(kind: OwlRerankModelKind, state: String, error _: String?) {
-    lock.lock()
-    statuses[kind] = OwlRerankRuntimeModelStatus(state: state)
-    lock.unlock()
+  static func resolveFuzzyMask(_ snapshot: OwlFuzzySnapshot) -> UInt32 {
+    OwlAppCore.required(["operation": "keyboard_fuzzy_mask", "values": snapshot.orderedValues] as OwlFields)
   }
 
-  func snapshot() -> [OwlRerankModelKind: OwlRerankRuntimeModelStatus] {
-    lock.lock()
-    defer { lock.unlock() }
-    return statuses
+  struct KeyboardSelection: Decodable { let schema: String? }
+
+  struct KeyboardApplication: Decodable {
+    let blocked: Bool
+    let effects: [String]
   }
 }
 
@@ -355,7 +368,7 @@ final class OwlKeyboardSettings: @unchecked Sendable {
 
   private struct Cache: Sendable {
     var switches = [Bool?](repeating: nil, count: OwlKeyboardSwitch.allCases.count)
-    var effective: OwlAppCore.EffectiveKeyboard?
+    var effective: OwlKeyboardCore.EffectiveKeyboard?
     var snapshot: OwlFuzzySnapshot?
     var fuzzy: (snapshot: OwlFuzzySnapshot, mask: UInt32)?
   }
@@ -421,7 +434,7 @@ final class OwlKeyboardSettings: @unchecked Sendable {
       return effectiveKeyboard().pageSize
     }
     set {
-      let clamped: Int = OwlAppCore.required(["operation": "keyboard_page_size_write", "value": newValue])
+      let clamped: Int = OwlAppCore.required(["operation": "keyboard_page_size_write", "value": newValue] as OwlFields)
       defaults.set(clamped, forKey: Self.pageSizeKey)
     }
   }
@@ -448,7 +461,7 @@ final class OwlKeyboardSettings: @unchecked Sendable {
   }
 
   static func normalizedAppEnglishBundleIDs(from raw: String) -> [String] {
-    OwlAppCore.required(["operation": "keyboard_bundle_ids", "raw": raw])
+    OwlAppCore.required(["operation": "keyboard_bundle_ids", "raw": raw] as OwlFields)
   }
 
   @discardableResult
@@ -482,7 +495,7 @@ final class OwlKeyboardSettings: @unchecked Sendable {
   }
 
   func applyOnboardingScheme(_ schemaID: String) {
-    let writes: [String: String] = OwlAppCore.required(["operation": "keyboard_onboarding", "schema": schemaID])
+    let writes: [String: String] = OwlAppCore.required(["operation": "keyboard_onboarding", "schema": schemaID] as OwlFields)
     for (key, value) in writes { defaults.set(value, forKey: key) }
   }
 
@@ -492,15 +505,14 @@ final class OwlKeyboardSettings: @unchecked Sendable {
     onSelectSchema: (String) -> Void
   ) -> String? {
     let effective = effectiveKeyboard()
-    let plan: OwlAppCore.KeyboardSelection = OwlAppCore.required([
-      "operation": "keyboard_selection",
+    let plan: OwlKeyboardCore.KeyboardSelection = OwlAppCore.required(["operation": "keyboard_selection",
       "changed": changed,
       "raw": [
         "inputMethod": effective.inputMethod,
         "doublePinyin": effective.doublePinyin,
         "wubiScheme": effective.wubiScheme
       ]
-    ])
+    ] as OwlFields)
     if let schema = plan.schema {
       onSelectSchema(schema)
       applyConfig()
@@ -616,7 +628,7 @@ final class OwlKeyboardSettings: @unchecked Sendable {
     }
     if let cached { return cached }
 
-    let mask = OwlAppCore.resolveFuzzyMask(snapshot)
+    let mask = OwlKeyboardCore.resolveFuzzyMask(snapshot)
     cache.withLock { $0.fuzzy = (snapshot, mask) }
     return mask
   }
@@ -665,13 +677,13 @@ final class OwlKeyboardSettings: @unchecked Sendable {
   // MARK: - Private helpers
 
   private func auxiliaryBool(forKey key: String) -> Bool {
-    (defaults.object(forKey: key) as? Bool) ?? OwlAppCore.keyboardCatalog.auxiliaryDefaults[key]!
+    (defaults.object(forKey: key) as? Bool) ?? OwlKeyboardCore.keyboardCatalog.auxiliaryDefaults[key]!
   }
 
-  private func effectiveKeyboard() -> OwlAppCore.EffectiveKeyboard {
+  private func effectiveKeyboard() -> OwlKeyboardCore.EffectiveKeyboard {
     cache.withLock { state in
       if let value = state.effective { return value }
-      let value = OwlAppCore.resolveEffectiveKeyboard(
+      let value = OwlKeyboardCore.resolveEffectiveKeyboard(
         inputMethod: defaults.string(forKey: Self.inputMethodKey),
         wubiScheme: defaults.string(forKey: Self.wubiSchemeKey),
         doublePinyin: defaults.string(forKey: Self.doublePinyinKey),
@@ -755,15 +767,11 @@ enum OwlCommitTransform {
     cjkNumberSpacing: Bool,
     previous previousCharacter: Character? = nil
   ) -> String {
-    OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "commit_transform_apply",
-      "args": [
-        "text": text,
-        "cjk_english_spacing": cjkEnglishSpacing,
-        "cjk_number_spacing": cjkNumberSpacing,
-        "previous": previousCharacter.map(String.init) as Any? ?? NSNull()
-      ]
+    OwlAppCore.required(.pure, "commit_transform_apply", [
+      "text": text,
+      "cjk_english_spacing": cjkEnglishSpacing,
+      "cjk_number_spacing": cjkNumberSpacing,
+      "previous": previousCharacter.map(String.init)
     ])
   }
 }

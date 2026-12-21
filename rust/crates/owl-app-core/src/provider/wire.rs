@@ -494,24 +494,14 @@ pub(super) fn rule(op: &str, a: Value) -> Value {
         "httpAccepted" => json!((200..=299).contains(&a["status"].as_i64().unwrap_or(0))),
         "retryDelay" => json!(400_000_000u64),
         "chatStreamPlan" => {
-            let foundation_encoding = !thinking(s(&a, "providerID"), s(&a, "model"))
-                .as_object()
-                .unwrap()
-                .is_empty();
-            json!({"body":rule("chatStreamBody",a),"foundationEncoding":foundation_encoding})
-        }
-        "chatStreamBody" => {
+            let options = thinking(s(&a, "providerID"), s(&a, "model"));
+            let options = options.as_object().unwrap();
             let mut out = json!({"model":a["model"],"messages":a["messages"],"stream":true});
             if s(&a, "model").to_lowercase() != "gemini-3.8-flash" {
                 out["temperature"] = json!(0.2);
             }
-            out.as_object_mut().unwrap().extend(
-                thinking(s(&a, "providerID"), s(&a, "model"))
-                    .as_object()
-                    .unwrap()
-                    .clone(),
-            );
-            out
+            out.as_object_mut().unwrap().extend(options.clone());
+            json!({"body":out,"foundationEncoding":!options.is_empty()})
         }
         "probeBody" => {
             if let Some(d) = dialect(s(&a, "providerID"), s(&a, "model"), s(&a, "host")) {

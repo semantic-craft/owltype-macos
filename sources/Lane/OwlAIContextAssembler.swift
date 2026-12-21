@@ -31,32 +31,12 @@ enum OwlAIContextAssembler {
     let displayQuestion: String?
   }
   static func submission(_ text: String, scaffold: String? = nil, label: String? = nil) -> Submission {
-    OwlAIBusinessCore.call("composer", ["text": text, "scaffold": scaffold as Any? ?? NSNull(),
-      "label": label as Any? ?? NSNull()])
+    OwlAppCore.required(.ai, "composer", ["text": text, "scaffold": scaffold,
+      "label": label])
   }
 
   static func selectionSummary(_ selectedText: String?) -> String {
-    OwlAIBusinessCore.call("selectionSummary", ["text": selectedText as Any? ?? NSNull()])
+    OwlAppCore.required(.ai, "selectionSummary", ["text": selectedText])
   }
 
-}
-
-/// Native JSON transport only; Rust owns prompts, admission, limits and state transitions.
-enum OwlAIBusinessCore {
-  static func call<T: Decodable>(_ rule: String, _ args: [String: Any] = [:]) -> T {
-    OwlAppCore.required(["operation": "ai_rule", "rule": rule, "args": args])
-  }
-  static func json<T: Encodable>(_ value: T) -> Any {
-    try! JSONSerialization.jsonObject(with: JSONEncoder().encode(value), options: [.fragmentsAllowed])
-  }
-}
-
-/// User/model text is an owned snapshot, like template library snapshots. A small event borrows
-/// it for one synchronous transition; the common 4 MiB control-event bound is not a text limit.
-final class OwlAITextSession {
-  private let session: OwlAppSession
-  init(_ kind: String, args: Any = NSNull()) throws { session = try OwlAppSession(kind, args: args) }
-  func call<T: Decodable>(_ event: String, _ args: [String: Any] = [:]) -> T {
-    session.call(event, args)
-  }
 }

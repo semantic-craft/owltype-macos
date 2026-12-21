@@ -15,15 +15,15 @@ import Foundation
 enum OwlRustSchemaMap {
   static func initialASCIIMode(forApp bundleID: String, englishBundleIDs: [String],
                               defaultASCIIMode: Bool) -> Bool {
-    OwlAppCore.initialASCIIMode(bundleID: bundleID, englishBundleIDs: englishBundleIDs,
-                              defaultASCIIMode: defaultASCIIMode)
+    OwlAppCore.required(["operation": "initial_ascii_mode", "bundle_id": bundleID,
+                         "english_bundle_ids": englishBundleIDs, "default_ascii": defaultASCIIMode] as OwlFields)
   }
   static func isTraditionalSchema(_ id: String) -> Bool { configuration(id).traditional }
-  static let supportedSchemas = OwlAppCore.keyboardCatalog.schemas.map { (id: $0.id, name: $0.name) }
+  static let supportedSchemas = OwlKeyboardCore.keyboardCatalog.schemas.map { (id: $0.id, name: $0.name) }
   private static let configurations = Dictionary(uniqueKeysWithValues:
-    OwlAppCore.keyboardCatalog.schemas.map { ($0.id, $0) })
-  static func configuration(_ id: String) -> OwlAppCore.SchemaConfiguration {
-    configurations[id] ?? OwlAppCore.required(["operation": "keyboard_schema", "schema": id])
+    OwlKeyboardCore.keyboardCatalog.schemas.map { ($0.id, $0) })
+  static func configuration(_ id: String) -> OwlKeyboardCore.SchemaConfiguration {
+    configurations[id] ?? OwlAppCore.required(["operation": "keyboard_schema", "schema": id] as OwlFields)
   }
   static func displayName(for id: String) -> String {
     configurations[id]?.name ?? id
@@ -448,7 +448,7 @@ class OwlRustSession {
   ) -> Bool {
     let settings = OwlKeyboardSettings.live
     let idle = selection != nil || (latestSnapshot?.rawInput.isEmpty != false && latestSnapshot?.preedit.isEmpty != false)
-    let deferred = OwlAppCore.keyboardCatalog.idleSettings
+    let deferred = OwlKeyboardCore.keyboardCatalog.idleSettings
     let page = idle ? settings.pageSize : lastAppliedPageSize
     let mask = idle || !deferred.contains("fuzzyRules") ? settings.fuzzyMask : lastAppliedFuzzyMask
     let mode = idle || !deferred.contains("wubiCandidateMode")

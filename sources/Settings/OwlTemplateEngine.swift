@@ -8,7 +8,7 @@ enum OwlTemplateEngine {
     let range: NSRange
     let message: String
     func location(in body: String) -> String {
-      (try? OwlTemplateStore.tryCore("location", ["body": body,
+      (try? OwlAppCore.call(.template, "location", ["body": body,
                             "location": range.location])) ?? "位置无法读取"
     }
   }
@@ -100,7 +100,7 @@ enum OwlTemplateEngine {
     var needsEmptyClipboardDecision = false
     var cursorOffset: Int?
     var readyText: String? {
-      let ready: Bool = (try? OwlTemplateStore.tryCore("ready", ["severities": diagnostics.map { $0.severity.rawValue }, "missing_count": missingKeys.count,
+      let ready: Bool = (try? OwlAppCore.call(.template, "ready", ["severities": diagnostics.map { $0.severity.rawValue }, "missing_count": missingKeys.count,
         "needs_empty": needsEmptyClipboardDecision])) ?? false
       return ready ? previewText : nil
     }
@@ -124,9 +124,9 @@ enum OwlTemplateEngine {
   private static func parse(body: String, bodyType: OwlTemplateEntry.BodyType,
                             syntax: OwlTemplateEntry.Syntax, definitions: [OwlTemplateParameter], pending: Bool) -> Parsed {
     do {
-      return try OwlTemplateStore.tryCore("parse", ["body": body,
+      return try OwlAppCore.call(.template, "parse", ["body": body,
         "plain": bodyType != .template, "legacy": syntax == .legacyDoubleBraces, "pending": pending,
-        "definitions": OwlAppCore.payload(definitions)])
+        "definitions": definitions])
     } catch {
       let range = NSRange(location: 0, length: body.utf16.count)
       return Parsed(tokens: [.init(raw: body, range: range, kind: .literal)], diagnostics: [failure(range)])
@@ -136,16 +136,16 @@ enum OwlTemplateEngine {
                      decisions: Decisions = .init()) -> Evaluation {
     let facts = contextFacts(parsed, context: context)
     do {
-      return try OwlTemplateStore.tryCore("render", ["parsed": OwlAppCore.payload(parsed),
-        "values": values, "clipboard": facts["clipboard"]!, "clipboard_text": facts["clipboard_text"]!,
-        "allow_empty": decisions.allowEmptyClipboard, "temporal": facts["temporal"]!])
+      return try OwlAppCore.call(.template, "render", ["parsed": parsed,
+        "values": values, "clipboard": facts["clipboard"], "clipboard_text": facts["clipboard_text"],
+        "allow_empty": decisions.allowEmptyClipboard, "temporal": facts["temporal"]])
     } catch {
       return Evaluation(previewText: parsed.tokens.map(\.raw).joined(),
         diagnostics: parsed.diagnostics + [failure()], missingKeys: [])
     }
   }
-  static func contextFacts(_ parsed: Parsed, context: FrozenContext) -> [String: Any] {
-    var facts: [String: Any] = [:]
+  static func contextFacts(_ parsed: Parsed, context: FrozenContext) -> OwlFields {
+    var facts: OwlFields = [:]
     if let temporal = context.temporal {
       let fields = parsed.tokens.enumerated().compactMap { index, token -> (String, TemporalField)? in
         guard case .temporal(let field) = token.kind else { return nil }
@@ -163,7 +163,7 @@ enum OwlTemplateEngine {
     case .nonText: clipboard = "nonText"
     case .text(let text): clipboard = "text"; clipboardText = text
     }
-    return ["clipboard": clipboard, "clipboard_text": clipboardText as Any? ?? NSNull(), "temporal": facts]
+    return ["clipboard": clipboard, "clipboard_text": clipboardText, "temporal": facts]
   }
 
   private struct DatePart: Decodable { let symbol: String?; let count: Int }
@@ -172,17 +172,17 @@ enum OwlTemplateEngine {
     let pattern: String?
     let parts: [DatePart]
   }
-  private static func number(_ date: Date?) -> Any {
-    guard let value = date?.timeIntervalSinceReferenceDate, value.isFinite else { return NSNull() }
+  private static func number(_ date: Date?) -> Double? {
+    guard let value = date?.timeIntervalSinceReferenceDate, value.isFinite else { return nil }
     return value
   }
   /// Execute explicit arithmetic/formatting requests against the frozen native services.
   /// Rust validates dates, selects/validates patterns, and constructs the final week pattern.
-  private static func nativeDates(_ fields: [(String, TemporalField)], context: Temporal) throws -> [String: Any] {
+  private static func nativeDates(_ fields: [(String, TemporalField)], context: Temporal) throws -> OwlFields {
     var dates: [Date] = []
-    let items: [[String: Any]] = fields.map { _, field in
+    let items: [OwlFields] = fields.map { _, field in
       var date = context.date
-      var steps: [Any] = []
+      var steps: [Double?] = []
       for offset in field.offsets {
         guard date.timeIntervalSinceReferenceDate.isFinite,
               let next = context.calendar.date(byAdding: offset.component, value: offset.value, to: date, wrappingComponents: false) else { break }
@@ -190,11 +190,11 @@ enum OwlTemplateEngine {
         date = next
       }
       dates.append(date)
-      return ["field": OwlAppCore.payload(field), "default_pattern": context.defaultPatterns[field.kind] as Any? ?? NSNull(), "dates": steps]
+      return ["field": field, "default_pattern": context.defaultPatterns[field.kind], "dates": steps]
     }
-    let plans: [DatePlan] = try OwlTemplateStore.tryCore("date_plans", ["items": items, "date": number(context.date)])
-    var facts: [String: Any] = [:]
-    var patterns: [[String: Any]] = []
+    let plans: [DatePlan] = try OwlAppCore.call(.template, "date_plans", ["items": items, "date": number(context.date)])
+    var facts: OwlFields = [:]
+    var patterns: [OwlFields] = []
     var indices: [Int] = []
     for (index, plan) in plans.enumerated() {
       if let error = plan.error { facts[fields[index].0] = ["error": error]; continue }
@@ -203,7 +203,7 @@ enum OwlTemplateEngine {
       indices.append(index)
     }
     guard !patterns.isEmpty else { return facts }
-    let finals: [DatePlan] = try OwlTemplateStore.tryCore("date_patterns", ["items": patterns])
+    let finals: [DatePlan] = try OwlAppCore.call(.template, "date_patterns", ["items": patterns])
     let formatter = DateFormatter()
     formatter.locale = context.locale
     formatter.calendar = context.calendar

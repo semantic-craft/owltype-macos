@@ -16,7 +16,7 @@ enum OwlSettingsActions {
     _ profile: OwlProviderProfile, profiles: [OwlProviderProfile]
   ) -> OwlProviderProfile? {
     struct Reply: Decodable { let index: Int? }
-    let reply: Reply = OwlAIBusinessCore.call("profileRetry", ["id": profile.id, "ids": profiles.map { $0.id }])
+    let reply: Reply = OwlAppCore.required(.ai, "profileRetry", ["id": profile.id, "ids": profiles.map { $0.id }])
     return reply.index.map { profiles[$0] }
   }
 

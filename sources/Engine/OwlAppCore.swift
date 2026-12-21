@@ -1,5 +1,25 @@
 import Foundation
-import os
+
+/// Heterogeneous arguments stay Encodable until the single FFI encode. A nil field
+/// is an explicit JSON null, including when a snapshot is assembled incrementally.
+struct OwlFields: Encodable, ExpressibleByDictionaryLiteral {
+  private struct Field: Encodable {
+    let value: (any Encodable)?
+    func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      if let value { try container.encode(value) } else { try container.encodeNil() }
+    }
+  }
+  private var fields: [String: Field]
+  init(dictionaryLiteral elements: (String, (any Encodable)?)...) {
+    fields = Dictionary(uniqueKeysWithValues: elements.map { ($0.0, Field(value: $0.1)) })
+  }
+  subscript(key: String) -> (any Encodable)? {
+    get { fields[key]?.value }
+    set { fields[key] = Field(value: newValue) }
+  }
+  func encode(to encoder: Encoder) throws { try fields.encode(to: encoder) }
+}
 
 private protocol NilRepresentable {
   static var nilValue: Self { get }
@@ -18,131 +38,60 @@ private struct OwlAppCoreResponse<Value: Decodable>: Decodable {
 
 /// Transport only. Business defaults, validation and decisions live in owl-app-core.
 enum OwlAppCore {
-  static let abiVersion: UInt32 = owl_app_abi_version()
+  static let abiVersion = owl_app_abi_version()
 
   struct Failure: Error, Equatable {
     let code: String
   }
 
-  static func call<Value: Decodable>(_ request: [String: Any],
-                                     version: UInt32 = abiVersion) throws -> Value {
-    let bytes = try JSONSerialization.data(withJSONObject: request)
-    let response = bytes.withUnsafeBytes { buffer in
-      owl_app_call(version, buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count)
-    }
+  enum Domain: String, Encodable {
+    case ai = "ai_rule", provider = "provider_rule", template = "template_rule"
+    case agent = "agent_rule", userData = "user_data_rule", pure = "pure_rule"
+  }
+
+  private struct Rule: Encodable {
+    let operation: Domain
+    let rule: String
+    let args: OwlFields
+  }
+
+  static func call<Value: Decodable>(_ domain: Domain, _ rule: String, _ args: OwlFields = [:],
+                                     mapError: (String) -> Error = Failure.init) throws -> Value {
+    try call(Rule(operation: domain, rule: rule, args: args), mapError: mapError)
+  }
+
+  static func required<Value: Decodable>(_ domain: Domain, _ rule: String, _ args: OwlFields = [:]) -> Value {
+    required(Rule(operation: domain, rule: rule, args: args))
+  }
+
+  static func required<Value: Decodable>(_ request: some Encodable) -> Value {
+    do { return try call(request) } catch { preconditionFailure("Incompatible Owltype App core ABI: \(error)") }
+  }
+
+  static func call<Value: Decodable>(_ request: some Encodable, version: UInt32 = abiVersion,
+                                     onCommit: () -> Void = {}, mapError: (String) -> Error = Failure.init) throws -> Value {
+    try exchange(request, onCommit: onCommit, mapError: mapError) { owl_app_call(version, $0, $1) }
+  }
+
+  static func exchange<Value: Decodable>(
+    _ request: some Encodable, onCommit: () -> Void = {}, mapError: (String) -> Error = Failure.init,
+    send: (UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?
+  ) throws -> Value {
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    let bytes = try encoder.encode(request)
+    let response = bytes.withUnsafeBytes { send($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
     guard let response else { throw Failure(code: "missing_response") }
     defer { owl_msime_string_free(response) }
     let data = Data(bytes: response, count: strlen(response))
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .iso8601
     let decoded = try decoder.decode(OwlAppCoreResponse<Value>.self, from: data)
-    if decoded.isOK {
-      if let value = decoded.value {
-        return value
-      }
-      if let nilType = Value.self as? NilRepresentable.Type {
-        return nilType.nilValue as! Value
-      }
-    }
-    throw Failure(code: decoded.error ?? "invalid_response")
-  }
-
-  static func initialASCIIMode(bundleID: String, englishBundleIDs: [String], defaultASCIIMode: Bool) -> Bool {
-    // All fields are statically constructed. A failure here indicates incompatible linked code,
-    // not a recoverable user setting; do not silently introduce a second Swift rule.
-    do {
-      return try call(["operation": "initial_ascii_mode", "bundle_id": bundleID,
-                       "english_bundle_ids": englishBundleIDs, "default_ascii": defaultASCIIMode])
-    } catch {
-      preconditionFailure("Incompatible Owltype App core ABI")
-    }
-  }
-}
-
-extension OwlAppCore {
-  static func payload<Value: Encodable>(_ value: Value) -> Any {
-    let encoder = JSONEncoder()
-    encoder.dateEncodingStrategy = .iso8601
-    do { return try JSONSerialization.jsonObject(with: encoder.encode(value)) }
-    catch { preconditionFailure("Invalid native App core payload") }
-  }
-
-  static func required<Value: Decodable>(_ request: [String: Any]) -> Value {
-    do { return try call(request) } catch { preconditionFailure("Incompatible Owltype App core ABI: \(error)") }
-  }
-
-  struct KeyboardSwitch: Decodable {
-    let id: String
-    let key: String
-    let defaultValue: Bool
-    let application: String
-    let option: String
-    let requiresIdle: Bool
-    let reappliesConfiguration: Bool
-  }
-  struct FuzzySwitch: Decodable {
-    let key: String
-    let defaultValue: Bool
-  }
-  struct SchemaConfiguration: Decodable {
-    let id: String
-    let name: String
-    let inputMode: String
-    let wubiProfile: String
-    let pinyinScheme: String
-    let traditional: Bool
-    let customProfile: [String: [[String]]]?
-  }
-  struct KeyboardCatalog: Decodable {
-    let idleSettings: Set<String>
-    let auxiliaryDefaults: [String: Bool]
-    let switches: [KeyboardSwitch]
-    let fuzzy: [FuzzySwitch]
-    let schemas: [SchemaConfiguration]
-  }
-  static let keyboardCatalog: KeyboardCatalog = required(["operation": "keyboard_catalog"])
-
-  struct EffectiveKeyboard: Decodable, Sendable {
-    let inputMethod: String
-    let wubiScheme: String
-    let doublePinyin: String
-    let candidateMode: String
-    let pageSize: Int
-    let preferredSchemaID: String
-  }
-
-  static func resolveEffectiveKeyboard(
-    inputMethod: String?,
-    wubiScheme: String?,
-    doublePinyin: String?,
-    candidateMode: String?,
-    pageSize: Int
-  ) -> EffectiveKeyboard {
-    required([
-      "operation": "keyboard_effective",
-      "raw": [
-        "inputMethod": inputMethod as Any? ?? NSNull(),
-        "wubiScheme": wubiScheme as Any? ?? NSNull(),
-        "doublePinyin": doublePinyin as Any? ?? NSNull(),
-        "candidateMode": candidateMode as Any? ?? NSNull(),
-        "pageSize": pageSize
-      ]
-    ])
-  }
-
-  static func fuzzyMask(_ snapshot: OwlFuzzySnapshot) -> UInt32 {
-    OwlKeyboardSettings.live.fuzzyMask(for: snapshot)
-  }
-
-  static func resolveFuzzyMask(_ snapshot: OwlFuzzySnapshot) -> UInt32 {
-    required(["operation": "keyboard_fuzzy_mask", "values": snapshot.orderedValues])
-  }
-
-  struct KeyboardSelection: Decodable { let schema: String? }
-
-  struct KeyboardApplication: Decodable {
-    let blocked: Bool
-    let effects: [String]
+    if decoded.committed == true { onCommit() }
+    guard decoded.isOK else { throw mapError(decoded.error ?? "invalid_response") }
+    if let value = decoded.value { return value }
+    if let optional = Value.self as? NilRepresentable.Type { return optional.nilValue as! Value }
+    throw mapError(decoded.error ?? "invalid_response")
   }
 }
 
@@ -155,7 +104,7 @@ final class OwlStorageHost {
   let checkpoint: (String) throws -> Void
   let onCommit: ((URL) -> Void)?
   let mapError: (String) -> Error
-  var errors: [String: Error] = [:]
+  private(set) var errors: [String: Error] = [:]
   init(dataDir: URL,
        checkpointItems: [String] = [],
        checkpoint: @escaping (String) throws -> Void = { _ in },
@@ -171,50 +120,28 @@ final class OwlStorageHost {
   static func exclusively<T>(_ action: () throws -> T) rethrows -> T {
     lock.lock(); defer { lock.unlock() }; return try action()
   }
-  func call<Value: Decodable>(_ operation: String, _ args: [String: Any] = [:], decoder: JSONDecoder = JSONDecoder()) throws -> Value {
+  func call<Value: Decodable>(_ operation: String, _ args: OwlFields = [:]) throws -> Value {
     try Self.exclusively {
       var failCheckpoint: String?
+      errors.removeAll()
       let items: [String]
       if operation == "user_reset" {
-        items = (try? OwlStorageHost(dataDir: dataDir).call("user_reset_items", [:]) as ItemsReply)?.removedItems ?? []
+        items = (try? OwlStorageHost(dataDir: dataDir).call("user_reset_items") as ItemsReply)?.removedItems ?? []
       } else {
         items = checkpointItems
       }
       for item in items {
-        do { try checkpoint(item) }
-        catch {
+        do { try checkpoint(item) } catch {
           failCheckpoint = item
           errors["checkpoint_failed"] = error
           break
         }
       }
-      var payload: [String: Any] = [
-        "operation": "storage",
-        "data_dir": dataDir.path,
-        "storage_op": operation,
-        "args": args,
+      let request: OwlFields = [
+        "operation": "storage", "data_dir": dataDir.path, "storage_op": operation,
+        "args": args, "fail_checkpoint": failCheckpoint
       ]
-      if let failCheckpoint { payload["fail_checkpoint"] = failCheckpoint }
-      let bytes = try JSONSerialization.data(withJSONObject: payload)
-      let response = bytes.withUnsafeBytes { buffer in
-        owl_app_call(OwlAppCore.abiVersion, buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count)
-      }
-      guard let response else { throw OwlAppCore.Failure(code: "missing_response") }
-      defer { owl_msime_string_free(response) }
-      let decoded = try decoder.decode(OwlAppCoreResponse<Value>.self, from: Data(bytes: response, count: strlen(response)))
-      if decoded.committed == true {
-        onCommit?(dataDir)
-      }
-      if decoded.isOK {
-        if let value = decoded.value {
-          return value
-        }
-        if let nilType = Value.self as? NilRepresentable.Type {
-          return nilType.nilValue as! Value
-        }
-      }
-      let code = decoded.error ?? "invalid_response"
-      throw errors[code] ?? mapError(code)
+      return try OwlAppCore.call(request, onCommit: { onCommit?(dataDir) }, mapError: { errors[$0] ?? mapError($0) })
     }
   }
 }
@@ -222,35 +149,46 @@ final class OwlStorageHost {
 /// Owned Rust state; used only on the native owner thread, never across callbacks concurrently.
 final class OwlAppSession {
   private let handle: OpaquePointer
-  init(_ kind: String, args: Any = NSNull()) throws {
-    let bytes = try JSONSerialization.data(withJSONObject: ["kind": kind, "args": args])
-    var response: UnsafeMutablePointer<CChar>?
-    let pointer = bytes.withUnsafeBytes { owl_app_session_new(OwlAppCore.abiVersion, $0.bindMemory(to: UInt8.self).baseAddress, $0.count, &response) }
-    defer { owl_msime_string_free(response) }
-    guard let pointer else {
-      let failure = response.flatMap { try? JSONDecoder().decode(OwlAppCoreResponse<Bool>.self, from: Data(bytes: $0, count: strlen($0))) }
-      throw OwlAppCore.Failure(code: failure?.error ?? "invalid_session")
+
+  convenience init(_ kind: String, args: OwlFields = [:]) throws {
+    try self.init(kind, initial: args)
+  }
+
+  init(_ kind: String, initial: some Encodable) throws {
+    var pointer: OpaquePointer?
+    do {
+      let request: OwlFields = ["kind": kind, "args": initial]
+      let _: Bool = try OwlAppCore.exchange(request) { bytes, count in
+        var response: UnsafeMutablePointer<CChar>?
+        pointer = owl_app_session_new(OwlAppCore.abiVersion, bytes, count, &response)
+        return response
+      }
+    } catch {
+      owl_app_session_free(pointer)
+      throw error
     }
+    guard let pointer else { throw OwlAppCore.Failure(code: "invalid_session") }
     handle = pointer
   }
+
   deinit { owl_app_session_free(handle) }
-  func call<T: Decodable>(_ event: String, _ args: [String: Any] = [:]) -> T {
-    do { return try request(event, args) } catch { preconditionFailure("Incompatible Owltype session ABI") }
+
+  func call<T: Decodable>(_ event: String, _ args: OwlFields = [:]) -> T {
+    call(event, input: args)
   }
-  func request<T: Decodable>(_ event: String, _ args: [String: Any] = [:]) throws -> T {
-      let bytes = try JSONSerialization.data(withJSONObject: ["event": event, "args": args])
-      let response = bytes.withUnsafeBytes { owl_app_session_call(handle, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
-      guard let response else { throw OwlAppCore.Failure(code: "missing_response") }
-      defer { owl_msime_string_free(response) }
-      let decoded = try JSONDecoder().decode(OwlAppCoreResponse<T>.self, from: Data(bytes: response, count: strlen(response)))
-      if decoded.isOK {
-        if let value = decoded.value {
-          return value
-        }
-        if let nilType = T.self as? NilRepresentable.Type {
-          return nilType.nilValue as! T
-        }
-      }
-      throw OwlAppCore.Failure(code: decoded.error ?? "invalid_response")
+
+  func call<T: Decodable>(_ event: String, input: some Encodable) -> T {
+    do { return try request(event, input: input) } catch { preconditionFailure("Incompatible Owltype session ABI") }
+  }
+
+  func request<T: Decodable>(_ event: String, _ args: OwlFields = [:]) throws -> T {
+    try request(event, input: args)
+  }
+
+  private func request<T: Decodable>(_ event: String, input: some Encodable) throws -> T {
+    let request: OwlFields = ["event": event, "args": input]
+    return try OwlAppCore.exchange(request) {
+      owl_app_session_call(handle, $0, $1)
+    }
   }
 }

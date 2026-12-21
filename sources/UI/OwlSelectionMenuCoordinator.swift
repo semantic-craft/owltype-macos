@@ -52,7 +52,7 @@ enum OwlSelectionMenuAction: String, Codable, CaseIterable, Sendable {
   }
 
   static func enabledActions(cloudEnabled: Bool = OwlCloudPreferences.isEnabled) -> [OwlSelectionMenuAction] {
-    OwlAIBusinessCore.call("enabledActions", ["cloud": cloudEnabled, "enabled": [
+    OwlAppCore.required(.ai, "enabledActions", ["cloud": cloudEnabled, "enabled": [
       "ask": OwlSelectionMenuPreferences.askEnabled, "polish": OwlSelectionMenuPreferences.polishEnabled,
       "sourceVerification": OwlSelectionMenuPreferences.sourceVerificationEnabled,
       "researchAssist": OwlSelectionMenuPreferences.researchAssistEnabled,
@@ -102,7 +102,7 @@ enum OwlSelectionReplacementFlow {
     paste: ((String) -> Bool)? = nil,
     copyOnly: (String) -> Bool = { OwlPasteInserter.copyOnly($0) }
   ) -> OwlInsertOutcome {
-    let failure: String = OwlAIBusinessCore.call("replacementAdmission", ["text": replacement, "hasTarget": target != nil])
+    let failure: String = OwlAppCore.required(.ai, "replacementAdmission", ["text": replacement, "hasTarget": target != nil])
     guard failure.isEmpty, let target else { return .failed(failure) }
     var rejected = false
     func verifyTarget() -> Bool {
@@ -249,10 +249,10 @@ final class OwlSelectionMenuCoordinator {
   /// （核验回执卡、三个替换原文的技能）先关窗（把焦点还给宿主，替换流与小菜单时代同构）再执行。
   private func toolboxPick(_ action: OwlSelectionMenuAction, snapshot: OwlSelectionMenuSnapshot) {
     struct Route: Decodable { let effect: String; let prompt: String; let display: String }
-    let route: Route = OwlAIBusinessCore.call("toolboxRoute", ["action": action.rawValue])
+    let route: Route = OwlAppCore.required(.ai, "toolboxRoute", ["action": action.rawValue])
     switch route.effect {
     case "question":
-      let question: String = OwlAIBusinessCore.call("prompt", ["id": route.prompt])
+      let question: String = OwlAppCore.required(.ai, "prompt", ["id": route.prompt])
       openToolbox(snapshot: snapshot, question: question, display: route.display)
     case "verify":
       Task { @MainActor in
@@ -413,7 +413,7 @@ final class OwlSelectionMenuCoordinator {
   }
 
   private func isAllowedSelection(_ text: String) -> Bool {
-    let admission: OwlAIAdmission = OwlAIBusinessCore.call("admission", ["text": text, "trimCount": true])
+    let admission: OwlAIAdmission = OwlAppCore.required(.ai, "admission", ["text": text, "trimCount": true])
     return admission.error.isEmpty
   }
 
@@ -461,19 +461,19 @@ enum OwlSelectionSkillPrompts {
   /// 规范排版的「段落重排」系统提示。AI 只做一件事——把被硬换行拆断的行拼回完整段落；引号 / 全半角 /
   /// 空格等规范化全交给确定性规则（OwlChineseTypesetting.finalize），故这里严令「一字不改、连标点都别动」。
   /// 内容不变式由指纹护栏兜底（见 OwlSelectionPublishFormatter）。
-  static let publishReflowSystemPrompt: String = OwlAIBusinessCore.call("prompt", ["id": "publishReflowSystemPrompt"])
+  static let publishReflowSystemPrompt: String = OwlAppCore.required(.ai, "prompt", ["id": "publishReflowSystemPrompt"])
 
   /// 提示词优化的澄清脚手架（issue #138）。作为任务卡的隐藏 scaffold（问题另在卡上逐条显示；
   /// 这里仍串进 scaffold，让模型能把用户补答对回问题）；脚手架自带优化指令，让用户补答后经
   /// 通用对话也能产出「四要素 + XML 标签分区」的提示词（真多轮循环待 #137）。
   static func promptOptimizeClarificationScaffold(_ questions: [String]) -> String {
-    OwlAIBusinessCore.call("clarificationScaffold", ["questions": questions, "goal": false])
+    OwlAppCore.required(.ai, "clarificationScaffold", ["questions": questions, "goal": false])
   }
 
   /// 任务书的澄清脚手架，与提示词优化同一套 v1 承载（任务卡 + 隐藏 scaffold）：补答后经
   /// 通用对话也能产出按目标七问分节的任务书。
   static func goalBriefClarificationScaffold(_ questions: [String]) -> String {
-    OwlAIBusinessCore.call("clarificationScaffold", ["questions": questions, "goal": true])
+    OwlAppCore.required(.ai, "clarificationScaffold", ["questions": questions, "goal": true])
   }
 
 }
@@ -484,7 +484,7 @@ enum OwlSelectionSkillPrompts {
 /// 规则只动「空白 + 标点形态」，永不增删或改写文字（字母 / 数字 / 汉字假名）——排版工具擅改文字最危险，
 /// `contentFingerprint` 把这条不变式变成可机械断言的护栏（见 OwlSelectionPublishFormatter）。
 enum OwlChineseTypesetting {
-  static func preClean(_ text: String) -> String { OwlAIBusinessCore.call("preClean", ["text": text]) }
+  static func preClean(_ text: String) -> String { OwlAppCore.required(.ai, "preClean", ["text": text]) }
 }
 
 enum OwlSelectionPublishFormattingError: Error {
@@ -509,7 +509,7 @@ struct OwlSelectionPublishFormatter {
     struct Result: Decodable { let text: String; let empty: Bool }
     let cleaned = OwlChineseTypesetting.preClean(selectedText)
     let reflowed = try await reflow(cleaned)
-    let result: Result = OwlAIBusinessCore.call("formatResult", ["original": cleaned, "reflow": reflowed])
+    let result: Result = OwlAppCore.required(.ai, "formatResult", ["original": cleaned, "reflow": reflowed])
     guard !result.empty else { throw OwlSelectionPublishFormattingError.emptyResult }
     return result.text
   }

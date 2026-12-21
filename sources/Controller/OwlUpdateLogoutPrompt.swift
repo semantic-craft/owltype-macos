@@ -16,11 +16,7 @@ enum OwlUpdateLogoutPrompt {
   }
 
   static func shouldSuggest(failedVersion: String?, current: String) -> Bool {
-    OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "logout_prompt_should_suggest",
-      "args": ["failed_version": failedVersion as Any? ?? NSNull(), "current": current]
-    ])
+    OwlAppCore.required(.pure, "logout_prompt_should_suggest", ["failed_version": failedVersion, "current": current])
   }
 
   @discardableResult
@@ -72,11 +68,7 @@ enum OwlUpdateLogoutPrompt {
   }
 
   static func recheckDecision(unmet: [String]?, error: String?) -> RecheckDecision {
-    let result: String = OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "logout_prompt_recheck_decision",
-      "args": ["unmet": unmet as Any? ?? NSNull(), "error": error as Any? ?? NSNull()]
-    ])
+    let result: String = OwlAppCore.required(.pure, "logout_prompt_recheck_decision", ["unmet": unmet, "error": error])
     return result == "recovered" ? .recovered : .present
   }
 
@@ -205,17 +197,13 @@ enum OwlLogoutPromptTiming {
         case idleSeconds = "idle_seconds"
       }
     }
-    let wire: WireVerdict = OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "logout_prompt_safe_verdict",
-      "args": [
-        "snapshot_id": input.snapshotID as Any? ?? NSNull(),
-        "idle_seconds": input.idleSeconds as Any? ?? NSNull(),
-        "is_login_window": input.isLoginWindow,
-        "blocked_ticks": blockedTicks,
-        "stale_composition_ticks": staleCompositionTicks,
-        "idle_threshold": idleThreshold
-      ]
+    let wire: WireVerdict = OwlAppCore.required(.pure, "logout_prompt_safe_verdict", [
+      "snapshot_id": input.snapshotID,
+      "idle_seconds": input.idleSeconds,
+      "is_login_window": input.isLoginWindow,
+      "blocked_ticks": blockedTicks,
+      "stale_composition_ticks": staleCompositionTicks,
+      "idle_threshold": idleThreshold
     ])
     if wire.kind == "safe" {
       return .safe(staleCompositionOverride: wire.staleCompositionOverride ?? false)
@@ -246,14 +234,10 @@ enum OwlLogoutPromptTiming {
         case forcedWithoutActiveConfirm = "forced_without_active_confirm"
       }
     }
-    let wire: WireActivation = OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "logout_prompt_activation_verdict",
-      "args": [
-        "is_active": isActive,
-        "awaiting_ticks": awaitingTicks,
-        "activation_confirm_ticks": activationConfirmTicks
-      ]
+    let wire: WireActivation = OwlAppCore.required(.pure, "logout_prompt_activation_verdict", [
+      "is_active": isActive,
+      "awaiting_ticks": awaitingTicks,
+      "activation_confirm_ticks": activationConfirmTicks
     ])
     if wire.kind == "present" {
       return .present(forcedWithoutActiveConfirm: wire.forcedWithoutActiveConfirm ?? false)
@@ -573,11 +557,7 @@ enum OwlLogoutDiagnostics {
 
   /// 按 #116 实测把错误码分类：-1743=自动化被拒、-1712=超时、其余=other。
   static func classify(errorNumber: Int?) -> Category {
-    let result: String = OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "logout_prompt_classify",
-      "args": ["error_number": errorNumber as Any? ?? NSNull()]
-    ])
+    let result: String = OwlAppCore.required(.pure, "logout_prompt_classify", ["error_number": errorNumber])
     switch result {
     case "automationDenied": return .automationDenied
     case "timeout": return .timeout

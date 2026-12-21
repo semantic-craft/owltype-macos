@@ -34,7 +34,7 @@ enum OwlCloudPreferences {
       (status, detail) = (code, body)
     default: (status, detail) = (0, nil)
     }
-    return OwlProviderCore.call("errorMessage", ["status": status, "code": detail?.code ?? ""])
+    return OwlAppCore.required(.provider, "errorMessage", ["status": status, "code": detail?.code ?? ""])
   }
 }
 
@@ -64,7 +64,7 @@ enum OwlThinkingControl {
     }
   }
   static func offFields(providerID: String, model: String) -> Fields {
-    OwlProviderCore.call("thinking", ["providerID": providerID, "model": model])
+    OwlAppCore.required(.provider, "thinking", ["providerID": providerID, "model": model])
   }
 }
 
@@ -80,14 +80,14 @@ struct OwlDeepSeekChatRequest: Codable, Equatable, Sendable {
   let reasoningSplit: Bool?
 
   func encode(to encoder: Encoder) throws {
-    let value: OwlJSONValue = OwlProviderCore.call("chatBody", [
-      "model": model, "messages": OwlAppCore.payload(messages), "stream": stream,
-      "temperature": temperature as Any? ?? NSNull(),
-      "responseFormat": responseFormat.map(OwlAppCore.payload) ?? NSNull(),
-      "thinking": thinking.map(OwlAppCore.payload) ?? NSNull(),
-      "enableThinking": enableThinking as Any? ?? NSNull(),
-      "reasoningEffort": reasoningEffort as Any? ?? NSNull(),
-      "reasoningSplit": reasoningSplit as Any? ?? NSNull(),
+    let value: OwlJSONValue = OwlAppCore.required(.provider, "chatBody", [
+      "model": model, "messages": messages, "stream": stream,
+      "temperature": temperature,
+      "responseFormat": responseFormat,
+      "thinking": thinking,
+      "enableThinking": enableThinking,
+      "reasoningEffort": reasoningEffort,
+      "reasoningSplit": reasoningSplit,
     ])
     try value.encode(to: encoder)
   }
@@ -111,7 +111,7 @@ struct OwlServerErrorDetail: Codable, Equatable, Sendable {
   let message: String?
 
   static func parse(_ data: Data) -> OwlServerErrorDetail? {
-    OwlProviderCore.call("errorDetail", ["bytes": Array(data)])
+    OwlAppCore.required(.provider, "errorDetail", ["bytes": Array(data)])
   }
 
   static func read(_ chunks: AsyncThrowingStream<Data, Error>, limit: Int = 16_384) async -> OwlServerErrorDetail? {
@@ -126,7 +126,7 @@ struct OwlServerErrorDetail: Codable, Equatable, Sendable {
   }
 
   func sanitized(removing apiKey: String, maxLength: Int = 160) -> String {
-    OwlProviderCore.call("sanitize", ["message": message ?? "", "key": apiKey, "limit": maxLength])
+    OwlAppCore.required(.provider, "sanitize", ["message": message ?? "", "key": apiKey, "limit": maxLength])
   }
 }
 
@@ -139,11 +139,11 @@ enum OwlServerRefusal: String, Equatable {
   case contentBlocked
 
   init?(code: String?) {
-    let raw: String? = OwlProviderCore.call("refusal", ["code": code ?? ""])
+    let raw: String? = OwlAppCore.required(.provider, "refusal", ["code": code ?? ""])
     guard let raw, let result = Self(rawValue: raw) else { return nil }
     self = result
   }
-  var message: String { OwlProviderCore.call("refusalMessage", ["kind": rawValue]) }
+  var message: String { OwlAppCore.required(.provider, "refusalMessage", ["kind": rawValue]) }
 }
 
 struct OwlCloudRouting: Codable, Equatable, Sendable {
@@ -154,7 +154,7 @@ struct OwlCloudRouting: Codable, Equatable, Sendable {
   let authHeaderStyle: OwlProviderAuthHeaderStyle
 
   static func resolve(profile: OwlProviderProfile?) -> OwlCloudRouting {
-    OwlProviderCore.call("routing", ["profile": profile.map(OwlAppCore.payload) ?? NSNull(),
+    OwlAppCore.required(.provider, "routing", ["profile": profile,
       "legacyEndpoint": OwlCloudPreferences.deepSeekEndpoint.absoluteString,
       "legacyModel": OwlCloudPreferences.deepSeekModel])
   }
@@ -162,12 +162,12 @@ struct OwlCloudRouting: Codable, Equatable, Sendable {
 
 enum OwlNumberedRewriteParser {
   static func parse(_ content: String) -> [String] {
-    OwlProviderCore.call("numberedRewrite", ["text": content])
+    OwlAppCore.required(.provider, "numberedRewrite", ["text": content])
   }
 }
 
 enum OwlCloudRetry {
-  static var backoffNanoseconds: UInt64 { OwlProviderCore.call("retryDelay") }
+  static var backoffNanoseconds: UInt64 { OwlAppCore.required(.provider, "retryDelay") }
 
   static func isRetryable(_ error: Error) -> Bool {
     var kind = "other"
@@ -183,7 +183,7 @@ enum OwlCloudRetry {
       }
     default: break
     }
-    return OwlProviderCore.call("retry", ["kind": kind, "status": status])
+    return OwlAppCore.required(.provider, "retry", ["kind": kind, "status": status])
   }
 }
 
@@ -221,7 +221,7 @@ struct OwlProviderCapabilities {
   }
 
   static func searchChannel(providerID: String, host: String) -> OwlSearchControl.Channel {
-    let raw: String = OwlProviderCore.call("searchChannel", ["providerID": providerID, "host": host])
+    let raw: String = OwlAppCore.required(.provider, "searchChannel", ["providerID": providerID, "host": host])
     return raw == "deepSeek" ? .deepSeek : .none
   }
 
@@ -240,7 +240,7 @@ enum OwlLLMCallPurpose: String {
 
   var timeout: TimeInterval {
     struct Policy: Decodable { let timeout: Double }
-    let policy: Policy = OwlProviderCore.call("purpose", ["purpose": rawValue])
+    let policy: Policy = OwlAppCore.required(.provider, "purpose", ["purpose": rawValue])
     return policy.timeout
   }
 }
@@ -366,7 +366,7 @@ struct OwlLLMGateway: Sendable {
         do {
           try Task.checkCancellation()
           let source = try await transport.openStream(request())
-          if let http = source.response, !OwlProviderCore.httpAccepted(http.statusCode) {
+          if let http = source.response, !OwlAppCore.httpAccepted(http.statusCode) {
             let detail = await OwlServerErrorDetail.read(source.dataChunks)
             throw OwlStreamingError.badHTTPStatus(http.statusCode, detail: detail)
           }
@@ -403,12 +403,11 @@ struct OwlLLMGateway: Sendable {
     routing.authHeaderStyle.apply(to: &request, apiKey: apiKey)
     request.timeoutInterval = 30
     struct BodyPlan: Decodable { let body: OwlJSONValue; let foundationEncoding: Bool }
-    let plan: BodyPlan = OwlProviderCore.call("chatStreamPlan", ["providerID": routing.providerID,
-      "model": routing.model, "messages": OwlAppCore.payload(messages)])
-    let encoded = try JSONEncoder().encode(plan.body)
+    let plan: BodyPlan = OwlAppCore.required(.provider, "chatStreamPlan", ["providerID": routing.providerID,
+      "model": routing.model, "messages": messages])
     request.httpBody = plan.foundationEncoding
-      ? try JSONSerialization.data(withJSONObject: JSONSerialization.jsonObject(with: encoded))
-      : encoded
+      ? try JSONSerialization.data(withJSONObject: plan.body.foundationValue)
+      : try JSONEncoder().encode(plan.body)
     return request
   }
 
@@ -496,8 +495,8 @@ struct OwlLLMGateway: Sendable {
       let detail: OwlServerErrorDetail?
     }
     let status = (response as? HTTPURLResponse)?.statusCode
-    let parsed: Parsed = OwlProviderCore.call("completionParse", ["bytes": Array(data),
-      "responses": dialect != nil, "status": status as Any? ?? NSNull(), "model": routing.model])
+    let parsed: Parsed = OwlAppCore.required(.provider, "completionParse", ["bytes": Array(data),
+      "responses": dialect != nil, "status": status, "model": routing.model])
     switch parsed.error {
     case "http": throw OwlCloudRequestError.badHTTPStatus(status!, detail: parsed.detail)
     case "empty": throw OwlCloudRequestError.emptyResponse
@@ -507,14 +506,12 @@ struct OwlLLMGateway: Sendable {
   }
 }
 
-enum OwlProviderCore {
-  static func httpAccepted(_ status: Int) -> Bool { call("httpAccepted", ["status": status]) }
-  static func call<T: Decodable>(_ rule: String, _ args: [String: Any] = [:]) -> T {
-    OwlAppCore.required(["operation": "provider_rule", "rule": rule, "args": args])
-  }
-  static func object(_ rule: String, _ args: [String: Any] = [:]) -> [String: Any] {
-    let value: OwlJSONValue = call(rule, args)
-    return (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(value))) as? [String: Any] ?? [:]
+extension OwlAppCore {
+  static func httpAccepted(_ status: Int) -> Bool { required(.provider, "httpAccepted", ["status": status]) }
+
+  static func providerObject(_ rule: String, _ args: OwlFields) -> [String: Any] {
+    let value: [String: OwlJSONValue] = required(.provider, rule, args)
+    return value.mapValues(\.foundationValue)
   }
 }
 
@@ -537,7 +534,7 @@ final class OwlProviderStream {
   }
   func finish() -> [String] { update("finish") }
   func cancel() { _ = update("cancel") }
-  private func update(_ event: String, _ args: [String: Any] = [:]) -> [String] {
+  private func update(_ event: String, _ args: OwlFields = [:]) -> [String] {
     do { projection = try session.request(event, args) }
     catch { projection = Reply(deltas: [], isFinished: true, failure: "invalid stream payload") }
     return projection.deltas

@@ -83,17 +83,17 @@ enum OwlVerificationQueryRouter {
 
   /// 整段选区 → 兜底检索词：合并空白后截断到上限。
   static func normalizeSelection(_ text: String) -> String {
-    OwlAIBusinessCore.call("normalizeQuery", ["text": text])
+    OwlAppCore.required(.ai, "normalizeQuery", ["text": text])
   }
 
   /// kind 的默认跳库来源（未显式选源时）。
   static func defaultSource(for kind: OwlVerificationKind) -> OwlVerificationSource {
-    OwlAIBusinessCore.call("defaultSource", ["kind": kind.rawValue])
+    OwlAppCore.required(.ai, "defaultSource", ["kind": kind.rawValue])
   }
 
   /// 把检索词路由到指定来源。
   static func route(query: String, source: OwlVerificationSource) -> OwlVerificationRoute {
-    OwlAIBusinessCore.call("route", ["query": query, "source": source.rawValue])
+    OwlAppCore.required(.ai, "route", ["query": query, "source": source.rawValue])
   }
 }
 
@@ -103,7 +103,7 @@ enum OwlVerificationQueryRouter {
 enum OwlSelectionVerifyClipboard {
   static func pasteQuery(openedRoutes: [OwlVerificationRoute]) -> String? {
     struct Reply: Decodable { let query: String? }
-    let reply: Reply = OwlAIBusinessCore.call("pasteQuery", ["routes": OwlAIBusinessCore.json(openedRoutes)])
+    let reply: Reply = OwlAppCore.required(.ai, "pasteQuery", ["routes": openedRoutes])
     return reply.query
   }
 }
@@ -114,7 +114,7 @@ enum OwlSelectionVerifyClipboard {
 enum OwlExternalLinkPolicy {
   static func safeWebURL(_ raw: String) -> URL? {
     struct Reply: Decodable { let url: String? }
-    let reply: Reply = OwlAIBusinessCore.call("safeURL", ["text": raw])
+    let reply: Reply = OwlAppCore.required(.ai, "safeURL", ["text": raw])
     return reply.url.flatMap(URL.init(string:))
   }
 }
@@ -131,7 +131,7 @@ struct OwlVerifyMenuGroup: Codable, Sendable, Equatable {
 
 enum OwlSelectionVerifyMenu {
   static func build(selectedText: String, anchors: [OwlVerificationAnchor] = []) -> [OwlVerifyMenuGroup] {
-    OwlAIBusinessCore.call("verifyMenu", ["text": selectedText, "anchors": OwlAIBusinessCore.json(anchors)])
+    OwlAppCore.required(.ai, "verifyMenu", ["text": selectedText, "anchors": anchors])
   }
 }
 
@@ -171,7 +171,7 @@ final class OwlSourceVerificationService {
   static let shared = OwlSourceVerificationService()
 
   /// 每一路检索取回的网页数。两路合并去重后最多 `2 × resultCount` 条。
-  static let resultCount: Int = OwlAIBusinessCore.call("limit", ["id": "verificationResults"])
+  static let resultCount: Int = OwlAppCore.required(.ai, "limit", ["id": "verificationResults"])
 
   private let searchClient: OwlDoubaoSearching
   private let searchKeyProvider: () -> String?
@@ -219,7 +219,7 @@ final class OwlSourceVerificationService {
       let content: String
       let sources: [OwlVerifiedSource]
     }
-    let core = try! OwlAITextSession("verification", args: ["text": selectedText, "enabled": OwlCloudPreferences.isEnabled])
+    let core = try! OwlAppSession("verification", args: ["text": selectedText, "enabled": OwlCloudPreferences.isEnabled])
     var step: Step = core.call("next")
     var searchKey: String?
     var routes: [OwlAskSearchRoute] = []
@@ -240,9 +240,9 @@ final class OwlSourceVerificationService {
         async let doubao = Self.doubaoSearch(selectedText, apiKey: key, client: searchClient)
         async let deepSeek = Self.deepSeekSearch(selectedText, routes: candidates, client: deepSeekSearchClient)
         (doubaoOutcome, deepSeekOutcome) = await (doubao, deepSeek)
-        step = core.call("searched", ["deepResults": OwlAIBusinessCore.json(deepSeekOutcome.results),
-          "doubaoResults": OwlAIBusinessCore.json(doubaoOutcome.results), "routeCount": routes.count,
-          "doubaoFailed": doubaoOutcome.error != nil, "failedStatus": deepSeekOutcome.failedStatus as Any? ?? NSNull(),
+        step = core.call("searched", ["deepResults": deepSeekOutcome.results,
+          "doubaoResults": doubaoOutcome.results, "routeCount": routes.count,
+          "doubaoFailed": doubaoOutcome.error != nil, "failedStatus": deepSeekOutcome.failedStatus,
           "hasRoute": deepSeekOutcome.route != nil])
       case "authorize":
         authorization = gate.resolve()
@@ -270,7 +270,7 @@ final class OwlSourceVerificationService {
           judgeError = error
           var status: Int?
           if case OwlSourceVerificationError.badHTTPStatus(let value) = error { status = value }
-          step = core.call("judgeFailed", ["status": status as Any? ?? NSNull()])
+          step = core.call("judgeFailed", ["status": status])
         }
       case "done": return OwlSourceVerificationOutcome(content: step.content, sources: step.sources)
       default:
@@ -364,7 +364,7 @@ final class OwlSourceVerificationService {
     case .emptySelection:
       return "未选中文本或选中文本过长"
     case .missingSearchKey, .search(.missingAPIKey):
-      return OwlAIBusinessCore.call("prompt", ["id": "missingSourceSearchKeyMessage"])
+      return OwlAppCore.required(.ai, "prompt", ["id": "missingSourceSearchKeyMessage"])
     case let .search(.badHTTPStatus(status)):
       return "豆包搜索请求失败（\(status)）"
     case let .search(.serviceError(code, _)) where code == "700901" || code == "10409":

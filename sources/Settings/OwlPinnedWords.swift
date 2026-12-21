@@ -30,7 +30,7 @@ final class OwlPinnedWords {
   init(defaults: UserDefaults) {
     self.defaults = defaults
     let initial = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([OwlPinnedWord].self, from: $0) } ?? []
-    core = try! OwlAppSession("pins", args: OwlAppCore.payload(initial))
+    core = try! OwlAppSession("pins", initial: initial)
     words = []
     apply(core.call("snapshot"), persist: false)
   }
@@ -44,13 +44,13 @@ final class OwlPinnedWords {
 
   @discardableResult
   func toggle(_ word: OwlPinnedWord) -> Bool {
-    let snapshot: Snapshot = core.call("toggle", OwlAppCore.payload(word) as! [String: Any])
+    let snapshot: Snapshot = core.call("toggle", input: word)
     apply(snapshot, persist: true)
     return snapshot.inserted
   }
 
   func remove(_ word: OwlPinnedWord) {
-    apply(core.call("remove", OwlAppCore.payload(word) as! [String: Any]), persist: true)
+    apply(core.call("remove", input: word), persist: true)
   }
 
   private func apply(_ snapshot: Snapshot, persist: Bool) {
@@ -76,12 +76,12 @@ final class OwlPinnedWords {
 
   static func traditionalSources(engineValue: String) -> [OwlTraditionalPinSource] {
     struct Request: Decodable { let code: String; let text: String }
-    let requests: [Request] = OwlAppCore.required(["operation": "user_data_rule", "rule": "pin_source_requests", "args": ["engineValue": engineValue]])
+    let requests: [Request] = OwlAppCore.required(.userData, "pin_source_requests", ["engineValue": engineValue])
     let facts = requests.map { request -> [String: String] in
       let source = hantToHans(request.text)
       return ["code": request.code, "text": request.text, "source": source, "roundtrip": hansToHant(source)]
     }
-    return OwlAppCore.required(["operation": "user_data_rule", "rule": "pin_sources", "args": ["facts": facts]])
+    return OwlAppCore.required(.userData, "pin_sources", ["facts": facts])
   }
 
   /// Require a complete, unconfirmed full-pinyin composition. Initials, completions,
@@ -89,10 +89,10 @@ final class OwlPinnedWords {
   static func target(schema: String, input: String, composition: EngineComposition,
                      candidate: String, traditional: Bool, caret: Int) -> OwlPinnedWord? {
     struct Reply: Decodable { let word: OwlPinnedWord? }
-    let reply: Reply = OwlAppCore.required(["operation": "user_data_rule", "rule": "pin_target", "args": [
+    let reply: Reply = OwlAppCore.required(.userData, "pin_target", [
       "schema": schema, "input": input, "preedit": composition.preedit, "selStart": composition.selStart,
       "candidate": candidate, "traditional": traditional, "caret": caret,
-    ]])
+    ])
     return reply.word
   }
 }

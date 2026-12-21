@@ -159,11 +159,7 @@ struct OwlRecordedHotKey: Equatable, Sendable {
   /// `nil` when the combo is outside the recordable range (non-letter key, unknown modifier bits,
   /// or fewer than two modifiers).
   init?(keyCode: UInt32, modifiers: UInt32) {
-    let valid: Bool = OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "hotkey_validate",
-      "args": ["key_code": keyCode, "modifiers": modifiers]
-    ])
+    let valid: Bool = OwlAppCore.required(.pure, "hotkey_validate", ["key_code": keyCode, "modifiers": modifiers])
     guard valid else { return nil }
     self.keyCode = keyCode
     self.modifiers = modifiers
@@ -195,11 +191,7 @@ struct OwlRecordedHotKey: Equatable, Sendable {
 
   /// Encoded as "ctrl+shift+A"-style tokens; a slot's legacy preset rawValues also decode.
   static func encode(_ combo: OwlRecordedHotKey) -> String {
-    OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "hotkey_encode",
-      "args": ["key_code": combo.keyCode, "modifiers": combo.modifiers]
-    ])
+    OwlAppCore.required(.pure, "hotkey_encode", ["key_code": combo.keyCode, "modifiers": combo.modifiers])
   }
 
   static func decode(_ raw: String,
@@ -208,11 +200,7 @@ struct OwlRecordedHotKey: Equatable, Sendable {
     for (name, preset) in legacyPresets {
       legacy[name] = [preset.keyCode, preset.modifiers]
     }
-    let wire: HotKeyDecodeWireResult? = OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "hotkey_decode",
-      "args": ["raw": raw, "legacy_presets": legacy]
-    ])
+    let wire: HotKeyDecodeWireResult? = OwlAppCore.required(.pure, "hotkey_decode", ["raw": raw, "legacy_presets": legacy])
     guard let wire else { return nil }
     return OwlRecordedHotKey(keyCode: wire.keyCode, modifiers: wire.modifiers)
   }
@@ -239,15 +227,11 @@ enum OwlHotKeyMatcher {
 
   static func matches(_ combo: (keyCode: UInt32, modifiers: UInt32),
                       keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
-    OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "hotkey_matches",
-      "args": [
-        "combo_key_code": combo.keyCode,
-        "combo_modifiers": combo.modifiers,
-        "key_code": keyCode,
-        "flags": flags.rawValue
-      ]
+    OwlAppCore.required(.pure, "hotkey_matches", [
+      "combo_key_code": combo.keyCode,
+      "combo_modifiers": combo.modifiers,
+      "key_code": keyCode,
+      "flags": flags.rawValue
     ])
   }
 }

@@ -30,7 +30,7 @@ struct OwlPolishPromptVariant: Codable, Equatable, Sendable {
 enum OwlPolishPromptCatalog {
   /// Total lookup: known id → its variant; nil / unknown → v1-legacy (never throws, never blank).
   static func variant(id: String?) -> OwlPolishPromptVariant {
-    OwlAIBusinessCore.call("polishVariant", ["id": id as Any? ?? NSNull()])
+    OwlAppCore.required(.ai, "polishVariant", ["id": id])
   }
 
   /// Resolve the active variant from the experimental preference — the ONE seam the request path
@@ -68,13 +68,13 @@ enum OwlSelectionPolishError: Error, Equatable {
 enum OwlSelectionPolish {
   /// Upper bound on selection size sent to the cloud. Selections beyond this are rejected rather
   /// than uploaded — a privacy + cost guard, not a model limit.
-  static let maxSelectionLength: Int = OwlAIBusinessCore.call("limit", ["id": "selection"])
+  static let maxSelectionLength: Int = OwlAppCore.required(.ai, "limit", ["id": "selection"])
 
   /// Pure length / emptiness policy. Returns the error to surface, or `nil` if the selection is
   /// acceptable to send. Trimming mirrors the controller's emptiness check so a whitespace-only
   /// selection is treated as empty.
   static func rejectionReason(for selection: String) -> OwlSelectionPolishError? {
-    let admission: OwlAIAdmission = OwlAIBusinessCore.call("admission", ["text": selection])
+    let admission: OwlAIAdmission = OwlAppCore.required(.ai, "admission", ["text": selection])
     switch admission.error {
     case "empty": return .emptySelection
     case "tooLong": return .selectionTooLong(admission.count)
@@ -94,7 +94,7 @@ enum OwlSelectionPolish {
     providerID: String = "",
     variant: OwlPolishPromptVariant = OwlPolishPromptCatalog.resolveActive()
   ) throws -> OwlDeepSeekChatRequest {
-    OwlAIBusinessCore.call("skillRequest", ["kind": "polish", "text": selection,
+    OwlAppCore.required(.ai, "skillRequest", ["kind": "polish", "text": selection,
       "systemPrompt": variant.systemPrompt, "temperature": variant.temperature,
       "model": model, "providerID": providerID])
   }

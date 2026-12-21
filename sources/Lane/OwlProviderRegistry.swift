@@ -100,7 +100,7 @@ final class OwlProviderRegistry {
 
   /// The HTTPS check shared by save, model fetch and connectivity probe; scheme is case-insensitive.
   static func isHTTPS(_ url: URL) -> Bool {
-    OwlProviderCore.call("isHTTPS", ["scheme": url.scheme ?? ""])
+    OwlAppCore.required(.provider, "isHTTPS", ["scheme": url.scheme ?? ""])
   }
 
   // MARK: Key state
@@ -115,7 +115,7 @@ final class OwlProviderRegistry {
 
   /// Never includes the key itself.
   func keyState(for profile: OwlProviderProfile) -> KeyState {
-    let raw: String = host().required("keyState", ["profile": OwlAppCore.payload(profile)])
+    let raw: String = host().required("keyState", ["profile": profile])
     return KeyState(rawValue: raw) ?? .unreadable
   }
 
@@ -131,7 +131,7 @@ final class OwlProviderRegistry {
   /// key when the endpoint keeps its origin. Cross-origin probes never read the Keychain.
   func probeKey(editing profile: OwlProviderProfile?, endpoint: URL, typedKey: String) -> ProbeKey {
     let native = host(key: Self.normalizedKey(typedKey))
-    let result: Reply = native.required("probeKey", ["profile": profile.map(OwlAppCore.payload) ?? NSNull(),
+    let result: Reply = native.required("probeKey", ["profile": profile,
       "endpoint": endpoint.absoluteString, "keyEmpty": native.keys["typed"]?.isEmpty ?? true])
     switch result.outcome {
     case "key": return .key(native.keys[result.reference ?? ""] ?? "")
@@ -144,7 +144,7 @@ final class OwlProviderRegistry {
   /// exactly this pair is marked now; otherwise the next save of the pair is.
   func probeSucceeded(endpoint: URL, key: String, editing profile: OwlProviderProfile?) {
     let _: Bool = host(key: key).required("probeSucceeded", ["endpoint": endpoint.absoluteString,
-      "profile": profile.map(OwlAppCore.payload) ?? NSNull()])
+      "profile": profile])
   }
 
   // MARK: Add
@@ -161,7 +161,7 @@ final class OwlProviderRegistry {
   /// key is staged first; the replaced profiles' keys are retired only after the write is
   /// confirmed, so a failed add leaves the previous provider and its key as they were.
   func upsert(_ form: Form, key rawKey: String, makeDefault: Bool = true) -> Change<UpsertOutcome> {
-    let result = perform("upsert", ["form": OwlAppCore.payload(form), "makeDefault": makeDefault], key: rawKey)
+    let result = perform("upsert", ["form": form, "makeDefault": makeDefault], key: rawKey)
     let outcome: UpsertOutcome
     switch result.outcome {
     case "added": outcome = result.profile.map(UpsertOutcome.added) ?? .failed
@@ -191,8 +191,8 @@ final class OwlProviderRegistry {
     key rawKey: String,
     qwenWorkspace: String? = nil
   ) -> Change<EditOutcome> {
-    let result = perform("replace", ["profile": OwlAppCore.payload(profile), "endpoint": endpoint,
-      "model": model, "qwenWorkspace": qwenWorkspace as Any? ?? NSNull()], key: rawKey)
+    let result = perform("replace", ["profile": profile, "endpoint": endpoint,
+      "model": model, "qwenWorkspace": qwenWorkspace], key: rawKey)
     let outcome: EditOutcome
     switch result.outcome {
     case "saved": outcome = result.profile.map(EditOutcome.saved) ?? .failed
@@ -236,7 +236,7 @@ final class OwlProviderRegistry {
   }
 
   func setDefault(_ profile: OwlProviderProfile) -> Change<DefaultOutcome> {
-    let result = perform("setDefault", ["profile": OwlAppCore.payload(profile)])
+    let result = perform("setDefault", ["profile": profile])
     let outcome: DefaultOutcome
     switch result.outcome {
     case "set": outcome = .set(profile)
@@ -253,7 +253,7 @@ final class OwlProviderRegistry {
 
   /// Delete a profile, then its key and marker unless another profile still names that key.
   func delete(_ profile: OwlProviderProfile) -> Change<DeleteOutcome> {
-    let result = perform("remove", ["profile": OwlAppCore.payload(profile)])
+    let result = perform("remove", ["profile": profile])
     return Change(outcome: result.outcome == "deleted" ? .deleted(profile) : .failed, profiles: result.profiles ?? [])
   }
 
@@ -265,14 +265,14 @@ final class OwlProviderRegistry {
     let cleared: Bool?
   }
   private static func normalizedKey(_ key: String) -> String {
-    OwlProviderCore.call("trim", ["text": key])
+    OwlAppCore.required(.provider, "trim", ["text": key])
   }
   private func host(key: String = "") -> OwlProviderHost {
     let host = OwlProviderHost(store: store, secrets: secrets, defaults: defaults, key: key)
     host.probeState = probeState
     return host
   }
-  private func perform(_ operation: String, _ args: [String: Any], key: String = "") -> Reply {
+  private func perform(_ operation: String, _ args: OwlFields, key: String = "") -> Reply {
     let native = host(key: Self.normalizedKey(key))
     var args = args; args["keyEmpty"] = native.keys["typed"]?.isEmpty ?? true
     do { return try native.call(operation, args) }
@@ -299,50 +299,55 @@ final class OwlProviderHost {
   }
   deinit { free(responseBuffer) }
   private struct Envelope<T: Decodable>: Decodable { let result: T }
-  private struct Response<T: Decodable>: Decodable { let ok: Bool; let value: Envelope<T>?; let error: String? }
-  func call<T: Decodable>(_ operation: String, _ args: [String: Any] = [:]) throws -> T {
+  func call<T: Decodable>(_ operation: String, _ args: OwlFields = [:]) throws -> T {
     defer {
       if wroteProfiles, store === OwlProviderProfileStore.shared {
         wroteProfiles = false
         NotificationCenter.default.post(name: OwlProviderProfileStore.configurationDidChange, object: nil)
       }
     }
-    let bytes = try JSONSerialization.data(withJSONObject: ["operation": "provider_" + operation, "args": args])
-    let pointer = bytes.withUnsafeBytes { buffer in
-      owl_msime_host_effect_call(OwlAppCore.abiVersion, buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count,
-        Unmanaged.passUnretained(self).toOpaque()) { context, request in
-          guard let context, let request else { return nil }
-          return Unmanaged<OwlProviderHost>.fromOpaque(context).takeUnretainedValue().respond(request)
-        }
-    }
-    guard let pointer else { throw OwlAppCore.Failure(code: "missing_response") }
-    defer { owl_msime_string_free(pointer) }
-    let response = try JSONDecoder().decode(Response<T>.self, from: Data(bytes: pointer, count: strlen(pointer)))
-    guard response.ok, let value = response.value else {
-      let code = response.error ?? "invalid_response"
-      if let error = errors[code] { throw error }
-      throw OwlAppCore.Failure(code: code)
-    }
+    let request: OwlFields = ["operation": "provider_" + operation, "args": args]
+    let value: Envelope<T> = try OwlAppCore.exchange(request, mapError: { errors[$0] ?? OwlAppCore.Failure(code: $0) }, send: { bytes, count in
+      owl_msime_host_effect_call(OwlAppCore.abiVersion, bytes, count, Unmanaged.passUnretained(self).toOpaque()) { context, request in
+        guard let context, let request else { return nil }
+        return Unmanaged<OwlProviderHost>.fromOpaque(context).takeUnretainedValue().respond(request)
+      }
+    })
     return value.result
   }
-  func required<T: Decodable>(_ operation: String, _ args: [String: Any] = [:]) -> T {
+  func required<T: Decodable>(_ operation: String, _ args: OwlFields = [:]) -> T {
     do { return try call(operation, args) } catch { preconditionFailure("Incompatible provider core ABI") }
   }
+  private struct EffectRequest: Decodable {
+    let operation: String
+    let args: EffectArguments
+  }
+  private struct EffectArguments: Decodable {
+    let bytes: [UInt8]?
+    let text: String?
+    let value: Double?
+    let name: String?
+    let reference: String?
+    let endpoint: String?
+    let host: String?
+    let digest: String?
+  }
+
   private func respond(_ request: UnsafePointer<CChar>) -> UnsafePointer<CChar>? {
-    let response: [String: Any]
+    let response: OwlFields
     do {
-      let raw = try JSONSerialization.jsonObject(with: Data(bytes: request, count: strlen(request))) as? [String: Any] ?? [:]
-      let value = try effect(raw["operation"] as? String ?? "", raw["args"] as? [String: Any] ?? [:])
+      let raw = try JSONDecoder().decode(EffectRequest.self, from: Data(bytes: request, count: strlen(request)))
+      let value = try effect(raw.operation, raw.args)
       response = ["ok": true, "value": value]
     } catch {
       let token = "native_error_\(errors.count)"; errors[token] = error
       response = ["ok": false, "error": token]
     }
-    guard let data = try? JSONSerialization.data(withJSONObject: response), let text = String(data: data, encoding: .utf8) else { return nil }
+    guard let data = try? JSONEncoder().encode(response), let text = String(data: data, encoding: .utf8) else { return nil }
     free(responseBuffer); responseBuffer = strdup(text)
     return responseBuffer.map { UnsafePointer($0) }
   }
-  private func effect(_ operation: String, _ args: [String: Any]) throws -> Any {
+  private func effect(_ operation: String, _ args: EffectArguments) throws -> (any Encodable)? {
     switch operation {
     case "provider_read", "provider_write": return try fileEffect(operation, args)
     case "date_parse", "date_format", "url_facts", "now": return try factEffect(operation, args)
@@ -350,17 +355,17 @@ final class OwlProviderHost {
     default: return try preferenceEffect(operation, args)
     }
   }
-  private func fileEffect(_ operation: String, _ args: [String: Any]) throws -> Any {
+  private func fileEffect(_ operation: String, _ args: EffectArguments) throws -> (any Encodable)? {
     switch operation {
     case "provider_read":
       guard let store else { throw OwlAppCore.Failure(code: "missing_store") }
-      do { return Array(try Data(contentsOf: store.fileURL)) }
-      catch let error as CocoaError where error.code == .fileReadNoSuchFile { return NSNull() }
+      do { return Array(try Data(contentsOf: store.fileURL)) } catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
     case "provider_write":
       guard let store else { throw OwlAppCore.Failure(code: "missing_store") }
       try store.beforeSave?()
       try OwlPrivateStorage.prepareDirectory(store.fileURL.deletingLastPathComponent())
-      try Data(args["bytes"] as? [UInt8] ?? []).write(to: store.fileURL, options: .atomic)
+      guard let bytes = args.bytes else { throw OwlAppCore.Failure(code: "invalid_payload") }
+      try Data(bytes).write(to: store.fileURL, options: .atomic)
       wroteProfiles = true
       try store.afterAtomicWrite?()
       try OwlPrivateStorage.hardenFile(store.fileURL)
@@ -368,57 +373,56 @@ final class OwlProviderHost {
     default: throw OwlAppCore.Failure(code: "unknown_provider_effect")
     }
   }
-  private func factEffect(_ operation: String, _ args: [String: Any]) throws -> Any {
+  private func factEffect(_ operation: String, _ args: EffectArguments) throws -> (any Encodable)? {
     switch operation {
     case "date_parse":
-      guard let text = args["text"] as? String,
+      guard let text = args.text,
             let date = ISO8601DateFormatter().date(from: text) else { throw OwlAppCore.Failure(code: "invalid_date") }
       return date.timeIntervalSinceReferenceDate
     case "date_format":
-      return ISO8601DateFormatter().string(from: Date(timeIntervalSinceReferenceDate: args["value"] as? Double ?? 0))
+      return ISO8601DateFormatter().string(from: Date(timeIntervalSinceReferenceDate: args.value ?? 0))
     case "url_facts":
-      guard let url = URL(string: args["text"] as? String ?? "") else { return NSNull() }
+      guard let url = URL(string: args.text ?? "") else { return nil }
       return ["absolute": url.absoluteString, "scheme": url.scheme ?? "", "host": url.host ?? "",
-              "port": url.port as Any? ?? NSNull(), "hasUser": url.user != nil, "hasPassword": url.password != nil]
+              "port": url.port, "hasUser": url.user != nil, "hasPassword": url.password != nil] as OwlFields
     case "now": return Date().timeIntervalSinceReferenceDate
     default: throw OwlAppCore.Failure(code: "unknown_provider_effect")
     }
   }
-  private func keyEffect(_ operation: String, _ args: [String: Any]) throws -> Any {
-    let name = args["name"] as? String ?? ""
+  private func keyEffect(_ operation: String, _ args: EffectArguments) throws -> (any Encodable)? {
+    let name = args.name ?? ""
     switch operation {
     case "secret_read":
-      guard let value = try secrets?.secret(named: name), !value.isEmpty else { return NSNull() }
+      guard let value = try secrets?.secret(named: name), !value.isEmpty else { return nil }
       let reference = "read_\(keys.count)"; keys[reference] = value; return reference
     case "secret_write":
-      guard let value = keys[args["reference"] as? String ?? ""], let secrets else { throw OwlAppCore.Failure(code: "missing_key_reference") }
+      guard let value = keys[args.reference ?? ""], let secrets else { throw OwlAppCore.Failure(code: "missing_key_reference") }
       try secrets.setSecret(value, named: name); return true
     case "secret_delete": try secrets?.deleteSecret(named: name); return true
     case "key_digest":
-      guard let value = keys[args["reference"] as? String ?? ""] else { return NSNull() }
-      return SHA256.hash(data: Data(((args["endpoint"] as? String ?? "") + "\n" + value).utf8)).map { String(format: "%02x", $0) }.joined()
+      guard let value = keys[args.reference ?? ""] else { return nil }
+      return SHA256.hash(data: Data(((args.endpoint ?? "") + "\n" + value).utf8)).map { String(format: "%02x", $0) }.joined()
     default: throw OwlAppCore.Failure(code: "unknown_provider_effect")
     }
   }
-  private func preferenceEffect(_ operation: String, _ args: [String: Any]) throws -> Any {
-    let name = args["name"] as? String ?? ""
+  private func preferenceEffect(_ operation: String, _ args: EffectArguments) throws -> (any Encodable)? {
+    let name = args.name ?? ""
     switch operation {
     case "verification_clear": OwlProviderKeyVerification.clear(secretName: name); return true
     case "verification_mark": OwlProviderKeyVerification.markVerified(secretName: name); return true
-    case "verification_get": return OwlProviderKeyVerification.verifiedAt(secretName: name)?.timeIntervalSince1970 as Any? ?? NSNull()
+    case "verification_get": return OwlProviderKeyVerification.verifiedAt(secretName: name)?.timeIntervalSince1970
     case "workspace_write":
-      let host = args["host"] as? String ?? ""
-      if host.isEmpty { defaults.removeObject(forKey: OwlQwenWorkspaceSettings.key) }
-      else { defaults.set(host, forKey: OwlQwenWorkspaceSettings.key) }
+      let host = args.host ?? ""
+      if host.isEmpty { defaults.removeObject(forKey: OwlQwenWorkspaceSettings.key) } else { defaults.set(host, forKey: OwlQwenWorkspaceSettings.key) }
       return true
     case "probe_set":
       guard let probeState else { return false }
-      probeState.digest = args["digest"] as? String
+      probeState.digest = args.digest
       return true
     case "probe_take":
       let digest = probeState?.digest
       probeState?.digest = nil
-      return digest as Any? ?? NSNull()
+      return digest
     default: throw OwlAppCore.Failure(code: "unknown_provider_effect")
     }
   }

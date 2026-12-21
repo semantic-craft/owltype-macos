@@ -13,16 +13,12 @@ struct OwlPracticeProof {
   }
 
   func isComplete(text: String, hasMarkedText: Bool) -> Bool {
-    OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "onboarding_practice_is_complete",
-      "args": [
-        "target": Self.target,
-        "text": text,
-        "has_owl_commit": hasOwlCommit,
-        "has_other_source": hasOtherSource,
-        "has_marked_text": hasMarkedText
-      ]
+    OwlAppCore.required(.pure, "onboarding_practice_is_complete", [
+      "target": Self.target,
+      "text": text,
+      "has_owl_commit": hasOwlCommit,
+      "has_other_source": hasOtherSource,
+      "has_marked_text": hasMarkedText
     ])
   }
 }
@@ -97,12 +93,8 @@ final class OwlPracticeTextView: NSTextView {
   override func pasteAsRichText(_ sender: Any?) { paste(sender) }
 
   private func publish() {
-    let hint: String? = OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "onboarding_practice_hint",
-      "args": [
-        "has_other_source": proof.hasOtherSource
-      ]
+    let hint: String? = OwlAppCore.required(.pure, "onboarding_practice_hint", [
+      "has_other_source": proof.hasOtherSource
     ])
     onChange?(string, proof.isComplete(text: string, hasMarkedText: hasMarkedText()), hint)
   }

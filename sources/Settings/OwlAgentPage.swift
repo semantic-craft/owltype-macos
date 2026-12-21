@@ -157,11 +157,7 @@ enum OwlAgentSettings {
   }
 
   static func cliConfig(helperPath: String) -> CliConfig {
-    OwlAppCore.required([
-      "operation": "agent_rule",
-      "rule": "cli_config",
-      "args": ["helper_path": helperPath]
-    ])
+    OwlAppCore.required(.agent, "cli_config", ["helper_path": helperPath])
   }
 
   /// Templates the page lists: everything that can be exposed, pending imports excluded.
@@ -179,9 +175,7 @@ enum OwlAgentSettings {
     return next
   }
 
-  private static let outcomeTitles: [String: String] = OwlAppCore.required([
-    "operation": "agent_rule", "rule": "outcome_titles", "args": [:]
-  ])
+  private static let outcomeTitles: [String: String] = OwlAppCore.required(.agent, "outcome_titles", [:])
 
   static func outcomeTitle(_ outcome: String) -> String {
     outcomeTitles[outcome] ?? outcome

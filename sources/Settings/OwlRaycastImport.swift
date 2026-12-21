@@ -58,7 +58,7 @@ struct OwlRaycastImport {
       rows = initial.rows ?? []
       projection = initial
     }
-    private func change(_ action: String, at index: Int? = nil, _ values: [String: Any] = [:]) {
+    private func change(_ action: String, at index: Int? = nil, _ values: OwlFields = [:]) {
       var args = values
       args["index"] = index
       let next: Projection = session.call(action, args)
@@ -83,23 +83,23 @@ struct OwlRaycastImport {
   func preview(data: Data, enableAutomatic: Bool = true) throws -> Preview {
     let baseline = try OwlTemplateStore.load(dataDir: dataDir)
     do {
-      return try Preview(OwlAppSession("raycastImport", args: ["bytes": Array(data), "baseline": OwlAppCore.payload(baseline), "enableAutomatic": enableAutomatic]))
+      return try Preview(OwlAppSession("raycastImport", args: ["bytes": Array(data), "baseline": baseline, "enableAutomatic": enableAutomatic]))
     } catch let failure as OwlAppCore.Failure { throw OwlTemplateStore.mapFailure(failure.code) }
   }
   func commit(_ preview: Preview, checkpoint: @escaping (String) throws -> Void = { _ in }) throws -> OwlTemplateLibrary {
     try OwlTemplateStore.storage(dataDir: dataDir, checkpointItems: [OwlTemplateStore.fileName], checkpoint: checkpoint)
-      .call("import_commit", ["plan": OwlAppCore.payload(try preview.plan())])
+      .call("import_commit", ["plan": try preview.plan()])
   }
   static func compatibilityIssues(_ entry: OwlTemplateEntry) -> [OwlTemplateEngine.Diagnostic] {
-    OwlTemplateStore.core("import_compatibility", ["entry": OwlAppCore.payload(entry)])
+    OwlAppCore.required(.template, "import_compatibility", ["entry": entry])
   }
   @discardableResult static func enableAfterReview(_ entry: inout OwlTemplateEntry) -> Bool {
     struct Result: Decodable { let enabled: Bool; let entry: OwlTemplateEntry }
-    let result: Result = OwlTemplateStore.core("import_enable", ["entry": OwlAppCore.payload(entry)])
+    let result: Result = OwlAppCore.required(.template, "import_enable", ["entry": entry])
     if result.enabled { entry = result.entry }
     return result.enabled
   }
   static func convertToPlainText(_ entry: inout OwlTemplateEntry) {
-    entry = OwlTemplateStore.core("import_plain", ["entry": OwlAppCore.payload(entry)])
+    entry = OwlAppCore.required(.template, "import_plain", ["entry": entry])
   }
 }

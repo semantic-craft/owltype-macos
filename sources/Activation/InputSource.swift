@@ -516,26 +516,11 @@ enum OwlTISDiagnostics {
         case firstFailingLayer = "first_failing_layer"
       }
     }
-    let wireSources: [[String: Any]] = sources.map {
-      [
-        "id": $0.id,
-        "bundleID": $0.bundleID,
-        "localizedName": $0.localizedName,
-        "enabled": $0.enabled,
-        "selected": $0.selected,
-        "enableCapable": $0.enableCapable,
-        "selectCapable": $0.selectCapable
-      ]
-    }
-    let wire: WireDiag = OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "input_source_diag_classify",
-      "args": [
-        "sources": wireSources,
-        "current_source_id": currentSourceID as Any? ?? NSNull(),
-        "expected_ids": expectedIDs,
-        "primary_id": primaryID
-      ]
+    let wire: WireDiag = OwlAppCore.required(.pure, "input_source_diag_classify", [
+      "sources": sources,
+      "current_source_id": currentSourceID,
+      "expected_ids": expectedIDs,
+      "primary_id": primaryID
     ])
     let layers = wire.layers.compactMap { l in
       ActivationLayer(rawValue: l.layer).map {
@@ -566,7 +551,7 @@ enum OwlTISDiagnostics {
         case unsignedCount = "unsigned_count"
       }
     }
-    struct WireClaim: Decodable {
+    struct WireClaim: Codable {
       let path: String
       let teamId: String?
 
@@ -575,16 +560,10 @@ enum OwlTISDiagnostics {
         case teamId = "team_id"
       }
     }
-    let wireClaims: [[String: Any]] = claims.map {
-      ["path": $0.path, "team_id": $0.teamID as Any? ?? NSNull()]
-    }
-    let wire: WireReport = OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "input_source_diag_classify_claims",
-      "args": [
-        "bundle_id": bundleID,
-        "claims": wireClaims
-      ]
+    let wireClaims = claims.map { WireClaim(path: $0.path, teamId: $0.teamID) }
+    let wire: WireReport = OwlAppCore.required(.pure, "input_source_diag_classify_claims", [
+      "bundle_id": bundleID,
+      "claims": wireClaims
     ])
     let sortedClaims = wire.claims.map { LSBundleClaim(path: $0.path, teamID: $0.teamId) }
     return LSClaimReport(

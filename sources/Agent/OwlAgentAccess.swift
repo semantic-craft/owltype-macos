@@ -93,7 +93,7 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
   }
   var isSecureInputEnabled: @MainActor () -> Bool = { OwlClientPrivacyState.current().isSecureInputEnabled }
   var keyboardSnapshot: @MainActor () -> OwlAgentKeyboardSnapshot = {
-    let fuzzyMask = OwlAppCore.fuzzyMask(OwlFuzzySnapshot.current())
+    let fuzzyMask = OwlKeyboardSettings.live.fuzzyMask
     return OwlAgentKeyboardSnapshot(
       inputMethod: OwlKeyboardPreferences.inputMethod.rawValue,
       doublePinyinScheme: OwlKeyboardPreferences.doublePinyin.rawValue,
@@ -235,10 +235,7 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
       let allowed: Bool
       let error: Wire.ErrorObject?
     }
-    let check: AccessCheckResult = OwlAppCore.required([
-      "operation": "agent_rule", "rule": "check_access",
-      "args": ["enabled": OwlAgentAccessPreferences.isEnabled(defaults)]
-    ])
+    let check: AccessCheckResult = OwlAppCore.required(.agent, "check_access", ["enabled": OwlAgentAccessPreferences.isEnabled(defaults)])
     guard check.allowed else {
       return finish(.failure(check.error ?? .init(code: .agentAccessDisabled, message: "Agent access is turned off in Owltype settings")))
     }
@@ -276,13 +273,10 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
     DispatchQueue.main.async {
       guard !cancellation.isCancelled else { return }
       let snapshot = self.inputSnapshot()
-      let status: Wire.Status = OwlAppCore.required([
-        "operation": "agent_rule", "rule": "status",
-        "args": [
-          "app_version": build.version, "app_build": build.build, "resource_generation": generation,
-          "schema_id": snapshot.schemaID, "ascii_mode": snapshot.asciiMode,
-          "exposed_template_count": exposedCount
-        ]
+      let status: Wire.Status = OwlAppCore.required(.agent, "status", [
+        "app_version": build.version, "app_build": build.build, "resource_generation": generation,
+        "schema_id": snapshot.schemaID, "ascii_mode": snapshot.asciiMode,
+        "exposed_template_count": exposedCount
       ])
       reply(.success(OwlJSONValue(encoding: status)))
     }
@@ -294,12 +288,12 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
 
   // Storage accepts libraries larger than the ordinary App ABI. Split on transport rejection,
   // skipping any single entry that still exceeds it so healthy entries remain accessible.
-  private func templateBatch<T: Decodable>(_ entries: [OwlTemplateEntry], rule: String = "templates", args: [String: Any],
+  private func templateBatch<T: Decodable>(_ entries: [OwlTemplateEntry], rule: String = "templates", args: OwlFields,
                                            empty: T, combine: (T, T) -> T) throws -> T {
     do {
       var batchArgs = args
-      batchArgs["entries"] = OwlAppCore.payload(entries)
-      return try OwlAppCore.call(["operation": "agent_rule", "rule": rule, "args": batchArgs])
+      batchArgs["entries"] = entries
+      return try OwlAppCore.call(.agent, rule, batchArgs)
     } catch let failure as OwlAppCore.Failure where failure.code == "invalid_request" && !entries.isEmpty {
       guard entries.count > 1 else { return empty }
       let middle = entries.count / 2
@@ -308,7 +302,7 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
     }
   }
 
-  private func answerTemplateCollection(query: [String: Any]? = nil) -> OwlAgentBridgeReply {
+  private func answerTemplateCollection(query: OwlFields? = nil) -> OwlAgentBridgeReply {
     do {
       let entries = try loadLibrary().agentCandidates
       if let args = query {
@@ -320,7 +314,7 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
           let limit = cachedLimit ?? {
             struct Validation: Decodable { let limit: Int }
             let resolved = (args["limit"] as? Int).flatMap { $0 > 0 ? $0 : nil }
-              ?? (OwlAppCore.required(["operation": "agent_rule", "rule": "query_validate_params", "args": args]) as Validation).limit
+              ?? (OwlAppCore.required(.agent, "query_validate_params", args) as Validation).limit
             cachedLimit = resolved
             return resolved
           }()
@@ -348,9 +342,9 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
     do {
       let uuid = UUID(uuidString: id)
       let entries = try loadLibrary().agentCandidates.filter { $0.id == uuid }
-      var args: [String: Any] = ["action": method.rawValue, "id": id, "entries": OwlAppCore.payload(entries), "arguments": arguments ?? [:]]
+      var args: OwlFields = ["action": method.rawValue, "id": id, "entries": entries, "arguments": arguments ?? [:]]
       func execute() throws -> Response {
-        try OwlAppCore.call(["operation": "agent_rule", "rule": "templates", "args": args])
+        try OwlAppCore.call(.agent, "templates", args)
       }
       var response = try execute()
       if let parsed = response.needsTemporal {
@@ -404,15 +398,12 @@ private struct OwlAgentActPlanResponse: Decodable {
 extension OwlAgentAccess {
   func answerSnapshot(_ params: Wire.SnapshotParams, cancellation: OwlAgentBridgeCancellation,
                       reply: @escaping (OwlAgentBridgeReply) -> Void) {
-    let resolved: OwlAgentSectionsResolution = OwlAppCore.required([
-      "operation": "agent_rule", "rule": "snapshot_resolve_sections",
-      "args": ["sections": params.sections?.map(\.rawValue) as Any? ?? NSNull()]
-    ])
+    let resolved: OwlAgentSectionsResolution = OwlAppCore.required(.agent, "snapshot_resolve_sections", ["sections": params.sections?.map(\.rawValue)])
     guard resolved.valid else {
       return reply(.failure(.init(code: .invalidParams, message: "Invalid params", data: .init(field: resolved.invalidField))))
     }
     let sectionSet = Set(resolved.sections)
-    var args: [String: Any] = ["sections": resolved.sections]
+    var args: OwlFields = ["sections": resolved.sections]
 
     let needLibrary = sectionSet.contains("status") || sectionSet.contains("templates_summary")
     let library = needLibrary ? (try? loadLibrary()) : nil
@@ -425,7 +416,7 @@ extension OwlAgentAccess {
         "exposed_count": exposedCount,
         "total_count": library?.entries.count ?? 0,
         "pending_review_count": library?.entries.filter(\.isPendingReview).count ?? 0
-      ]
+      ] as OwlFields
     }
     if sectionSet.contains("providers") {
       let providers = providerMetadataSnapshot()
@@ -434,27 +425,27 @@ extension OwlAgentAccess {
         "cloud_enabled": providers.cloudEnabled,
         "voice_input_enabled": providers.voiceInputEnabled,
         "selection_menu_enabled": providers.selectionMenuEnabled,
-        "profiles": providers.profiles.map { profile -> [String: Any] in
+        "profiles": providers.profiles.map { profile -> OwlFields in
           [
             "id": profile.id, "name": profile.name, "endpoint": profile.endpoint,
             "model": profile.model, "is_default": profile.isDefault,
-            "verified_at": profile.verifiedAt.map { formatter.string(from: $0) } as Any? ?? NSNull()
+            "verified_at": profile.verifiedAt.map { formatter.string(from: $0) }
           ]
         }
-      ]
+      ] as OwlFields
     }
     if sectionSet.contains("agent") {
       args["agent"] = [
         "access_enabled": OwlAgentAccessPreferences.isEnabled(defaults),
         "allow_config_write": OwlAgentAccessPreferences.isConfigWriteAllowed(defaults),
         "call_log_count": callLog.records.count
-      ]
+      ] as OwlFields
     }
 
     let needsMain = sectionSet.contains("status") || sectionSet.contains("keyboard")
       || sectionSet.contains("pins") || sectionSet.contains("diagnostics")
     guard needsMain else {
-      let snapshot: Wire.SnapshotResult = OwlAppCore.required(["operation": "agent_rule", "rule": "snapshot_assemble", "args": args])
+      let snapshot: Wire.SnapshotResult = OwlAppCore.required(.agent, "snapshot_assemble", args)
       return reply(.success(OwlJSONValue(encoding: snapshot)))
     }
     let capturedArgs = args
@@ -465,21 +456,21 @@ extension OwlAgentAccess {
         sectionSet: sectionSet, build: build, generation: generation,
         exposedCount: exposedCount, into: &fullArgs
       )
-      let snapshot: Wire.SnapshotResult = OwlAppCore.required(["operation": "agent_rule", "rule": "snapshot_assemble", "args": fullArgs])
+      let snapshot: Wire.SnapshotResult = OwlAppCore.required(.agent, "snapshot_assemble", fullArgs)
       reply(.success(OwlJSONValue(encoding: snapshot)))
     }
   }
 
   @MainActor
   private func appendMainActorSnapshotSections(sectionSet: Set<String>, build: Wire.AppBuild, generation: String,
-                                               exposedCount: Int, into args: inout [String: Any]) {
+                                               exposedCount: Int, into args: inout OwlFields) {
     if sectionSet.contains("status") {
       let input = inputSnapshot()
       args["status"] = [
         "app_version": build.version, "app_build": build.build, "resource_generation": generation,
         "schema_id": input.schemaID, "ascii_mode": input.asciiMode,
         "exposed_template_count": exposedCount, "is_secure_input_enabled": isSecureInputEnabled()
-      ]
+      ] as OwlFields
     }
     if sectionSet.contains("keyboard") {
       let keyboard = keyboardSnapshot()
@@ -488,32 +479,32 @@ extension OwlAgentAccess {
         "wubi_scheme": keyboard.wubiScheme, "page_size": keyboard.pageSize, "fuzzy_mask": keyboard.fuzzyMask,
         "keyboard_rerank_enabled": keyboard.keyboardRerankEnabled, "settled_rerank_enabled": keyboard.settledRerankEnabled,
         "app_english_bundle_ids": keyboard.appEnglishBundleIDs, "remember_app_mode": keyboard.rememberAppMode
-      ]
+      ] as OwlFields
     }
     if sectionSet.contains("pins") {
       let pins = pinsSnapshot()
       args["pins"] = [
         "revision": pins.revision,
-        "items": pins.items.map { ["code": $0.code, "text": $0.text, "traditional": $0.traditional] }
-      ]
+        "items": pins.items.map { ["code": $0.code, "text": $0.text, "traditional": $0.traditional] as OwlFields }
+      ] as OwlFields
     }
     if sectionSet.contains("diagnostics") {
       let report = tisDiagnosticsReport()
       let currentID = report.currentSourceID
       args["diagnostics"] = [
         "tis_status": report.summary.code ?? "ok",
-        "current_input_source_id": currentID as Any? ?? NSNull(),
+        "current_input_source_id": currentID,
         "is_owltype_selected": currentID?.hasPrefix(OwlInstaller.inputSourcePrefix) == true
-      ]
+      ] as OwlFields
     }
   }
 
   func answerQuery(_ params: Wire.QueryParams, cancellation: OwlAgentBridgeCancellation,
                    reply: @escaping (OwlAgentBridgeReply) -> Void) {
-    var baseArgs: [String: Any] = [
+    var baseArgs: OwlFields = [
       "domain": params.domain.rawValue,
-      "limit": params.limit as Any? ?? NSNull(),
-      "query": params.query as Any? ?? NSNull()
+      "limit": params.limit,
+      "query": params.query
     ]
     switch params.domain {
     case .templates:
@@ -522,10 +513,10 @@ extension OwlAgentAccess {
       replyQueryExecute(baseArgs, reply: reply)
     case .callLog:
       let formatter = ISO8601DateFormatter()
-      baseArgs["entries"] = callLog.records.map { record -> [String: Any] in
+      baseArgs["entries"] = callLog.records.map { record -> OwlFields in
         [
           "at": formatter.string(from: record.at), "client": record.client,
-          "peerProcess": record.peerProcess as Any? ?? NSNull(), "method": record.method, "outcome": record.outcome
+          "peerProcess": record.peerProcess, "method": record.method, "outcome": record.outcome
         ]
       }
       replyQueryExecute(baseArgs, reply: reply)
@@ -537,21 +528,21 @@ extension OwlAgentAccess {
         let currentID = report.currentSourceID
         var args = capturedArgs
         args["report"] = [
-          "summary_code": report.summary.code as Any? ?? NSNull(),
-          "current_source_id": currentID as Any? ?? NSNull(),
+          "summary_code": report.summary.code,
+          "current_source_id": currentID,
           "is_owltype_selected": currentID?.hasPrefix(OwlInstaller.inputSourcePrefix) == true,
           "installed": report.identity.installed, "bundle_id_matches": report.identity.bundleIDMatches,
           "data_root_exists": report.dataRoot.exists,
-          "first_failing_layer": report.summary.firstFailingLayer?.rawValue as Any? ?? NSNull(),
-          "user_message": report.summary.userMessage as Any? ?? NSNull(),
+          "first_failing_layer": report.summary.firstFailingLayer?.rawValue,
+          "user_message": report.summary.userMessage,
           "actionable": report.summary.actionable,
-          "layers": report.layers.map { layer -> [String: Any] in
+          "layers": report.layers.map { layer -> OwlFields in
             [
-              "layer": layer.layer.rawValue, "ok": layer.ok as Any? ?? NSNull(),
-              "code": layer.code as Any? ?? NSNull(), "detail": layer.detail
+              "layer": layer.layer.rawValue, "ok": layer.ok,
+              "code": layer.code, "detail": layer.detail
             ]
           }
-        ]
+        ] as OwlFields
         self.replyQueryExecute(args, reply: reply)
       }
     case .pins:
@@ -561,7 +552,7 @@ extension OwlAgentAccess {
         let pins = self.pinsSnapshot()
         var args = capturedArgs
         args["revision"] = pins.revision
-        args["pins"] = pins.items.map { ["code": $0.code, "text": $0.text, "traditional": $0.traditional] }
+        args["pins"] = pins.items.map { ["code": $0.code, "text": $0.text, "traditional": $0.traditional] as OwlFields }
         self.replyQueryExecute(args, reply: reply)
       }
     case .hostCapability:
@@ -571,21 +562,21 @@ extension OwlAgentAccess {
         let fact = self.hostCapabilityFact()
         var args = capturedArgs
         args["host"] = [
-          "bundle_id": fact.bundleID as Any? ?? NSNull(),
+          "bundle_id": fact.bundleID,
           "is_secure_input": fact.isSecureInput,
           "links_electron_framework": fact.linksElectronFramework
-        ]
+        ] as OwlFields
         self.replyQueryExecute(args, reply: reply)
       }
     }
   }
 
-  private func executeQuery(_ args: [String: Any]) throws -> OwlJSONValue {
-    let result: Wire.QueryResult = try OwlAppCore.call(["operation": "agent_rule", "rule": "query_execute", "args": args])
+  private func executeQuery(_ args: OwlFields) throws -> OwlJSONValue {
+    let result: Wire.QueryResult = try OwlAppCore.call(.agent, "query_execute", args)
     return OwlJSONValue(encoding: result)
   }
 
-  private func replyQueryExecute(_ args: [String: Any], reply: @escaping (OwlAgentBridgeReply) -> Void) {
+  private func replyQueryExecute(_ args: OwlFields, reply: @escaping (OwlAgentBridgeReply) -> Void) {
     do { reply(.success(try executeQuery(args))) } catch {
       reply(.failure(.init(code: .internalError, message: "The query could not be completed")))
     }
@@ -593,11 +584,8 @@ extension OwlAgentAccess {
 
   func answerAct(_ params: Wire.ActParams, cancellation: OwlAgentBridgeCancellation,
                  reply: @escaping (OwlAgentBridgeReply) -> Void) {
-    let planned: OwlAgentActPlanResponse = OwlAppCore.required([
-      "operation": "agent_rule", "rule": "act_plan",
-      "args": ["allow_config_write": OwlAgentAccessPreferences.isConfigWriteAllowed(defaults),
-               "action": params.action.rawValue, "params": params.params?.mapValues(\.foundationValue) as Any? ?? NSNull()]
-    ])
+    let planned: OwlAgentActPlanResponse = OwlAppCore.required(.agent, "act_plan", ["allow_config_write": OwlAgentAccessPreferences.isConfigWriteAllowed(defaults),
+               "action": params.action.rawValue, "params": params.params?.mapValues(\.actionValue)])
     if let error = planned.error { return reply(.failure(error)) }
     guard planned.valid, let plan = planned.plan else {
       return reply(.failure(.init(code: .invalidParams, message: "Invalid params", data: .init(field: planned.invalidField))))

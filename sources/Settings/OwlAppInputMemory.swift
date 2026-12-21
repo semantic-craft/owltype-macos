@@ -20,28 +20,20 @@ final class OwlAppInputMemory {
   }
 
   func initialMode(app: String, fallback: Bool) -> Bool {
-    OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "app_input_memory_initial_mode",
-      "args": [
-        "enabled": enabled,
-        "modes": modes,
-        "app": app,
-        "fallback": fallback
-      ]
+    OwlAppCore.required(.pure, "app_input_memory_initial_mode", [
+      "enabled": enabled,
+      "modes": modes,
+      "app": app,
+      "fallback": fallback
     ])
   }
 
   func remember(app: String, ascii: Bool) {
-    let shouldRemember: Bool = OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "app_input_memory_should_remember",
-      "args": [
-        "enabled": enabled,
-        "modes": modes,
-        "app": app,
-        "ascii": ascii
-      ]
+    let shouldRemember: Bool = OwlAppCore.required(.pure, "app_input_memory_should_remember", [
+      "enabled": enabled,
+      "modes": modes,
+      "app": app,
+      "ascii": ascii
     ])
     guard shouldRemember else { return }
     modes[app] = ascii

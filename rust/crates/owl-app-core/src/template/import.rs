@@ -291,10 +291,6 @@ impl Preview {
         validate(&self.library(a)).err()
     }
 }
-pub fn apply_automatic_defaults(preview: &mut Preview, enabled: bool) {
-    let assessment = preview.assessment();
-    apply_defaults(preview, enabled, &assessment);
-}
 fn apply_defaults(preview: &mut Preview, enabled: bool, assessment: &Assessment) {
     preview.enable_automatic = enabled;
     if !enabled {
@@ -343,10 +339,6 @@ fn apply_defaults(preview: &mut Preview, enabled: bool, assessment: &Assessment)
     }
 }
 
-pub fn preview<H: Host>(host: &mut H, bytes: &[u8], enable_automatic: bool) -> Result<Preview> {
-    Ok(build(tx::load(host)?, bytes, enable_automatic)?.0)
-}
-
 fn build(baseline: Library, bytes: &[u8], enable_automatic: bool) -> Result<(Preview, Assessment)> {
     let v: Value =
         serde_json::from_slice(bytes).map_err(|_| "JSON 无法读取，请保留原文件并检查格式。")?;
@@ -374,10 +366,6 @@ fn build(baseline: Library, bytes: &[u8], enable_automatic: bool) -> Result<(Pre
 }
 pub fn dispatch_rule(operation: &str, args: Value) -> Result<Value> {
     match operation {
-        "import_message" => {
-            let p: Preview = decode(args["preview"].clone())?;
-            Ok(json!({"message":p.message(&p.assessment())}))
-        }
         "import_compatibility" => {
             let e: Entry = decode(args["entry"].clone())?;
             Ok(json!(e.import_compatibility()))
@@ -392,57 +380,24 @@ pub fn dispatch_rule(operation: &str, args: Value) -> Result<Value> {
             let enabled = enable(&mut e);
             Ok(json!({"enabled":enabled,"entry":e}))
         }
-        "import_set_automatic" => {
-            let mut p: Preview = decode(args["preview"].clone())?;
-            let enabled = args["enabled"].as_bool().unwrap_or(true);
-            apply_automatic_defaults(&mut p, enabled);
-            Ok(json!(p))
-        }
-        "import_change" => {
-            let mut p: Preview = decode(args["preview"].clone())?;
-            let mut assessment = Assessment::default();
-            p.change(&args, &mut assessment)?;
-            Ok(json!(p))
-        }
         _ => Err("unknown_operation".into()),
     }
 }
-pub fn dispatch_storage<H: Host>(host: &mut H, operation: &str, args: Value) -> Result<Value> {
-    match operation {
-        "import_preview" => {
-            let bytes: Vec<u8> = decode(args["bytes"].clone())?;
-            let enable_automatic = args["enableAutomatic"].as_bool().unwrap_or(true);
-            Ok(json!(preview(host, &bytes, enable_automatic)?))
+pub fn commit<H: Host>(host: &mut H, plan: &Value) -> Result<Value> {
+    let baseline: Library = decode(plan["baseline"].clone())?;
+    let mut next = baseline.clone();
+    next.entries
+        .extend(decode::<Vec<Entry>>(plan["additions"].clone())?);
+    locked(host, |host| {
+        let existing = tx::load_unlocked(host)?;
+        if !same(&existing, &baseline) {
+            return Err("changed_on_disk".into());
         }
-        "import_commit" => {
-            let (baseline, next) = if let Some(plan) = args.get("plan") {
-                let baseline: Library = decode(plan["baseline"].clone())?;
-                let mut next = baseline.clone();
-                next.entries
-                    .extend(decode::<Vec<Entry>>(plan["additions"].clone())?);
-                (baseline, next)
-            } else {
-                let p: Preview = decode(args["preview"].clone())?;
-                let a = p.assessment();
-                if let Some(message) = p.message(&a) {
-                    return Err(message);
-                }
-                let next = p.library(&a);
-                (p.baseline, next)
-            };
-            locked(host, |host| {
-                let existing = tx::load_unlocked(host)?;
-                if !same(&existing, &baseline) {
-                    return Err("changed_on_disk".into());
-                }
-                if !same(&next, &baseline) {
-                    tx::save_unlocked(host, &next, None)?;
-                }
-                Ok(json!(next))
-            })
+        if !same(&next, &baseline) {
+            tx::save_unlocked(host, &next, None)?;
         }
-        _ => Err("unknown_operation".into()),
-    }
+        Ok(json!(next))
+    })
 }
 
 impl Preview {

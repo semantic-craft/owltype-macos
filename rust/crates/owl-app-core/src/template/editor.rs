@@ -396,19 +396,6 @@ fn starter_pack(mut next: Library, ids: [String; 3]) -> Result<Value> {
 }
 
 pub fn dispatch(operation: &str, args: Value) -> Result<Value> {
-    if operation == "editor_detect_brackets" {
-        if args["pending"].as_bool().unwrap_or(false) {
-            return Ok(json!(Vec::<String>::new()));
-        }
-        let body = args["body"].as_str().unwrap_or("");
-        return Ok(json!(bracket_names(body)));
-    }
-    if operation == "editor_starter_pack" {
-        return starter_pack(
-            decode(args["library"].clone())?,
-            decode(args["ids"].clone())?,
-        );
-    }
     if operation == "editor_disabled_apps" {
         let mut values: Vec<String> = decode(args["values"].clone())?;
         let text = args["text"].as_str().unwrap_or("");
@@ -427,20 +414,11 @@ pub fn dispatch(operation: &str, args: Value) -> Result<Value> {
         }
         return Ok(json!(values));
     }
-    if operation == "editor_enable_automatic_all" {
-        let library: Library = decode(args["library"].clone())?;
-        return automatic_plan(&library);
-    }
-    let draft: Entry = decode(args["draft"].clone())?;
     if operation == "editor_presentation" {
+        let draft: Entry = decode(args["draft"].clone())?;
         return Ok(presentation(&draft, args["diagnostics"] == true));
     }
-    if operation == "editor_save" {
-        let parsed = draft.parsed(false);
-        return save_plan(decode(args["library"].clone())?, draft, &parsed);
-    }
-    let edit = edit(draft, &args)?;
-    Ok(json!({"draft":edit.draft,"status":edit.status,"caret":edit.caret}))
+    Err("unknown_operation".into())
 }
 
 fn automatic_plan(library: &Library) -> Result<Value> {

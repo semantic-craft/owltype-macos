@@ -34,7 +34,7 @@ enum OwlAnchorVerifyState: Equatable {
     case .notFound: kind = "notFound"
     case .error: kind = "error"
     }
-    return OwlAIBusinessCore.call("receiptPending", ["kind": kind])
+    return OwlAppCore.required(.ai, "receiptPending", ["kind": kind])
   }
 
   var isVerified: Bool {
@@ -47,7 +47,7 @@ enum OwlAnchorVerifyState: Equatable {
 
 @MainActor
 final class OwlVerificationReceiptModel: ObservableObject {
-  private let core: OwlAITextSession
+  private let core: OwlAppSession
   private var projection: Projection
   let selectedText: String
   let anchors: [OwlVerificationAnchor]
@@ -82,7 +82,7 @@ final class OwlVerificationReceiptModel: ObservableObject {
     },
     now: @escaping () -> Date = Date.init
   ) {
-    core = try! OwlAITextSession("verificationReceipt", args: ["anchors": OwlAIBusinessCore.json(anchors),
+    core = try! OwlAppSession("verificationReceipt", args: ["anchors": anchors,
       "text": selectedText, "available": onlineVerifyAvailable])
     projection = core.call("snapshot")
     self.selectedText = selectedText
@@ -97,7 +97,7 @@ final class OwlVerificationReceiptModel: ObservableObject {
   // MARK: - 锚点准入（案号闸）
 
   static func admittedAnchors(from text: String, currentYear: Int) -> [OwlVerificationAnchor] {
-    OwlAIBusinessCore.call("admittedAnchors", ["text": text, "currentYear": currentYear])
+    OwlAppCore.required(.ai, "admittedAnchors", ["text": text, "currentYear": currentYear])
   }
 
   // MARK: - 状态读数
@@ -295,16 +295,16 @@ final class OwlVerificationReceiptModel: ObservableObject {
     let suspectedCount: Int
     let completedAt: Double?
   }
-  private func transition(_ event: String, _ args: [String: Any]) {
+  private func transition(_ event: String, _ args: OwlFields) {
     projection = core.call(event, args)
     states = projection.states.mapValues(\.native)
     completedAt = projection.completedAt.map(Date.init(timeIntervalSince1970:))
   }
-  nonisolated private static func resultFacts(_ result: Result<OwlSourceVerificationOutcome, Error>, at date: Date) -> [String: Any] {
-    var facts: [String: Any] = ["timestamp": timestamp(date), "time": date.timeIntervalSince1970]
+  nonisolated private static func resultFacts(_ result: Result<OwlSourceVerificationOutcome, Error>, at date: Date) -> OwlFields {
+    var facts: OwlFields = ["timestamp": timestamp(date), "time": date.timeIntervalSince1970]
     switch result {
     case let .success(outcome):
-      facts["sources"] = OwlAIBusinessCore.json(outcome.sources)
+      facts["sources"] = outcome.sources
       facts["content"] = outcome.content
     case let .failure(error):
       if case OwlSourceVerificationError.emptyResponse = error { facts["error"] = "empty" }

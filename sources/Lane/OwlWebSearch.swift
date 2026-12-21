@@ -51,7 +51,7 @@ struct OwlWebSearch: OwlDoubaoSearching, OwlDeepSeekSearching {
   private func send(_ request: URLRequest, statusError: (Int) -> Error) async throws -> Data {
     let (data, response) = try await transport.send(request)
     try Task.checkCancellation()
-    if let http = response as? HTTPURLResponse, !OwlProviderCore.httpAccepted(http.statusCode) {
+    if let http = response as? HTTPURLResponse, !OwlAppCore.httpAccepted(http.statusCode) {
       throw statusError(http.statusCode)
     }
     return data
@@ -70,7 +70,7 @@ struct OwlWebSearch: OwlDoubaoSearching, OwlDeepSeekSearching {
 // MARK: - DeepSeek
 
 enum OwlDeepSeekSearchWire {
-  static let path: String = OwlProviderCore.call("searchPath")
+  static let path: String = OwlAppCore.required(.provider, "searchPath")
 
   /// 搜索接口挂在作答端点的同一主机下：`https://api.deepseek.com/chat/completions` →
   /// `https://api.deepseek.com/v1/tools/search`。代理没有这个接口时会回 404，交给顺位规则换下一家。
@@ -84,7 +84,7 @@ enum OwlDeepSeekSearchWire {
   }
 
   static func body(query: String, limit: Int) -> [String: Any] {
-    OwlProviderCore.object("searchBody", ["query": query, "limit": limit, "doubao": false])
+    OwlAppCore.providerObject("searchBody", ["query": query, "limit": limit, "doubao": false])
   }
 
   static func request(query: String, endpoint: URL, apiKey: String, limit: Int) throws -> URLRequest {
@@ -94,7 +94,7 @@ enum OwlDeepSeekSearchWire {
   /// `summary`（600~800 字的长摘要，文档说「适用于给模型阅读」）优先，缺了用 `snippet`。
   /// 网址去掉片段：接口会在网址后挂 `#1` 之类的序号，留着会让同一网页与豆包结果去不了重。
   static func parse(_ data: Data) throws -> [OwlWebSearchResult] {
-    let reply: OwlSearchWireReply = OwlProviderCore.call("searchParse", ["bytes": Array(data), "doubao": false])
+    let reply: OwlSearchWireReply = OwlAppCore.required(.provider, "searchParse", ["bytes": Array(data), "doubao": false])
     guard let values = reply.values else { throw OwlDeepSeekSearchError.malformedResponse }
     return values.map { value in
       OwlWebSearchResult(title: value.title, url: value.url, snippet: value.snippet,
@@ -116,7 +116,7 @@ enum OwlDoubaoSearchWire {
   static let endpoint = URL(string: "https://open.feedcoopapi.com/search_api/global_search")!
 
   static func body(query: String, limit: Int) -> [String: Any] {
-    OwlProviderCore.object("searchBody", ["query": query, "limit": limit, "doubao": true])
+    OwlAppCore.providerObject("searchBody", ["query": query, "limit": limit, "doubao": true])
   }
 
   static func request(query: String, apiKey: String, limit: Int) throws -> URLRequest {
@@ -128,7 +128,7 @@ enum OwlDoubaoSearchWire {
 
   /// 业务错误一律 throw，绝不静默变成空列表——「搜到 0 条」和「Key 无效」对用户是两件事。
   static func parse(_ data: Data) throws -> [OwlWebSearchResult] {
-    let reply: OwlSearchWireReply = OwlProviderCore.call("searchParse", ["bytes": Array(data), "doubao": true])
+    let reply: OwlSearchWireReply = OwlAppCore.required(.provider, "searchParse", ["bytes": Array(data), "doubao": true])
     if reply.error == "service" { throw OwlDoubaoSearchError.serviceError(code: reply.code ?? "unknown", message: reply.message ?? "") }
     guard let values = reply.values else { throw OwlDoubaoSearchError.malformedResponse }
     return values
@@ -169,7 +169,7 @@ enum OwlWebSearchGrounding {
   static let askResultCount = 8
 
   static func askSystemPrompt(_ results: [OwlWebSearchResult], today: Date = Date()) -> String {
-    OwlProviderCore.call("groundingPrompt", ["results": OwlAppCore.payload(results),
+    OwlAppCore.required(.provider, "groundingPrompt", ["results": results,
       "day": today.formatted(.iso8601.year().month().day())])
   }
 
@@ -183,6 +183,6 @@ enum OwlWebSearchGrounding {
   /// 答案末尾的来源列表，由检索结果生成，不让模型自己写网址。保留原编号，与正文 `[n]` 对得上；
   /// 一条都没引用时列出前三条检索结果。
   static func sourcesFooter(_ results: [OwlWebSearchResult], answer: String) -> String {
-    OwlProviderCore.call("footer", ["results": OwlAppCore.payload(results), "answer": answer])
+    OwlAppCore.required(.provider, "footer", ["results": results, "answer": answer])
   }
 }
