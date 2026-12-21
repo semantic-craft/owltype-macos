@@ -6,6 +6,7 @@
 //  用 fresh OwlTextInserter() 实例避免 .shared 缓存跨测试泄漏。
 //
 
+import AppKit
 import XCTest
 @testable import Owltype
 
@@ -31,6 +32,54 @@ final class OwlTextInserterTests: XCTestCase {
     )
     XCTAssertEqual(fallbackOutcome, .inserted(.paste))
     XCTAssertTrue(pasteCalled)
+  }
+
+  func testCaretUsesLiveRangeOverridesAfterPanelFocus() {
+    let delegate = NSApp.owlAppDelegate
+    let saved = delegate.clientWorkarounds
+    defer { delegate.clientWorkarounds = saved }
+    let client = HabitsTextClient()
+    client.appID = "com.apple.TextEdit"
+    delegate.clientWorkarounds = .init(forceDeniedCapabilitiesByBundleID: [client.appID: [.surroundingText]])
+    let denied = OwlTemplateHostDelivery.insertCaretOrFallback("paste", client: client,
+      bundleID: client.appID, paste: { _ in true })
+    XCTAssertEqual(denied, .inserted(.paste))
+    XCTAssertEqual(client.text.string, "")
+
+    client.appID = "com.google.Chrome"
+    delegate.clientWorkarounds = .init(forceAllowedCapabilitiesByBundleID: [client.appID: [.selectedRange, .surroundingText]])
+    let allowed = OwlTemplateHostDelivery.insertCaretOrFallback("native", client: client,
+      bundleID: client.appID, paste: { _ in XCTFail("unexpected paste"); return false }, copyOnly: { _ in false })
+    XCTAssertEqual(allowed, .inserted(.imkInsert))
+    XCTAssertEqual(client.text.string, "native")
+  }
+
+  func testReentrantSelectionCannotConsumeOuterFallback() {
+    let inserter = OwlTextInserter()
+    var pasted: [String] = []
+    let outcome = inserter.insert("outer", bundleID: "com.outer", axSet: {
+      _ = inserter.insert("inner", bundleID: "com.inner", axSet: { true },
+        paste: { _ in false }, copyOnly: { _ in false })
+      return false
+    }, paste: { pasted.append($0); return true }, copyOnly: { _ in false })
+    XCTAssertEqual(outcome, .inserted(.paste))
+    XCTAssertEqual(pasted, ["outer"])
+  }
+
+  func testCaretRechecksSecureInputAfterCapabilityLookup() {
+    let previous = OwlTemplateHostDelivery.electronHostLookup
+    defer { OwlTemplateHostDelivery.electronHostLookup = previous }
+    var secure = false
+    OwlTemplateHostDelivery.electronHostLookup = { _, _ in secure = true; return false }
+    let client = MockAIWritebackTextInputClient()
+    var copies: [String] = []
+    let coordinator = OwlAIWritebackCoordinator(
+      paste: { _, _, _ in XCTFail("unexpected paste"); return false },
+      copyOnly: { copies.append($0); return true }, isSecureInputEnabled: { secure })
+    let outcome = coordinator.writeback(text: "answer", context: .typing(client: client, preedit: ""))
+    XCTAssertEqual(outcome, .copiedToClipboard)
+    XCTAssertEqual(copies, ["answer"])
+    XCTAssertTrue(client.insertedTexts.isEmpty)
   }
 
   // MARK: - AC2 AX 成功

@@ -1,5 +1,57 @@
 import AppKit
 
+/// Rust owns retry budgets and consumes each callback token once. Panel callbacks and
+/// cancellable AI tasks keep their own clocks and decide how to handle a timeout.
+struct OwlFocusRestoration {
+  enum Action: String, Decodable {
+    case restore, wait, dispatch, missing, focusNotRestored, ignore
+  }
+
+  private struct Effect: Decodable {
+    let action: Action
+    let token: UInt64
+  }
+
+  private let session: OwlAppSession
+  private let effect: Effect
+  var action: Action { effect.action }
+
+  init(session: OwlAppSession = try! OwlAppSession("focus"), host: Bool = true, target: Bool = true,
+       pending: Bool, maxPolls: Int = 40) {
+    self.session = session
+    effect = session.call("begin", ["host": host, "target": target, "pending": pending, "maxPolls": max(0, maxPolls)])
+  }
+
+  private init(session: OwlAppSession, effect: Effect) {
+    self.session = session
+    self.effect = effect
+  }
+
+  @MainActor
+  func waitForActivation(interval: UInt64, isPending: () -> Bool,
+                         isTerminated: () -> Bool, isRestored: () -> Bool) async -> Action {
+    var step = self
+    repeat {
+      step = step.poll(isPending: { !Task.isCancelled && isPending() },
+        isTerminated: isTerminated, isRestored: isRestored)
+      if step.action == .wait { try? await Task.sleep(nanoseconds: interval) }
+    } while step.action == .wait
+    return step.action
+  }
+
+  func poll(isPending: () -> Bool, isTerminated: () -> Bool = { false },
+            isRestored: () -> Bool, isReady: () -> Bool = { true }) -> Self {
+    let pending = isPending()
+    let terminated = pending && isTerminated()
+    let restored = pending && !terminated && isRestored()
+    let ready = restored && isReady()
+    // Read pending again after native calls which may reenter and cancel the write.
+    let next: Effect = session.call("poll", ["token": effect.token, "pending": isPending(),
+      "terminated": terminated, "restored": restored, "ready": ready])
+    return Self(session: session, effect: next)
+  }
+}
+
 /// Application restoration is necessary but not sufficient: the delivery adapter separately
 /// validates the original field. No automatic clipboard fallback, key events or repeat delivery.
 final class OwlPanelInsertionBroker {
@@ -67,34 +119,26 @@ final class OwlPanelInsertionBroker {
                          completion: @escaping (OwlTemplateDeliveryOutcome) -> Void) {
     let captured = target
     target = nil
-    let session = core
-    let effect: Effect = session.call("begin", ["host": host != nil, "target": captured != nil, "pending": isPending()])
-    execute(effect, session: session, target: captured, result: result, host: host,
+    let effect = OwlFocusRestoration(session: core, host: host != nil, target: captured != nil, pending: isPending())
+    execute(effect, target: captured, result: result, host: host,
       isHostReady: isHostReady, isPending: isPending, completion: completion)
   }
 
-  private struct Effect: Decodable { let action: String; let token: UInt64 }
-
-  private func execute(_ effect: Effect, session: OwlAppSession, target: FocusTarget?, result: OwlTemplateInvocation.Result,
+  private func execute(_ effect: OwlFocusRestoration, target: FocusTarget?, result: OwlTemplateInvocation.Result,
                        host: OwlTemplateInvocation.HostDelivery?, isHostReady: @escaping () -> Bool,
                        isPending: @escaping () -> Bool, completion: @escaping (OwlTemplateDeliveryOutcome) -> Void) {
     let poll = { [self] in
-      let pendingBeforeRead = isPending()
-      let restored = pendingBeforeRead && target?.isRestored() == true
-      let ready = restored && isHostReady()
-      // Native readiness may reenter/cancel. Send the final pending fact after those reads.
-      let next: Effect = session.call("poll", ["token": effect.token, "pending": isPending(),
-        "restored": restored, "ready": ready])
-      execute(next, session: session, target: target, result: result, host: host,
+      let next = effect.poll(isPending: isPending, isRestored: { target?.isRestored() == true }, isReady: isHostReady)
+      execute(next, target: target, result: result, host: host,
         isHostReady: isHostReady, isPending: isPending, completion: completion)
     }
     switch effect.action {
-    case "restore": target?.restore(); poll()
-    case "wait": schedule(0.025, poll)
-    case "dispatch": host?(result, completion)
-    case "missing": completion(.notAttempted(.missingHost))
-    case "focusNotRestored": completion(.notAttempted(.focusNotRestored))
-    default: break
+    case .restore: target?.restore(); poll()
+    case .wait: schedule(0.025, poll)
+    case .dispatch: host?(result, completion)
+    case .missing: completion(.notAttempted(.missingHost))
+    case .focusNotRestored: completion(.notAttempted(.focusNotRestored))
+    case .ignore: break
     }
   }
 }

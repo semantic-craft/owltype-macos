@@ -141,38 +141,11 @@ enum OwlPasteInserter {
   }
 }
 
-/// One invocation's text ownership. Original-input preservation and result delivery each have
-/// one write slot. AX is used only for existing-permission field identity and cursor selection.
+/// One invocation owns one result write. AX verifies field identity and cursor placement.
 final class OwlTemplateHostDelivery {
+  // EngineUpdate still names this input. Retired trigger replacement must never append at the caret.
   struct AutomaticSource {
-    let originalInput: String
-    let markedRange: NSRange
-    let markedText: String
-    let isValid: () -> Bool
-    var committed = false
-  }
-
-  /// Inject the same boundaries used by production; tests assert content/geometry and write counts.
-  struct Access {
-    var rejection: (Bool) -> OwlTemplateDeliveryOutcome.Reason?
-    var rangeIsCurrent: () -> Bool
-    var revision: () -> UInt64
-    var selection: () -> NSRange?
-    var marked: () -> NSRange?
-    var text: (NSRange) -> String?
-    /// True only when the native insert call was made; this is not host acceptance.
-    var insert: (String, NSRange?) -> Bool
-    var canReplace: () -> Bool
-    var move: (NSRange, NSRange, String) -> Bool
-    var isPresentationFocused: () -> Bool = { false }
-    var canRestore: () -> Bool = { true }
-    /// Runs the post-insert checks once the host has processed the insert. The host may need this
-    /// process to answer while it handles the insert, so production waits a turn; tests run inline.
-    var settle: (@escaping () -> Void) -> Void = { $0() }
-    var needsSelectionPreparation: () -> Bool = { false }
-    /// Capture native field references before admission. The returned closure only executes AXSet.
-    var selectionWriter: () -> ((NSRange) -> Bool)? = { nil }
-    var nextTurn: (@escaping () -> Void) -> Void = { $0() }
+    init(originalInput: String, markedRange: NSRange, markedText: String, isValid: () -> Bool) {}
   }
 
   struct HostApp {
@@ -215,8 +188,6 @@ final class OwlTemplateHostDelivery {
   private var hostApp: HostApp?
   struct Field { let element: AXUIElement; let isSecure: Bool }
   private var field: Field?
-  private var access: Access!
-  private let source: AutomaticSource?
   private let strictVerifiedDelivery: Bool
   private let preeditAutomaticValidity: (() -> Bool)?
   private let focusedFieldReader: (NSRunningApplication) -> Field?
@@ -224,9 +195,6 @@ final class OwlTemplateHostDelivery {
   private let privacyProvider: () -> OwlClientPrivacyState
   private let pasteAction: ((String) -> Bool)?
   private let pasteSettle: (@escaping () -> Void) -> Void
-  private var imkRebindPollsRemaining = 6
-  private weak var presentationWindow: NSWindow?
-  private var activationObserver: NSObjectProtocol?
   private static let readLimit = 65_536
 
   init(controller: OwlInputController, client: IMKTextInput?, automaticSource: AutomaticSource? = nil,
@@ -234,7 +202,7 @@ final class OwlTemplateHostDelivery {
        environment: Environment = .init()) {
     self.controller = controller
     self.client = client
-    source = automaticSource
+    core = try! OwlAppSession("delivery")
     strictVerifiedDelivery = environment.strictVerifiedDelivery
     preeditAutomaticValidity = environment.preeditAutomaticValidity
     focusedFieldReader = environment.focusedField ?? { Self.focusedField($0) }
@@ -249,67 +217,20 @@ final class OwlTemplateHostDelivery {
     let app = boundApplication ?? NSWorkspace.shared.frontmostApplication
     application = app?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : app
     hostApp = environment.hostApp ?? application.map(HostApp.init)
-    captureInitialField()
-    access = Access(
-      rejection: { [weak self] immediate in
-        guard let self else { return .missingHost }; return self.liveRejection(immediate: immediate)
-      },
-      rangeIsCurrent: { [weak self] in self?.nativeRangesAllowed() == true },
-      // Read the bound controller and client at call time: delivery may re-bind them.
-      revision: { [weak self] in self?.controller?.templateHostGeneration ?? UInt64.max },
-      selection: { [weak self] in self?.nativeSelection() },
-      marked: { [weak self] in self?.nativeMarked() },
-      text: { [weak self] range in self?.nativeText(range) },
-      insert: { [weak self] text, range in
-        guard let controller = self?.controller, let client = self?.client else { return false }
-        let previous = controller.automaticApplyingClientAction
-        controller.automaticApplyingClientAction = true
-        defer { controller.automaticApplyingClientAction = previous }
-        if let range {
-          controller.apply(.insertTextInRange(text, replacementRange: range), client: client)
-        } else { controller.apply(.insertText(text), client: client) }
-        return true
-      }, canReplace: { [weak self] in self?.nativeReplacementAllowed() == true },
-      move: { [weak self] target, inserted, text in self?.moveCursor(target, inserted: inserted, text: text) == true },
-      isPresentationFocused: { [weak self] in self?.presentationWindow?.isKeyWindow == true },
-      canRestore: { [weak self] in
-        guard let self, let front = NSWorkspace.shared.frontmostApplication else { return false }
-        return front.processIdentifier == self.hostApp?.processIdentifier ||
-          (front.processIdentifier == ProcessInfo.processInfo.processIdentifier && self.presentationWindow?.isKeyWindow == true)
-      },
-      settle: { [weak self] next in self?.awaitReadableHost(polls: Self.settlePolls, next) },
-      needsSelectionPreparation: { false },
-      selectionWriter: { nil },
-      nextTurn: { next in DispatchQueue.main.asyncAfter(deadline: .now() + 0.025, execute: next) })
-    if automaticSource != nil {
-      controller.pendingTemplateDelivery?.invalidate()
-      controller.pendingTemplateDelivery = self
-      activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
-        forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] notification in
-          guard let self, let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-          self.applicationDidActivate(isOriginal: app.processIdentifier == self.hostApp?.processIdentifier,
-            isPresentation: app.processIdentifier == ProcessInfo.processInfo.processIdentifier && self.presentationWindow?.isKeyWindow == true)
-        }
-    }
+    if automaticSource != nil { invalidate() } else { captureInitialField() }
   }
 
-  deinit { if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) } }
-
-  private lazy var core: OwlAppSession = try! OwlAppSession("delivery", args: ["source": source.map {
-    ["original": $0.originalInput, "marked": $0.markedText, "range": [$0.markedRange.location, $0.markedRange.length], "committed": $0.committed] as [String: Any]
-  } as Any? ?? NSNull()])
+  private let core: OwlAppSession
+  private var revision: UInt64 { controller?.templateHostGeneration ?? UInt64.max }
   private var immediate: Bool { core.call("immediate") }
   private var invalid: Bool { core.call("invalid") }
   private var resultReserved: Bool { core.call("reserved") }
 
   private struct Effect: Decodable {
     var action: String?
-    var token: UInt64?
     var outcome: String?
     var ignored: Bool?
-    var text: String?
     var origin: [Int]?
-    var replacement: [Int]?
     var target: [Int]?
     var inserted: [Int]?
   }
@@ -321,36 +242,26 @@ final class OwlTemplateHostDelivery {
     value.map { [$0.location, $0.length] } as Any? ?? NSNull()
   }
   private func facts(read range: NSRange? = nil, planning: Bool = false) -> [String: Any] {
-    if invalid { return ["sourceValid": false, "rejection": "targetChanged"] }
-    let rejection = access.rejection(immediate)
-    let ranges = access.rangeIsCurrent()
-    let marked = ranges ? access.marked() : nil
-    var facts: [String: Any] = ["sourceValid": source?.isValid() ?? true,
-      "rejection": rejection?.rawValue as Any? ?? NSNull(), "revision": access.revision(),
-      "ranges": ranges, "marked": Self.wireRange(marked),
-      "selection": Self.wireRange(ranges ? access.selection() : nil), "replace": access.canReplace(),
-      "needsSelection": access.needsSelectionPreparation()]
-    var requested = range
-    if planning {
-      let raw: [Int]? = core.call("read_range", ["marked": Self.wireRange(marked)])
-      requested = Self.nativeRange(raw)
-    }
+    if invalid { return ["rejection": "targetChanged"] }
+    let ranges = nativeRangesAllowed()
+    let marked = ranges ? nativeMarked() : nil
+    var facts: [String: Any] = ["ranges": ranges, "marked": Self.wireRange(marked),
+      "selection": Self.wireRange(ranges ? nativeSelection() : nil)]
+    let requested = planning ? marked : range
     if ranges, let requested, OwlTemplateCursorPlacement.valid(requested), requested.length <= Self.readLimit,
-       let text = access.text(requested), text.utf16.count == requested.length { facts["text"] = text }
+       let text = nativeText(requested), text.utf16.count == requested.length { facts["text"] = text }
     // AX/text queries can reenter. Always finish with the live binding, after every planning read.
-    facts["rejection"] = (invalid ? OwlTemplateDeliveryOutcome.Reason.targetChanged : access.rejection(immediate))?.rawValue as Any? ?? NSNull()
-    facts["sourceValid"] = source?.isValid() ?? true
-    facts["revision"] = access.revision()
+    facts["rejection"] = (invalid ? OwlTemplateDeliveryOutcome.Reason.targetChanged : liveRejection(immediate: immediate))?.rawValue as Any? ?? NSNull()
+    facts["revision"] = revision
     return facts
   }
   /// Final native binding sample occurs after planning reads, before each native effect.
   private func admit(_ kind: String, read range: NSRange? = nil) -> Effect {
     var observation = range.map { facts(read: $0) } ?? [:]
-    let rejection = invalid ? OwlTemplateDeliveryOutcome.Reason.targetChanged : access.rejection(immediate)
+    let rejection = invalid ? OwlTemplateDeliveryOutcome.Reason.targetChanged : liveRejection(immediate: immediate)
     observation["kind"] = kind
-    observation["sourceValid"] = source?.isValid() ?? true
     observation["rejection"] = rejection?.rawValue as Any? ?? NSNull()
-    observation["revision"] = access.revision()
+    observation["revision"] = revision
     let effect: Effect = core.call("admit", observation)
     traceEffect("admit_" + kind, effect)
     return effect
@@ -363,13 +274,6 @@ final class OwlTemplateHostDelivery {
     case "positionUnverified": return .confirmedWithCursor(.positionUnverified)
     case "attemptedUnverified": return .attemptedUnverified
     default: return .notAttempted(.init(rawValue: code ?? "") ?? .targetChanged)
-    }
-  }
-  private static func preparation(_ code: String?) -> OwlTemplatePresentationPreparation {
-    switch code {
-    case "ready": return .ready
-    case "originalAttemptedUnverified": return .originalAttemptedUnverified
-    default: return .originalNotAttempted(.init(rawValue: code ?? "") ?? .originalNotPreserved)
     }
   }
   func endImmediateDelivery(captureDelayedField: Bool = true, _ completion: (() -> Void)? = nil) {
@@ -385,57 +289,16 @@ final class OwlTemplateHostDelivery {
     Self.trace("id=\(ObjectIdentifier(self)) invalidated")
     let _: Bool = core.call("invalidate")
   }
-  func mayRestoreFocus() -> Bool {
-    core.call("restore", ["sourceValid": source?.isValid() ?? true, "canRestore": access.canRestore()])
-  }
-  func presentationTransition(window: NSWindow, active: Bool) {
-    let accepted: Bool = core.call("presentation", ["active": active])
-    if accepted { presentationWindow = window }
-  }
-  func applicationDidActivate(isOriginal: Bool, isPresentation: Bool) {
-    let _: Bool = core.call("application", ["original": isOriginal, "presentation": isPresentation])
-  }
-  func hostWillDeactivate() {
-    let _: Bool = core.call("deactivate", ["canRestore": access.canRestore(), "presentationFocused": access.isPresentationFocused()])
-  }
-  func hostDidActivate() {
-    let _: Bool = core.call("activate", ["sourceValid": source?.isValid() ?? true,
-      "rejection": access.rejection(false)?.rawValue as Any? ?? NSNull()])
-  }
-  func isReadyForDelivery() -> Bool {
-    let rejection = access.rejection(immediate)
-    if rejection == nil, source == nil, !immediate, !isPreeditImmediateActive(),
-       let bundleID = hostApp?.bundleIdentifier,
-       policyAllowsRanges(forBundleID: bundleID),
-       !canUseNativeIMKDelivery(forBundleID: bundleID),
-       imkRebindPollsRemaining > 0 {
-      imkRebindPollsRemaining -= 1
-      return false
-    }
-    return core.call("ready", ["sourceValid": source?.isValid() ?? true,
-      "rejection": rejection?.rawValue as Any? ?? NSNull()])
-  }
+  // Compatibility with the controller lifecycle hooks for pending deliveries.
+  func hostWillDeactivate() { invalidate() }
+  func hostDidActivate() { invalidate() }
 
-  func prepareForPresentation(completion: @escaping (OwlTemplatePresentationPreparation) -> Void) {
-    let effect: Effect = core.call("prepare", facts(planning: true))
-    if let code = effect.outcome { completion(Self.preparation(code)); return }
-    guard let text = effect.text, let origin = Self.nativeRange(effect.origin) else {
-      completion(.originalNotAttempted(.originalNotPreserved)); return
-    }
-    if let code = admit("original").outcome { completion(Self.preparation(code)); return }
-    let dispatched = access.insert(text, nil)
-    Self.trace("original_write dispatched=\(dispatched)")
-    let receipt: Effect = core.call("write_receipt", ["kind": "original", "dispatched": dispatched])
-    traceEffect("original_receipt", receipt)
-    guard receipt.ignored != true else { return }
-    if let code = receipt.outcome { completion(Self.preparation(code)); return }
-    let finish = { [self] in
-      let range = OwlTemplateCursorPlacement.insertedRange(text: text, base: origin.location)
-      let result: Effect = core.call("prepared", facts(read: range))
-      guard result.ignored != true else { return }
-      completion(Self.preparation(result.outcome))
-    }
-    access.settle(finish)
+  func isReadyForDelivery() -> Bool {
+    let rejection = liveRejection(immediate: immediate)
+    let awaitingRebind = rejection == nil && !immediate && hostApp?.bundleIdentifier != nil &&
+      policyAllowsRanges(forBundleID: hostApp?.bundleIdentifier) &&
+      !hasLiveClient(forBundleID: hostApp?.bundleIdentifier)
+    return core.call("ready", ["awaitingRebind": awaitingRebind, "rejection": rejection?.rawValue as Any? ?? NSNull()])
   }
 
   func deliver(_ result: OwlTemplateInvocation.Result, beforeNativeWrite: @escaping () -> Bool = { true },
@@ -469,8 +332,7 @@ final class OwlTemplateHostDelivery {
     }
     let accepted: Bool = core.call("result_begin", ["cursorOffset": NSNull()])
     guard accepted else { completion(.notAttempted(.targetChanged)); return }
-    let plan: Effect = core.call("plan", ["sourceValid": true, "rejection": NSNull(), "revision": 0,
-      "ranges": false, "marked": NSNull(), "selection": NSNull(), "replace": false, "needsSelection": false])
+    let plan: Effect = core.call("plan", ["revision": 0, "ranges": false])
     traceEffect("paste_plan", plan)
     guard plan.ignored != true else { return }
     if let code = plan.outcome { completion(Self.outcome(code)); return }
@@ -479,13 +341,13 @@ final class OwlTemplateHostDelivery {
       if let reason = liveRejection(immediate: false) {
         invalidate(); completion(.notAttempted(reason)); return
       }
-      let admission: Effect = core.call("admit", ["kind": "result", "sourceValid": true, "rejection": NSNull(), "revision": 0])
+      let admission: Effect = core.call("admit", ["kind": "result", "revision": 0])
       traceEffect("paste_admit", admission)
       if let code = admission.outcome { completion(Self.outcome(code)); return }
       guard beforeNativeWrite() else { completion(.notAttempted(.targetChanged)); return }
       var rejection: OwlTemplateDeliveryOutcome.Reason?
       let pasted = pasteAction?(result.text) ?? OwlPasteInserter.paste(result.text, canPost: { [self] in
-        rejection = invalid ? .targetChanged : liveRejection(immediate: false)
+        rejection = self.invalid ? .targetChanged : self.liveRejection(immediate: false)
         return rejection == nil
       }, targetPID: hostApp?.processIdentifier)
       Self.trace("paste_write dispatched=\(pasted)")
@@ -504,20 +366,28 @@ final class OwlTemplateHostDelivery {
     if let code = effect.outcome { completion(Self.outcome(code)); return }
     let origin = Self.nativeRange(effect.origin)
     if let code = admit("result", read: origin).outcome { completion(Self.outcome(code)); return }
-    let replacement = Self.nativeRange(effect.replacement)
     guard beforeNativeWrite() else { completion(.notAttempted(.targetChanged)); return }
-    let dispatched = access.insert(result.text, replacement)
-    Self.trace("result_write dispatched=\(dispatched) explicit_range=\(replacement != nil)")
+    let dispatched = insertResult(result.text)
+    Self.trace("result_write dispatched=\(dispatched)")
     let receipt: Effect = core.call("write_receipt", [
       "kind": "result",
       "dispatched": dispatched,
-      "confirmed": !strictVerifiedDelivery && source == nil && origin == nil
+      "confirmed": !strictVerifiedDelivery && origin == nil
     ])
     traceEffect("result_receipt", receipt)
     guard receipt.ignored != true else { return }
     if let code = receipt.outcome { completion(Self.outcome(code)); return }
     guard let origin else { completion(.attemptedUnverified); return }
     verifyDelivery(result, origin: origin, completion: completion)
+  }
+
+  private func insertResult(_ text: String) -> Bool {
+    guard let controller, let client else { return false }
+    let previous = controller.automaticApplyingClientAction
+    controller.automaticApplyingClientAction = true
+    defer { controller.automaticApplyingClientAction = previous }
+    controller.apply(.insertText(text), client: client)
+    return true
   }
 
   private func verifyDelivery(_ result: OwlTemplateInvocation.Result, origin: NSRange,
@@ -532,14 +402,14 @@ final class OwlTemplateHostDelivery {
         completion(.confirmedWithCursor(.positionUnverified)); return
       }
       if let code = admit("cursor").outcome { completion(Self.outcome(code)); return }
-      let moved = access.move(target, inserted, result.text)
+      let moved = moveCursor(target, inserted: inserted, text: result.text)
       var observation = facts()
       observation["target"] = Self.wireRange(target); observation["moved"] = moved
       let outcome: Effect = core.call("moved", observation)
       traceEffect("cursor", outcome)
       completion(Self.outcome(outcome.outcome))
     }
-    if immediate && controller == nil { verify() } else { access.settle(verify) }
+    awaitReadableHost(polls: Self.settlePolls, verify)
   }
 
   private func isPreeditImmediateActive() -> Bool {
@@ -551,22 +421,25 @@ final class OwlTemplateHostDelivery {
     return true
   }
 
-  private func canUseNativeIMKDelivery(forBundleID bundleID: String?) -> Bool {
+  private func hasLiveClient(forBundleID bundleID: String?) -> Bool {
     guard let controller, let client,
           let live = controller.client, (live as AnyObject) === (client as AnyObject),
           let clientBundle = client.bundleIdentifier(),
           bundleID == nil || clientBundle == bundleID else { return false }
-    return policyAllowsRanges(forBundleID: clientBundle)
+    return true
   }
 
   private func shouldUseIMKDelivery() -> Bool {
-    if strictVerifiedDelivery || isPreeditImmediateActive() || source != nil { return true }
+    if strictVerifiedDelivery || isPreeditImmediateActive() { return true }
     if immediate, let controller, let client,
        let live = controller.client, (live as AnyObject) === (client as AnyObject),
        generation == controller.templateHostGeneration {
       return true
     }
-    return canUseNativeIMKDelivery(forBundleID: hostApp?.bundleIdentifier)
+    let bundle = hostApp?.bundleIdentifier ?? client?.bundleIdentifier()
+    // Template delivery may only attempt the first strategy. A refused write retains the preview.
+    return OwlTextInserter.strategies(.caretInsertion, hasIMK: hasLiveClient(forBundleID: bundle),
+      preferPaste: !policyAllowsRanges(forBundleID: bundle)).first == .imkInsert
   }
 
   private func liveRejection(immediate: Bool) -> OwlTemplateDeliveryOutcome.Reason? {
@@ -578,13 +451,13 @@ final class OwlTemplateHostDelivery {
     guard let hostApp, !hostApp.isTerminated() else { return .missingHost }
     if !immediate { rebindToActivatedClient(bundleID: hostApp.bundleIdentifier) }
     let current = readFocusedField()
-    if source == nil, let field, let current, !CFEqual(field.element, current.element) { invalidate() }
+    if let field, let current, !CFEqual(field.element, current.element) { invalidate() }
     if privacy.isSecureInputEnabled || privacy.isPasswordLike || field?.isSecure == true || current?.isSecure == true {
       return .secureInput
     }
     if preeditAutomaticValidity?() == false || !hostApp.isActive() || invalid { return .targetChanged }
-    if strictVerifiedDelivery || source != nil {
-      return legacyAutomaticSourceRejection(immediate: immediate, hostBundleID: hostApp.bundleIdentifier, current: current)
+    if strictVerifiedDelivery {
+      return verifiedTargetRejection(immediate: immediate, hostBundleID: hostApp.bundleIdentifier, current: current)
     }
     return nil
   }
@@ -622,7 +495,7 @@ final class OwlTemplateHostDelivery {
     return application.flatMap(focusedFieldReader)
   }
 
-  private func legacyAutomaticSourceRejection(immediate: Bool, hostBundleID: String?, current: Field?) -> OwlTemplateDeliveryOutcome.Reason? {
+  private func verifiedTargetRejection(immediate: Bool, hostBundleID: String?, current: Field?) -> OwlTemplateDeliveryOutcome.Reason? {
     guard let controller, let client else { return .missingHost }
     guard let bundle = client.bundleIdentifier(), bundle == hostBundleID else { return .targetChanged }
     let sameActiveClient = controller.client.map { ($0 as AnyObject) === (client as AnyObject) } ?? false
@@ -684,35 +557,38 @@ final class OwlTemplateHostDelivery {
     }
   }
 
-  /// The existing opt-in sink receives only phase names, enum outcomes and tokens; never text.
+  /// Trace only delivery state and outcomes. Host text stays private.
   private func traceEffect(_ phase: String, _ effect: Effect) {
-    Self.trace("id=\(ObjectIdentifier(self)) phase=\(phase) action=\(effect.action ?? "none") outcome=\(effect.outcome ?? "none") ignored=\(effect.ignored == true) token=\(effect.token ?? 0)")
+    Self.trace("id=\(ObjectIdentifier(self)) phase=\(phase) action=\(effect.action ?? "none") outcome=\(effect.outcome ?? "none") ignored=\(effect.ignored == true)")
   }
 
   static func trace(_ message: @autoclosure () -> String) {
     OwlLiveInputTrace.write({ "template delivery " + message() })
   }
 
-  private func nativeRangesAllowed() -> Bool { liveRangesAllowed() }
+  private func nativeRangesAllowed() -> Bool {
+    liveRejection(immediate: immediate) == nil && policyAllowsRanges()
+  }
   private func nativeSelection() -> NSRange? { policyAllowsRanges() ? client?.selectedRange() : nil }
   private func nativeMarked() -> NSRange? { policyAllowsRanges() ? client?.markedRange() : nil }
   private func nativeText(_ range: NSRange) -> String? { policyAllowsRanges() ? client?.attributedSubstring(from: range)?.string : nil }
-  private func nativeReplacementAllowed() -> Bool { liveRangesAllowed(replacement: true) }
 
-  private func liveRangesAllowed(replacement: Bool = false) -> Bool {
-    liveRejection(immediate: immediate) == nil && policyAllowsRanges(replacement: replacement)
-  }
-
-  private func policyAllowsRanges(replacement: Bool = false) -> Bool {
+  private func policyAllowsRanges() -> Bool {
     guard let client else { return false }
-    return policyAllowsRanges(forBundleID: client.bundleIdentifier(), replacement: replacement)
+    return policyAllowsRanges(forBundleID: client.bundleIdentifier())
   }
 
-  private func policyAllowsRanges(forBundleID bundle: String?, replacement: Bool = false) -> Bool {
-    let policy = NSApp.owlAppDelegate.clientCapabilityPolicy.evaluate(.init(
-      host: .init(bundleID: bundle, linksElectronFramework: OwlElectronHostDetector.shared.linksElectron(bundleID: bundle)),
-      privacy: privacyProvider(), workarounds: NSApp.owlAppDelegate.clientWorkarounds))
-    return policy.selectedRange.allowed && policy.surroundingText.allowed && (!replacement || policy.replacementRange.allowed)
+  private func policyAllowsRanges(forBundleID bundle: String?) -> Bool {
+    Self.policyAllowsRanges(bundleID: bundle, privacy: privacyProvider(),
+      linksElectron: OwlElectronHostDetector.shared.linksElectron(bundleID: bundle))
+  }
+
+  static func policyAllowsRanges(bundleID: String?, privacy: OwlClientPrivacyState, linksElectron: Bool) -> Bool {
+    let delegate = NSApp.owlAppDelegate
+    let policy = delegate.clientCapabilityPolicy.evaluate(.init(
+      host: .init(bundleID: bundleID, linksElectronFramework: linksElectron),
+      privacy: privacy, workarounds: delegate.clientWorkarounds))
+    return policy.selectedRange.allowed && policy.surroundingText.allowed
   }
 
   private func moveCursor(_ target: NSRange, inserted: NSRange, text: String) -> Bool {

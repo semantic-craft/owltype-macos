@@ -134,15 +134,16 @@ final class OwlAIWritebackCoordinator {
       return nil
     }
 
+    let restoration = OwlFocusRestoration(pending: generation == writebackGeneration, maxPolls: maxActivationPolls)
+    guard restoration.action == .restore else { return nil }
     hostApp.activate()
     guard generation == writebackGeneration else { return nil }
-    let task = Task { @MainActor [weak self, pollIntervalNanoseconds, maxActivationPolls] in
-      for _ in 0..<maxActivationPolls {
-        guard !Task.isCancelled, !hostApp.isTerminated(), !hostApp.isActive() else { break }
-        try? await Task.sleep(nanoseconds: pollIntervalNanoseconds)
-      }
-      guard !Task.isCancelled, let self else { return }
-      guard hostApp.canReceiveWriteback else {
+    let task = Task { @MainActor [weak self, pollIntervalNanoseconds] in
+      let action = await restoration.waitForActivation(interval: pollIntervalNanoseconds,
+        isPending: { self?.writebackGeneration == generation },
+        isTerminated: hostApp.isTerminated, isRestored: hostApp.isActive)
+      guard !Task.isCancelled, let self, generation == self.writebackGeneration else { return }
+      guard action == .dispatch, hostApp.canReceiveWriteback else {
         _ = self.copyOutcome(text, generation: generation)
         return
       }
@@ -269,6 +270,7 @@ final class OwlAIWritebackCoordinator {
       frontmostApp: frontApp,
       bundleID: resolvedBundleID,
       targetPID: targetPID,
+      canWrite: canPost,
       paste: { self.pasteAction($0, targetPID, canPost) },
       copyOnly: { self.copy($0, generation: generation) }
     ) {
