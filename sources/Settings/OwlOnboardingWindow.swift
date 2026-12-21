@@ -42,7 +42,7 @@ final class OwlOnboardingWindow: NSWindowController, NSWindowDelegate {
     )
     window.title = NSLocalizedString("欢迎使用法墨输入法", comment: "Owltype onboarding window title")
     window.isReleasedWhenClosed = false
-    window.center()
+    OwlTestWindowPlacement.position(window)
     super.init(window: window)
     window.delegate = self
   }
@@ -73,12 +73,17 @@ final class OwlOnboardingWindow: NSWindowController, NSWindowDelegate {
       onFinish: onFinish,
       isOwltypeEnabled: isOwltypeEnabled
     )
-    window?.contentView = NSHostingView(rootView: rootView)
+    if let window {
+      window.contentView = NSHostingView(rootView: rootView)
+      OwlTestWindowPlacement.position(window, onReuse: true)
+    }
 
     // Bring the app forward so the onboarding window is interactive even when the
     // IME runs as an accessory (the menu action originates from another app, and
     // the first-launch call happens before any app is frontmost).
-    NSApp.activate(ignoringOtherApps: true)
+    if OwlTestWindowPlacement.shouldActivateApplication() {
+      NSApp.activate(ignoringOtherApps: true)
+    }
     showWindow(nil)
     window?.makeKeyAndOrderFront(nil)
   }

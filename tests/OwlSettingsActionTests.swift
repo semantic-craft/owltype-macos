@@ -374,3 +374,44 @@ final class OwlSettingsActionTests: XCTestCase {
     return dir
   }
 }
+
+final class OwlSettingsWindowPlacementTests: XCTestCase {
+  private let screens = [
+    OwlTestWindowPlacement.ScreenDescriptor(
+      localizedName: "Primary", visibleFrame: NSRect(x: 0, y: 0, width: 1440, height: 900)),
+    OwlTestWindowPlacement.ScreenDescriptor(
+      localizedName: "Kumiki Virtual Stage", visibleFrame: NSRect(x: -1600, y: 40, width: 1600, height: 960))
+  ]
+
+  func testCentersOnVirtualStageAndClampsEachOversizedDimension() {
+    func origin(_ width: CGFloat, _ height: CGFloat) -> NSPoint? {
+      OwlTestWindowPlacement.centeredOrigin(
+        windowSize: NSSize(width: width, height: height), onScreens: screens,
+        displayName: OwlTestWindowPlacement.targetDisplayName(environment: [:]))
+    }
+
+    XCTAssertEqual(origin(900, 660), NSPoint(x: -1250, y: 190))
+    XCTAssertEqual(origin(1700, 660), NSPoint(x: -1600, y: 190))
+    XCTAssertEqual(origin(900, 1000), NSPoint(x: -1250, y: 40))
+  }
+
+  func testMissingDisplayLeavesCenteringToAppKit() {
+    XCTAssertNil(OwlTestWindowPlacement.centeredOrigin(
+      windowSize: NSSize(width: 900, height: 660), onScreens: screens, displayName: "Kumiki"))
+  }
+
+  func testDisplayNameTrimsOverrideAndDefaultsForBlankValues() {
+    for value in ["", " \t\n"] {
+      XCTAssertEqual(OwlTestWindowPlacement.targetDisplayName(environment: ["OWL_TEST_DISPLAY_NAME": value]),
+                     "Kumiki Virtual Stage")
+    }
+    XCTAssertEqual(OwlTestWindowPlacement.targetDisplayName(environment: ["OWL_TEST_DISPLAY_NAME": " Lab Display \n"]),
+                   "Lab Display")
+  }
+
+  func testOnlyUnitTestsSuppressApplicationActivation() {
+    XCTAssertFalse(OwlTestWindowPlacement.shouldActivateApplication(isRunningUnitTests: true))
+    XCTAssertTrue(OwlTestWindowPlacement.shouldActivateApplication(isRunningUnitTests: false))
+    XCTAssertFalse(OwlTestWindowPlacement.shouldActivateApplication())
+  }
+}

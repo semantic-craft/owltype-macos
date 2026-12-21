@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import signal
 import stat
 import subprocess
@@ -222,11 +223,23 @@ def save(folder, receipt):
     (folder / 'summary.md').write_text(summary, encoding='utf-8')
 
 
+def ensure_virtual_stage():
+    try:
+        kumiki = shutil.which('kumiki') or str(Path.home() / '.local/bin/kumiki')
+        subprocess.run([kumiki, 'stage', 'ensure'], timeout=5, check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass  # AppKit centers the window if the requested display is unavailable.
+
+
 def run_step(command, log, on_line):
+    env = {**os.environ, 'OWL_VERIFICATION_ACTIVE': '1'}
+    if command[:2] == ['xcodebuild', 'test'] and 'OwltypeUITests' in command:
+        ensure_virtual_stage()
+        env['TEST_RUNNER_OWL_TEST_DISPLAY_NAME'] = os.environ.get('OWL_TEST_DISPLAY_NAME', 'Kumiki Virtual Stage')
     with log.open('wb') as output:
         process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE,
-                                   stderr=subprocess.STDOUT, start_new_session=True,
-                                   env={**os.environ, 'OWL_VERIFICATION_ACTIVE': '1'})
+                                   stderr=subprocess.STDOUT, start_new_session=True, env=env)
 
         def signal_group(signum):
             deadline = time.monotonic() + 0.5

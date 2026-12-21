@@ -18,6 +18,54 @@
 import AppKit
 import SwiftUI
 
+enum OwlTestWindowPlacement {
+  static let defaultDisplayName = "Kumiki Virtual Stage"
+
+  struct ScreenDescriptor {
+    let localizedName: String
+    let visibleFrame: NSRect
+  }
+
+  static func targetDisplayName(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+    let name = environment["OWL_TEST_DISPLAY_NAME"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let name, !name.isEmpty else { return defaultDisplayName }
+    return name
+  }
+
+  static func shouldActivateApplication(isRunningUnitTests: Bool = OwlDefaults.isRunningUnitTests) -> Bool {
+    !isRunningUnitTests
+  }
+
+  static func centeredOrigin(
+    windowSize: NSSize, onScreens screens: [ScreenDescriptor], displayName: String
+  ) -> NSPoint? {
+    guard let frame = screens.first(where: { $0.localizedName == displayName })?.visibleFrame else { return nil }
+    return NSPoint(
+      x: max(frame.minX, frame.midX - windowSize.width / 2),
+      y: max(frame.minY, frame.midY - windowSize.height / 2)
+    )
+  }
+
+  @MainActor
+  static func position(
+    _ window: NSWindow, onReuse: Bool = false,
+    isTestMode: Bool = OwlDefaults.isRunningUnitTests || OwlApp.isShowingSettingsForUITests
+  ) {
+    // Preserve the user's chosen position when reopening a normal window.
+    if onReuse && !isTestMode { return }
+    if isTestMode {
+      let screens = NSScreen.screens.map {
+        ScreenDescriptor(localizedName: $0.localizedName, visibleFrame: $0.visibleFrame)
+      }
+      if let origin = centeredOrigin(windowSize: window.frame.size, onScreens: screens, displayName: targetDisplayName()) {
+        window.setFrameOrigin(origin)
+        return
+      }
+    }
+    window.center()
+  }
+}
+
 final class OwlSettingsWindow: NSWindowController, NSWindowDelegate {
   /// Strong reference to the observable window session so it lives as long as the window.
   private var session: OwlSettingsSession?
@@ -34,7 +82,7 @@ final class OwlSettingsWindow: NSWindowController, NSWindowDelegate {
     window.isReleasedWhenClosed = false
     // Sidebar + detail need room; keep the sidebar usable when the user shrinks it.
     window.minSize = NSSize(width: 640, height: 460)
-    window.center()
+    OwlTestWindowPlacement.position(window)
     super.init(window: window)
     window.delegate = self
   }
@@ -70,8 +118,9 @@ final class OwlSettingsWindow: NSWindowController, NSWindowDelegate {
         hosting.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
         hosting.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
         hosting.topAnchor.constraint(equalTo: guide.topAnchor),
-        hosting.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
+        hosting.bottomAnchor.constraint(equalTo: guide.bottomAnchor)
       ])
+      OwlTestWindowPlacement.position(window, onReuse: true)
     }
 
     // LSUIElement apps have no main menu, so AppKit never translates ⌘C/⌘V/⌘X/⌘A
@@ -84,7 +133,9 @@ final class OwlSettingsWindow: NSWindowController, NSWindowDelegate {
 
     // Bring the app forward so the settings window is interactive even when the
     // IME runs as an accessory (the menu action originates from another app).
-    NSApp.activate(ignoringOtherApps: true)
+    if OwlTestWindowPlacement.shouldActivateApplication() {
+      NSApp.activate(ignoringOtherApps: true)
+    }
     showWindow(nil)
     window?.makeKeyAndOrderFront(nil)
   }
@@ -93,7 +144,10 @@ final class OwlSettingsWindow: NSWindowController, NSWindowDelegate {
   func restoreIfOpen(selectedPage: OwlSettingsPage? = nil) -> Bool {
     guard let window, window.isVisible || window.isMiniaturized, let session else { return false }
     if let selectedPage { session.selectedPage = selectedPage }
-    NSApp.activate(ignoringOtherApps: true)
+    OwlTestWindowPlacement.position(window, onReuse: true)
+    if OwlTestWindowPlacement.shouldActivateApplication() {
+      NSApp.activate(ignoringOtherApps: true)
+    }
     if window.isMiniaturized { window.deminiaturize(nil) }
     window.makeKeyAndOrderFront(nil)
     return true
