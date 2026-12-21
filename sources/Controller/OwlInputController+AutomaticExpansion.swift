@@ -142,7 +142,7 @@ extension OwlInputController {
     automaticTarget = nil
     if hadTarget {
       preedit = ""
-      lastCommittedCharacter = nil
+      punctuation.resetSpacing()
     }
   }
 
@@ -185,13 +185,6 @@ extension OwlInputController {
     } else {
       withAutomaticClientAction { apply(.insertText(text), client: client) }
     }
-  }
-
-  private func withAutomaticClientAction(_ body: () -> Void) {
-    let previous = automaticApplyingClientAction
-    automaticApplyingClientAction = true
-    defer { automaticApplyingClientAction = previous }
-    body()
   }
 }
 

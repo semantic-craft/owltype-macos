@@ -5,7 +5,7 @@ import XCTest
 
 /// Exercises production controller → Rust engine → native text storage without registering an IME.
 /// The IMK IPC transport and TIS source detection are the only substituted boundaries.
-final class OwlInputHabitsIntegrationTests: XCTestCase {
+final class OwlInputHabitsIntegrationTests: OwlControllerTestCase {
   private static let preparedSeed = OwlPreparedEngineFixture()
 
   override static func tearDown() {
@@ -104,12 +104,11 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
       let candidates = try XCTUnwrap(session.composition()).candidates.map(\.text)
       let second = try XCTUnwrap(candidates.dropFirst().first)
       XCTAssertNotEqual(candidates.first, second)
-      controller.activeJevRerankIndex = 1
-      controller.activeJevRerankTicket = OwlAICandidateTicket(sessionID: session.sessionID,
-        generation: session.generation, rawInput: "nihao", actionEpoch: controller.aiCandidateActionEpoch)
-      controller.activeJevLocalCandidates = candidates
+      let ticket = OwlAICandidateTicket(sessionID: session.sessionID,
+        generation: session.generation, rawInput: "nihao", actionEpoch: controller.enrichment.aiCandidateActionEpoch)
+      controller.enrichment.receive(ticket: ticket, elevatedIndex: 1, local: candidates)
       controller.engineUpdate()
-      XCTAssertEqual(controller.lastComposedCandidates.first?.text, second)
+      XCTAssertEqual(controller.enrichment.lastComposedCandidates.first?.text, second)
       try typeWithHost("$2,jixu ", into: controller, client: client)
       XCTAssertEqual(client.text.string, second + "$2，继续")
       XCTAssertFalse(client.text.hasMarkedText())
@@ -676,7 +675,7 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
       XCTAssertTrue(session.selectSchema("rime_ice"))
       session.setOption(.asciiMode, false)
       var now: UInt64 = 1_000_000_000
-      controller.settledRerankNow = { now }
+      controller.enrichment.settledRerankNow = { now }
       let readyDeadline = Date().addingTimeInterval(30)
       repeat {
         session.syncRerankPreferences()
@@ -692,11 +691,13 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
       let oldToken = OwlCandidateToken(sessionID: session.sessionID, generation: session.generation,
         candidateID: 0, isAbsolute: false)
       now += 149_999_999
-      try XCTUnwrap(controller.settledRerankDebounceTimer).fire()
-      XCTAssertNil(controller.settledRerankJob)
+      XCTAssertTrue(controller.enrichment.hasScheduledRerank)
+      controller.enrichment.settledRerankDebounceFired()
+      XCTAssertFalse(controller.enrichment.isPolling)
       now += 1
-      try XCTUnwrap(controller.settledRerankDebounceTimer).fire()
-      XCTAssertNotNil(controller.settledRerankJob, "real model work starts only at the pause: \(action)")
+      XCTAssertTrue(controller.enrichment.hasScheduledRerank)
+      controller.enrichment.settledRerankDebounceFired()
+      XCTAssertTrue(controller.enrichment.isPolling, "real model work starts only at the pause: \(action)")
 
       switch action {
       case "backspace":
@@ -719,11 +720,11 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
       let textAfterAction = client.text.string
       let deadline = Date().addingTimeInterval(30)
       repeat {
-        controller.settledRerankPollTimer?.fire()
-        if controller.settledRerankJob == nil { break }
+        controller.enrichment.settledRerankPollFired()
+        if !controller.enrichment.isPolling { break }
         RunLoop.main.run(until: Date().addingTimeInterval(0.001))
       } while Date() < deadline
-      XCTAssertNil(controller.settledRerankJob, action)
+      XCTAssertFalse(controller.enrichment.isPolling, action)
       let published = try XCTUnwrap(session.composition())
       if action == "token" || action == "digit" {
         XCTAssertEqual(published.candidates.map(\.text),
@@ -807,7 +808,7 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     XCTAssertEqual(client.text.string, ".", "The correcting space is swallowed")
     XCTAssertTrue(controller.handle(try key(".", code: 47), client: client))
     XCTAssertEqual(client.text.string, "。")
-    controller.smartPunctuation.reset()
+    controller.punctuation.resetSmart()
     client.text.string = ""
     client.text.setSelectedRange(NSRange(location: 0, length: 0))
     OwlKeyboardPreferences.smartPunctuationSpace = false
@@ -833,7 +834,7 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     controller.engineSession?.setOption(.asciiPunct, false)
     client.exposesText = false
     var posted = 0
-    controller.smartPunctuation.postRewrite = { _, replacement in
+    controller.punctuation.postRewrite = { _, replacement in
       posted += 1
       let range = client.text.selectedRange()
       client.text.insertText(replacement, replacementRange: NSRange(location: range.location - 1, length: 1))
@@ -846,7 +847,7 @@ final class OwlInputHabitsIntegrationTests: XCTestCase {
     XCTAssertTrue(controller.handle(try key(".", code: 47), client: client))
     XCTAssertEqual(client.text.string, "1。")
     XCTAssertEqual(posted, 1)
-    controller.smartPunctuation.reset()
+    controller.punctuation.resetSmart()
     XCTAssertTrue(controller.handle(try key(".", code: 47), client: client))
     XCTAssertEqual(posted, 1, "No document text and no owned shadow cannot authorize a rewrite")
   }
