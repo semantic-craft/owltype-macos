@@ -15,6 +15,8 @@ pub struct Row {
     pub unsupported_keys: Vec<String>,
     pub entry: Option<Entry>,
     pub selected: bool,
+    #[serde(default)]
+    syntax_issues: Vec<parser::Diagnostic>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Preview {
@@ -87,6 +89,7 @@ fn row(v: &Value, number: usize) -> Result<Row> {
         unsupported_keys: vec![],
         entry: None,
         selected: false,
+        syntax_issues: vec![],
     };
     let Some(object) = v.as_object() else {
         r.field_errors.push("记录必须是对象。".into());
@@ -131,7 +134,8 @@ fn row(v: &Value, number: usize) -> Result<Row> {
                     p
                 })
                 .collect();
-            if !e.import_compatibility().is_empty() {
+            r.syntax_issues = e.import_compatibility();
+            if !r.syntax_issues.is_empty() {
                 e.review_state = Some(Review::Pending)
             } else if !dynamic {
                 e.body_type = BodyType::PlainText;
@@ -229,7 +233,7 @@ impl Preview {
         );
         l
     }
-    fn promote_edited_trigger(&mut self, index: usize) {
+    fn promote_edited_trigger(&mut self, index: usize, assessment: &Assessment) {
         let Some(entry) = &self.rows[index].entry else {
             return;
         };
@@ -242,7 +246,6 @@ impl Preview {
         if !self.enable_automatic || entry.review_state.is_some() || !automatic_valid(trigger) {
             return;
         }
-        let assessment = self.assessment();
         let key = index.to_string();
         if assessment.duplicates.contains_key(&key) || assessment.conflicts.contains_key(&key) {
             return;
@@ -250,7 +253,8 @@ impl Preview {
         let others = self.baseline.entries.iter().chain(
             assessment
                 .selected_indices
-                .into_iter()
+                .iter()
+                .copied()
                 .filter(|&other| other != index)
                 .filter_map(|other| self.rows[other].entry.as_ref()),
         );
@@ -288,6 +292,10 @@ impl Preview {
     }
 }
 pub fn apply_automatic_defaults(preview: &mut Preview, enabled: bool) {
+    let assessment = preview.assessment();
+    apply_defaults(preview, enabled, &assessment);
+}
+fn apply_defaults(preview: &mut Preview, enabled: bool, assessment: &Assessment) {
     preview.enable_automatic = enabled;
     if !enabled {
         for row in &mut preview.rows {
@@ -299,7 +307,7 @@ pub fn apply_automatic_defaults(preview: &mut Preview, enabled: bool) {
         }
         return;
     }
-    let assessment = preview.assessment();
+
     let mut existing: Vec<Entry> = preview.baseline.entries.clone();
     for (index, row) in preview.rows.iter().enumerate() {
         if assessment.duplicates.contains_key(&index.to_string()) {
@@ -336,10 +344,14 @@ pub fn apply_automatic_defaults(preview: &mut Preview, enabled: bool) {
 }
 
 pub fn preview<H: Host>(host: &mut H, bytes: &[u8], enable_automatic: bool) -> Result<Preview> {
+    Ok(build(tx::load(host)?, bytes, enable_automatic)?.0)
+}
+
+fn build(baseline: Library, bytes: &[u8], enable_automatic: bool) -> Result<(Preview, Assessment)> {
     let v: Value =
         serde_json::from_slice(bytes).map_err(|_| "JSON 无法读取，请保留原文件并检查格式。")?;
     let objects = v.as_array().ok_or("Raycast 基础 JSON 须为条目数组。")?;
-    let baseline = tx::load(host)?;
+
     let mut rows = vec![];
     for (i, v) in objects.iter().enumerate() {
         let mut r = row(v, i + 1)?;
@@ -356,16 +368,12 @@ pub fn preview<H: Host>(host: &mut H, bytes: &[u8], enable_automatic: bool) -> R
         preview.rows[index.parse::<usize>().unwrap()].selected = false
     }
     if enable_automatic {
-        apply_automatic_defaults(&mut preview, true);
+        apply_defaults(&mut preview, true, &a);
     }
-    Ok(preview)
+    Ok((preview, a))
 }
 pub fn dispatch_rule(operation: &str, args: Value) -> Result<Value> {
     match operation {
-        "import_assessment" => {
-            let p: Preview = decode(args["preview"].clone())?;
-            Ok(json!(p.assessment()))
-        }
         "import_message" => {
             let p: Preview = decode(args["preview"].clone())?;
             Ok(json!({"message":p.message(&p.assessment())}))
@@ -381,25 +389,7 @@ pub fn dispatch_rule(operation: &str, args: Value) -> Result<Value> {
         }
         "import_enable" => {
             let mut e: Entry = decode(args["entry"].clone())?;
-            let mut enabled = false;
-            if e.body_type == BodyType::Template {
-                let mut inline = e.clone();
-                inline.parameters.clear();
-                let parsed = inline.parsed(false);
-                let keys: BTreeSet<_> = parsed.parameters.iter().map(|p| nfc(&p.key)).collect();
-                e.parameters.retain(|p| keys.contains(&nfc(&p.key)));
-                for p in parsed.parameters {
-                    if !e.parameters.iter().any(|v| nfc(&v.key) == nfc(&p.key)) {
-                        let mut p = parameter(p);
-                        p.is_required = p.default_value.is_none();
-                        e.parameters.push(p)
-                    }
-                }
-                if e.import_compatibility().is_empty() {
-                    enabled = true;
-                    e.review_state = None
-                }
-            }
+            let enabled = enable(&mut e);
             Ok(json!({"enabled":enabled,"entry":e}))
         }
         "import_set_automatic" => {
@@ -410,35 +400,8 @@ pub fn dispatch_rule(operation: &str, args: Value) -> Result<Value> {
         }
         "import_change" => {
             let mut p: Preview = decode(args["preview"].clone())?;
-            let i = args["index"].as_u64().ok_or("invalid_payload")? as usize;
-            let r = p.rows.get_mut(i).ok_or("invalid_payload")?;
-            if let Some(e) = &mut r.entry {
-                match args["action"].as_str() {
-                    Some("plain") => {
-                        plain(e);
-                        r.selected = true
-                    }
-                    Some("search") => {
-                        e.trigger = None;
-                        e.candidate_aliases.clear();
-                        e.invocation_mode = Invocation::SearchOnly
-                    }
-                    _ => {
-                        let trigger = args["trigger"].as_str().unwrap_or("");
-                        e.trigger = if trigger.is_empty() {
-                            None
-                        } else {
-                            Some(trigger.into())
-                        };
-                        e.candidate_aliases.clear();
-                        match e.invocation_mode {
-                            Invocation::Candidate if e.trigger.is_some() => {}
-                            _ => e.invocation_mode = Invocation::SearchOnly,
-                        }
-                        p.promote_edited_trigger(i);
-                    }
-                }
-            }
+            let mut assessment = Assessment::default();
+            p.change(&args, &mut assessment)?;
             Ok(json!(p))
         }
         _ => Err("unknown_operation".into()),
@@ -452,18 +415,27 @@ pub fn dispatch_storage<H: Host>(host: &mut H, operation: &str, args: Value) -> 
             Ok(json!(preview(host, &bytes, enable_automatic)?))
         }
         "import_commit" => {
-            let p: Preview = decode(args["preview"].clone())?;
-            let a = p.assessment();
-            if let Some(message) = p.message(&a) {
-                return Err(message);
-            }
-            locked(host, |host| {
-                let existing = tx::load_unlocked(host)?;
-                if !same(&existing, &p.baseline) {
-                    return Err("changed_on_disk".into());
+            let (baseline, next) = if let Some(plan) = args.get("plan") {
+                let baseline: Library = decode(plan["baseline"].clone())?;
+                let mut next = baseline.clone();
+                next.entries
+                    .extend(decode::<Vec<Entry>>(plan["additions"].clone())?);
+                (baseline, next)
+            } else {
+                let p: Preview = decode(args["preview"].clone())?;
+                let a = p.assessment();
+                if let Some(message) = p.message(&a) {
+                    return Err(message);
                 }
                 let next = p.library(&a);
-                if !same(&next, &p.baseline) {
+                (p.baseline, next)
+            };
+            locked(host, |host| {
+                let existing = tx::load_unlocked(host)?;
+                if !same(&existing, &baseline) {
+                    return Err("changed_on_disk".into());
+                }
+                if !same(&next, &baseline) {
                     tx::save_unlocked(host, &next, None)?;
                 }
                 Ok(json!(next))
@@ -471,4 +443,145 @@ pub fn dispatch_storage<H: Host>(host: &mut H, operation: &str, args: Value) -> 
         }
         _ => Err("unknown_operation".into()),
     }
+}
+
+impl Preview {
+    fn change(&mut self, args: &Value, assessment: &mut Assessment) -> Result<usize> {
+        let i = args["index"].as_u64().ok_or("invalid_payload")? as usize;
+        let r = self.rows.get_mut(i).ok_or("invalid_payload")?;
+        if let Some(e) = &mut r.entry {
+            match args["action"].as_str() {
+                Some("plain") => {
+                    plain(e);
+                    r.syntax_issues.clear();
+                    r.selected = true
+                }
+                Some("search") => {
+                    e.trigger = None;
+                    e.candidate_aliases.clear();
+                    e.invocation_mode = Invocation::SearchOnly
+                }
+                Some("select") => r.selected = decode(args["selected"].clone())?,
+                Some("candidate") => {
+                    e.invocation_mode = if args["enabled"] == true {
+                        Invocation::Candidate
+                    } else {
+                        Invocation::SearchOnly
+                    }
+                }
+                Some("trigger") => {
+                    let trigger = args["trigger"].as_str().unwrap_or("");
+                    e.trigger = if trigger.is_empty() {
+                        None
+                    } else {
+                        Some(trigger.into())
+                    };
+                    e.candidate_aliases.clear();
+                    match e.invocation_mode {
+                        Invocation::Candidate if e.trigger.is_some() => {}
+                        _ => e.invocation_mode = Invocation::SearchOnly,
+                    }
+                }
+                _ => return Err("invalid_event".into()),
+            }
+        }
+
+        *assessment = self.assessment();
+        if args["action"] == "trigger" {
+            self.promote_edited_trigger(i, assessment);
+        }
+        Ok(i)
+    }
+}
+
+pub struct ReviewSession {
+    preview: Preview,
+    assessment: Assessment,
+    message: Option<String>,
+}
+impl ReviewSession {
+    pub(super) fn new(mut args: Value) -> Result<Self> {
+        let (preview, assessment) = build(
+            decode(args["baseline"].take())?,
+            &decode::<Vec<u8>>(args["bytes"].take())?,
+            args["enableAutomatic"] != false,
+        )?;
+        let message = preview.message(&assessment);
+        Ok(Self {
+            preview,
+            assessment,
+            message,
+        })
+    }
+
+    pub(super) fn event(&mut self, event: &str, mut args: Value) -> Result<Value> {
+        let mut view = json!({});
+        match event {
+            "snapshot" => view["rows"] = json!(self.preview.rows),
+            "automatic" => {
+                apply_defaults(
+                    &mut self.preview,
+                    decode(args["enabled"].clone())?,
+                    &self.assessment,
+                );
+                view["rows"] = json!(self.preview.rows);
+            }
+            "commit" => {
+                if let Some(message) = &self.message {
+                    return Err(message.clone());
+                }
+                return Ok(
+                    json!({"baseline":self.preview.baseline,"additions":self.assessment.selected_indices.iter().filter_map(|i|self.preview.rows[*i].entry.as_ref()).collect::<Vec<_>>()}),
+                );
+            }
+            "select" | "candidate" | "trigger" | "plain" | "search" => {
+                args["action"] = json!(event);
+                let i = self.preview.change(&args, &mut self.assessment)?;
+                view["row"] = json!(self.preview.rows[i]);
+            }
+            _ => return Err("invalid_event".into()),
+        }
+        if event != "snapshot" {
+            self.message = self.preview.message(&self.assessment);
+        }
+        let selected = &self.assessment.selected_indices;
+        let automatic = selected
+            .iter()
+            .filter_map(|i| self.preview.rows[*i].entry.as_ref())
+            .filter(|e| e.invocation_mode == Invocation::Automatic)
+            .count();
+        view["assessment"] = json!(self.assessment);
+        view["assessment"]["status"] = json!(format!(
+            "已导入 {} 项（自动展开 {} 项，待处理 {} 项）。",
+            selected.len(),
+            automatic,
+            self.assessment.pending_count
+        ));
+        view["validationMessage"] = json!(self.message);
+        view["enableAutomatic"] = json!(self.preview.enable_automatic);
+        Ok(view)
+    }
+}
+
+pub(super) fn enable(e: &mut Entry) -> bool {
+    let mut enabled = false;
+    if e.body_type == BodyType::Template {
+        let mut inline = e.clone();
+        inline.parameters.clear();
+        let parsed = inline.parsed(false);
+        let keys: BTreeSet<_> = parsed.parameters.iter().map(|p| nfc(&p.key)).collect();
+        e.parameters.retain(|p| keys.contains(&nfc(&p.key)));
+        for p in parsed.parameters {
+            if !e.parameters.iter().any(|v| nfc(&v.key) == nfc(&p.key)) {
+                let mut p = parameter(p);
+                p.is_required = p.default_value.is_none();
+                e.parameters.push(p)
+            }
+        }
+        if e.import_compatibility().is_empty() {
+            enabled = true;
+            e.review_state = None
+        }
+    }
+    enabled
 }

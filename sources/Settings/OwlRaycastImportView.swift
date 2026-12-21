@@ -1,11 +1,10 @@
 import SwiftUI
 
 struct OwlRaycastImportView: View {
-  @State var preview: OwlRaycastImport.Preview
+  @ObservedObject var preview: OwlRaycastImport.Preview
   let onImport: (OwlRaycastImport.Preview) throws -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var error = ""
-  @State private var enableAutomatic = true
 
   var body: some View {
     let review = preview.assessment
@@ -17,9 +16,8 @@ struct OwlRaycastImportView: View {
       Text("仅支持基础 JSON 的 name、text 和 keyword。合法符号前缀（;、;;、/、\\、:）且无冲突的触发词默认启用自动展开，非符号前缀或冲突条目保持仅搜索；标签、图标、富文本等扩展元数据不导入，Markdown 原文保留。诊断计数可能重叠。")
         .font(.caption).foregroundStyle(.secondary)
       Toggle("为合法符号触发词自动启用展开", isOn: Binding(
-        get: { enableAutomatic },
+        get: { preview.enableAutomatic },
         set: { enabled in
-          enableAutomatic = enabled
           preview.setAutomatic(enabled)
         }
       )).accessibilityIdentifier(OwlAccessibilityID.Templates.raycastImportAutomatic)
@@ -50,11 +48,11 @@ struct OwlRaycastImportView: View {
   private var invalidCount: Int { preview.rows.filter { !$0.fieldErrors.isEmpty }.count }
   private var pendingCount: Int { preview.rows.filter { $0.entry?.isPendingReview == true }.count }
 
-  private func row(at index: Int, review: OwlRaycastImport.Preview.Assessment) -> some View {
+  private func row(at index: Int, review: OwlRaycastImport.Assessment) -> some View {
     let row = preview.rows[index]
     let duplicate = review.duplicates[index]
     return VStack(alignment: .leading, spacing: 8) {
-      Toggle(isOn: $preview.rows[index].selected) {
+      Toggle(isOn: Binding(get: { preview.rows[index].selected }, set: { preview.select($0, at: index) })) {
         Text("\(row.number). " + (row.originalTitle.isEmpty ? "（空标题）" : row.originalTitle))
       }.disabled(row.entry == nil || duplicate != nil)
       if let duplicate {
@@ -86,7 +84,7 @@ struct OwlRaycastImportView: View {
           }
           Toggle("主动启用候选确认（仅合法小写字母数字编码）", isOn: Binding(
             get: { preview.rows[index].entry?.invocationMode == .candidate },
-            set: { preview.rows[index].entry?.invocationMode = $0 ? .candidate : .searchOnly }
+            set: { preview.candidate($0, at: index) }
           )).font(.caption).disabled(entry.isPendingReview)
         }
       }

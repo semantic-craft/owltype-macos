@@ -4,7 +4,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use owl_app_core::{
     storage::host,
-    template::{self, library, parser, session},
+    template::{self, session},
     AppSession,
 };
 use serde::Deserialize;
@@ -51,57 +51,12 @@ enum AppRequest {
         #[serde(default)]
         args: Value,
     },
-    TemplateDuplicate {
-        entry: Value,
-        new_id: Option<String>,
-    },
-    TemplateEncode {
-        library: Value,
-    },
     TemplateRule {
         rule: String,
         #[serde(default)]
         args: Value,
     },
     ResourceCatalog,
-    TemplateReady {
-        severities: Vec<String>,
-        missing_count: usize,
-        needs_empty: bool,
-    },
-    TemplateLocation {
-        body: String,
-        location: usize,
-    },
-    TemplateParse {
-        body: String,
-        plain: bool,
-        legacy: bool,
-        pending: bool,
-        definitions: Vec<parser::Parameter>,
-    },
-    TemplateRender {
-        parsed: parser::Parsed,
-        values: std::collections::BTreeMap<String, String>,
-        clipboard: String,
-        clipboard_text: Option<String>,
-        allow_empty: bool,
-        temporal: std::collections::BTreeMap<String, parser::TemporalFact>,
-    },
-    TemplateDatePlan {
-        field: parser::TemporalField,
-        default_pattern: Option<String>,
-        date: Option<f64>,
-    },
-    TemplateDateOffset {
-        current: Option<f64>,
-        next: Option<f64>,
-        value: i32,
-    },
-    TemplateDatePattern {
-        pattern: String,
-        values: Vec<String>,
-    },
     KeyboardSelection {
         changed: String,
         raw: Value,
@@ -196,25 +151,6 @@ fn app_dispatch(bytes: &[u8]) -> Value {
             }
         }
         AppRequest::ProviderRule { rule, args } => owl_app_core::provider::rule(&rule, args),
-        AppRequest::TemplateDuplicate { entry, new_id } => {
-            let e = match host::decode::<library::Entry>(entry) {
-                Ok(e) => e,
-                Err(code) => return app_error(&code),
-            };
-            let id = new_id.unwrap_or_else(host::next_uuid_v4);
-            let copy = e.duplicated(id);
-            json!(copy)
-        }
-        AppRequest::TemplateEncode { library } => {
-            let lib = match host::decode::<library::Library>(library) {
-                Ok(l) => l,
-                Err(code) => return app_error(&code),
-            };
-            match library::encoded(&lib) {
-                Ok(bytes) => json!(bytes),
-                Err(code) => return app_error(&code),
-            }
-        }
         AppRequest::TemplateRule { rule, args } => {
             match template::rule(&rule, args) {
                 Ok(value) => value,
@@ -222,77 +158,6 @@ fn app_dispatch(bytes: &[u8]) -> Value {
             }
         }
         AppRequest::ResourceCatalog => owl_app_core::resource_catalog::catalog(),
-        AppRequest::TemplateReady {
-            severities,
-            missing_count,
-            needs_empty,
-        } => json!(parser::ready(
-            &severities,
-            missing_count,
-            needs_empty
-        )),
-        AppRequest::TemplateLocation { body, location } => {
-            json!(parser::location(&body, location))
-        }
-        AppRequest::TemplateParse {
-            body,
-            plain,
-            legacy,
-            pending,
-            definitions,
-        } => {
-            if body.len() > 4 * 1024 * 1024 {
-                return app_error("invalid_request");
-            }
-            json!(parser::parse(
-                &body,
-                plain,
-                legacy,
-                pending,
-                definitions
-            ))
-        }
-        AppRequest::TemplateRender {
-            parsed,
-            values,
-            clipboard,
-            clipboard_text,
-            allow_empty,
-            temporal,
-        } => {
-            if clipboard_text
-                .as_ref()
-                .is_some_and(|c| c.len() > 4 * 1024 * 1024)
-                || values.values().any(|v| v.len() > 4 * 1024 * 1024)
-            {
-                return app_error("invalid_request");
-            }
-            json!(parser::render(
-                &parsed,
-                &values,
-                &clipboard,
-                clipboard_text.as_deref(),
-                allow_empty,
-                &temporal
-            ))
-        }
-        AppRequest::TemplateDatePlan {
-            field,
-            default_pattern,
-            date,
-        } => json!(parser::date_plan(
-            &field,
-            default_pattern.as_deref(),
-            date
-        )),
-        AppRequest::TemplateDateOffset {
-            current,
-            next,
-            value,
-        } => json!({"error":parser::date_offset(current,next,value)}),
-        AppRequest::TemplateDatePattern { pattern, values } => {
-            json!(parser::date_pattern(&pattern, &values))
-        }
         AppRequest::KeyboardSelection { changed, raw } => {
             owl_app_core::keyboard::selection(&changed, &raw)
         }
@@ -541,7 +406,8 @@ pub unsafe extern "C" fn owl_app_session_call(
             return app_error("invalid_request");
         }
         let limit = match unsafe { &*session } {
-            AppSession::Template(session::Session::AutomaticExpansion(_)) => usize::MAX,
+            // Like automatic expansion, editor sessions receive complete storage snapshots.
+            AppSession::Template(session::Session::AutomaticExpansion(_) | session::Session::Editor(_)) => usize::MAX,
             AppSession::Template(session::Session::Invocation(_)) => 4 * 1024 * 1024,
             _ => APP_MAX_REQUEST,
         };
@@ -553,8 +419,13 @@ pub unsafe extern "C" fn owl_app_session_call(
         else {
             return app_error("invalid_request");
         };
-        match unsafe { &mut *session }
-            .event(value["event"].as_str().unwrap_or(""), value["args"].clone())
+        let event = value["event"].as_str().unwrap_or("");
+        if length > APP_MAX_REQUEST && matches!(unsafe { &*session }, AppSession::Template(session::Session::Editor(_)))
+            && !matches!(event, "library" | "replace")
+        {
+            return app_error("invalid_request");
+        }
+        match unsafe { &mut *session }.event(event, value["args"].clone())
         {
             Ok(value) => json!({"ok": true, "value": value}),
             Err(code) => app_error(&code),
@@ -656,19 +527,19 @@ mod app_ffi_tests {
                 "reviewState": "pending"
             });
             let direct = call(1, &serde_json::to_vec(&json!({
-                "operation":"template_duplicate", "entry":entry, "new_id":"supplied-id"
+                "operation":"template_rule", "rule":"library_duplicate", "args":{"entry":entry, "new_id":"supplied-id"}
             })).unwrap());
             assert_eq!(direct, json!({"ok":true,"value":expected}));
 
             let generated = call(
                 1,
-                &serde_json::to_vec(&json!({"operation":"template_duplicate", "entry":entry}))
+                &serde_json::to_vec(&json!({"operation":"template_rule","rule":"library_duplicate","args":{"entry":entry}}))
                     .unwrap(),
             );
             assert_eq!(generated["ok"], true);
             let mut copy = generated["value"].clone();
             let id = copy["id"].as_str().unwrap();
-            assert!(library::valid_id(id), "{generated}");
+            assert!(template::library::valid_id(id), "{generated}");
             assert_ne!(id, "ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF");
             copy["id"] = json!("supplied-id");
             assert_eq!(copy, expected);
@@ -676,7 +547,7 @@ mod app_ffi_tests {
         assert_eq!(
             call(
                 1,
-                &serde_json::to_vec(&json!({"operation":"template_duplicate", "entry":{"id":"invalid"}}))
+                &serde_json::to_vec(&json!({"operation":"template_rule","rule":"library_duplicate","args":{"entry":{"id":"invalid"}}}))
                     .unwrap()
             ),
             app_error("invalid_payload")
@@ -745,6 +616,31 @@ mod app_ffi_tests {
             "category": "general",
             "parameters": []
         })
+    }
+
+    #[test]
+    fn template_editor_accepts_library_larger_than_a_single_rule_request() {
+        let mut editor = AppSession::create("templateEditor", json!({})).unwrap();
+        let mut entry = entry_json("abcdefab-cdef-4abc-8def-abcdefabcdef", "大库", &[]);
+        entry["body"] = json!("x".repeat(APP_MAX_REQUEST));
+        let request = serde_json::to_vec(&json!({
+            "event": "library", "args": {"library": {"formatVersion": 1, "entries": [entry]}}
+        })).unwrap();
+        unsafe {
+            let ptr = owl_app_session_call(&mut editor, request.as_ptr(), request.len());
+            let result: Value = serde_json::from_slice(CStr::from_ptr(ptr).to_bytes()).unwrap();
+            owl_msime_string_free(ptr);
+            assert_eq!(result["ok"], true, "{result}");
+        }
+    }
+
+    #[test]
+    fn template_picker_blocks_bodies_that_invocation_cannot_parse() {
+        let mut entry = entry_json("abcdefab-cdef-4abc-8def-abcdefabcdef", "过长", &[]);
+        entry["body"] = json!("x".repeat(4 * 1024 * 1024 + 1));
+        let mut picker = AppSession::create("templatePicker", json!({"entries": [entry]})).unwrap();
+        let view = picker.event("snapshot", json!({})).unwrap();
+        assert!(view["issue"].is_string());
     }
 
     #[test]
@@ -835,8 +731,8 @@ mod app_ffi_tests {
     fn template_duplicate_generates_distinct_rfc4122_v4_uuids() {
         let entry = entry_json("abcdefab-cdef-4abc-8def-abcdefabcdef", "模板", &[]);
         let req = serde_json::to_vec(&json!({
-            "operation": "template_duplicate",
-            "entry": entry
+            "operation": "template_rule", "rule":"library_duplicate",
+            "args":{"entry": entry}
         }))
         .unwrap();
         let first = call(1, &req);
@@ -845,7 +741,7 @@ mod app_ffi_tests {
         let id2 = second["value"]["id"].as_str().unwrap();
         assert_ne!(id1, id2);
         for id in [id1, id2] {
-            assert!(library::valid_id(id), "{id}");
+            assert!(template::library::valid_id(id), "{id}");
             assert_eq!(id.as_bytes()[14], b'4', "{id}");
             assert!(
                 matches!(id.as_bytes()[19], b'8' | b'9' | b'A' | b'B'),

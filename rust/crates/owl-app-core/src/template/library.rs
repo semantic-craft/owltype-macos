@@ -33,7 +33,7 @@ pub fn decode_optional_id<'de, D: serde::Deserializer<'de>>(
     }
     Ok(value.map(|v| v.to_uppercase()))
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Parameter {
     pub key: String,
@@ -56,7 +56,7 @@ impl Parameter {
         }
     }
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportSource {
     pub version: u32,
@@ -102,7 +102,7 @@ pub enum Expansion {
 pub enum Review {
     Pending,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     #[serde(deserialize_with = "decode_id")]
@@ -127,6 +127,10 @@ pub struct Entry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exposed_to_agents: Option<bool>,
 }
+
+pub(super) const UNSUPPORTED: &str = "未支持的字段将原样插入。";
+pub(super) const PENDING_UNSUPPORTED: &str = "含尚未支持的字段，保留待处理，不能执行。";
+
 impl Entry {
     pub fn new(id: String, title: String, body: String) -> Self {
         Self {
@@ -175,8 +179,8 @@ impl Entry {
         let parsed = self.parsed(false);
         let mut issues = parsed.diagnostics;
         for d in &mut issues {
-            if d.message == "未支持的字段将原样插入。" {
-                d.message = "含尚未支持的字段，保留待处理，不能执行。".into()
+            if d.message == UNSUPPORTED {
+                d.message = PENDING_UNSUPPORTED.into()
             }
         }
         for p in parsed.parameters.into_iter().filter(|p| p.legacy) {

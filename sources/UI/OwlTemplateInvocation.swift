@@ -126,7 +126,7 @@ final class OwlTemplateInvocation: ObservableObject {
   /// Shared production wiring. Host refusal is a delivery outcome, not cancellation of the
   /// user's preview: a failed original-text preservation must still retain a copyable result.
   convenience init(content: Content, broker: OwlPanelInsertionBroker, delivery: OwlTemplateHostDelivery,
-                   trailingText: String = "", intent: Intent = .insert, prepareAutomaticSource: Bool = false,
+                   trailingText: String = "", intent: Intent = .insert,
                    preparePresentationAsync: ((@escaping (OwlTemplatePresentationPreparation) -> Void) -> Void)? = nil,
                    onFinish: @escaping () -> Void = {},
                    captureContext: @escaping (Set<OwlTemplateEngine.Requirement>) -> OwlTemplateEngine.FrozenContext = { OwlTemplateContextCapture.capture($0) }) {
@@ -134,9 +134,7 @@ final class OwlTemplateInvocation: ObservableObject {
       trailingText: trailingText, intent: intent, isHostReady: { delivery.isReadyForDelivery() },
       onFinish: { delivery.invalidate(); onFinish() }, captureContext: captureContext)
     deliver = { delivery.deliver($0, beforeNativeWrite: $1, completion: $2) }
-    // The preedit path supplies clearAndPresent. A retired original-text request fails closed.
     self.preparePresentationAsync = preparePresentationAsync
-    if prepareAutomaticSource { preparationFailure = .notAttempted(.originalNotPreserved) }
   }
 
   convenience init(content: Content, broker: OwlPanelInsertionBroker, deliver: ((Result) -> OwlTemplateDeliveryOutcome)?,

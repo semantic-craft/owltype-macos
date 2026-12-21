@@ -25,35 +25,57 @@ enum OwlPickerSegment: String, CaseIterable {
   case prompt
 }
 
-struct OwlPickerPanelModel: Equatable, Codable {
-  private(set) var rows: [OwlPickerRow]
-  private(set) var query: String
-  private(set) var selection: Int
-
-  init(rows: [OwlPickerRow], query: String = "") {
-    self.rows = rows
-    self.query = query
-    self.selection = rows.isEmpty ? -1 : 0
+final class OwlPickerPanelModel: ObservableObject {
+  private struct Projection: Decodable {
+    let rows: [OwlPickerRow]?
+    let tags: [String]?
+    let visible: [Int]?
+    let selection: Int
+    let query: String
+    let issue: String?
   }
+  private let session: OwlAppSession
+  let rows: [OwlPickerRow]
+  let tags: [String]
+  private(set) var visible: [OwlPickerRow]
+  @Published private var projection: Projection
+  var selection: Int { projection.selection }
+  var query: String { projection.query }
+  var issue: String? { projection.issue }
+  var selectedRow: OwlPickerRow? { visible.indices.contains(selection) ? visible[selection] : nil }
 
-  var visible: [OwlPickerRow] {
-    OwlTemplateStore.core("picker_visible", ["model": OwlAppCore.payload(self)])
+  convenience init(rows: [OwlPickerRow], query: String = "") {
+    self.init(["rows": OwlAppCore.payload(rows), "query": query])
   }
-  private struct Selection: Decodable { let row: OwlPickerRow? }
-  var selectedRow: OwlPickerRow? {
-    let value: Selection = OwlTemplateStore.core("picker_selected", ["model": OwlAppCore.payload(self)]); return value.row
+  convenience init(entries: [OwlTemplateEntry], promptOnly: Bool) {
+    self.init(["entries": OwlAppCore.payload(entries), "promptOnly": promptOnly])
+  }
+  private init(_ args: [String: Any]) {
+    session = try! OwlAppSession("templatePicker", args: args)
+    let initial: Projection = session.call("snapshot")
+    let all = initial.rows ?? []
+    rows = all
+    tags = initial.tags ?? []
+    visible = (initial.visible ?? []).map { all[$0] }
+    projection = initial
   }
   func isSelected(_ index: Int) -> Bool { index == selection }
-  private mutating func update(_ action: String, _ values: [String: Any]) {
-    var args = values; args["action"] = action; args["model"] = OwlAppCore.payload(self)
-    self = OwlTemplateStore.core("picker_update", args)
+  private func update(_ event: String, _ args: [String: Any]) {
+    let next: Projection = session.call(event, args)
+    if let indices = next.visible { visible = indices.map { rows[$0] } }
+    projection = next
   }
-  mutating func moveSelection(by delta: Int) { update("move", ["delta": delta]) }
-  mutating func select(_ index: Int) { update("select", ["index": index]) }
+  func moveSelection(by delta: Int) { update("move", ["delta": delta]) }
+  func select(_ index: Int) { update("select", ["index": index]) }
   func row(forNumber number: Int) -> OwlPickerRow? {
-    let value: Selection = OwlTemplateStore.core("picker_number", ["model": OwlAppCore.payload(self), "number": number]); return value.row
+    struct Match: Decodable { let index: Int? }
+    let result: Match = session.call("number", ["number": number])
+    return result.index.map { rows[$0] }
   }
-  mutating func setQuery(_ newQuery: String) { update("query", ["query": newQuery]) }
+  func setQuery(_ newQuery: String) { update("query", ["query": newQuery]) }
+  func scope(tag: String?, promptOnly: Bool) {
+    update("scope", ["tag": tag as Any? ?? NSNull(), "promptOnly": promptOnly])
+  }
 }
 
 // Opts out of OwlFloatingPanel because the search field and arrow/number shortcuts require key focus.
@@ -164,20 +186,19 @@ struct OwlTemplatePickerView: View {
   let onClose: () -> Void
   @State private var promptOnly: Bool
   @State private var selectedTag: String?
-  @State private var model: OwlPickerPanelModel
+  @StateObject private var model: OwlPickerPanelModel
   @FocusState private var searchFocused: Bool
 
   init(entries: [OwlTemplateEntry], promptOnly: Bool, error: String? = nil,
        onPick: @escaping (OwlTemplateEntry) -> Void,
        onPreview: @escaping (OwlTemplateEntry) -> Void, onClose: @escaping () -> Void) {
-    self.entries = OwlTemplateStore.sorted(entries)
+    self.entries = entries
     self.error = error
     self.onPick = onPick
     self.onPreview = onPreview
     self.onClose = onClose
     _promptOnly = State(initialValue: promptOnly)
-    _model = State(initialValue: OwlPickerPanelModel(rows: OwlTemplateStore.sorted(entries)
-      .filter { !promptOnly || $0.category == .prompt }.map(OwlPickerRow.template)))
+    _model = StateObject(wrappedValue: OwlPickerPanelModel(entries: entries, promptOnly: promptOnly))
   }
 
   private var selected: OwlTemplateEntry? {
@@ -196,7 +217,7 @@ struct OwlTemplatePickerView: View {
           .accessibilityIdentifier(OwlAccessibilityID.TemplatePicker.scopePicker)
         Picker("标签", selection: $selectedTag) {
           Text("全部标签").tag(nil as String?)
-          ForEach(OwlTemplateStore.tags(in: entries), id: \.self) { Text($0).tag(Optional($0)) }
+          ForEach(model.tags, id: \.self) { Text($0).tag(Optional($0)) }
         }.frame(maxWidth: 210)
           .accessibilityValue(selectedTag ?? "all")
           .accessibilityIdentifier(OwlAccessibilityID.TemplatePicker.tagPicker)
@@ -235,7 +256,7 @@ struct OwlTemplatePickerView: View {
           Text("原文预览").font(.caption).foregroundStyle(.secondary)
           if let selected {
             Text(selected.title).font(.headline)
-            if let issue = selected.executionIssue { Text(issue).font(.caption).foregroundStyle(.red) }
+            if let issue = model.issue { Text(issue).font(.caption).foregroundStyle(.red) }
             ScrollView([.horizontal, .vertical]) {
               Text(verbatim: selected.body).font(.system(.body, design: .monospaced))
                 .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .topLeading)
@@ -250,12 +271,12 @@ struct OwlTemplatePickerView: View {
         Text("↑↓ 选择 · 空搜索时 1–9 · ⏎ 插入 · Esc 取消").font(.caption).foregroundStyle(.secondary)
         Spacer()
         Button("结果预览") {
-          guard let selected, selected.executionIssue == nil else { return }
+          guard let selected, model.issue == nil else { return }
           onPreview(selected)
           onClose()
-        }.disabled(selected == nil || selected?.executionIssue != nil)
+        }.disabled(selected == nil || model.issue != nil)
           .accessibilityIdentifier(OwlAccessibilityID.TemplatePicker.openResultPreview)
-        Button("插入") { insertSelected() }.disabled(selected == nil || selected?.executionIssue != nil)
+        Button("插入") { insertSelected() }.disabled(selected == nil || model.issue != nil)
           .accessibilityIdentifier(OwlAccessibilityID.TemplatePicker.insert)
       }
     }.padding(14).frame(width: 650, height: 450).background(.regularMaterial)
@@ -275,15 +296,11 @@ struct OwlTemplatePickerView: View {
   }
 
   private func refilter() {
-    let selectedID = model.selectedRow?.id
-    let rows = OwlTemplateStore.filtered(entries, tag: selectedTag, promptOnly: promptOnly).map(OwlPickerRow.template)
-    model = OwlPickerPanelModel(rows: rows, query: model.query)
-    if let index = model.visible.firstIndex(where: { $0.id == selectedID }) { model.select(index) }
-    else { model.setQuery(model.query) }
+    model.scope(tag: selectedTag, promptOnly: promptOnly)
   }
 
   private func insertSelected() {
-    guard let selected, selected.executionIssue == nil else { return }
+    guard let selected, model.issue == nil else { return }
     onPick(selected)
     onClose()
   }

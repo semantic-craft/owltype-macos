@@ -1,70 +1,135 @@
-//! Shared picker filtering/selection policy.
-use crate::foundation_text::{localized_contains, trim_spaces};
+//! Cache search text and matching row indices. Navigation only moves the cursor.
+use super::library::{self, Category, Entry};
+use crate::foundation_text::{case_contains, localized_contains, trim_spaces};
 use crate::storage::host::{decode, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Row {
-    pub id: String,
-    pub display: String,
-    pub search_text: String,
-}
+
 #[derive(Serialize, Deserialize)]
-pub struct Model {
-    pub rows: Vec<Row>,
-    pub query: String,
-    pub selection: i64,
+#[serde(rename_all = "camelCase")]
+struct Row {
+    id: String,
+    display: String,
+    search_text: String,
 }
-fn visible(m: &Model) -> Vec<Row> {
-    let query = trim_spaces(&m.query);
-    if query.is_empty() {
-        return m.rows.clone();
-    }
-    m.rows
-        .iter()
-        .filter(|row| localized_contains(&row.search_text, query))
-        .cloned()
-        .collect()
+
+#[derive(Default)]
+pub struct Picker {
+    entries: Vec<Entry>,
+    rows: Vec<Row>,
+    query: String,
+    tag: Option<String>,
+    prompt: bool,
+    visible: Vec<usize>,
+    selection: i64,
 }
-pub fn dispatch(operation: &str, args: Value) -> Result<Value> {
-    let mut m: Model = decode(args["model"].clone())?;
-    if operation == "picker_visible" {
-        return Ok(json!(visible(&m)));
+
+impl Picker {
+    pub(super) fn new(args: Value) -> Result<Self> {
+        let mut picker = Self::default();
+        if let Some(entries) = args.get("entries") {
+            picker.entries = library::sorted(&decode::<Vec<Entry>>(entries.clone())?);
+            picker.rows = picker
+                .entries
+                .iter()
+                .map(|entry| Row {
+                    id: entry.id.clone(),
+                    display: entry.title.clone(),
+                    search_text: library::search_text(entry),
+                })
+                .collect();
+        } else {
+            picker.rows = decode(args["rows"].clone())?;
+        }
+        picker.query = args["query"].as_str().unwrap_or_default().into();
+        picker.prompt = args["promptOnly"] == true;
+        picker.filter();
+        Ok(picker)
     }
-    if operation == "picker_selected" {
-        let rows = visible(&m);
-        return Ok(json!({"row":usize::try_from(m.selection).ok().and_then(|i|rows.get(i))}));
+
+    fn filter(&mut self) {
+        let query = trim_spaces(&self.query);
+        self.visible = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| {
+                if let Some(entry) = self.entries.get(index) {
+                    if (self.prompt && entry.category != Category::Prompt)
+                        || self
+                            .tag
+                            .as_ref()
+                            .is_some_and(|tag| !case_contains(&entry.tags, tag))
+                    {
+                        return None;
+                    }
+                }
+                (query.is_empty() || localized_contains(&row.search_text, query)).then_some(index)
+            })
+            .collect();
+        self.clamp();
     }
-    if operation == "picker_number" {
-        let number = args["number"].as_i64().unwrap_or(0);
-        let rows = visible(&m);
-        return Ok(
-            json!({"row":if (1..=9).contains(&number){rows.get((number-1)as usize)}else{None}}),
-        );
+
+    fn clamp(&mut self) {
+        self.selection = self.selection.max(0).min(self.visible.len() as i64 - 1);
     }
-    match args["action"].as_str() {
-        Some("query") => m.query = args["query"].as_str().unwrap_or("").into(),
-        Some("select") => {
-            let index = args["index"].as_i64().unwrap_or(-1);
-            let count = visible(&m).len() as i64;
-            if index >= 0 && index < count {
-                m.selection = index
+
+    pub(super) fn event(&mut self, event: &str, args: Value) -> Result<Value> {
+        match event {
+            "snapshot" => {}
+            "query" => {
+                self.query = decode(args["query"].clone())?;
+                self.filter();
             }
-            return Ok(json!(m));
+            "scope" => {
+                let old = self.visible.get(self.selection as usize).copied();
+                self.tag = decode(args["tag"].clone())?;
+                self.prompt = args["promptOnly"] == true;
+                self.selection = 0;
+                self.filter();
+                if let Some(position) = self.visible.iter().position(|i| Some(*i) == old) {
+                    self.selection = position as i64;
+                }
+            }
+            "select" => {
+                let index: i64 = decode(args["index"].clone())?;
+                if self.visible.get(index as usize).is_some() {
+                    self.selection = index;
+                }
+            }
+            "move" => {
+                self.selection = self
+                    .selection
+                    .saturating_add(decode(args["delta"].clone())?);
+                self.clamp();
+            }
+            "number" => {
+                let number = args["number"].as_u64().unwrap_or_default();
+                return Ok(
+                    json!({"index":(1..=9).contains(&number).then(|| self.visible.get(number as usize-1)).flatten()}),
+                );
+            }
+            _ => return Err("invalid_event".into()),
         }
-        Some("move") => {
-            m.selection = m
-                .selection
-                .saturating_add(args["delta"].as_i64().unwrap_or(0))
+        let issue = self
+            .visible
+            .get(self.selection as usize)
+            .and_then(|i| self.entries.get(*i))
+            .and_then(|entry| {
+                if entry.body.len() > super::MAX_BODY_BYTES {
+                    Some("模板数据超出处理范围或无法读取，请缩短内容后重试。".into())
+                } else {
+                    entry.execution_issue()
+                }
+            });
+        let mut view = json!({"selection":self.selection,"query":self.query,"issue":issue});
+        if matches!(event, "snapshot" | "query" | "scope") {
+            view["visible"] = json!(self.visible);
         }
-        _ => return Err("unknown_picker_action".into()),
+        if event == "snapshot" {
+            view["rows"] = json!(self.rows);
+            view["tags"] = json!(library::tags(&self.entries));
+        }
+        Ok(view)
     }
-    let count = visible(&m).len() as i64;
-    m.selection = if count > 0 {
-        m.selection.clamp(0, count - 1)
-    } else {
-        -1
-    };
-    Ok(json!(m))
 }
