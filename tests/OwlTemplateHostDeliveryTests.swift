@@ -114,13 +114,6 @@ final class OwlTemplateHostDeliveryTests: XCTestCase {
     let client = HabitsTextClient(); client.appID = "com.apple.TextEdit"
     let delivery = OwlTemplateHostDelivery(controller: controller, client: client, boundApplication: .current)
 
-    let prepared = expectation(description: "prepareForPresentation")
-    delivery.prepareForPresentation { result in
-      XCTAssertEqual(result, .ready)
-      prepared.fulfill()
-    }
-    wait(for: [prepared], timeout: 2)
-
     let first = expectation(description: "first deliver")
     delivery.deliver(.init(text: "结果", cursorOffset: 1)) { outcome in
       XCTAssertEqual(outcome, .notAttempted(.missingHost))
@@ -137,44 +130,19 @@ final class OwlTemplateHostDeliveryTests: XCTestCase {
     XCTAssertEqual(client.text.string, "")
   }
 
-  func testLiveAutomaticPrepareForPresentationFailsSafelyWithoutHostField() throws {
+  func testDelayedNativeHostWaitsForRebindBeforeFallingBackOnce() throws {
     let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
     defer { controller.destroySession() }
-    let client = HabitsTextClient(); client.appID = "com.apple.TextEdit"
-    let source = OwlTemplateHostDelivery.AutomaticSource(
-      originalInput: ";;a",
-      markedRange: NSRange(location: 0, length: 3),
-      markedText: ";;a",
-      isValid: { true }
-    )
-    let delivery = OwlTemplateHostDelivery(
-      controller: controller,
-      client: client,
-      automaticSource: source,
-      boundApplication: .current
-    )
-
-    let prepared = expectation(description: "automatic prepare")
-    delivery.prepareForPresentation { result in
-      XCTAssertEqual(result, .originalNotAttempted(.originalNotPreserved))
-      prepared.fulfill()
-    }
-    wait(for: [prepared], timeout: 2)
-
-    delivery.hostWillDeactivate()
-    delivery.hostDidActivate()
-    delivery.applicationDidActivate(isOriginal: false, isPresentation: false)
-    delivery.applicationDidActivate(isOriginal: true, isPresentation: false)
-    delivery.invalidate()
-    XCTAssertFalse(delivery.isReadyForDelivery())
-
-    let delivered = expectation(description: "deliver after failed prepare")
-    delivery.deliver(.init(text: "正文", cursorOffset: 1)) { outcome in
-      XCTAssertEqual(outcome, .notAttempted(.targetChanged))
-      delivered.fulfill()
-    }
-    wait(for: [delivered], timeout: 2)
-    XCTAssertEqual(client.text.string, "")
+    var pasted: [String] = []
+    let delivery = OwlTemplateHostDelivery(controller: controller, client: nil, boundApplication: .current,
+      environment: .init(hostApp: .init(bundleIdentifier: "com.example.native"),
+        privacy: { .init() }, paste: { pasted.append($0); return true }, pasteSettle: { $0() }))
+    delivery.endImmediateDelivery()
+    for _ in 0..<6 { XCTAssertFalse(delivery.isReadyForDelivery()) }
+    XCTAssertTrue(delivery.isReadyForDelivery())
+    delivery.deliver(.init(text: "正文")) { XCTAssertEqual($0, .confirmed) }
+    delivery.deliver(.init(text: "重复")) { XCTAssertEqual($0, .notAttempted(.targetChanged)) }
+    XCTAssertEqual(pasted, ["正文"])
   }
 
   func testPanelDeliveryToElectronAndWebViewSucceedsViaLosslessPasteFallback() throws {

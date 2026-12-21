@@ -132,18 +132,11 @@ final class OwlTemplateInvocation: ObservableObject {
                    captureContext: @escaping (Set<OwlTemplateEngine.Requirement>) -> OwlTemplateEngine.FrozenContext = { OwlTemplateContextCapture.capture($0) }) {
     self.init(content: content, broker: broker, hostDelivery: nil,
       trailingText: trailingText, intent: intent, isHostReady: { delivery.isReadyForDelivery() },
-      mayRestoreFocus: { delivery.mayRestoreFocus() },
-      presentationTransition: { delivery.presentationTransition(window: $0, active: $1) },
       onFinish: { delivery.invalidate(); onFinish() }, captureContext: captureContext)
     deliver = { delivery.deliver($0, beforeNativeWrite: $1, completion: $2) }
-    if let preparePresentationAsync {
-      self.preparePresentationAsync = preparePresentationAsync
-    } else if prepareAutomaticSource {
-      self.preparePresentationAsync = { completion in
-        broker.capture()
-        delivery.prepareForPresentation(completion: completion)
-      }
-    }
+    // The preedit path supplies clearAndPresent. A retired original-text request fails closed.
+    self.preparePresentationAsync = preparePresentationAsync
+    if prepareAutomaticSource { preparationFailure = .notAttempted(.originalNotPreserved) }
   }
 
   convenience init(content: Content, broker: OwlPanelInsertionBroker, deliver: ((Result) -> OwlTemplateDeliveryOutcome)?,
@@ -243,8 +236,11 @@ final class OwlTemplateInvocation: ObservableObject {
     guard needs else { return }
     let context = parsed.contextRequirements.isEmpty ? OwlTemplateEngine.FrozenContext() : captureContext(parsed.contextRequirements)
     guard refreshBinding() else { return }
-    do { let _: Bool = try core.request("freeze", OwlTemplateEngine.contextFacts(parsed, context: context)) }
-    catch { let _: Bool = core.call("fail") }
+    do {
+      let _: Bool = try core.request("freeze", OwlTemplateEngine.contextFacts(parsed, context: context))
+    } catch {
+      let _: Bool = core.call("fail")
+    }
   }
 
   func evaluate(values: [String: String]) -> OwlTemplateEngine.Evaluation {
@@ -281,9 +277,13 @@ final class OwlTemplateInvocation: ObservableObject {
         }
         presentFill(self)
       }
-      if canPrepare, let prepareAsync { prepareAsync(finish) }
-      else if canPrepare, let prepare { finish(prepare()) }
-      else { finish(.ready) }
+      if canPrepare, let prepareAsync {
+        prepareAsync(finish)
+      } else if canPrepare, let prepare {
+        finish(prepare())
+      } else {
+        finish(.ready)
+      }
     }
   }
 

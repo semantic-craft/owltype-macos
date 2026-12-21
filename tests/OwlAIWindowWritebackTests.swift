@@ -1256,6 +1256,28 @@ extension OwlAIWindowWritebackTests {
     XCTAssertNil(OwlTemplateHostDelivery.classifyFocusedElement(role: kAXButtonRole, subrole: nil))
   }
 
+  func testReboundClientRequiresSameFieldProofAtInsertion() {
+    let host = WritebackHost()
+    let field = OwlTemplateHostDelivery.Field(element: AXUIElementCreateApplication(host.pid), isSecure: false)
+    host.field = field
+    let captured = MockAIWritebackTextInputClient()
+    let rebound = MockAIWritebackTextInputClient()
+    var copies: [String] = []
+    let coordinator = OwlAIWritebackCoordinator(
+      paste: { _, _, _ in XCTFail("unexpected paste"); return false },
+      copyOnly: { copies.append($0); return true },
+      isSecureInputEnabled: { false },
+      activeClientProvider: { _ in
+        host.field = nil
+        return rebound
+      })
+    coordinator.writebackAfterDismiss(text: "answer",
+      context: .typing(client: captured, preedit: "", capturedField: field), hostApp: host.target)
+    XCTAssertTrue(captured.insertedTexts.isEmpty)
+    XCTAssertTrue(rebound.insertedTexts.isEmpty)
+    XCTAssertEqual(copies, ["answer"])
+  }
+
   func testTypingWritebackRebindsLiveClientOnlyWhenAXProvesSameField() {
     let fieldElement = AXUIElementCreateApplication(404)
     let capturedField = OwlTemplateHostDelivery.Field(element: fieldElement, isSecure: false)
