@@ -21,21 +21,18 @@ final class OwlRustEngineTests: XCTestCase {
     super.tearDown()
   }
 
-  func testAppCoreABIRejectsBadRequestsAndPreservesUnicodeRanges() throws {
-    let enabled: Bool = try OwlAppCore.call([
-      "operation": "initial_ascii_mode", "bundle_id": "com.example.Editor",
+  func testAppCoreABIRejectsBadRequestsAndDecodesNull() throws {
+    let enabled: Bool = try OwlAppCore.call(["operation": "initial_ascii_mode", "bundle_id": "com.example.Editor",
       "english_bundle_ids": ["com.example.Editor"], "default_ascii": false
-    ])
+    ] as OwlFields)
     XCTAssertTrue(enabled)
-    let range: [String: Int] = try OwlAppCore.call([
-      "operation": "utf16_range", "text": "中😀e\u{301}", "location": 1, "length": 2
-    ])
-    XCTAssertEqual(range, ["start": 3, "end": 7])
+    let missing: String? = try OwlAppCore.call(.pure, "onboarding_practice_hint", ["has_other_source": false])
+    XCTAssertNil(missing)
     for (request, version, code) in [
       (["operation": "unknown"], UInt32(1), "invalid_request"),
       (["operation": "unknown"], UInt32(2), "abi_mismatch"),
-      (["operation": "utf16_range", "text": "😀", "location": 1, "length": 0], UInt32(1), "invalid_range")
-    ] as [([String: Any], UInt32, String)] {
+      (["operation": "utf16_range", "text": "😀", "location": 1, "length": 0], UInt32(1), "invalid_request")
+    ] as [(OwlFields, UInt32, String)] {
       XCTAssertThrowsError(try OwlAppCore.call(request, version: version) as Bool) { error in
         XCTAssertEqual(error as? OwlAppCore.Failure, .init(code: code))
       }

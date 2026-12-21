@@ -25,7 +25,7 @@ enum OwlResponsesWire {
   /// the full-surface Responses providers; every non-streaming skill client and the plain stream
   /// ask this one question instead of re-deriving provider checks.
   static func dialect(providerID: String, model: String, endpoint: URL?) -> OwlResponsesDialect? {
-    let raw: String? = OwlProviderCore.call("dialect", ["providerID": providerID, "model": model, "host": endpoint?.host ?? ""])
+    let raw: String? = OwlAppCore.required(.provider, "dialect", ["providerID": providerID, "model": model, "host": endpoint?.host ?? ""])
     return raw.flatMap(OwlResponsesDialect.init(rawValue:))
   }
 
@@ -33,7 +33,7 @@ enum OwlResponsesWire {
   /// and bare API base URLs are accepted as well, so existing user data needs no migration pass.
   static func url(from endpoint: URL) -> URL? {
     guard var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else { return nil }
-    components.path = OwlProviderCore.call("responsesPath", ["path": components.path])
+    components.path = OwlAppCore.required(.provider, "responsesPath", ["path": components.path])
     components.query = nil
     components.fragment = nil
     return components.url
@@ -47,9 +47,9 @@ enum OwlResponsesWire {
     jsonObject: Bool = false,
     temperature: Double? = nil
   ) -> [String: Any] {
-    OwlProviderCore.object("responsesBody", ["model": model, "messages": OwlAppCore.payload(messages),
+    OwlAppCore.providerObject("responsesBody", ["model": model, "messages": messages,
       "stream": stream, "dialect": dialect.rawValue,
-      "jsonObject": jsonObject, "temperature": temperature as Any? ?? NSNull()])
+      "jsonObject": jsonObject, "temperature": temperature])
   }
 
   /// Build a complete JSON request from an existing provider endpoint. Keeping auth and endpoint

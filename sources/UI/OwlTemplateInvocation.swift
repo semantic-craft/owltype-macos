@@ -184,11 +184,11 @@ final class OwlTemplateInvocation: ObservableObject {
     }
     let legacyKeys = usesLegacyKeys
     variables = parsed.parameters.map { legacyKeys ? $0.name : $0.key }
-    core = (try? OwlAppSession("invocation", args: ["parsed": OwlAppCore.payload(parsed),
+    core = (try? OwlAppSession("invocation", args: ["parsed": parsed,
       "body": content.body, "legacy": usesLegacyKeys, "trailing": trailingText,
       "preview": intent == .resultPreview,
       "binding": Self.binding(content: content)])) ?? (try! OwlAppSession("invocation", args: [
-        "parsed": OwlAppCore.payload(OwlTemplateEngine.Parsed(diagnostics: [Self.transportFailure])),
+        "parsed": OwlTemplateEngine.Parsed(diagnostics: [Self.transportFailure]),
         "binding": Self.binding(content: content)]))
   }
 
@@ -207,7 +207,7 @@ final class OwlTemplateInvocation: ObservableObject {
   /// Committed library facts are sampled at native boundaries; Rust latches any mismatch.
   @discardableResult
   private func refreshBinding() -> Bool {
-    let valid: Bool = core.call("binding", Self.binding(content: content))
+    let valid: Bool = core.call("binding", input: Self.binding(content: content))
     let invalidated: Bool = core.call("invalidated")
     if invalidated, state != .cancelled(.replaced) {
       state = .cancelled(.replaced)

@@ -60,8 +60,7 @@ enum OwlSchemaSelectionGate {
   ///   consistent); the attempted `preferred` id when it failed (remember it so the idle guard
   ///   backs off instead of retrying every key).
   static func markerAfterAttempt(preferred: String, selected: Bool) -> String? {
-    let result: OwlAppCore.KeyboardSelection = OwlAppCore.required([
-      "operation": "keyboard_schema_marker", "preferred": preferred, "selected": selected])
+    let result: OwlKeyboardCore.KeyboardSelection = OwlAppCore.required(["operation": "keyboard_schema_marker", "preferred": preferred, "selected": selected] as OwlFields)
     return result.schema
   }
 
@@ -78,9 +77,8 @@ enum OwlSchemaSelectionGate {
     case .selectFailed(let schemaID): nativeResult = "failed"; failedSchema = schemaID
     case .noLiveSession, nil: nativeResult = "none"
     }
-    let result: OwlAppCore.KeyboardSelection = OwlAppCore.required([
-      "operation": "keyboard_schema_failure", "requested": requested,
-      "engine_selected": engineSelected, "live_result": nativeResult, "failed_schema": failedSchema])
+    let result: OwlKeyboardCore.KeyboardSelection = OwlAppCore.required(["operation": "keyboard_schema_failure", "requested": requested,
+      "engine_selected": engineSelected, "live_result": nativeResult, "failed_schema": failedSchema] as OwlFields)
     return result.schema
   }
 }

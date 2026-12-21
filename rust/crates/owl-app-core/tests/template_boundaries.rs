@@ -441,6 +441,17 @@ fn recognizer_supports_generalized_prefixes_and_replays_single_prefix_on_miss() 
     );
 }
 
+fn editor_event(event: &str, mut args: Value) -> Result<Value, String> {
+    let mut editor = Session::create("templateEditor", json!({}))?;
+    if let Some(library) = args.get_mut("library") {
+        editor.event("library", json!({"library":library.take()}))?;
+    }
+    if let Some(draft) = args.get_mut("draft") {
+        editor.event("replace", json!({"draft":draft.take()}))?;
+    }
+    editor.event(event, args)
+}
+
 #[test]
 fn editor_trigger_auto_switch_and_save_messages_match_mode() {
     let base_entry = Entry::new(
@@ -450,8 +461,8 @@ fn editor_trigger_auto_switch_and_save_messages_match_mode() {
     );
 
     // Typing a valid automatic trigger auto-switches SearchOnly -> Automatic + Immediate.
-    let edited = template_rule(
-        "editor_edit",
+    let edited = editor_event(
+        "edit",
         json!({"action": "trigger", "draft": base_entry, "text": ";system1"}),
     )
     .unwrap();
@@ -460,7 +471,7 @@ fn editor_trigger_auto_switch_and_save_messages_match_mode() {
     assert_eq!(draft.invocation_mode, Invocation::Automatic);
     assert_eq!(draft.expansion_mode, Expansion::Immediate);
 
-    let saved_auto = template_rule(
+    let saved_auto = editor_event(
         "editor_save",
         json!({"draft": draft, "library": Library::default()}),
     )
@@ -468,8 +479,8 @@ fn editor_trigger_auto_switch_and_save_messages_match_mode() {
     assert_eq!(saved_auto["status"], "已保存，自动展开立即生效。");
 
     // Clearing trigger resets invocation mode to SearchOnly.
-    let cleared = template_rule(
-        "editor_edit",
+    let cleared = editor_event(
+        "edit",
         json!({"action": "trigger", "draft": saved_auto["draft"], "text": ""}),
     )
     .unwrap();
@@ -477,7 +488,7 @@ fn editor_trigger_auto_switch_and_save_messages_match_mode() {
     assert!(cleared_draft.trigger.is_none());
     assert_eq!(cleared_draft.invocation_mode, Invocation::SearchOnly);
 
-    let saved_search = template_rule(
+    let saved_search = editor_event(
         "editor_save",
         json!({"draft": cleared_draft, "library": Library::default()}),
     )
@@ -485,8 +496,8 @@ fn editor_trigger_auto_switch_and_save_messages_match_mode() {
     assert_eq!(saved_search["status"], "已保存。");
 
     // Bare non-symbol trigger stays SearchOnly.
-    let bare = template_rule(
-        "editor_edit",
+    let bare = editor_event(
+        "edit",
         json!({"action": "trigger", "draft": base_entry, "text": "ds-cc"}),
     )
     .unwrap();
@@ -502,7 +513,7 @@ fn editor_trigger_auto_switch_and_save_messages_match_mode() {
         Invocation::Candidate,
         Expansion::DelimiterDrop,
     );
-    let saved_candidate = template_rule(
+    let saved_candidate = editor_event(
         "editor_save",
         json!({"draft": candidate, "library": Library::default()}),
     )
@@ -611,12 +622,19 @@ fn editor_enable_automatic_all_promotes_valid_entries_and_skips_conflicts() {
         ]
     );
 
-    let rpc = template_rule("editor_enable_automatic_all", json!({"library": library})).unwrap();
+    let rpc = editor_event("editor_enable_automatic_all", json!({"library": library})).unwrap();
     assert_eq!(rpc["enabledCount"], 2);
     assert_eq!(rpc["skippedConflictCount"], 3);
     assert_eq!(rpc["skippedInvalidCount"], 2);
     assert!(rpc["status"].as_str().unwrap().contains("2"));
     assert!(rpc["status"].as_str().unwrap().contains("3"));
+}
+
+fn review(data_dir: &str, bytes: &[u8], automatic: bool) -> Session {
+    let (baseline, _) = dispatch_storage(data_dir, "library_load", json!({}), None).unwrap();
+    Session::create("raycastImport", json!({
+        "bytes":bytes, "baseline":baseline, "enableAutomatic":automatic
+    })).unwrap()
 }
 
 #[test]
@@ -651,14 +669,9 @@ fn raycast_import_enables_valid_automatic_triggers_safely() {
     ]))
     .unwrap();
 
-    let (preview, _) = dispatch_storage(
-        data_dir,
-        "import_preview",
-        json!({"bytes": payload}),
-        None,
-    )
-    .unwrap();
-
+    let mut session = review(data_dir, &payload, true);
+    let preview = session.event("snapshot", json!({})).unwrap();
+    let plan = session.event("commit", json!({})).unwrap();
     let rows = preview["rows"].as_array().unwrap();
     assert_eq!(rows[0]["entry"]["invocationMode"], "automatic");
     assert_eq!(rows[0]["entry"]["expansionMode"], "immediate");
@@ -670,43 +683,21 @@ fn raycast_import_enables_valid_automatic_triggers_safely() {
     assert_eq!(rows[5]["entry"]["invocationMode"], "searchOnly");
 
     // Validation and commit succeed with zero prefix errors.
-    let message = template_rule("import_message", json!({"preview": preview})).unwrap();
-    assert!(message["message"].is_null());
-
-    // Toggling automatic off and back on via import_set_automatic is clean and idempotent.
-    let toggled_off = template_rule(
-        "import_set_automatic",
-        json!({"preview": preview, "enabled": false}),
-    )
-    .unwrap();
+    assert!(preview["validationMessage"].is_null());
+    let toggled_off = session.event("automatic", json!({"enabled":false})).unwrap();
     assert_eq!(toggled_off["rows"][0]["entry"]["invocationMode"], "searchOnly");
     assert_eq!(toggled_off["rows"][1]["entry"]["invocationMode"], "searchOnly");
 
-    let toggled_on = template_rule(
-        "import_set_automatic",
-        json!({"preview": toggled_off, "enabled": true}),
-    )
-    .unwrap();
+    let toggled_on = session.event("automatic", json!({"enabled":true})).unwrap();
     assert_eq!(toggled_on["rows"][0]["entry"]["invocationMode"], "automatic");
     assert_eq!(toggled_on["rows"][1]["entry"]["invocationMode"], "automatic");
     assert_eq!(toggled_on["rows"][2]["entry"]["invocationMode"], "searchOnly");
 
     // Changing an automatic row's trigger to a non-automatic keyword downgrades it to SearchOnly.
-    let edited = template_rule(
-        "import_change",
-        json!({"preview": toggled_on, "index": 0, "action": "trigger", "trigger": "mycode"}),
-    )
-    .unwrap();
-    assert_eq!(edited["rows"][0]["entry"]["invocationMode"], "searchOnly");
+    let edited = session.event("trigger", json!({"index":0,"trigger":"mycode"})).unwrap();
+    assert_eq!(edited["row"]["entry"]["invocationMode"], "searchOnly");
 
-    // Explicit opt-out via enableAutomatic=false leaves all entries SearchOnly.
-    let (opt_out, _) = dispatch_storage(
-        data_dir,
-        "import_preview",
-        json!({"bytes": payload, "enableAutomatic": false}),
-        None,
-    )
-    .unwrap();
+    let opt_out = review(data_dir, &payload, false).event("snapshot", json!({})).unwrap();
     assert_eq!(opt_out["rows"][0]["entry"]["invocationMode"], "searchOnly");
     assert_eq!(opt_out["rows"][1]["entry"]["invocationMode"], "searchOnly");
 
@@ -714,7 +705,7 @@ fn raycast_import_enables_valid_automatic_triggers_safely() {
     let (committed, did_commit) = dispatch_storage(
         data_dir,
         "import_commit",
-        json!({"preview": preview}),
+        json!({"plan": plan}),
         None,
     )
     .unwrap();
@@ -733,37 +724,22 @@ fn raycast_trigger_edit_respects_auto_enable_and_selected_conflicts() {
         {"name": "Existing", "text": "existing", "keyword": "/ask"},
     ]))
     .unwrap();
-    let (enabled, _) = dispatch_storage(
-        dir.to_str().unwrap(),
-        "import_preview",
-        json!({"bytes": payload, "enableAutomatic": true}),
-        None,
-    )
-    .unwrap();
+    let mut session = review(dir.to_str().unwrap(), &payload, true);
     let _ = fs::remove_dir_all(dir);
-    let edit = |preview: &Value, trigger| {
-        template_rule(
-            "import_change",
-            json!({"preview": preview, "index": 0, "action": "trigger", "trigger": trigger}),
-        )
-        .unwrap()["rows"][0]["entry"]
-            .clone()
+    let edit = |review: &mut Session, trigger| {
+        review.event("trigger", json!({"index":0,"trigger":trigger})).unwrap()["row"]["entry"].clone()
     };
-    let promoted = edit(&enabled, "/eli5");
+    let promoted = edit(&mut session, "/eli5");
     assert_eq!(promoted["invocationMode"], "automatic");
     assert_eq!(promoted["expansionMode"], "immediate");
-    assert_eq!(edit(&enabled, "/asking")["invocationMode"], "searchOnly");
+    assert_eq!(edit(&mut session, "/asking")["invocationMode"], "searchOnly");
 
-    let disabled = template_rule(
-        "import_set_automatic",
-        json!({"preview": enabled, "enabled": false}),
-    )
-    .unwrap();
-    assert_eq!(edit(&disabled, "/eli5")["invocationMode"], "searchOnly");
+    session.event("automatic", json!({"enabled":false})).unwrap();
+    assert_eq!(edit(&mut session, "/eli5")["invocationMode"], "searchOnly");
 
-    let mut skipped = enabled;
-    skipped["rows"][1]["selected"] = json!(false);
-    assert_eq!(edit(&skipped, "/asking")["invocationMode"], "automatic");
+    session.event("automatic", json!({"enabled":true})).unwrap();
+    session.event("select", json!({"index":1,"selected":false})).unwrap();
+    assert_eq!(edit(&mut session, "/asking")["invocationMode"], "automatic");
 }
 
 #[test]
@@ -773,23 +749,13 @@ fn raycast_trigger_edit_keeps_candidate_mode_when_automatic_is_enabled() {
         {"name": "Candidate", "text": "Body", "keyword": "valid1"},
     ]))
     .unwrap();
-    let (mut preview, _) = dispatch_storage(
-        dir.to_str().unwrap(),
-        "import_preview",
-        json!({"bytes": bytes, "enableAutomatic": true}),
-        None,
-    )
-    .unwrap();
+    let mut session = review(dir.to_str().unwrap(), &bytes, true);
     fs::remove_dir_all(dir).unwrap();
-    preview["rows"][0]["entry"]["invocationMode"] = json!(Invocation::Candidate);
-    let edited = template_rule(
-        "import_change",
-        json!({"preview": preview, "index": 0, "action": "trigger", "trigger": "/new"}),
-    )
-    .unwrap();
-    assert_eq!(edited["rows"][0]["entry"]["trigger"], "/new");
+    session.event("candidate", json!({"index":0,"enabled":true})).unwrap();
+    let edited = session.event("trigger", json!({"index":0,"trigger":"/new"})).unwrap();
+    assert_eq!(edited["row"]["entry"]["trigger"], "/new");
     assert_eq!(
-        edited["rows"][0]["entry"]["invocationMode"],
+        edited["row"]["entry"]["invocationMode"],
         json!(Invocation::Candidate)
     );
 }
@@ -817,17 +783,14 @@ fn raycast_edit_of_automatic_trigger_downgrades_when_it_conflicts_with_baseline(
         {"name": "Explain", "text": "Body", "keyword": "/eli5"},
     ]))
     .unwrap();
-    let (preview, _) =
-        dispatch_storage(data_dir, "import_preview", json!({"bytes": bytes}), None).unwrap();
+    let mut session = review(data_dir, &bytes, true);
+    let preview = session.event("snapshot", json!({})).unwrap();
     assert_eq!(preview["rows"][0]["entry"]["invocationMode"], "automatic");
-    let edited = template_rule(
-        "import_change",
-        json!({"preview": preview, "index": 0, "action": "trigger", "trigger": "/asking"}),
-    )
-    .unwrap();
-    let commit = dispatch_storage(data_dir, "import_commit", json!({"preview": edited}), None);
+    let edited = session.event("trigger", json!({"index":0,"trigger":"/asking"})).unwrap();
+    let plan = session.event("commit", json!({})).unwrap();
+    let commit = dispatch_storage(data_dir, "import_commit", json!({"plan": plan}), None);
     fs::remove_dir_all(dir).unwrap();
-    assert_eq!(edited["rows"][0]["entry"]["invocationMode"], "searchOnly");
+    assert_eq!(edited["row"]["entry"]["invocationMode"], "searchOnly");
     let (committed, did_commit) = commit.unwrap();
     assert!(did_commit);
     let saved: Library = serde_json::from_value(committed).unwrap();
@@ -845,8 +808,8 @@ fn editor_cursor_insertion_and_plaintext_promotion_preserve_utf16_and_guard_lega
     assert!(plain.body_type == BodyType::PlainText);
 
     // 1. Auto-promote PlainText + Standard on dynamic insertion at UTF-16 offset 3 (after "中😀").
-    let dyn_res = template_rule(
-        "editor_edit",
+    let dyn_res = editor_event(
+        "edit",
         json!({
             "action": "dynamic",
             "draft": plain,
@@ -862,8 +825,8 @@ fn editor_cursor_insertion_and_plaintext_promotion_preserve_utf16_and_guard_lega
     assert_eq!(promoted_draft.body, "中😀{clipboard}尾");
 
     // 2. Subsequent insertion on an already-Template entry returns non-promotion status.
-    let temporal_res = template_rule(
-        "editor_edit",
+    let temporal_res = editor_event(
+        "edit",
         json!({
             "action": "temporal",
             "draft": promoted_draft,
@@ -886,8 +849,8 @@ fn editor_cursor_insertion_and_plaintext_promotion_preserve_utf16_and_guard_lega
     );
 
     // 3. PlainText + Standard also auto-promotes on temporal and insert_parameter (with None range).
-    let plain_temporal = template_rule(
-        "editor_edit",
+    let plain_temporal = editor_event(
+        "edit",
         json!({
             "action": "temporal",
             "draft": plain,
@@ -908,8 +871,8 @@ fn editor_cursor_insertion_and_plaintext_promotion_preserve_utf16_and_guard_lega
         "中😀尾{time}".encode_utf16().count()
     );
 
-    let plain_param = template_rule(
-        "editor_edit",
+    let plain_param = editor_event(
+        "edit",
         json!({
             "action": "insert_parameter",
             "draft": plain,
@@ -930,8 +893,8 @@ fn editor_cursor_insertion_and_plaintext_promotion_preserve_utf16_and_guard_lega
 
     // 4. Reject surrogate split and out-of-bounds UTF-16 ranges.
     for bad_range in [json!([2, 0]), json!([1, 1]), json!([99, 0])] {
-        let err = template_rule(
-            "editor_edit",
+        let err = editor_event(
+            "edit",
             json!({
                 "action": "dynamic",
                 "draft": plain,
@@ -950,7 +913,7 @@ fn editor_cursor_insertion_and_plaintext_promotion_preserve_utf16_and_guard_lega
         json!({"action": "temporal", "draft": plain, "kind": "date", "format": "", "offset": ""}),
         json!({"action": "insert_parameter", "draft": plain, "name": "x", "required": true, "defaultValue": Value::Null, "options": ""}),
     ] {
-        let err = template_rule("editor_edit", action).unwrap_err();
+        let err = editor_event("edit", action).unwrap_err();
         assert_eq!(err, "请先明确切换到模板及动态字段语法。");
     }
 }
@@ -981,8 +944,8 @@ fn editor_insert_anonymous_parameter_before_existing_resets_stale_a_and_keeps_na
     ];
 
     // Insert anonymous parameter at offset 0 (before existing {argument}).
-    let edited = template_rule(
-        "editor_edit",
+    let edited = editor_event(
+        "edit",
         json!({
             "action": "insert_parameter",
             "draft": draft,
@@ -1033,8 +996,8 @@ fn editor_insert_anonymous_parameter_before_existing_resets_stale_a_and_keeps_na
 
     // Appending an anonymous parameter at the end preserves existing unshifted a:1.
     let base_from_saved = lib.entries[0].clone();
-    let appended = template_rule(
-        "editor_edit",
+    let appended = editor_event(
+        "edit",
         json!({
             "action": "insert_parameter",
             "draft": base_from_saved,
@@ -1055,8 +1018,8 @@ fn editor_insert_anonymous_parameter_before_existing_resets_stale_a_and_keeps_na
     assert!(appended_draft.parsed(false).diagnostics.is_empty());
 
     // Replacing existing a:1 with {clipboard} resets shifted a:3 cleanly while keeping n:保留.
-    let replaced_a1 = template_rule(
-        "editor_edit",
+    let replaced_a1 = editor_event(
+        "edit",
         json!({
             "action": "dynamic",
             "draft": appended_draft,
@@ -1077,8 +1040,8 @@ fn editor_insert_anonymous_parameter_before_existing_resets_stale_a_and_keeps_na
     assert!(replaced_draft.parsed(false).diagnostics.is_empty());
 
     // Inserting an anonymous parameter inside an existing {argument name="..."} tag is rejected.
-    let inside_tag_err = template_rule(
-        "editor_edit",
+    let inside_tag_err = editor_event(
+        "edit",
         json!({
             "action": "insert_parameter",
             "draft": draft,
@@ -1101,14 +1064,14 @@ fn editor_category_brackets_detection_and_conversion_rules() {
         "你好 [Name] 和 [name] 以及 [e\u{301}] 和 [\u{00e9}]，[收件人 (中文)]，还有 ![图](https://example.com/a.png) [文档](https://example.com) [ref][1] [ ] [x] [X] {argument name=\"[已存在]\"}。\n[1]: https://example.com".into(),
     );
 
-    // 1. Category toggle via editor_edit (and rejection of invalid category).
-    assert!(template_rule(
-        "editor_edit",
+    // 1. Category toggle via edit (and rejection of invalid category).
+    assert!(editor_event(
+        "edit",
         json!({"action": "category", "draft": draft, "category": "invalid"})
     )
     .is_err());
-    let cat = template_rule(
-        "editor_edit",
+    let cat = editor_event(
+        "edit",
         json!({"action": "category", "draft": draft, "category": "prompt"}),
     )
     .unwrap();
@@ -1116,19 +1079,13 @@ fn editor_category_brackets_detection_and_conversion_rules() {
     draft = serde_json::from_value(cat["draft"].clone()).unwrap();
 
     // 2. Bracket detection deduplicates case-insensitively with NFC and honors pending=true.
-    let detected = template_rule(
-        "editor_detect_brackets",
-        json!({"body": draft.body, "pending": false}),
-    )
-    .unwrap();
-    assert_eq!(detected, json!(["Name", "e\u{301}", "收件人 (中文)"]));
+    let detected = editor_event("snapshot", json!({"draft": draft})).unwrap();
+    assert_eq!(detected["brackets"], json!(["Name", "e\u{301}", "收件人 (中文)"]));
 
-    let pending_detected = template_rule(
-        "editor_detect_brackets",
-        json!({"body": draft.body, "pending": true}),
-    )
-    .unwrap();
-    assert_eq!(pending_detected, json!([]));
+    let mut pending = draft.clone();
+    pending.review_state = Some(Review::Pending);
+    let pending = editor_event("snapshot", json!({"draft": pending})).unwrap();
+    assert_eq!(pending["brackets"], json!([]));
 
     // 3. Preserve existing Parameter with matching nfc(&p.key) while converting right-to-left.
     draft.parameters.push(owl_app_core::template::library::Parameter {
@@ -1138,8 +1095,8 @@ fn editor_category_brackets_detection_and_conversion_rules() {
         default_value: Some("默认值".into()),
         options: vec![],
     });
-    let converted = template_rule(
-        "editor_edit",
+    let converted = editor_event(
+        "edit",
         json!({"action": "convert_brackets", "draft": draft}),
     )
     .unwrap();
@@ -1168,8 +1125,8 @@ fn editor_category_brackets_detection_and_conversion_rules() {
         "NoBrackets".into(),
         "仅普通文本 [a](b) [x]".into(),
     );
-    let noop = template_rule(
-        "editor_edit",
+    let noop = editor_event(
+        "edit",
         json!({"action": "convert_brackets", "draft": noop_draft}),
     )
     .unwrap();
@@ -1179,8 +1136,8 @@ fn editor_category_brackets_detection_and_conversion_rules() {
     // 5. Pending review and legacy syntax are rejected on convert_brackets.
     let mut pending = draft.clone();
     pending.review_state = Some(Review::Pending);
-    assert!(template_rule(
-        "editor_edit",
+    assert!(editor_event(
+        "edit",
         json!({"action": "convert_brackets", "draft": pending})
     )
     .is_err());
@@ -1188,8 +1145,8 @@ fn editor_category_brackets_detection_and_conversion_rules() {
     let mut legacy = draft;
     legacy.syntax = owl_app_core::template::library::Syntax::LegacyDoubleBraces;
     assert_eq!(
-        template_rule(
-            "editor_edit",
+        editor_event(
+            "edit",
             json!({"action": "convert_brackets", "draft": legacy})
         )
         .unwrap_err(),
@@ -1204,7 +1161,7 @@ fn editor_starter_pack_installs_valid_entries_and_skips_trigger_conflicts() {
         "50000000-0000-0000-0000-000000000002",
         "50000000-0000-0000-0000-000000000003",
     ];
-    let installed = template_rule(
+    let installed = editor_event(
         "editor_starter_pack",
         json!({"library": Library::default(), "ids": ids}),
     )
@@ -1231,7 +1188,7 @@ fn editor_starter_pack_installs_valid_entries_and_skips_trigger_conflicts() {
         "50000000-0000-0000-0000-000000000012",
         "50000000-0000-0000-0000-000000000013",
     ];
-    let second = template_rule(
+    let second = editor_event(
         "editor_starter_pack",
         json!({"library": lib, "ids": second_ids}),
     )
@@ -1250,7 +1207,7 @@ fn editor_starter_pack_installs_valid_entries_and_skips_trigger_conflicts() {
             Expansion::Immediate,
         )],
     };
-    let partial = template_rule(
+    let partial = editor_event(
         "editor_starter_pack",
         json!({"library": partial_base, "ids": second_ids}),
     )
@@ -1262,7 +1219,7 @@ fn editor_starter_pack_installs_valid_entries_and_skips_trigger_conflicts() {
     assert_eq!(partial_lib.entries.len(), 3);
 
     // Invalid UUID is rejected cleanly.
-    assert!(template_rule(
+    assert!(editor_event(
         "editor_starter_pack",
         json!({
             "library": Library::default(),

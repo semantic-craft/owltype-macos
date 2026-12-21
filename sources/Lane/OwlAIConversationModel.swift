@@ -39,7 +39,7 @@ enum OwlAIConversationState: Equatable {
 final class OwlAIConversationModel {
   private let askAnything: OwlAskAnythingOpening
   private let capturedSelectedText: String?
-  private let core: OwlAITextSession
+  private let core: OwlAppSession
   private var projection: Projection
   private var streamTask: Task<Void, Never>?
   private var providerObserver: NSObjectProtocol?
@@ -83,8 +83,8 @@ final class OwlAIConversationModel {
        askAnything: OwlAskAnythingOpening? = nil) {
     capturedSelectedText = selectedText
     self.askAnything = askAnything ?? OwlAskAnythingModule.shared
-    core = try! OwlAITextSession("conversation", args: ["selectedText": selectedText as Any? ?? NSNull(),
-      "state": OwlAIBusinessCore.json(Self.render(initialState))])
+    core = try! OwlAppSession("conversation", args: ["selectedText": selectedText,
+      "state": Self.render(initialState)])
     projection = core.call("snapshot")
     providerObserver = NotificationCenter.default.addObserver(
       forName: OwlProviderProfileStore.configurationDidChange, object: nil, queue: .main
@@ -102,7 +102,7 @@ final class OwlAIConversationModel {
   func currentReadiness() -> OwlStreamingReadiness { askAnything.readiness() }
 
   func submit(question: String, displayQuestion: String? = nil) {
-    transition("submit", ["question": question, "displayQuestion": displayQuestion as Any? ?? NSNull()])
+    transition("submit", ["question": question, "displayQuestion": displayQuestion])
     if projection.start { start() }
   }
   func regenerate() {
@@ -119,13 +119,13 @@ final class OwlAIConversationModel {
   }
   func newConversation() { cancelTask(); transition("new") }
   private func cancelTask() { streamTask?.cancel(); streamTask = nil }
-  private func transition(_ event: String, _ args: [String: Any] = [:]) {
+  private func transition(_ event: String, _ args: OwlFields = [:]) {
     projection = core.call(event, args)
     if projection.accepted { onStateChange?(state) }
   }
   private func receive(_ event: String, generation: UInt64, open: OwlAskStreamOpen, text: String = "") {
     let attribution = open.searchProviderID.flatMap(OwlProviderCapabilities.searchDisplayName(providerID:))
-    transition(event, ["generation": generation, "text": text, "attribution": attribution as Any? ?? NSNull()])
+    transition(event, ["generation": generation, "text": text, "attribution": attribution])
   }
   /// Task owns only asynchronous effect execution. Every callback is admitted by Rust generation.
   private func start() {

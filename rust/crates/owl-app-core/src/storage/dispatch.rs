@@ -16,8 +16,8 @@ pub fn dispatch_storage(
     let mut host = FilesystemHost::new(PathBuf::from(data_dir), fail_checkpoint);
     let result = if operation.starts_with("user_") {
         user_data::dispatch(&mut host, operation, args)
-    } else if matches!(operation, "import_preview" | "import_commit") {
-        import::dispatch_storage(&mut host, operation, args)
+    } else if operation == "import_commit" {
+        import::commit(&mut host, &args["plan"])
     } else if matches!(
         operation,
         "library_mode" | "library_load" | "library_save" | "library_delete"

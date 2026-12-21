@@ -86,7 +86,7 @@ struct OwlAskSearchResolver {
       guard let apiKey = usableKey(for: profile) else { return nil }
       let base = OwlCloudRouting.resolve(profile: profile)
       // 官方端点用固定的作答型号；代理端点不一定提供它，保留档案型号。
-      let model: String = OwlAIBusinessCore.call("searchModel", ["host": base.endpoint.host ?? "", "model": base.model])
+      let model: String = OwlAppCore.required(.ai, "searchModel", ["host": base.endpoint.host ?? "", "model": base.model])
       let route = OwlAskSearchRoute(
         routing: OwlCloudRouting(
           providerID: base.providerID,
@@ -104,9 +104,9 @@ struct OwlAskSearchResolver {
   /// then the rest in the store's stable order.
   private func candidateProfiles() -> [OwlProviderProfile] {
     let profiles = profilesProvider()
-    let ids: [String] = OwlAIBusinessCore.call("searchCandidates", [
+    let ids: [String] = OwlAppCore.required(.ai, "searchCandidates", [
       "profiles": profiles.map { ["id": $0.id, "providerID": OwlLLMProviderCatalog.inferredProviderID(for: $0)] },
-      "activeID": defaultProfileProvider()?.id as Any? ?? NSNull()])
+      "activeID": defaultProfileProvider()?.id])
     return ids.compactMap { id in profiles.first { $0.id == id } }
   }
 
@@ -116,7 +116,7 @@ struct OwlAskSearchResolver {
   private func usableKey(for profile: OwlProviderProfile) -> String? {
     // `try?` flattens both failure modes into nil: a Keychain throw and a genuinely absent key.
     guard let raw = try? secretProvider(profile.secretName) else { return nil }
-    let key: String = OwlAIBusinessCore.call("trim", ["text": raw])
+    let key: String = OwlAppCore.required(.ai, "trim", ["text": raw])
     return key.isEmpty ? nil : key
   }
 }
@@ -130,7 +130,7 @@ struct OwlAskSearchResolver {
 ///   - 报错：其余状态、未知业务码、5xx 与 `URLError`。未知即顺位会把同一问题额外发送给其他供应商，
 ///     所以这里采取封闭列表；只有可以确认是配置拒绝的错误才允许在首个 delta 前换家。
 enum OwlAskSearchFailover {
-  static func facts(_ error: Error) -> [String: Any] {
+  static func facts(_ error: Error) -> OwlFields {
     var status = 0
     var invalidEndpoint = false
     if let streaming = error as? OwlStreamingError {

@@ -113,7 +113,7 @@ final class OwlAgentDeliveryCoordinator {
     }
   }
 
-  private func probeCandidateTarget() -> (payload: [String: Any], candidateID: UInt64?) {
+  private func probeCandidateTarget() -> (payload: OwlFields, candidateID: UInt64?) {
     switch host.bindFrontmost() {
     case .success(let target):
       let targetID = nextTargetID
@@ -125,7 +125,7 @@ final class OwlAgentDeliveryCoordinator {
           "process_id": target.processIdentifier,
           "application_name": target.applicationName,
           "is_terminated": target.isTerminated
-        ]
+        ] as OwlFields
       ], targetID)
     case .failure(let reason):
       return (["Err": reason.rawValue], nil)
@@ -145,7 +145,7 @@ final class OwlAgentDeliveryCoordinator {
       DispatchQueue.main.async { cancelOnMain() }
     }
 
-    let initialBindProbe: (payload: [String: Any], candidateID: UInt64?)?
+    let initialBindProbe: (payload: OwlFields, candidateID: UInt64?)?
     let front = host.frontmostProcess
     let isAncestor = front.map { host.ancestors(of: client.processID).contains($0) } ?? false
     if activeInvocationID == nil && !isAncestor && !host.isSecureInputEnabled {
@@ -160,15 +160,15 @@ final class OwlAgentDeliveryCoordinator {
     }
     let initialBindPayload = initialBindProbe?.payload ?? ["Err": "no_target"]
 
-    let event: [String: Any] = [
+    let event: OwlFields = [
       "event": "submit_request",
       "request_id": params.requestId,
       "text": params.text,
-      "timeout_ms": params.timeoutMs as Any? ?? NSNull(),
+      "timeout_ms": params.timeoutMs,
       "agent_name": client.agentClient?.name ?? client.helper.name,
       "client_pid": client.processID,
       "ancestors": Array(host.ancestors(of: client.processID)),
-      "frontmost_pid": host.frontmostProcess as Any? ?? NSNull(),
+      "frontmost_pid": host.frontmostProcess,
       "is_secure_input": host.isSecureInputEnabled,
       "initial_bind": initialBindPayload,
       "waiter_id": waiterID
@@ -194,7 +194,7 @@ final class OwlAgentDeliveryCoordinator {
 
   private func handleUserDecision(_ confirmed: Bool, invocationID: UInt64) {
     guard activeInvocationID == invocationID else { return }
-    let rebindProbe: (payload: [String: Any], candidateID: UInt64?)?
+    let rebindProbe: (payload: OwlFields, candidateID: UInt64?)?
     if confirmed && boundTarget == nil && host.frontmostProcess != nil && !host.isSecureInputEnabled {
       rebindProbe = probeCandidateTarget()
     } else {
@@ -211,7 +211,7 @@ final class OwlAgentDeliveryCoordinator {
       "event": "user_decision",
       "invocation_id": invocationID,
       "confirmed": confirmed,
-      "frontmost_pid": host.frontmostProcess as Any? ?? NSNull(),
+      "frontmost_pid": host.frontmostProcess,
       "is_secure_input": host.isSecureInputEnabled,
       "rebind_if_needed": rebindPayload
     ])
@@ -227,7 +227,7 @@ final class OwlAgentDeliveryCoordinator {
 
   private func handlePoll(_ invocationID: UInt64) {
     guard activeInvocationID == invocationID, boundTarget == nil else { return }
-    let bindProbe: (payload: [String: Any], candidateID: UInt64?)?
+    let bindProbe: (payload: OwlFields, candidateID: UInt64?)?
     if !host.isSecureInputEnabled {
       bindProbe = probeCandidateTarget()
     } else {
@@ -243,7 +243,7 @@ final class OwlAgentDeliveryCoordinator {
     dispatch([
       "event": "poll_fired",
       "invocation_id": invocationID,
-      "frontmost_pid": host.frontmostProcess as Any? ?? NSNull(),
+      "frontmost_pid": host.frontmostProcess,
       "bind_result": bindPayload
     ])
   }
@@ -275,7 +275,7 @@ final class OwlAgentDeliveryCoordinator {
     ])
   }
 
-  private func dispatch(_ event: [String: Any]) {
+  private func dispatch(_ event: OwlFields) {
     let nowSecs = UInt64(now().timeIntervalSince1970)
     let actions: [ActionWire] = core.call("transition", [
       "event": event,

@@ -25,7 +25,7 @@ struct OwlSelectionRewrite {
       let message: String?
       let noun: String
     }
-    let core = try! OwlAITextSession("selectionRewrite", args: ["action": action.rawValue])
+    let core = try! OwlAppSession("selectionRewrite", args: ["action": action.rawValue])
     var step: Step = core.call("next")
     while true {
       if let message = step.message { notify(message) }
@@ -35,16 +35,16 @@ struct OwlSelectionRewrite {
         case "generate":
           let result = try await generate(action, text)
           try Task.checkCancellation()
-          var args: [String: Any] = ["generation": step.generation]
+          var args: OwlFields = ["generation": step.generation]
           switch result {
           case .empty: args["kind"] = "empty"
           case let .ready(value): args["kind"] = "ready"; args["text"] = value
-          case let .clarification(task): args["kind"] = "clarification"; args["task"] = OwlAIBusinessCore.json(task)
+          case let .clarification(task): args["kind"] = "clarification"; args["task"] = task
           }
           step = core.call("generated", args)
         case "confirm": step = core.call("confirmed", ["generation": step.generation, "confirmed": confirm(step.text, step.noun)])
         case "deliver":
-          var args: [String: Any] = ["generation": step.generation]
+          var args: OwlFields = ["generation": step.generation]
           switch deliver(step.text) {
           case .inserted: args["kind"] = "inserted"
           case .copiedToClipboard: args["kind"] = "copied"
@@ -66,7 +66,7 @@ struct OwlSelectionRewrite {
     case .polish:
       let rewrites = try await OwlSelectionPolishService.shared.polishSelection(text)
       struct Reply: Decodable { let text: String? }
-      let reply: Reply = OwlAIBusinessCore.call("firstRewrite", ["values": rewrites])
+      let reply: Reply = OwlAppCore.required(.ai, "firstRewrite", ["values": rewrites])
       return reply.text.map(Generation.ready) ?? .empty
     case .promptOptimize, .goalBrief:
       let mode: OwlDraftingMode = action == .goalBrief ? .goalBrief : .promptOptimize

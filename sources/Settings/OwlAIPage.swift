@@ -450,7 +450,7 @@ struct OwlAIPage: View {
   /// 编辑态下把该供应商**当前用的**模型排在最前：预设里写死的那个型号会过时（供应商发新版比我们发版
   /// 快），当前值不在列表里就会给人「只能选回旧型号」的错觉。
   private var curatedModels: [String] {
-    OwlProviderCore.call("curatedModels", ["providerID": providerID, "current": editingProfile?.model ?? ""])
+    OwlAppCore.required(.provider, "curatedModels", ["providerID": providerID, "current": editingProfile?.model ?? ""])
   }
 
   private var availableModels: [String] {
@@ -560,7 +560,7 @@ struct OwlAIPage: View {
           OwlProviderRegistry.isHTTPS(endpoint) else {
       providerStatus = "端点必须是 https"; return
     }
-    let model = OwlProviderCore.call("trim", ["text": providerModel]) as String
+    let model = OwlAppCore.required(.provider, "trim", ["text": providerModel]) as String
     guard !model.isEmpty else { providerStatus = "请先填模型再验证"; return }
     let probedProfile = editingProfile
     guard let key = probeKey(missing: "请先填入 API Key 再验证", endpoint: endpoint) else { return }
@@ -610,7 +610,7 @@ struct OwlAIPage: View {
   }
 
   private func resolvedQwenEndpoint() -> URL? {
-    let value: String? = OwlProviderCore.call("resolvedWorkspace", ["input": qwenWorkspaceInput])
+    let value: String? = OwlAppCore.required(.provider, "resolvedWorkspace", ["input": qwenWorkspaceInput])
     return value.flatMap(URL.init(string:))
   }
 
@@ -680,7 +680,7 @@ struct OwlAIPage: View {
   /// 一键从剪贴板填入 API Key（比 ⌘V / 右键更显眼，绕开菜单快捷键问题）。仍走现有的「添加并设为默认」持久化。
   private func pasteProviderKey() {
     if let s = NSPasteboard.general.string(forType: .string) {
-      providerKeyInput = OwlProviderCore.call("trim", ["text": s])
+      providerKeyInput = OwlAppCore.required(.provider, "trim", ["text": s])
     }
   }
 

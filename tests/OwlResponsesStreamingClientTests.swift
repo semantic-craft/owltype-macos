@@ -750,9 +750,9 @@ extension OwlResponsesWire {
       return body(model: model, messages: messages, stream: stream, dialect: dialect,
         jsonObject: jsonObject, temperature: temperature)
     }
-    return OwlProviderCore.object("responsesBody", ["model": model, "messages": OwlAppCore.payload(messages),
+    return OwlAppCore.providerObject("responsesBody", ["model": model, "messages": messages,
       "stream": stream, "dialect": dialect.rawValue, "webSearch": true,
-      "jsonObject": jsonObject, "temperature": temperature as Any? ?? NSNull()])
+      "jsonObject": jsonObject, "temperature": temperature])
   }
 
   static func request(

@@ -1,16 +1,13 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TisSourceState {
     pub id: String,
-    #[serde(alias = "bundle_id", alias = "bundleID")]
+    #[serde(rename = "bundleID")]
     pub bundle_id: String,
-    #[serde(alias = "localized_name")]
     pub localized_name: String,
-    #[serde(alias = "enable_capable")]
     pub enable_capable: bool,
-    #[serde(alias = "select_capable")]
     pub select_capable: bool,
     pub enabled: bool,
     pub selected: bool,
@@ -248,9 +245,9 @@ pub fn classify_tis_diagnosis(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LsBundleClaim {
     pub path: String,
-    #[serde(default, alias = "teamID")]
     pub team_id: Option<String>,
 }
 

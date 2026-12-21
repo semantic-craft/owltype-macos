@@ -182,7 +182,7 @@ final class OwlSkillsLiveTests: XCTestCase {
 
   func testTranslateSkillTurnsChineseIntoEnglishOnly() async throws {
     let answer = try await streamAnswer(
-      question: OwlAIBusinessCore.call("prompt", ["id": "translationQuestion"]),
+      question: OwlAppCore.required(.ai, "prompt", ["id": "translationQuestion"]),
       selectedText: "本院认为，双方当事人签订的买卖合同系真实意思表示，合法有效。",
       label: "translate")
 
@@ -201,7 +201,7 @@ final class OwlSkillsLiveTests: XCTestCase {
 
   func testResearchAssistSkillReturnsSearchPlan() async throws {
     let answer = try await streamAnswer(
-      question: OwlAIBusinessCore.call("prompt", ["id": "researchAssistQuestion"]),
+      question: OwlAppCore.required(.ai, "prompt", ["id": "researchAssistQuestion"]),
       selectedText: "夫妻共同债务的认定标准",
       label: "research")
 
@@ -653,7 +653,7 @@ final class OwlResponsesPromptEvaluationLiveTests: XCTestCase {
       "research-assist",
       messages: OwlLiveEvalSupport.assembleContext(
         selectedText: "夫妻共同债务的认定标准",
-        question: OwlAIBusinessCore.call("prompt", ["id": "researchAssistQuestion"])
+        question: OwlAppCore.required(.ai, "prompt", ["id": "researchAssistQuestion"])
       )
     ) { response in
       let text = response.text
@@ -691,7 +691,7 @@ final class OwlResponsesPromptEvaluationLiveTests: XCTestCase {
       "translation",
       messages: OwlLiveEvalSupport.assembleContext(
         selectedText: "本院认为，双方当事人签订的买卖合同系真实意思表示，合法有效。",
-        question: OwlAIBusinessCore.call("prompt", ["id": "translationQuestion"])
+        question: OwlAppCore.required(.ai, "prompt", ["id": "translationQuestion"])
       )
     ) { response in
       var failures: [String] = []
@@ -1167,7 +1167,7 @@ final class OwlTriModelSelectionMatrixLiveTests: XCTestCase {
       id: "research-assist", tier: .interactive, temperature: nil, webSearch: false,
       messages: OwlLiveEvalSupport.assembleContext(
         selectedText: "夫妻共同债务的认定标准",
-        question: OwlAIBusinessCore.call("prompt", ["id": "researchAssistQuestion"]))
+        question: OwlAppCore.required(.ai, "prompt", ["id": "researchAssistQuestion"]))
     ) { response in
       response.text.contains("检索")
         && (response.text.contains("关键词") || response.text.contains("检索式"))
@@ -1180,7 +1180,7 @@ final class OwlTriModelSelectionMatrixLiveTests: XCTestCase {
       id: "translation-legal", tier: .interactive, temperature: nil, webSearch: false,
       messages: OwlLiveEvalSupport.assembleContext(
         selectedText: "基于重大误解实施的民事法律行为，行为人有权请求人民法院或者仲裁机构予以撤销。",
-        question: OwlAIBusinessCore.call("prompt", ["id": "translationQuestion"]))
+        question: OwlAppCore.required(.ai, "prompt", ["id": "translationQuestion"]))
     ) { response in
       var failures: [String] = []
       let lowered = response.text.lowercased()

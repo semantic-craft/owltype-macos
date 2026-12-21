@@ -53,7 +53,7 @@ struct OwlTemplateEntry: Identifiable, Codable, Equatable, Sendable {
   }
 
   func duplicated() -> Self {
-    OwlTemplateStore.core("library_duplicate", ["entry": OwlAppCore.payload(self)])
+    OwlAppCore.required(.template, "library_duplicate", ["entry": self])
   }
 
   var executionIssue: String? {
@@ -92,12 +92,6 @@ enum OwlTemplateStore {
     if code == "changed_on_disk" { return OwlTemplateError.changedOnDisk }
     return OwlAutomaticExpansionIndex.ValidationError(coreCode: code) ?? OwlTemplateError.invalid(code)
   }
-  static func core<T: Decodable>(_ operation: String, _ args: [String: Any] = [:]) -> T {
-    OwlAppCore.required(["operation": "template_rule", "rule": operation, "args": args])
-  }
-  static func tryCore<T: Decodable>(_ operation: String, _ args: [String: Any] = [:]) throws -> T {
-    do { return try OwlAppCore.call(["operation": "template_rule", "rule": operation, "args": args]) } catch let failure as OwlAppCore.Failure { throw mapFailure(failure.code) }
-  }
   static func storage(dataDir: URL, checkpointItems: [String] = [],
                       checkpoint: @escaping (String) throws -> Void = { _ in }) -> OwlStorageHost {
     OwlStorageHost(dataDir: dataDir, checkpointItems: checkpointItems, checkpoint: checkpoint,
@@ -116,46 +110,46 @@ enum OwlTemplateStore {
   static func load(dataDir: URL = OwlApp.userDir) throws -> OwlTemplateLibrary {
     try exclusively { try Self.storage(dataDir: dataDir).call("library_load") }
   }
-  static func sorted(_ entries: [OwlTemplateEntry]) -> [OwlTemplateEntry] { core("library_sorted", ["entries": OwlAppCore.payload(entries)]) }
+  static func sorted(_ entries: [OwlTemplateEntry]) -> [OwlTemplateEntry] { OwlAppCore.required(.template, "library_sorted", ["entries": entries]) }
   static func filtered(_ entries: [OwlTemplateEntry], query: String = "", tag: String? = nil, promptOnly: Bool = false) -> [OwlTemplateEntry] {
-    core("library_filtered", ["entries": OwlAppCore.payload(entries), "query": query, "tag": tag as Any? ?? NSNull(), "promptOnly": promptOnly])
+    OwlAppCore.required(.template, "library_filtered", ["entries": entries, "query": query, "tag": tag, "promptOnly": promptOnly])
   }
-  static func searchText(_ entry: OwlTemplateEntry) -> String { core("library_search_text", ["entry": OwlAppCore.payload(entry)]) }
-  static func tags(in entries: [OwlTemplateEntry]) -> [String] { core("library_tags", ["entries": OwlAppCore.payload(entries)]) }
-  static func isValidAutomaticTrigger(_ text: String) -> Bool { core("library_automatic_valid", ["text": text]) }
+  static func searchText(_ entry: OwlTemplateEntry) -> String { OwlAppCore.required(.template, "library_search_text", ["entry": entry]) }
+  static func tags(in entries: [OwlTemplateEntry]) -> [String] { OwlAppCore.required(.template, "library_tags", ["entries": entries]) }
+  static func isValidAutomaticTrigger(_ text: String) -> Bool { OwlAppCore.required(.template, "library_automatic_valid", ["text": text]) }
   static func candidateID(_ text: String) -> UUID? {
     guard text.hasPrefix(candidatePrefix) else { return nil }
     struct Identifier: Decodable { let id: UUID? }
-    let value: Identifier = core("library_candidate_id", ["text": text]); return value.id
+    let value: Identifier = OwlAppCore.required(.template, "library_candidate_id", ["text": text]); return value.id
   }
   static func candidateDisplay(_ text: String) -> String {
     guard candidateID(text) != nil, let end = text.firstIndex(of: "]") else { return text }
     return "📝" + text[text.index(after: end)...]
   }
-  static func renderCandidateProjection(_ library: OwlTemplateLibrary) -> String { core("library_projection", ["library": OwlAppCore.payload(library)]) }
+  static func renderCandidateProjection(_ library: OwlTemplateLibrary) -> String { OwlAppCore.required(.template, "library_projection", ["library": library]) }
   static func resolveCandidate(code: String?, text: String, loadLibrary: () throws -> OwlTemplateLibrary) -> OwlTemplateEntry? {
     guard candidateID(text) != nil, let code, let library = try? loadLibrary() else { return nil }
     struct Resolution: Decodable { let entry: OwlTemplateEntry? }
-    let result: Resolution = core("library_resolve", ["code": code, "text": text, "library": OwlAppCore.payload(library)])
+    let result: Resolution = OwlAppCore.required(.template, "library_resolve", ["code": code, "text": text, "library": library])
     return result.entry
   }
   static func save(_ library: OwlTemplateLibrary, dataDir: URL = OwlApp.userDir, expectedLibrary: OwlTemplateLibrary? = nil, beforeWrite: (String) throws -> Void = { _ in }) throws {
     try withoutActuallyEscaping(beforeWrite) { checkpoint in
       let _: Bool = try Self.storage(dataDir: dataDir, checkpointItems: [fileName], checkpoint: checkpoint).call("library_save",
-        ["library": OwlAppCore.payload(library), "expected": expectedLibrary.map(OwlAppCore.payload) ?? NSNull()])
+        ["library": library, "expected": expectedLibrary])
     }
   }
   static func delete(id: UUID, expected: OwlTemplateLibrary, dataDir: URL = OwlApp.userDir, beforeWrite: (String) throws -> Void = { _ in }) throws -> OwlTemplateLibrary {
     let result: OwlTemplateLibrary = try withoutActuallyEscaping(beforeWrite) { checkpoint in
       try Self.storage(dataDir: dataDir, checkpointItems: [fileName], checkpoint: checkpoint).call("library_delete",
-        ["id": id.uuidString, "expected": OwlAppCore.payload(expected)])
+        ["id": id.uuidString, "expected": expected])
     }
     return result
   }
   static let libraryDidCommit = Notification.Name("OwlTemplateLibraryDidCommit")
   static func notifyCommittedLibrary(dataDir: URL) { NotificationCenter.default.post(name: libraryDidCommit, object: dataDir.standardizedFileURL) }
   static func encoded(_ library: OwlTemplateLibrary) throws -> Data {
-    let bytes: [UInt8] = try tryCore("library_encode", ["library": OwlAppCore.payload(library)])
+    let bytes: [UInt8] = try OwlAppCore.call(.template, "library_encode", ["library": library], mapError: mapFailure)
     return Data(bytes)
   }
 }
@@ -168,7 +162,7 @@ struct OwlTemplateEditorPresentation: Decodable, Equatable {
   let showPreviewSection: Bool
 
   init(entry: OwlTemplateEntry, parsed: OwlTemplateEngine.Parsed) {
-    self = OwlTemplateStore.core("editor_presentation", ["draft": OwlAppCore.payload(entry), "diagnostics": !parsed.diagnostics.isEmpty])
+    self = OwlAppCore.required(.template, "editor_presentation", ["draft": entry, "diagnostics": !parsed.diagnostics.isEmpty])
   }
 }
 

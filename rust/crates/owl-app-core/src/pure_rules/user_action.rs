@@ -1,18 +1,13 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RawKeyEvent {
-    #[serde(alias = "eventType")]
     pub event_type: String, // "keyDown", "flagsChanged", "other"
-    #[serde(alias = "keyCode")]
     pub key_code: u16,
     pub characters: Option<String>,
-    #[serde(alias = "charactersIgnoringModifiers")]
     pub characters_ignoring_modifiers: Option<String>,
-    #[serde(alias = "modifierFlags", alias = "flags")]
     pub modifier_flags: u64,
-    #[serde(alias = "lastModifiers", default)]
     pub last_modifiers: u64,
 }
 
@@ -288,13 +283,6 @@ pub fn classify_user_action(event: &RawKeyEvent) -> UserAction {
         event.modifier_flags,
         event.last_modifiers,
     )
-}
-
-pub fn classify_user_action_value(val: &Value) -> Result<UserAction, String> {
-    let event_val = val.get("event").unwrap_or(val);
-    let event: RawKeyEvent = serde_json::from_value(event_val.clone())
-        .map_err(|e| format!("invalid_event: {}", e))?;
-    Ok(classify_user_action(&event))
 }
 
 #[cfg(test)]

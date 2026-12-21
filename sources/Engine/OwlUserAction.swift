@@ -166,19 +166,15 @@ enum OwlUserActionClassifier {
         case updateLastModifiers = "update_last_modifiers"
       }
     }
-    let wire: WireAction = OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "user_action_classify",
-      "args": [
-        "event": [
-          "event_type": eventType,
-          "key_code": event.keyCode,
-          "characters": event.characters as Any? ?? NSNull(),
-          "characters_ignoring_modifiers": event.charactersIgnoringModifiers as Any? ?? NSNull(),
-          "modifier_flags": event.modifierFlags.rawValue,
-          "last_modifiers": event.lastModifiers.rawValue
-        ]
-      ]
+    let wire: WireAction = OwlAppCore.required(.pure, "user_action_classify", [
+      "event": [
+        "event_type": eventType,
+        "key_code": event.keyCode,
+        "characters": event.characters,
+        "characters_ignoring_modifiers": event.charactersIgnoringModifiers,
+        "modifier_flags": event.modifierFlags.rawValue,
+        "last_modifiers": event.lastModifiers.rawValue
+      ] as OwlFields
     ])
     switch wire.action {
     case "key_down":

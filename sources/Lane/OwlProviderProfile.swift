@@ -54,7 +54,7 @@ enum OwlLLMProviderCatalog {
     "https://dashscope.aliyuncs.com/compatible-mode/v1/responses"
 
   private struct Catalog: Decodable { let presets: [OwlLLMProviderPreset] }
-  private static let catalog: Catalog = OwlProviderCore.call("catalog")
+  private static let catalog: Catalog = OwlAppCore.required(.provider, "catalog")
   static let presets = catalog.presets
 
   static let customID = "custom"
@@ -65,13 +65,13 @@ enum OwlLLMProviderCatalog {
   }
 
   static func inferredProviderID(for profile: OwlProviderProfile?) -> String {
-    OwlProviderCore.call("inferred", ["profile": profile.map(OwlAppCore.payload) ?? NSNull()])
+    OwlAppCore.required(.provider, "inferred", ["profile": profile])
   }
 
   /// The provider id the settings form shows when editing a profile. A retired id is shown as
   /// custom so the form's endpoint stays editable and no dangling preset selection appears.
   static func formProviderID(for profile: OwlProviderProfile) -> String {
-    OwlProviderCore.call("formProvider", ["profile": OwlAppCore.payload(profile)])
+    OwlAppCore.required(.provider, "formProvider", ["profile": profile])
   }
 
   /// Short capability summary displayed on the provider row in AI settings.
@@ -93,11 +93,11 @@ enum OwlLLMProviderCatalog {
 /// 北京地域 Workspace Host，避免把任意用户输入直接插进 URL host。
 enum OwlQwenWorkspace {
   static func normalizedAPIHost(_ rawValue: String) -> String? {
-    OwlProviderCore.call("workspace", ["input": rawValue])
+    OwlAppCore.required(.provider, "workspace", ["input": rawValue])
   }
 
   static func responsesEndpoint(for rawValue: String) -> URL? {
-    let value: String? = OwlProviderCore.call("workspaceEndpoint", ["input": rawValue])
+    let value: String? = OwlAppCore.required(.provider, "workspaceEndpoint", ["input": rawValue])
     return value.flatMap(URL.init(string:))
   }
 
@@ -116,7 +116,7 @@ enum OwlQwenWorkspaceSettings {
   }
 
   static func responsesEndpoint(defaults: UserDefaults = OwlDefaults.standard) -> URL {
-    let value: String = OwlProviderCore.call("storedWorkspaceEndpoint", ["input": apiHost(defaults: defaults)])
+    let value: String = OwlAppCore.required(.provider, "storedWorkspaceEndpoint", ["input": apiHost(defaults: defaults)])
     return URL(string: value)!
   }
 }
@@ -169,16 +169,16 @@ struct OwlProviderProfile: Codable, Identifiable, Equatable, Sendable {
   /// are required; a record missing either is treated as malformed and skipped by the store.
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    let raw: [String: Any] = [
+    let raw: OwlFields = [
       "id": try c.decode(String.self, forKey: .id),
       "endpoint": try c.decode(URL.self, forKey: .endpoint).absoluteString,
-      "displayName": try c.decodeIfPresent(String.self, forKey: .displayName) as Any? ?? NSNull(),
-      "kind": try c.decodeIfPresent(String.self, forKey: .kind) as Any? ?? NSNull(),
-      "model": try c.decodeIfPresent(String.self, forKey: .model) as Any? ?? NSNull(),
-      "providerID": try c.decodeIfPresent(String.self, forKey: .providerID) as Any? ?? NSNull(),
-      "secretName": try c.decodeIfPresent(String.self, forKey: .secretName) as Any? ?? NSNull(),
-      "isDefault": try c.decodeIfPresent(Bool.self, forKey: .isDefault) as Any? ?? NSNull(),
-      "createdAt": {
+      "displayName": try c.decodeIfPresent(String.self, forKey: .displayName),
+      "kind": try c.decodeIfPresent(String.self, forKey: .kind),
+      "model": try c.decodeIfPresent(String.self, forKey: .model),
+      "providerID": try c.decodeIfPresent(String.self, forKey: .providerID),
+      "secretName": try c.decodeIfPresent(String.self, forKey: .secretName),
+      "isDefault": try c.decodeIfPresent(Bool.self, forKey: .isDefault),
+      "createdAt": { () -> Double? in
         if let doubleValue = try? c.decodeIfPresent(Double.self, forKey: .createdAt) { return doubleValue }
         if let stringValue = try? c.decodeIfPresent(String.self, forKey: .createdAt),
            let parsedDate = ISO8601DateFormatter().date(from: stringValue) {
@@ -187,14 +187,14 @@ struct OwlProviderProfile: Codable, Identifiable, Equatable, Sendable {
         if let dateValue = try? c.decodeIfPresent(Date.self, forKey: .createdAt) {
           return dateValue.timeIntervalSinceReferenceDate
         }
-        return NSNull()
+        return nil
       }(),
     ]
     struct Fields: Decodable {
       let id: String; let displayName: String; let kind: OwlProviderKind; let endpoint: URL
       let model: String; let providerID: String?; let secretName: String; let isDefault: Bool; let createdAt: Double
     }
-    let decoded: Fields? = OwlProviderCore.call("profileDefaults", ["profile": raw])
+    let decoded: Fields? = OwlAppCore.required(.provider, "profileDefaults", ["profile": raw])
     guard let value = decoded else { throw OwlAppCore.Failure(code: "malformed_profile") }
     self.init(id: value.id, displayName: value.displayName, kind: value.kind, endpoint: value.endpoint,
       model: value.model, providerID: value.providerID, secretName: value.secretName,
@@ -204,7 +204,7 @@ struct OwlProviderProfile: Codable, Identifiable, Equatable, Sendable {
   /// Secret-name convention: `owltype.provider.<id>.apiKey`. Keeps every profile's key under a
   /// distinct Keychain account so multiple providers coexist.
   static func defaultSecretName(for id: String) -> String {
-    OwlProviderCore.call("secretName", ["id": id])
+    OwlAppCore.required(.provider, "secretName", ["id": id])
   }
 }
 
@@ -317,18 +317,18 @@ enum OwlProviderModelList {
   /// `/chat/completions` for `/models` (covers OpenAI, DeepSeek, and the Gemini `/openai/...`
   /// shim); otherwise append `models` to the endpoint's parent path.
   static func modelsURL(from endpoint: URL) -> URL? {
-    let url: String? = OwlProviderCore.call("modelsURL", ["endpoint": endpoint.absoluteString])
+    let url: String? = OwlAppCore.required(.provider, "modelsURL", ["endpoint": endpoint.absoluteString])
     return url.flatMap(URL.init(string:)) ?? endpoint.deletingLastPathComponent().appendingPathComponent("models")
   }
 
   /// Model ids from an OpenAI `{ "data": [ { "id": … } ] }` payload, in server order, deduped.
   static func parseModelIDs(_ data: Data) -> [String] {
-    OwlProviderCore.call("modelsParse", ["bytes": Array(data)])
+    OwlAppCore.required(.provider, "modelsParse", ["bytes": Array(data)])
   }
 
   /// Curated models first (the always-available fallback), then any fetched ids not already listed.
   static func merged(curated: [String], fetched: [String]) -> [String] {
-    OwlProviderCore.call("modelsMerge", ["values": curated + fetched])
+    OwlAppCore.required(.provider, "modelsMerge", ["values": curated + fetched])
   }
 
   /// GET the provider's model list. Throws on bad URL / transport error / non-200.
@@ -376,7 +376,7 @@ enum OwlProviderConnectivityCheck {
   /// do not carry that old field because their compatibility references do not list it as an
   /// accepted request field.
   static func body(providerID: String, model: String, endpoint: URL? = nil) -> [String: Any] {
-    OwlProviderCore.object("probeBody", ["providerID": providerID, "model": model, "host": endpoint?.host ?? ""])
+    OwlAppCore.providerObject("probeBody", ["providerID": providerID, "model": model, "host": endpoint?.host ?? ""])
   }
 
   static func request(
@@ -405,8 +405,8 @@ enum OwlProviderConnectivityCheck {
   static func outcome(data: Data, response: URLResponse?, latencyMS: Int, apiKey: String = "") -> Outcome {
     struct Result: Decodable { let kind: String; let detail: OwlServerErrorDetail? }
     let http = response as? HTTPURLResponse
-    let result: Result = OwlProviderCore.call("probeOutcome", ["bytes": Array(data),
-      "status": http?.statusCode as Any? ?? NSNull()])
+    let result: Result = OwlAppCore.required(.provider, "probeOutcome", ["bytes": Array(data),
+      "status": http?.statusCode])
     switch result.kind {
     case "ok": return .ok(latencyMS: latencyMS)
     case "rejected": return .rejected(status: http!.statusCode,

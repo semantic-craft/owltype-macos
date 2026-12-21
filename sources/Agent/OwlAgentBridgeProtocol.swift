@@ -134,12 +134,7 @@ enum OwlAgentBridgeProtocol {
     var agentClient: Component?
 
     var invalidField: String? {
-      let helperArg: [String: Any] = ["name": helper.name, "version": helper.version]
-      let clientArg: Any = agentClient.map { ["name": $0.name, "version": $0.version] } ?? NSNull()
-      let result: FieldValidationResult = OwlAppCore.required([
-        "operation": "agent_rule", "rule": "hello_validate_params",
-        "args": ["helper": helperArg, "agentClient": clientArg]
-      ])
+      let result: FieldValidationResult = OwlAppCore.required(.agent, "hello_validate_params", ["helper": helper, "agentClient": agentClient])
       return result.invalidField
     }
   }
@@ -239,16 +234,12 @@ enum OwlAgentBridgeProtocol {
           case invalidField = "invalid_field"
         }
       }
-      let args: [String: Any] = [
+      let args: OwlFields = [
         "request_id": requestId,
         "text": text,
-        "timeout_ms": timeoutMs as Any? ?? NSNull()
+        "timeout_ms": timeoutMs
       ]
-      let result: ValidationResult = OwlAppCore.required([
-        "operation": "agent_rule",
-        "rule": "delivery_validate_params",
-        "args": args
-      ])
+      let result: ValidationResult = OwlAppCore.required(.agent, "delivery_validate_params", args)
       return result.invalidField
     }
   }
@@ -495,14 +486,21 @@ enum OwlJSONValue: Codable, Equatable, Sendable {
     return nil
   }
 
+  // Preserve the bridge distinction between 1 and 1.0 when sending action arguments to Rust.
+  var actionValue: OwlJSONValue {
+    switch self {
+    case .float(let value): return .object(["$float": .float(value)])
+    case .array(let items): return .array(items.map(\.actionValue))
+    case .object(let map): return .object(map.mapValues(\.actionValue))
+    default: return self
+    }
+  }
+
   var foundationValue: Any {
     switch self {
     case .null: return NSNull()
     case .bool(let flag): return flag
-    case .number(let num):
-      if num.rounded() == num, abs(num) < 9.0e15 { return Int64(num) }
-      return num
-    case .float(let num): return ["$float": num]
+    case .number(let num), .float(let num): return NSNumber(value: num)
     case .string(let text): return text
     case .array(let items): return items.map(\.foundationValue)
     case .object(let map): return map.mapValues(\.foundationValue)
@@ -527,10 +525,7 @@ extension OwlAgentBridgeProtocol {
   struct SnapshotParams: Codable, Equatable, Sendable {
     var sections: [SnapshotSection]?
     var invalidField: String? {
-      let result: FieldValidationResult = OwlAppCore.required([
-        "operation": "agent_rule", "rule": "snapshot_resolve_sections",
-        "args": ["sections": sections?.map(\.rawValue) as Any? ?? NSNull()]
-      ])
+      let result: FieldValidationResult = OwlAppCore.required(.agent, "snapshot_resolve_sections", ["sections": sections?.map(\.rawValue)])
       return result.invalidField
     }
   }
@@ -620,10 +615,7 @@ extension OwlAgentBridgeProtocol {
     var limit: Int?
     var query: String?
     var invalidField: String? {
-      let result: FieldValidationResult = OwlAppCore.required([
-        "operation": "agent_rule", "rule": "query_validate_params",
-        "args": ["domain": domain.rawValue, "limit": limit as Any? ?? NSNull(), "query": query as Any? ?? NSNull()]
-      ])
+      let result: FieldValidationResult = OwlAppCore.required(.agent, "query_validate_params", ["domain": domain.rawValue, "limit": limit, "query": query])
       return result.invalidField
     }
   }
@@ -763,10 +755,7 @@ extension OwlAgentBridgeProtocol {
     var action: ActAction
     var params: [String: OwlJSONValue]?
     var invalidField: String? {
-      let result: FieldValidationResult = OwlAppCore.required([
-        "operation": "agent_rule", "rule": "act_validate_params",
-        "args": ["action": action.rawValue, "params": params?.mapValues(\.foundationValue) as Any? ?? NSNull()]
-      ])
+      let result: FieldValidationResult = OwlAppCore.required(.agent, "act_validate_params", ["action": action.rawValue, "params": params?.mapValues(\.actionValue)])
       return result.invalidField
     }
   }

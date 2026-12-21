@@ -233,20 +233,20 @@ final class OwlTemplateHostDelivery {
     guard let value, value.count == 2 else { return nil }
     return NSRange(location: value[0], length: value[1])
   }
-  private static func wireRange(_ value: NSRange?) -> Any {
-    value.map { [$0.location, $0.length] } as Any? ?? NSNull()
+  private static func wireRange(_ value: NSRange?) -> [Int]? {
+    value.map { [$0.location, $0.length] }
   }
-  private func facts(read range: NSRange? = nil, planning: Bool = false) -> [String: Any] {
+  private func facts(read range: NSRange? = nil, planning: Bool = false) -> OwlFields {
     if invalid { return ["rejection": "targetChanged"] }
     let ranges = nativeRangesAllowed()
     let marked = ranges ? nativeMarked() : nil
-    var facts: [String: Any] = ["ranges": ranges, "marked": Self.wireRange(marked),
+    var facts: OwlFields = ["ranges": ranges, "marked": Self.wireRange(marked),
       "selection": Self.wireRange(ranges ? nativeSelection() : nil)]
     let requested = planning ? marked : range
     if ranges, let requested, OwlTemplateCursorPlacement.valid(requested), requested.length <= Self.readLimit,
        let text = nativeText(requested), text.utf16.count == requested.length { facts["text"] = text }
     // AX/text queries can reenter. Always finish with the live binding, after every planning read.
-    facts["rejection"] = (invalid ? OwlTemplateDeliveryOutcome.Reason.targetChanged : liveRejection(immediate: immediate))?.rawValue as Any? ?? NSNull()
+    facts["rejection"] = (invalid ? OwlTemplateDeliveryOutcome.Reason.targetChanged : liveRejection(immediate: immediate))?.rawValue
     facts["revision"] = revision
     return facts
   }
@@ -255,7 +255,7 @@ final class OwlTemplateHostDelivery {
     var observation = range.map { facts(read: $0) } ?? [:]
     let rejection = invalid ? OwlTemplateDeliveryOutcome.Reason.targetChanged : liveRejection(immediate: immediate)
     observation["kind"] = kind
-    observation["rejection"] = rejection?.rawValue as Any? ?? NSNull()
+    observation["rejection"] = rejection?.rawValue
     observation["revision"] = revision
     let effect: Effect = core.call("admit", observation)
     traceEffect("admit_" + kind, effect)
@@ -293,7 +293,7 @@ final class OwlTemplateHostDelivery {
     let awaitingRebind = rejection == nil && !immediate && hostApp?.bundleIdentifier != nil &&
       policyAllowsRanges(forBundleID: hostApp?.bundleIdentifier) &&
       !hasLiveClient(forBundleID: hostApp?.bundleIdentifier)
-    return core.call("ready", ["awaitingRebind": awaitingRebind, "rejection": rejection?.rawValue as Any? ?? NSNull()])
+    return core.call("ready", ["awaitingRebind": awaitingRebind, "rejection": rejection?.rawValue])
   }
 
   func deliver(_ result: OwlTemplateInvocation.Result, beforeNativeWrite: @escaping () -> Bool = { true },
@@ -305,7 +305,7 @@ final class OwlTemplateHostDelivery {
       return
     }
     // Stream UTF-8 scalar chunks: expanded output may exceed the bounded request ABI.
-    let accepted: Bool = core.call("result_begin", ["cursorOffset": result.cursorOffset as Any? ?? NSNull()])
+    let accepted: Bool = core.call("result_begin", ["cursorOffset": result.cursorOffset])
     guard accepted else { completion(.notAttempted(.targetChanged)); return }
     var chunk = String()
     for scalar in result.text.unicodeScalars {
@@ -325,7 +325,7 @@ final class OwlTemplateHostDelivery {
       completion(.notAttempted(reason))
       return
     }
-    let accepted: Bool = core.call("result_begin", ["cursorOffset": NSNull()])
+    let accepted: Bool = core.call("result_begin", ["cursorOffset": nil])
     guard accepted else { completion(.notAttempted(.targetChanged)); return }
     let plan: Effect = core.call("plan", ["revision": 0, "ranges": false])
     traceEffect("paste_plan", plan)

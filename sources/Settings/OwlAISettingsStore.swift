@@ -103,7 +103,7 @@ final class OwlAISettingsStore: @unchecked Sendable {
   // MARK: - Pure cloud helpers
 
   static func canonicalDeepSeekModel(_ raw: String?) -> String {
-    OwlProviderCore.call("canonicalModel", ["model": raw ?? ""])
+    OwlAppCore.required(.provider, "canonicalModel", ["model": raw ?? ""])
   }
 
   private func bool(_ key: String, default defaultValue: Bool) -> Bool {

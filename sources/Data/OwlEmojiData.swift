@@ -55,21 +55,13 @@ enum OwlEmojiData {
 
   /// Items for a fixed (non-recent) category.
   static func items(for category: OwlEmojiCategory) -> [OwlGlyph] {
-    let wire: [WireGlyph] = OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "emoji_category_items",
-      "args": ["category": category.rawValue]
-    ])
+    let wire: [WireGlyph] = OwlAppCore.required(.pure, "emoji_category_items", ["category": category.rawValue])
     return wire.map { OwlGlyph(char: $0.char, keywords: $0.keywords, wide: $0.wide) }
   }
 
   /// Search across every category by char or keyword (case-insensitive).
   static func search(_ query: String) -> [OwlGlyph] {
-    let wire: [WireGlyph] = OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "emoji_search",
-      "args": ["query": query]
-    ])
+    let wire: [WireGlyph] = OwlAppCore.required(.pure, "emoji_search", ["query": query])
     return wire.map { OwlGlyph(char: $0.char, keywords: $0.keywords, wide: $0.wide) }
   }
 }
@@ -88,14 +80,10 @@ enum OwlEmojiRecents {
 
   @discardableResult
   static func push(_ char: String) -> [String] {
-    let list: [String] = OwlAppCore.required([
-      "operation": "pure_rule",
-      "rule": "emoji_push_recent",
-      "args": [
-        "list": current(),
-        "char": char,
-        "cap": cap
-      ]
+    let list: [String] = OwlAppCore.required(.pure, "emoji_push_recent", [
+      "list": current(),
+      "char": char,
+      "cap": cap
     ])
     OwlDefaults.standard.set(list, forKey: key)
     return list

@@ -20,15 +20,15 @@ struct OwlProviderAuthGate: Sendable {
     let profile = profileProvider()
     let routing = OwlCloudRouting.resolve(profile: profile)
     struct Plan: Decodable { let source: String; let missing: String }
-    let plan: Plan = OwlProviderCore.call("authPlan", ["hasProfile": profile != nil,
-      "secretName": routing.secretName as Any? ?? NSNull()])
+    let plan: Plan = OwlAppCore.required(.provider, "authPlan", ["hasProfile": profile != nil,
+      "secretName": routing.secretName])
     let raw: String?
     if plan.source == "profile", let name = routing.secretName {
       raw = try? profileSecretProvider(name)
     } else {
       raw = nil
     }
-    let key: String = OwlProviderCore.call("authKey", ["key": raw ?? ""])
+    let key: String = OwlAppCore.required(.provider, "authKey", ["key": raw ?? ""])
     if key.isEmpty { return plan.missing == "missingKey" ? .missingKey : .unconfigured }
     return .ready(routing: routing, apiKey: key)
   }

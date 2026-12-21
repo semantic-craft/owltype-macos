@@ -16,7 +16,7 @@ enum OwlDraftingMode: String, CaseIterable {
   case promptOptimize = "optimizer"
   case goalBrief
 
-  var systemPrompt: String { OwlAIBusinessCore.call("prompt", ["id": rawValue]) }
+  var systemPrompt: String { OwlAppCore.required(.ai, "prompt", ["id": rawValue]) }
   var temperature: Double { 0.2 }
   var traceName: String { self == .goalBrief ? "goal-brief" : "prompt-optimize" }
 }
@@ -64,7 +64,7 @@ struct OwlStructuredDrafting {
     _ draft: String,
     clarifications: [OwlPromptClarification] = []
   ) async throws -> OwlDraftingOutcome {
-    let admission: OwlAIAdmission = OwlAIBusinessCore.call("admission", ["enabled": cloudEnabled(),
+    let admission: OwlAIAdmission = OwlAppCore.required(.ai, "admission", ["enabled": cloudEnabled(),
       "text": draft, "limit": OwlSelectionPolish.maxSelectionLength, "trimCount": true])
     switch admission.error {
     case "disabled": throw OwlDraftingError.disabled(mode)
@@ -101,15 +101,15 @@ struct OwlStructuredDrafting {
     providerID: String = "",
     temperature: Double
   ) -> OwlDeepSeekChatRequest {
-    OwlAIBusinessCore.call("skillRequest", ["kind": "structured", "systemPrompt": systemPrompt,
-      "draft": draft, "clarifications": OwlAIBusinessCore.json(clarifications),
+    OwlAppCore.required(.ai, "skillRequest", ["kind": "structured", "systemPrompt": systemPrompt,
+      "draft": draft, "clarifications": clarifications,
       "model": model, "providerID": providerID, "temperature": temperature])
   }
 
   /// Model reply -> safe outcome. Degraded JSON never reaches the replacement path.
   nonisolated static func parse(_ raw: String) -> OwlDraftingOutcome {
     struct Outcome: Decodable { let prompt: String?; let questions: [String]? }
-    let outcome: Outcome = OwlAIBusinessCore.call("structuredParse", ["text": raw])
+    let outcome: Outcome = OwlAppCore.required(.ai, "structuredParse", ["text": raw])
     if let prompt = outcome.prompt { return .ready(prompt) }
     return .needsClarification(outcome.questions!)
   }

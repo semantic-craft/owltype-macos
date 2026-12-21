@@ -55,17 +55,14 @@ final class OwlAgentCallLog: @unchecked Sendable {
       replyErrorCode = error.code.name
     }
     lock.withLock {
-      let entry: OwlAgentCallRecord = OwlAppCore.required([
-        "operation": "agent_rule", "rule": "call_record",
-        "args": [
-          "client_name": component.name,
-          "client_version": component.version,
-          "peer_process": client.peerProcess as Any? ?? NSNull(),
-          "method": call.method.rawValue,
-          "reply_status": replyStatus as Any? ?? NSNull(),
-          "reply_error_code": replyErrorCode as Any? ?? NSNull(),
-          "at_iso8601": ISO8601DateFormatter().string(from: at)
-        ]
+      let entry: OwlAgentCallRecord = OwlAppCore.required(.agent, "call_record", [
+        "client_name": component.name,
+        "client_version": component.version,
+        "peer_process": client.peerProcess,
+        "method": call.method.rawValue,
+        "reply_status": replyStatus,
+        "reply_error_code": replyErrorCode,
+        "at_iso8601": ISO8601DateFormatter().string(from: at)
       ])
       let records = [entry] + loadedLocked().prefix(Self.limit - 1)
       cached = records

@@ -46,7 +46,7 @@ enum OwlRustCompatibleResources {
     let models: [OwlRerankModelDescriptor]
   }
 
-  static let catalog: Catalog = OwlAppCore.required(["operation": "resource_catalog"])
+  static let catalog: Catalog = OwlAppCore.required(["operation": "resource_catalog"] as OwlFields)
 
   static var packageVersion: Int { catalog.packageVersion }
   static var configurationVersion: String { catalog.configurationVersion }
@@ -104,5 +104,63 @@ struct OwlRustResourceEnvironment: Sendable {
 
   func activeGeneration() throws -> OwlRustResourceGeneration {
     try store.resolveBundledGeneration()
+  }
+}
+
+// MARK: - Local rerank metadata & runtime status
+
+enum OwlRerankModelKind: String, CaseIterable, Codable, Hashable, Sendable {
+  case keyboard
+  case settled
+}
+
+struct OwlRerankModelDescriptor: Codable, Equatable, Sendable {
+  let kind: OwlRerankModelKind
+  let fileName: String
+  let expectedSize: UInt64
+  let expectedSHA256: String
+  let source: String
+  let version: String
+  let license: String
+
+  static func descriptor(for kind: OwlRerankModelKind) -> Self {
+    OwlRustCompatibleResources.models.first { $0.kind == kind }!
+  }
+
+  var sha256Prefix: String {
+    String(expectedSHA256.prefix(12))
+  }
+
+  func url(sharedSupportURL: URL?) -> URL? {
+    sharedSupportURL?
+      .appendingPathComponent("msime", isDirectory: true)
+      .appendingPathComponent("models", isDirectory: true)
+      .appendingPathComponent(fileName, isDirectory: false)
+  }
+}
+
+struct OwlRerankRuntimeModelStatus: Equatable, Sendable {
+  let state: String
+}
+
+/// Thread-safe latest model state published by the input session that owns the FFI handle.
+final class OwlRerankRuntimeStatusRegistry: @unchecked Sendable {
+  static let shared = OwlRerankRuntimeStatusRegistry()
+
+  let lock = NSLock()
+  var statuses: [OwlRerankModelKind: OwlRerankRuntimeModelStatus] = [:]
+
+  private init() {}
+
+  func update(kind: OwlRerankModelKind, state: String, error _: String?) {
+    lock.lock()
+    statuses[kind] = OwlRerankRuntimeModelStatus(state: state)
+    lock.unlock()
+  }
+
+  func snapshot() -> [OwlRerankModelKind: OwlRerankRuntimeModelStatus] {
+    lock.lock()
+    defer { lock.unlock() }
+    return statuses
   }
 }

@@ -78,13 +78,13 @@ final class OwlAutomaticExpansionRecognizer {
   }
 
   func consume(_ input: Input, bundleID: String?, engine: OwlRustSession, schema: String) -> Step {
-    var facts: [String: Any] = ["valid": engine.isValid, "input": engine.input() as Any? ?? NSNull()]
+    var facts: OwlFields = ["valid": engine.isValid, "input": engine.input()]
     if !isRecognizing, let context = engine.composition() {
       facts["preedit"] = context.preedit
       facts["candidates"] = context.candidates.count
       facts["preview"] = context.commitTextPreview ?? ""
     }
-    var args: [String: Any] = ["owner": owner, "engine": facts, "bundle": bundleID ?? "",
+    var args: OwlFields = ["owner": owner, "engine": facts, "bundle": bundleID ?? "",
       "session": engine.sessionID, "ascii": engine.option(.asciiMode), "schema": schema]
     switch input {
     case .text(let text): args["input"] = "text"; args["text"] = text
@@ -130,7 +130,7 @@ final class OwlAutomaticExpansionInvocationSource: Equatable {
   func isValid(engine: OwlRustSession?, schema: String, bundleID: String?) -> Bool {
     core.call("check_invocation", ["token": token, "live": engine?.isValid == true,
       "session": engine?.sessionID ?? 0, "ascii": engine?.option(.asciiMode) ?? false,
-      "schema": schema, "bundle": bundleID as Any? ?? NSNull()])
+      "schema": schema, "bundle": bundleID])
   }
 
   deinit { let _: Bool = core.call("release_invocation", ["token": token]) }
@@ -170,7 +170,7 @@ final class OwlAutomaticExpansionRuntime {
   }
 
   func binding(for entry: OwlTemplateEntry) -> [String: String] {
-    core.call("entry_binding", ["id": entry.id.uuidString, "entry": OwlAppCore.payload(entry)])
+    core.call("entry_binding", ["id": entry.id.uuidString, "entry": entry])
   }
   static let enabledKey = "OwlAutomaticExpansionEnabled"
   static let disabledBundleIDsKey = "OwlAutomaticExpansionDisabledBundleIDs"
@@ -227,7 +227,7 @@ final class OwlAutomaticExpansionRuntime {
   func publish(entries: [OwlTemplateEntry], enabled: Bool, disabledBundleIDs: Set<String>) throws {
     let next: Snapshot
     do {
-      next = try core.request("publish", ["entries": OwlAppCore.payload(entries), "enabled": enabled,
+      next = try core.request("publish", ["entries": entries, "enabled": enabled,
         "disabled": Array(disabledBundleIDs)])
     } catch let error as OwlAppCore.Failure {
       throw OwlAutomaticExpansionIndex.ValidationError(coreCode: error.code) ?? error

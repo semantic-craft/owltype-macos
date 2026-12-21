@@ -152,9 +152,8 @@ struct OwlClientCapabilityPolicy: Equatable, Sendable {
     Self.lock.lock()
     defer { Self.lock.unlock() }
     if let cached = Self.cache.first(where: { $0.0 == input }) { return cached.1 }
-    let value: OwlClientCapabilities = OwlAppCore.required([
-      "operation": "client_capabilities", "input": OwlAppCore.payload(input)
-    ])
+    let value: OwlClientCapabilities = OwlAppCore.required(["operation": "client_capabilities", "input": input
+    ] as OwlFields)
     // Cache only native fact/value projections; no second business state or invalidation policy.
     if Self.cache.count == 8 { Self.cache.removeFirst() }
     Self.cache.append((input, value))

@@ -70,7 +70,7 @@ final class OwlPromptOptimizeLiveTests: XCTestCase {
     // 取出模型真正吐的那段 content（解析层要处理的就是它）。这里刻意不复用产品的解码器：
     // 目的是看清「原样」，产品解码器挑不挑得动是另一条断言的事。
     struct Parsed: Decodable { let text: String? }
-    let parsed: Parsed = OwlProviderCore.call("completionParse", [
+    let parsed: Parsed = OwlAppCore.required(.provider, "completionParse", [
       "bytes": Array(data), "responses": true, "status": status, "model": model
     ])
     let content = parsed.text ?? ""
