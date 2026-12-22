@@ -32,7 +32,9 @@ targets:
     platform: macOS
     deploymentTarget: "13.0"
     sources:
-      - Sources
+      - path: Sources
+        excludes:
+          - README.md
     info:
       path: Info.plist
       properties:

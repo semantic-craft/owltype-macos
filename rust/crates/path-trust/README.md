@@ -13,3 +13,8 @@ The one list of system symbolic links a storage path may pass through, and the w
 ## 贡献
 
 向本 crate 提交的贡献按「GPL-3.0-only OR MPL-2.0」授权，规则与 `msime-engine` 相同，见 [crates/engine/README.md](https://github.com/metasequoiaime/msime/blob/main/crates/engine/README.md#贡献)。
+
+## Subdirectories & Boundaries
+
+- `src`: [`./src/README.md`](./src/README.md) - Platform system-symlink allowlist validation, component-wise symlink rejection, and Unix hard-link directory trust verification for storage paths.
+
