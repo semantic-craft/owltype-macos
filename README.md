@@ -48,7 +48,7 @@
 
 法墨（Owltype）是一个围绕个人日常打字与 AI 协作习惯打磨的业余开源项目。
 
-项目最初基于 **[RIME / 鼠须管（Squirrel）](https://github.com/rime/squirrel)** 起步；后来看到 **[水杉输入法（Metasequoia IME / `msime`）](https://github.com/metasequoiaime/msime)** 用纯 Rust 重构中文输入引擎与词库体系的设计，深受启发，因此自 `2.1.0` 起在核心输入引擎、SQLite 词库与重排模型上直接复用了水杉的成果，同时在 macOS 前端交互、快捷键与细节手感上保留了自己早期基于 RIME 开发和日常使用中养成的个人习惯，并顺手把平时高频用到的 `/` 命令上屏、提示词片段、云端语音转写和选区润色整合了进来。
+项目最初基于 **[RIME / 鼠须管（Squirrel）](https://github.com/rime/squirrel)** 起步；后来看到 **[水杉输入法（Metasequoia IME / `msime`）](https://github.com/metasequoiaime/msime)** 用纯 Rust 重构中文输入引擎与词库体系的设计，深受启发，因此自 `2.1.0` 起在核心输入引擎、SQLite 词库与重排模型上直接复用了水杉的成果，同时在 macOS 前端交互、快捷键与细节手感上保留了自己早期基于 RIME 开发和日常使用中养成的个人习惯，并顺手把平时高频用到的 `/` 命令上屏、提示词片段和选区润色整合了进来。
 
 > 💡 **如果你想要一款功能更完整、多语种与跨平台支持更全面的主力输入法，非常推荐直接前往下载上游的 [水杉输入法（Metasequoia IME / MSIME-Apple）](https://github.com/metasequoiaime/MSIME-Apple)**；如果你偏爱完整的 RIME 方案定制生态，也推荐直接使用经典的 **[鼠须管（Squirrel）](https://github.com/rime/squirrel)**。法墨更多是服务于作者自身偏好与 AI 工作流习惯的个人探索项目，欢迎感兴趣的朋友下载把玩与交流。
 
@@ -62,10 +62,10 @@
 | --- | --- |
 | 中文聊完需求，接着输入 `/` 命令 | 默认按 `/` 提交当前中文候选、切到英文并输出半角 `/`，直接继续输入命令；也可在设置中改回符号选单。 |
 | 用中文写变量名或技能名 | 半角模式下直接写 `$HOME/bin` 或 `$demo-task`，按逗号或空格接着写中文。需要 `¥` 或 `￥` 时，拼音输入 `rmb` 即可选取。 |
-| 在空组字下快速呼出 AI 写作面板 | 连续键入 `/ai` 或按 `⇧K` 直接呼出 AI 写作与对话面板，而连续输入 `//` 会原样保留斜杠，不误吞路径或注释。 |
+| 在任意输入框快速呼出 AI 写作面板 | 按 `⌃⇧K`（可在设置中自定义）或通过状态菜单直接呼出 AI 写作与对话面板，不拦截裸 `⇧K` 或 `/ai` / `//` 文本输入。 |
 | 在编辑器、终端和聊天窗口之间切换 | 按应用记忆中英文状态，支持配置指定应用默认英文、中文模式下使用英文标点，以及可选的中英自动间距。 |
 | 反复给 Agent 发送同一套提示词结构 | 把长提示词保存为快捷片段，支持参数填空 `{argument}`、默认值、剪贴板 `{clipboard}`、日期时间与光标定位 `{cursor}`，先预览再插入。 |
-| 希望不打开面板直接展开模板 | 开启自动展开后，输入 `;;` 开头的触发词立即展开（或输入大写 `K` + 触发词通过候选确认插入），支持按应用禁用。 |
+| 希望不打开面板直接展开模板 | 开启自动展开后，输入以 1–2 个 `;`、`/`、`\`、`:` 前缀（如 `;;`）开头的触发词立即展开（新建与 Raycast 导入的符号前缀片段默认开启；也可输入大写 `K` + 触发词通过候选确认插入），支持按应用禁用。 |
 | 已经在 Raycast 积累了 Snippets | 支持导入 Raycast JSON，逐项预览、自动转换动态字段并处理重复项与触发词冲突。 |
 | 让本地 Agent 安全调用输入法能力 | 内置受控本地 Agent 桥接与 `owl-agent-mcp`（默认关闭），开启后校验对端签名并提供模板查询与文本预览投递。 |
 
@@ -96,9 +96,9 @@
 
 ### 2. AI 联想、Jev 选词与 AI 写作辅助
 
-- **云端生成式「AI 联想」**：单独开启后，打字停顿（300ms）时结合宿主组字前有界 UTF-16 上文与当前输入码，在候选窗首页末位异步追加带 `[AI]` 徽标的云端联想词条，继续打字时自动取消陈旧请求。
+- **云端生成式「AI 联想」**：单独开启后，打字停顿（120ms）时结合宿主组字前有界 UTF-16 上文与当前输入码，在候选窗首页末位异步追加带 `[AI]` 徽标的云端联想词条，继续打字时自动取消陈旧请求。
 - **判别式「Jev 选词」**：打字停顿后基于上文语义，从当前本地候选列表中智能挑选最匹配词条提权至首位并挂载 `[Jev]` 徽标；严格限定在本地词表集合内选择，零词表外幻觉。
-- **AI 写作面板与双候选多风格润色**：支持通过 `⇧K`、状态菜单或 `/ai` 呼出；内置「润色」（保持原意、更正式、更精简、扩写润色 4 种风格双候选对照，含字数变化徽标与 `[1]`/`[2]` 快捷键一键上屏）与 6 类场景「快捷回复」模板，通过「IMK 直插 → AX 选区写回 → 剪贴板粘贴回退」三级链路可靠写回宿主应用。
+- **AI 写作面板与双候选多风格润色**：支持通过 `⌃⇧K`（可自定义）或状态菜单呼出；内置「润色」（原意保真、精炼书面、得体商务、口语转书面 4 种风格双候选对照，含字数变化徽标与 `[1]`/`[2]` 快捷键一键上屏）与 5 类场景「快捷回复」模板，通过「IMK 直插 → AX 选区写回 → 剪贴板粘贴回退」三级链路可靠写回宿主应用。
 
 ### 3. 选中文字就地处理（划词工具箱）
 
@@ -119,7 +119,7 @@
 
 「AI」设置页收敛为两张清晰卡片，只用普通打字时无需配置任何密钥：
 
-1. **模型供应商（配一个就行）**：内置 **通义千问（Qwen）、豆包（Doubao）、OpenAI、Google Gemini、DeepSeek** 五大核心预设（每行标注 `LLM`、`LLM · 联网搜索` 等能力徽标），同时保留自定义 OpenAI 兼容端点接入与连通性测试。
+1. **模型供应商（配一个就行）**：内置 **阿里云百炼（通义千问 / Qwen）、火山引擎 · 豆包 Seed（Doubao）、OpenAI、Google Gemini、DeepSeek** 五大核心预设（每行标注 `LLM`、`LLM · 联网搜索` 等能力徽标；目录同时内置 MiniMax 推荐模型清单供自定义端点选用），同时保留自定义 OpenAI 兼容端点接入与连通性测试。
 2. **AI 能力与联网搜索**：集中管理候选词智能辅助（AI 联想 / 英文 AI 候选 / Jev 选词）、AI 对话面板以及联网搜索与来源核验策略。
 
 ### 5. 九套学院配色与浮动状态栏
@@ -147,8 +147,8 @@
 | --- | --- | --- |
 | **安装 / 更新输入法** | 将随包 `Owltype.app` 提权安装至 `/Library/Input Methods/Owltype.app`，非阻塞收敛当前 IMK/TIS 会话并按状态引导启用。 | 完整保留 |
 | **修复安装（保留词库与配置）** | 覆盖更新后遇到系统输入法列表未刷新、候选不显示或进程卡死时，重装应用并重新注册 LaunchServices / InputMethodKit 会话。 | 完整保留 |
-| **清空修复（备份数据后重建）** | 先将个人词库、Rime/水杉用户目录与偏好设置完整备份至 `~/Library/Application Support/Owltype-Backups/<时间戳>/`，再清空运行态目录并全新重装。 | 自动备份至 `Owltype-Backups` 后重置 |
-| **彻底卸载** | 从系统移除 `/Library/Input Methods/Owltype.app`、终止残留进程并注销输入源；可选择保留用户数据、备份后清理或直接彻底清理。 | 可选保留 / 备份后清理 / 彻底删除 |
+| **清空修复（清缓存并重注册）** | 停止当前进程并移除杂散副本，清理应用缓存（`Library/Caches`、`Library/HTTPStorages`）、自检失败标记与系统 `IntlDataCache`，重注册并重新激活规范副本（仅当规范安装缺失或损坏时重装）。如需备份并重置个人学习词库，请在输入法设置页执行用户词库重置（自动备份至 `.owl-backup/rust-userdict-reset-<时间戳>`）。 | 完整保留 |
+| **彻底卸载** | 从系统移除 `/Library/Input Methods/Owltype.app`、终止残留进程并注销输入源；可选择保留用户数据，或同时彻底删除个人词库与偏好设置。 | 可选保留 / 彻底删除 |
 
 **安装或升级后暂时打不出字？**
 1. 先确认系统菜单栏输入法图标已切换为「法墨」，并重新打开一次当前打字的目标应用窗口。
@@ -258,3 +258,64 @@
 
 - **[Sparkle](https://github.com/sparkle-project/Sparkle)**（MIT）：macOS 应用内自动更新与签名校验框架。
 - **[rmcp（Model Context Protocol 官方 Rust SDK）](https://github.com/modelcontextprotocol/rust-sdk)**（Apache-2.0）及 Rust 开源社区依赖（详见 [`THIRD-PARTY-CRATES.md`](rust/crates/owl-agent-mcp/THIRD-PARTY-CRATES.md)）：本地 Agent MCP 桥接辅助实现。
+
+---
+
+## System Overview
+
+Owltype (`owltype-macos`) is a macOS InputMethodKit (IMK) input method combining a native Swift/AppKit frontend (`sources/`) with a unified Rust FFI static library (`lib/libowl_msime_ffi.a`, built from `rust/crates/`) and a standalone SwiftUI installer/maintenance app (`installer/`). Keystroke composition, multi-scheme decoding, neural candidate reranking, and application-level business rules execute inside Rust (`msime-engine`, `msime-input-runtime`, `chinese-ime-lm`, `owl-app-core`, `owl-msime-ffi`), while the macOS host handles IMK/AX/TIS integration, floating non-activating UI panels, Keychain-backed cloud AI requests, and a peer-verified local Unix-socket bridge consumed by `owltype-mcp` (`owl-agent-mcp`). Deterministic build orchestration (`Makefile`, `action-install.sh`), local merge gating (`scripts/`), signed DMG/PKG/Sparkle release packaging (`package/`), and self-contained progress tracking (`progress/`) govern repository verification and distribution.
+
+```mermaid
+flowchart LR
+  Host["macOS Host Apps (IMK / AX / TIS)"] <--> Swift["sources/ (Owltype.app Swift Frontend)"]
+  Swift <-- "C ABI (owl_msime_ffi.h / libowl_msime_ffi.a)" --> RustFFI["rust/crates/owl-msime-ffi"]
+  RustFFI --> InputRuntime["msime-input-runtime & msime-engine & chinese-ime-lm"]
+  RustFFI --> AppCore["owl-app-core (AI / Template / Agent / Provider Rules)"]
+  InputRuntime <--> Dicts[("SQLite Dictionaries & User Journal")]
+  Swift <-- "Unix Socket (peer-verified)" --> MCP["owltype-mcp (owl-agent-mcp)"]
+  Swift -. "Opt-in HTTPS (Keychain keys)" .-> CloudAI["Configured LLM / Search Providers"]
+  Installer["installer/ (OwltypeInstaller.app)"] -->|"Atomic Swap & TIS Setup"| Swift
+```
+
+## Local Interface & Invariants
+
+- **Build & release targets**: `[Makefile:all]`, `[Makefile:release]`, `[Makefile:debug]`, `[Makefile:deps]`, `[Makefile:rust-ffi-check]`, `[Makefile:sparkle]`, `[Makefile:owl-seed]`, `[Makefile:copy-owl-seed]`, `[Makefile:notarized-app]`, `[Makefile:package]` (`$(PACKAGE)` / `package/Owltype.pkg`), `[Makefile:release-artifacts]`, `[Makefile:package/generate_keys]`, `[Makefile:package/sign_update]`, `[Makefile:test]`, `[Makefile:release-cohort-check]`, `[Makefile:release-cohort-selftest]`, `[Makefile:bootstrap]`, `[Makefile:setup-dev]`, `[Makefile:clean]`, `[Makefile:clean-sparkle]`, `[Makefile:clean-package]`, `[Makefile:clean-deps]`.
+- **Bootstrap script**: `[action-install.sh:verify_archive]`, `[action-install.sh:verify_tools]`, and `[action-install.sh:OWLTYPE_NO_DOWNLOAD]` download, SHA-256 verify, and extract pinned Sparkle 2.6.2 CLI tools, verify the `Sparkle` gitlink commit, and run `scripts/build-sparkle.py`.
+- **Root invariants**:
+  - `[Makefile:rust-ffi-check]` forces Cargo to re-evaluate the Rust dependency graph on every build rather than trusting an existing `lib/libowl_msime_ffi.a` timestamp.
+  - `[Makefile:release]` enforces `ARCHS=arm64`, `-file-prefix-map`/`-ffile-prefix-map`, `lipo -verify_arch arm64`, `strip -S`, seeded `Contents/SharedSupport/`, `Contents/Helpers/owltype-mcp`, and `scripts/finalize-release-bundle.py`.
+  - `[Makefile:copy-owl-seed]` hard-fails if any of `data/owl-rime/msime/{msime-pinyin,msime-wubi,msime-english,msime-others}.db` is missing/empty or `bin/owltype-mcp` is not executable.
+  - `[Makefile:install]`, `[Makefile:install-debug]`, and `[Makefile:install-release]` unconditionally exit `2` to forbid installing unsigned or ad-hoc builds over `/Library/Input Methods/Owltype.app`.
+  - `[Makefile:test]` seeds the built test host after `build-for-testing`, runs `test-without-building`, and skips the 5 `*LiveTests` suites by default.
+  - `[Makefile:notarized-app]` requires `NOTARY_PROFILE` when `DEV_ID` is set and records bundle inventory externally after signing/stapling; `[Makefile:release-artifacts]` builds and seals `package/make_dmg` before `package/make_archive` binds the Sparkle appcast.
+  - `[action-install.sh:verify_archive]` aborts on missing/corrupt archive when `OWLTYPE_NO_DOWNLOAD=1` and verifies SHA-256 before moving downloads into place.
+- **Root side effects**: `[Makefile:setup-dev]` writes `git config core.hooksPath .githooks`; `[Makefile:release]`/`[Makefile:debug]`/`[Makefile:test]` invoke `xcodebuild`, `rsync`, `codesign`, and `scripts/` builders; `[Makefile:notarized-app]`/`[Makefile:package]`/`[Makefile:release-artifacts]` invoke signing, notarization, DMG/PKG creation, and Sparkle appcast generation; `[Makefile:clean]` removes build outputs and LaunchServices registrations; `[action-install.sh:verify_archive]` performs HTTPS downloads via `curl`, extracts archives into `download/`, and syncs the `Sparkle` git submodule.
+
+## Subdirectories & System Boundaries
+
+- `installer`: [`./installer/README.md`](./installer/README.md) - Standalone SwiftUI installer, privileged system lifecycle driver, and shared atomic bundle-swap, session-restart, and TIS diagnostic components for `Owltype.app`.
+- `package`: [`./package/README.md`](./package/README.md) - Release packaging scripts, Apple signing/notarization adapter, Sparkle appcast generator, Installer UI HTML/plist resources, and double-clickable maintenance launchers for Owltype macOS.
+- `progress`: [`./progress/README.md`](./progress/README.md) - Deterministic HTML progress page rendering, strict self-containment and GitHub-snapshot verification (`progress/progress.py`), and GitHub GraphQL/REST issue/PR snapshot synchronization (`progress/sync.py`).
+- `rust`: [`./rust/README.md`](./rust/README.md) - Core Rust crates (`msime-engine`, `msime-input-runtime`, `chinese-ime-lm`, `msime-client-core`, `msime-path-trust`, `owl-app-core`, `owl-msime-ffi`, `owl-agent-contract`, `owl-agent-mcp`), shared cross-component contracts, and OpenCC fetch/verification scripts.
+- `scripts`: [`./scripts/README.md`](./scripts/README.md) - End-to-end operational tooling for deterministic dependency and resource builds, local verification and performance gating, signed release packaging and distribution, and safe macOS InputMethodKit lifecycle maintenance.
+- `sources`: [`./sources/README.md`](./sources/README.md) - macOS `Owltype.app` Swift/AppKit frontend, `@main` entry point and CLI dispatcher, IMK input controller and runtime, candidate/status/settings UI, Keychain-backed AI lane, dictionary pack store, TIS activation, and local Agent bridge.
+
+## Global Invariants
+
+- **Single unified arm64 Rust ABI & no legacy Rime**: `[Makefile:release]` and `[scripts/check-rust-delivery.py:validate_app]` require all native Mach-O binaries in `Owltype.app` to be `arm64`-only, link the unified Rust staticlib (`libowl_msime_ffi.a`) symbols directly, bundle `Contents/Helpers/owltype-mcp` and the four pinned SQLite databases, and contain zero legacy `librime`/`.gram`/`.yaml`/`.lua` artifacts.
+- **Installed bundle & test isolation**: `[sources/Main.swift:OwlApp.isInstalledInputMethodBundle]` restricts live IMK startup to `/Library/Input Methods` or `~/Library/Input Methods`; `[sources/Main.swift:OwlTestStorage.directory]` and `[sources/Main.swift:OwlDefaults.standard]` isolate unit/UI tests into disposable temporary directories and UUID-scoped `UserDefaults` domains; `[Makefile:install]` blocks ad-hoc installs over the system bundle.
+- **Symlink-safe storage & cross-process dictionary locking**: `[rust/crates/path-trust/src/lib.rs:reject_symlinked_components]` and `[rust/crates/engine/src/access.rs:DictionaryAccess::acquire_with]` enforce symlink/hard-link trust checks and `.msime-dictionary-access.lock` leases across dictionary and user-data roots.
+- **Release cohort & public-source integrity**: `[scripts/release-cohort-state.py:load_validated]`, `[package/apple_tool_adapter:cohort-id]`, `[scripts/check-public-source.sh]`, and `[scripts/finalize-release-bundle.py:main]` enforce fail-closed cohort binding across `.app`/`.pkg`/`.dmg`/appcast artifacts, world-readable bundle files without embedded absolute home-directory paths, pinned Sparkle feed/public keys, absence of `NSMicrophoneUsageDescription` (`[scripts/check-manifest.sh]`), and absence of `com.apple.security.device.audio-input` (`[tests/OwlStaticGuardrailsTests.swift]`).
+- **Fail-closed Agent bridge & privacy boundaries**: `[rust/crates/owl-app-core/src/agent/config.rs:check_access]`, `[rust/crates/owl-app-core/src/agent/domain_ops.rs:act_plan]`, and `[sources/Agent/OwlAgentPeerVerifier.swift:OwlAgentPeerVerifier]` gate local MCP/bridge access behind explicit settings switches, peer code-signature verification, and single-active preview-confirmed text delivery.
+
+## Global Side Effects
+
+- **Local filesystem & SQLite persistence**: `[sources/Main.swift:OwlPrivateStorage]` provisions `0o700`/`0o600` user directories; `[rust/crates/engine/src/user_dictionary/learning_sync/database.rs:merge]` and `msime-engine` mutate local SQLite user journals and staged working dictionaries under cross-process locks; `[installer/Shared/OwlBundleSwap.swift]` and `[package/make_package]` stage and atomically replace `/Library/Input Methods/Owltype.app`.
+- **macOS system services & IPC**: `[sources/Main.swift:OwlApp.main]` registers `IMKServer`, posts `DistributedNotificationCenter` control messages, and dispatches TIS/LaunchServices diagnostics; `sources/Agent/` hosts a local Unix domain socket consumed by `owltype-mcp`; Keychain stores user-configured AI provider credentials (`sources/Lane/`).
+- **Opt-in network & release distribution**: Cloud AI features (`sources/Lane/OwlLLMGateway.swift`) issue HTTPS requests only when explicitly enabled and configured; build/release scripts (`action-install.sh`, `scripts/fetch-*.py`, `package/apple_tool_adapter`, `scripts/owl_distribution.py`, `progress/sync.py`) interact with upstream asset hosts, Apple notarization services, and GitHub/Cloudflare release endpoints.
+
+## System Verification
+
+- Run: `make test`
+- Rust workspace tests: `cargo test --manifest-path rust/Cargo.toml`
+

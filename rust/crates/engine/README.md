@@ -120,3 +120,9 @@ commit: 你好
 ## 贡献
 
 向本 crate（`crates/engine`）和 `crates/path-trust` 提交的贡献，按「GPL-3.0-only OR MPL-2.0」授权：提交 PR 即表示你同意你的改动既可按仓库的 GPL-3.0-only、也可按这两个 crate 的 MPL-2.0 使用。不能接受这一点的话请不要改这两个目录。引入第三方代码或数据时，在上表加一行，把许可证全文放进仓库的 `resources/licenses/` 并复制一份到本 crate 的 `licenses/`（`scripts/test-engine-license.py` 核对两份相同），再接到各平台的声明渠道。流程见 [CONTRIBUTING](https://github.com/metasequoiaime/msime/blob/main/.github/CONTRIBUTING.md)。
+
+## Subdirectories & Boundaries
+
+- `examples`: [`./examples/README.md`](./examples/README.md) - Standalone quickstart binary, real-dictionary integration probes, and per-key latency benchmarks exercising `msime-engine` sessions and candidate generation.
+- `src`: [`./src/README.md`](./src/README.md) - `msime-engine` crate root, foundational runtime and dictionary infrastructure, multi-scheme IME session and lattice decoding subsystems, and integration facades.
+
