@@ -1,3 +1,9 @@
+<a name="2.5.17"></a>
+## 2.5.17 (2026-12-25)
+
+- 新增快捷片段 iCloud 云盘多机副本同步：保持本地 `owl_templates.json`（`formatVersion: 1`）完全向后兼容，以 `0600` 侧边文件 `owl_template_sync_state.json` 记录条目级 LWW 元数据、删除墓碑与设备 ID，在 `~/Library/Mobile Documents/com~apple~CloudDocs/Apps/Owltype/templates/replicas/` 按设备单写副本合并；支持首次同步跨 UUID 精确内容去重、复用 `AutomaticConflictTracker` 的确定性触发词冲突降级、`.icloud` / File Provider 未下载占位识别与 90 天安全墓碑回收、`exposedToAgents` 严格本机隔离、后台串口队列防抖监听与空闲边界热刷新，以及「快捷片段」设置页原生 iCloud 同步开关与状态提示。（#496）
+- Add opt-in iCloud Drive replica sync for Quick Snippets: keep `owl_templates.json` (`formatVersion: 1`) untouched with a private `0600` sidecar `owl_template_sync_state.json` and single-writer per-device replicas under `~/Library/Mobile Documents/com~apple~CloudDocs/Apps/Owltype/templates/replicas/`; implement deterministic Rust LWW + tombstone merging, cross-UUID exact-content deduplication on first sync, conflict projection reusing `AutomaticConflictTracker`, `.icloud` / File Provider `.notDownloaded` placeholder awareness with safe 90-day tombstone GC, machine-local `exposedToAgents` isolation, background serial queue watching with idle-boundary live reload, and a native iCloud sync control strip in Quick Snippets Settings. (#496)
+
 <a name="2.5.16"></a>
 ## 2.5.16 (2026-12-21)
 
