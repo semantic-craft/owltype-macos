@@ -277,19 +277,7 @@ struct OwlApp {
       if runningUnitTests || uiTestSettings {
         print("Owltype test host: skipping IMK/Rime startup.")
       } else {
-        let perfEngine = OwlPerf.mark()
-        delegate.setupEngine()
-        delegate.runtime.start(fullCheck: false)  // maintenance, then the config cache
-        OwlPerf.since(perfEngine, "coldstart.rime")  // heavy: start_maintenance — dict + octagram load
-        // Agent access (#208): listens only while its switch is on; off by default.
-        OwlAgentAccess.shared.start()
-        OwlPerf.since(perfColdStart, "coldstart.total")
-        // Activation belongs to the installer path. Public Sparkle updates are information-only and
-        // send users to the standalone installer, so a plain app launch must not toggle TIS state.
-        if CommandLine.arguments.contains("--activate-once") {
-          NSApp.owlAppDelegate.selfHealActivationIfNeeded()
-        }
-        print("Owltype reporting!")
+        startLiveServices(delegate: delegate, perfColdStart: perfColdStart)
       }
 
       if uiTestSettings {
@@ -304,6 +292,25 @@ struct OwlApp {
       }
     }
     return
+  }
+
+  private static func startLiveServices(delegate: OwlApplicationDelegate, perfColdStart: UInt64) {
+    let perfEngine = OwlPerf.mark()
+    delegate.setupEngine()
+    delegate.runtime.start(fullCheck: false)  // maintenance, then the config cache
+    OwlPerf.since(perfEngine, "coldstart.rime")  // heavy: start_maintenance — dict + octagram load
+    OwlTemplateCloudSync.shared.start {
+      Task { @MainActor in _ = delegate.runtime.refreshTemplateHostPhrases() }
+    }
+    // Agent access (#208): listens only while its switch is on; off by default.
+    OwlAgentAccess.shared.start()
+    OwlPerf.since(perfColdStart, "coldstart.total")
+    // Activation belongs to the installer path. Public Sparkle updates are information-only and
+    // send users to the standalone installer, so a plain app launch must not toggle TIS state.
+    if CommandLine.arguments.contains("--activate-once") {
+      NSApp.owlAppDelegate.selfHealActivationIfNeeded()
+    }
+    print("Owltype reporting!")
   }
 
   static let helpDoc = """
@@ -401,9 +408,9 @@ enum OwlPerf {
   static let log = Logger(subsystem: "im.owltype.inputmethod.Owltype", category: "perf")
   /// Monotonic start mark (nanoseconds).
   static func mark() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
-  /// Log elapsed milliseconds since `t0` under `label`.
-  static func since(_ t0: UInt64, _ label: String) {
-    let ms = Double(DispatchTime.now().uptimeNanoseconds &- t0) / 1_000_000
-    log.info("\(label, privacy: .public): \(ms, format: .fixed(precision: 2), privacy: .public) ms")
+  /// Log elapsed milliseconds since `startMark` under `label`.
+  static func since(_ startMark: UInt64, _ label: String) {
+    let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- startMark) / 1_000_000
+    log.info("\(label, privacy: .public): \(elapsedMs, format: .fixed(precision: 2), privacy: .public) ms")
   }
 }

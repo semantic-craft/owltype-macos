@@ -383,7 +383,7 @@ pub fn dispatch_rule(operation: &str, args: Value) -> Result<Value> {
         _ => Err("unknown_operation".into()),
     }
 }
-pub fn commit<H: Host>(host: &mut H, plan: &Value) -> Result<Value> {
+pub fn commit<H: Host>(host: &mut H, plan: &Value, now_ms: Option<u64>) -> Result<Value> {
     let baseline: Library = decode(plan["baseline"].clone())?;
     let mut next = baseline.clone();
     next.entries
@@ -394,7 +394,7 @@ pub fn commit<H: Host>(host: &mut H, plan: &Value) -> Result<Value> {
             return Err("changed_on_disk".into());
         }
         if !same(&next, &baseline) {
-            tx::save_unlocked(host, &next, None)?;
+            tx::save_unlocked(host, &next, None, now_ms)?;
         }
         Ok(json!(next))
     })
@@ -473,6 +473,19 @@ impl ReviewSession {
         let mut view = json!({});
         match event {
             "snapshot" => view["rows"] = json!(self.preview.rows),
+            "baseline" => {
+                self.preview.baseline = decode(args["baseline"].take())?;
+                self.assessment = self.preview.assessment();
+                for index in self.assessment.duplicates.keys() {
+                    if let Ok(idx) = index.parse::<usize>() {
+                        if let Some(row) = self.preview.rows.get_mut(idx) {
+                            row.selected = false;
+                        }
+                    }
+                }
+                self.assessment = self.preview.assessment();
+                view["rows"] = json!(self.preview.rows);
+            }
             "automatic" => {
                 apply_defaults(
                     &mut self.preview,

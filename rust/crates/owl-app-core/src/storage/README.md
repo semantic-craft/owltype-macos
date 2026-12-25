@@ -5,7 +5,7 @@ This module defines the `Host` JSON-effect abstraction and its Rust-native `File
 
 ## Interface
 - [mod.rs:host] Public submodule declaration exposing `host`.
-- [dispatch.rs:dispatch_storage] `pub fn dispatch_storage(data_dir: &str, operation: &str, args: Value, fail_checkpoint: Option<String>) -> Result<(Value, bool), String>` routing `user_*` to `user_data::dispatch`, `import_commit` to `import::commit`, and `library_mode | library_load | library_save | library_delete` to `transaction::dispatch_storage`, returning the result alongside `host.committed_library()`.
+- [dispatch.rs:dispatch_storage] `pub fn dispatch_storage(data_dir: &str, operation: &str, args: Value, fail_checkpoint: Option<String>) -> Result<(Value, bool), String>` routing `user_*` to `user_data::dispatch`, `import_commit` (with optional `nowMs`) to `import::commit`, `template_sync_reconcile` to `template::sync::dispatch_storage`, and `library_mode | library_load | library_save | library_delete` to `transaction::dispatch_storage`, returning the result alongside `host.committed_library()`.
 - [host.rs:Result] `pub type Result<T> = std::result::Result<T, String>`.
 - [host.rs:Host] `pub trait Host` with `fn effect(&mut self, request: Value) -> Result<Value>`.
 - [host.rs:decode] `pub fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T>` deserializing JSON payloads.
@@ -20,7 +20,7 @@ This module defines the `Host` JSON-effect abstraction and its Rust-native `File
 - [host.rs:FilesystemHost] `pub(crate) struct FilesystemHost` with `FilesystemHost::new`, `FilesystemHost::committed_library`, and `impl Host` supporting `"read"`, `"write"`, `"replace"`, `"remove"`, `"permissions"`, `"path"`, `"sibling"`, `"library_committed"`, `"checkpoint"`, `"user_native_checkpoint"`, `"lock"`, `"unlock"`, `"user_native_kind"`, `"user_native_list"`, `"user_native_exists"`, `"user_native_mkdir"`, `"user_native_copy"`, `"user_native_remove"`, and `"user_native_path"`.
 
 ## Invariants
-- [dispatch.rs:dispatch_storage] Rejects any `operation` not matching `user_*`, `"import_commit"`, or `"library_mode" | "library_load" | "library_save" | "library_delete"` with `"invalid_storage_operation"`.
+- [dispatch.rs:dispatch_storage] Rejects any `operation` not matching `user_*`, `"import_commit"`, `"template_sync_reconcile"`, or `"library_mode" | "library_load" | "library_save" | "library_delete"` with `"invalid_storage_operation"`.
 - [host.rs:FilesystemHost::effect] Rejects unrecognized `operation` values with `"unknown_native_effect"` and fails `"checkpoint"` or `"user_native_checkpoint"` with `"checkpoint_failed"` when `fail_checkpoint.as_deref() == Some(name)`.
 - [host.rs:decode] Maps JSON deserialization errors to `"invalid_payload"`; [host.rs:text] maps non-UTF-8 byte content to `"invalid_utf8"`.
 - [host.rs:locked] Always dispatches `"unlock"` after `action(host)` completes; if `action` fails, returns `Err(e)` without propagating any `"unlock"` error, whereas if `action` succeeds, any `"unlock"` error is propagated.

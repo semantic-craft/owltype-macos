@@ -134,15 +134,17 @@ enum OwlTemplateStore {
     return result.entry
   }
   static func save(_ library: OwlTemplateLibrary, dataDir: URL = OwlApp.userDir, expectedLibrary: OwlTemplateLibrary? = nil, beforeWrite: (String) throws -> Void = { _ in }) throws {
+    let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
     try withoutActuallyEscaping(beforeWrite) { checkpoint in
       let _: Bool = try Self.storage(dataDir: dataDir, checkpointItems: [fileName], checkpoint: checkpoint).call("library_save",
-        ["library": library, "expected": expectedLibrary])
+        ["library": library, "expected": expectedLibrary, "nowMs": nowMs])
     }
   }
   static func delete(id: UUID, expected: OwlTemplateLibrary, dataDir: URL = OwlApp.userDir, beforeWrite: (String) throws -> Void = { _ in }) throws -> OwlTemplateLibrary {
+    let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
     let result: OwlTemplateLibrary = try withoutActuallyEscaping(beforeWrite) { checkpoint in
       try Self.storage(dataDir: dataDir, checkpointItems: [fileName], checkpoint: checkpoint).call("library_delete",
-        ["id": id.uuidString, "expected": expected])
+        ["id": id.uuidString, "expected": expected, "nowMs": nowMs])
     }
     return result
   }

@@ -796,4 +796,153 @@ mod app_ffi_tests {
         assert_eq!(rejected_port["ok"], true);
         assert_eq!(rejected_port["value"], Value::Null);
     }
+
+    // F1: template_rule / sync_merge round-trip & invalid payload rejection.
+    #[test]
+    fn f1_template_rule_sync_merge_round_trip_and_invalid_payload() {
+        let entry = entry_json("11111111-1111-4111-8111-111111111111", "同步片段", &["sync"]);
+        let ok = call(
+            1,
+            &serde_json::to_vec(&json!({
+                "operation": "template_rule",
+                "rule": "sync_merge",
+                "args": {
+                    "localLibrary": {"formatVersion": 1, "entries": [entry]},
+                    "localState": null,
+                    "localLibraryMtimeMs": 1_000,
+                    "deviceId": "550e8400-e29b-41d4-a716-446655440000",
+                    "deviceName": "MacBook Pro",
+                    "nowMs": 2_000,
+                    "ownReplicaRaw": null,
+                    "remoteReplicas": []
+                }
+            }))
+            .unwrap(),
+        );
+        assert_eq!(ok["ok"], true, "{ok}");
+        assert_eq!(ok["value"]["deviceId"], "550E8400-E29B-41D4-A716-446655440000");
+        assert_eq!(ok["value"]["localLibraryChanged"], false);
+        assert_eq!(ok["value"]["localStateChanged"], true);
+        assert_eq!(ok["value"]["replicaShouldWrite"], true);
+        assert_eq!(
+            ok["value"]["replicaFileName"],
+            "550E8400-E29B-41D4-A716-446655440000.json"
+        );
+        assert!(ok["value"]["replicaJson"].as_str().unwrap().ends_with('\n'));
+        assert_eq!(ok["value"]["mergedLibrary"]["entries"].as_array().unwrap().len(), 1);
+
+        let bad_device = call(
+            1,
+            &serde_json::to_vec(&json!({
+                "operation": "template_rule",
+                "rule": "sync_merge",
+                "args": {
+                    "localLibrary": {"formatVersion": 1, "entries": []},
+                    "deviceId": "not-a-uuid",
+                    "deviceName": "Mac",
+                    "nowMs": 2_000
+                }
+            }))
+            .unwrap(),
+        );
+        assert_eq!(bad_device, app_error("invalid_payload"));
+    }
+
+    // F2: storage / template_sync_reconcile round-trip (0600 permissions, committed flag).
+    #[test]
+    fn f2_storage_template_sync_reconcile_round_trip_and_permissions() {
+        let dir = TempDir::new().unwrap();
+        let data_dir = dir.path().to_str().unwrap();
+        let remote_id = "660E8400-E29B-41D4-A716-446655440000";
+        let remote_entry = entry_json("22222222-2222-4222-8222-222222222222", "远端片段", &[]);
+        let remote_replica = json!({
+            "formatVersion": 1,
+            "deviceId": remote_id,
+            "deviceName": "RemoteMac",
+            "exportedAtMs": 3_000,
+            "entries": [{
+                "entry": remote_entry,
+                "updatedAtMs": 3_000,
+                "updatedByDeviceId": remote_id
+            }],
+            "tombstones": []
+        })
+        .to_string();
+
+        let first = call(
+            1,
+            &serde_json::to_vec(&json!({
+                "operation": "storage",
+                "data_dir": data_dir,
+                "storage_op": "template_sync_reconcile",
+                "args": {
+                    "deviceId": "550E8400-E29B-41D4-A716-446655440000",
+                    "deviceName": "LocalMac",
+                    "nowMs": 4_000,
+                    "localLibraryMtimeMs": null,
+                    "replicas": [{
+                        "fileName": format!("{remote_id}.json"),
+                        "rawJson": remote_replica,
+                        "readError": null
+                    }]
+                }
+            }))
+            .unwrap(),
+        );
+        assert_eq!(first["ok"], true, "{first}");
+        assert_eq!(first["committed"], true);
+        assert_eq!(first["value"]["localLibraryChanged"], true);
+        assert_eq!(first["value"]["localStateChanged"], true);
+        assert_eq!(first["value"]["replicaShouldWrite"], true);
+        assert_eq!(first["value"]["summary"]["addedCount"], 1);
+        let own_json = first["value"]["replicaJson"].as_str().unwrap().to_owned();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for name in ["owl_templates.json", "owl_template_sync_state.json"] {
+                let mode = std::fs::metadata(dir.path().join(name))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777;
+                assert_eq!(mode, 0o600, "{name} must have 0600 permissions");
+            }
+        }
+
+        // Second call with converged own + remote replica: committed == false, replicaJson == null.
+        let second = call(
+            1,
+            &serde_json::to_vec(&json!({
+                "operation": "storage",
+                "data_dir": data_dir,
+                "storage_op": "template_sync_reconcile",
+                "args": {
+                    "deviceId": null,
+                    "deviceName": "LocalMac",
+                    "nowMs": 5_000,
+                    "localLibraryMtimeMs": 4_000,
+                    "replicas": [
+                        {
+                            "fileName": "550E8400-E29B-41D4-A716-446655440000.json",
+                            "rawJson": own_json,
+                            "readError": null
+                        },
+                        {
+                            "fileName": format!("{remote_id}.json"),
+                            "rawJson": remote_replica,
+                            "readError": null
+                        }
+                    ]
+                }
+            }))
+            .unwrap(),
+        );
+        assert_eq!(second["ok"], true, "{second}");
+        assert_eq!(second["committed"], false);
+        assert_eq!(second["value"]["localLibraryChanged"], false);
+        assert_eq!(second["value"]["localStateChanged"], false);
+        assert_eq!(second["value"]["replicaShouldWrite"], false);
+        assert!(second["value"]["replicaJson"].is_null());
+    }
 }

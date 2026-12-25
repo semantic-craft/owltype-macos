@@ -72,6 +72,7 @@ struct OwlRaycastImport {
     func changeTrigger(at index: Int, to trigger: String) { change("trigger", at: index, ["trigger": trigger]) }
     func convertToPlainText(at index: Int) { change("plain", at: index) }
     func setAutomatic(_ enabled: Bool) { change("automatic", ["enabled": enabled]) }
+    func updateBaseline(_ baseline: OwlTemplateLibrary) { change("baseline", ["baseline": baseline]) }
 
     fileprivate func plan() throws -> Plan {
       do { return try session.request("commit") } catch let failure as OwlAppCore.Failure {
@@ -87,8 +88,9 @@ struct OwlRaycastImport {
     } catch let failure as OwlAppCore.Failure { throw OwlTemplateStore.mapFailure(failure.code) }
   }
   func commit(_ preview: Preview, checkpoint: @escaping (String) throws -> Void = { _ in }) throws -> OwlTemplateLibrary {
-    try OwlTemplateStore.storage(dataDir: dataDir, checkpointItems: [OwlTemplateStore.fileName], checkpoint: checkpoint)
-      .call("import_commit", ["plan": try preview.plan()])
+    let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
+    return try OwlTemplateStore.storage(dataDir: dataDir, checkpointItems: [OwlTemplateStore.fileName], checkpoint: checkpoint)
+      .call("import_commit", ["plan": try preview.plan(), "nowMs": nowMs])
   }
   static func compatibilityIssues(_ entry: OwlTemplateEntry) -> [OwlTemplateEngine.Diagnostic] {
     OwlAppCore.required(.template, "import_compatibility", ["entry": entry])

@@ -5,6 +5,7 @@ pub mod library;
 pub mod parser;
 mod picker;
 pub mod session;
+pub mod sync;
 pub(crate) mod transaction;
 
 use crate::storage::host::{decode, Result};
@@ -83,6 +84,7 @@ fn stateless_rule(operation: &str, args: Value) -> Result<Value> {
             let text = args["text"].as_str().unwrap_or("");
             Ok(json!(library::automatic_valid(text)))
         }
+        "sync_merge" => sync::dispatch_rule(args),
         _ => Err("unknown_operation".into()),
     }
 }

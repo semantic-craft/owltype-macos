@@ -164,6 +164,7 @@ final class OwlApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandard
     }
     selectionMenuCoordinator?.stop()
     selectionMenuCoordinator = nil
+    OwlTemplateCloudSync.shared.stop()
     stopHotKeyTap()
     statusHUD?.hidePanel()
     owlPanel?.hidePanel()

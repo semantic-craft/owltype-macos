@@ -801,6 +801,20 @@
       "reason": "Native candidate-window layout, inline presentation and HUD appearance; appearance preferences remain native"
     },
     {
+      "path": "sources/Settings/OwlTemplateCloudSync.swift",
+      "role": "adapter",
+      "target": "Swift",
+      "issue": null,
+      "reason": "Native iCloud Drive CloudDocs directory resolution, NSFileCoordinator replica I/O, DispatchSource watcher, UserDefaults toggle and live-reload wiring; Rust template::sync owns LWW + tombstone merge, deduplication, conflict projection and digest rules"
+    },
+    {
+      "path": "sources/Settings/OwlTemplateCloudSyncSection.swift",
+      "role": "native",
+      "target": "Swift",
+      "issue": null,
+      "reason": "Native SwiftUI iCloud sync toggle, status line, sync-now trigger and warning presentation"
+    },
+    {
       "path": "sources/Settings/OwlTemplateEngine.swift",
       "role": "adapter",
       "target": "Swift",
