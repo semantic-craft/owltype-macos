@@ -8,25 +8,17 @@ final class OwlTemplateEditorModel: ObservableObject {
   @Published var library = OwlTemplateLibrary() { didSet { refreshLibrary() } }
   @Published private(set) var entries: [OwlTemplateEntry] = []
   private(set) var tags: [String] = []
-  private var filterArgs: OwlFields = [:]
-  private var indexed: [UUID: OwlTemplateEntry] = [:]
-  var draft: OwlTemplateEntry {
-    get { snapshot.draft }
-    set { apply(session.call("replace", ["draft": newValue])) }
-  }
+  private var filterArgs: OwlFields = [:]; private var indexed: [UUID: OwlTemplateEntry] = [:]
+  var draft: OwlTemplateEntry { get { snapshot.draft } set { apply(session.call("replace", ["draft": newValue])) } }
   var previewValues: [String: String] = [:] { didSet { render() } }
   @Published private(set) var preview = OwlTemplateEngine.Evaluation(previewText: "", diagnostics: [], missingKeys: [])
-  @Published var status = ""
-  @Published var canEdit = true
-  @Published var bodySelection = NSRange(location: 0, length: 0)
-  @Published var pendingCaretLocation: Int?
-  @Published private(set) var automaticEnabled: Bool
-  @Published private(set) var disabledBundleIDs: [String]
+  @Published var status = ""; @Published var canEdit = true
+  @Published var bodySelection = NSRange(location: 0, length: 0); @Published var pendingCaretLocation: Int?
+  @Published private(set) var automaticEnabled: Bool; @Published private(set) var disabledBundleIDs: [String]
   @Published private(set) var migratableAutomaticCount = 0
-  private let defaults: UserDefaults
-  private let automaticRuntime: OwlAutomaticExpansionRuntime
-  let dataDir: URL
-  private let write: (OwlTemplateLibrary, OwlTemplateLibrary) throws -> Void
+  private let defaults: UserDefaults; private let automaticRuntime: OwlAutomaticExpansionRuntime
+  let dataDir: URL; private let write: (OwlTemplateLibrary, OwlTemplateLibrary) throws -> Void
+  private var commitObserver: NSObjectProtocol?; private var isPerformingLocalWrite = false; private var libraryCommitRevision: UInt64 = 0
   init(dataDir: URL = OwlApp.userDir, defaults: UserDefaults = OwlDefaults.standard,
        automaticRuntime: OwlAutomaticExpansionRuntime = .shared, category: OwlTemplateEntry.Category = .general,
        write: ((OwlTemplateLibrary, OwlTemplateLibrary) throws -> Void)? = nil) {
@@ -35,17 +27,39 @@ final class OwlTemplateEditorModel: ObservableObject {
     disabledBundleIDs = defaults.stringArray(forKey: OwlAutomaticExpansionRuntime.disabledBundleIDsKey) ?? []
     self.write = write ?? { try OwlTemplateStore.save($0, dataDir: dataDir, expectedLibrary: $1) }
     let editor = try! OwlAppSession("templateEditor", args: ["category": category.rawValue])
-    session = editor
-    snapshot = editor.call("snapshot")
+    session = editor; snapshot = editor.call("snapshot")
+    let watchedDir = dataDir.standardizedFileURL
+    commitObserver = NotificationCenter.default.addObserver(forName: OwlTemplateStore.libraryDidCommit, object: nil, queue: nil) { [weak self] note in
+      guard let self, let changed = note.object as? URL, changed.standardizedFileURL == watchedDir, !(Thread.isMainThread && self.isPerformingLocalWrite) else { return }
+      DispatchQueue.main.async { [weak self] in self?.handleRemoteLibraryCommit() }
+    }
+  }
+  deinit { if let commitObserver { NotificationCenter.default.removeObserver(commitObserver) } }
+  private func performingLocalWrite<T>(_ action: () throws -> T) rethrows -> T { isPerformingLocalWrite = true; defer { isPerformingLocalWrite = false }; return try action() }
+  private func handleRemoteLibraryCommit() {
+    libraryCommitRevision &+= 1; guard let latest = try? OwlTemplateStore.load(dataDir: dataDir), latest != library else { return }
+    let wasUnsaved = hasUnsavedChanges; let currentDraftID = draft.id
+    let previousSaved = library.entries.first { $0.id == currentDraftID }; let remoteSaved = latest.entries.first { $0.id == currentDraftID }
+    library = latest; canEdit = true
+    if !wasUnsaved {
+      if remoteSaved != previousSaved { if let remoteSaved { select(remoteSaved) } else { newDraft(category: draft.category) } }
+    } else if remoteSaved != previousSaved {
+      status = remoteSaved == nil ? "此条目已在其他设备删除；当前草稿已保留，点击「保存」可重新创建。" : "此条目已从 iCloud 更新；当前草稿已保留，点击「保存」将覆盖为你的修改。"
+    }
   }
   @MainActor
   func loadLibraryForEditing(read: @escaping @Sendable (URL) throws -> OwlTemplateLibrary = { try OwlTemplateStore.load(dataDir: $0) }) async {
     let directory = dataDir
-    let result = await Task.detached(priority: .userInitiated) { Result { try read(directory) } }.value
-    guard !Task.isCancelled else { return }
-    switch result {
-    case .success(let library): self.library = library; canEdit = true; status = ""
-    case .failure(let error): canEdit = false; status = error.localizedDescription
+    while !Task.isCancelled {
+      let revision = libraryCommitRevision
+      let result = await Task.detached(priority: .userInitiated) { Result { try read(directory) } }.value
+      guard !Task.isCancelled else { return }
+      if libraryCommitRevision != revision { continue }
+      switch result {
+      case .success(let library): self.library = library; canEdit = true; status = ""
+      case .failure(let error): canEdit = false; status = error.localizedDescription
+      }
+      return
     }
   }
   func select(_ entry: OwlTemplateEntry) {
@@ -68,14 +82,8 @@ final class OwlTemplateEditorModel: ObservableObject {
     indexed = Dictionary(library.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     refreshEntries()
   }
-  func filter(_ query: String, tag: String?, promptOnly: Bool) {
-    filterArgs = ["query": query, "tag": tag, "promptOnly": promptOnly]
-    refreshEntries()
-  }
-  private func refreshEntries() {
-    let ids: [UUID] = session.call("filter", filterArgs)
-    entries = ids.compactMap { indexed[$0] }
-  }
+  func filter(_ query: String, tag: String?, promptOnly: Bool) { filterArgs = ["query": query, "tag": tag, "promptOnly": promptOnly]; refreshEntries() }
+  private func refreshEntries() { let ids: [UUID] = session.call("filter", filterArgs); entries = ids.compactMap { indexed[$0] } }
   @discardableResult func enableAutomaticAll() -> Bool {
     guard canEdit else { return false }
     struct Result: Decodable { let library: OwlTemplateLibrary; let enabledCount: Int; let status: String }
@@ -83,7 +91,7 @@ final class OwlTemplateEditorModel: ObservableObject {
       let result: Result = try session.request("editor_enable_automatic_all")
       let syncDraft = !hasUnsavedChanges
       if result.enabledCount > 0 {
-        try write(result.library, library); library = result.library
+        try performingLocalWrite { try write(result.library, library) }; library = result.library
         if syncDraft, let updated = indexed[draft.id] { apply(session.call("select", ["id": updated.id.uuidString])) }
         reloadAutomaticConfiguration()
       }
@@ -96,7 +104,7 @@ final class OwlTemplateEditorModel: ObservableObject {
     do {
       let result: Result = try session.request("editor_starter_pack", ["ids": [UUID().uuidString, UUID().uuidString, UUID().uuidString]])
       if result.addedCount > 0 {
-        try write(result.library, library); library = result.library
+        try performingLocalWrite { try write(result.library, library) }; library = result.library
         if let firstId = result.firstId, let entry = library.entries.first(where: { $0.id == firstId }) { select(entry) }
         reloadAutomaticConfiguration()
       }
@@ -133,12 +141,9 @@ final class OwlTemplateEditorModel: ObservableObject {
   }
   private func apply(_ next: OwlEditorSnapshot) {
     let reset = draft.id != next.draft.id || parsed.initialValues != next.parsed.initialValues
-    snapshot = next
-    if reset { previewValues = parsed.initialValues } else { render() }
+    snapshot = next; if reset { previewValues = parsed.initialValues } else { render() }
   }
-  private func render() {
-    preview = snapshot.render(session, values: previewValues)
-  }
+  private func render() { preview = snapshot.render(session, values: previewValues) }
   private func mergedRange(_ base: OwlFields, at range: NSRange?) -> OwlFields {
     guard let range, range.location != NSNotFound, range.length != NSNotFound else { return base }
     var args = base; args["range"] = [range.location, range.length]; return args
@@ -156,27 +161,25 @@ final class OwlTemplateEditorModel: ObservableObject {
   }
   func delete(_ entry: OwlTemplateEntry) -> Bool {
     do {
-      library = try OwlTemplateStore.delete(id: entry.id, expected: library, dataDir: dataDir)
+      library = try performingLocalWrite { try OwlTemplateStore.delete(id: entry.id, expected: library, dataDir: dataDir) }
       if draft.id == entry.id { newDraft(category: entry.category) }; status = "已删除。"; return true
     } catch { status = OwlTemplateStore.message(error); return false }
   }
   func importRaycast(_ preview: OwlRaycastImport.Preview) throws {
-    library = try OwlRaycastImport(dataDir: dataDir).commit(preview)
+    library = try performingLocalWrite { try OwlRaycastImport(dataDir: dataDir).commit(preview) }
     let review = preview.assessment
     if let first = review.selectedIndices.first, let entry = preview.rows[first].entry { select(entry) }
     status = review.status
   }
   @discardableResult func enableReviewedDraft() -> Bool { edit("enable") }
   func convertReviewedDraftToPlainText() { edit("plain") }
-  func diagnosticMessage(_ diagnostic: OwlTemplateEngine.Diagnostic) -> String {
-    snapshot.diagnosticOverrides[diagnostic.message] ?? diagnostic.message
-  }
+  func diagnosticMessage(_ diagnostic: OwlTemplateEngine.Diagnostic) -> String { snapshot.diagnosticOverrides[diagnostic.message] ?? diagnostic.message }
   func save() -> Bool {
     guard canEdit else { return false }
     struct Result: Decodable { let draft: OwlTemplateEntry; let library: OwlTemplateLibrary; let status: String }
     do {
       let result: Result = try session.request("editor_save")
-      try write(result.library, library); library = result.library; draft = result.draft; status = result.status; return true
+      try performingLocalWrite { try write(result.library, library) }; library = result.library; draft = result.draft; status = result.status; return true
     } catch { status = OwlTemplateStore.message(error); return false }
   }
 }
@@ -185,9 +188,8 @@ private enum OwlTemplateLegacyInsertion {
 }
 struct OwlTemplatePage: View {
   let palette: OwlCandidatePalette; let theme: OwlCandidateTheme; let reduceTransparency: Bool
-  @State private var promptOnly = false
-  var onTemplatesChanged: (() -> Void)?
-  @StateObject private var model: OwlTemplateEditorModel
+  @State private var promptOnly = false; var onTemplatesChanged: (() -> Void)?
+  private let cloudSync: OwlTemplateCloudSync; @StateObject private var model: OwlTemplateEditorModel
   @State private var hasLoadedLibrary = false; @State private var search = ""; @State private var selectedTag: String?
   @State private var disabledBundleIDInput = ""; @State private var filePanelHost = OwlTemplateFilePanelHost()
   @State private var importPreview: OwlRaycastImport.Preview?; @State private var deletion: OwlTemplateEntry?
@@ -197,15 +199,15 @@ struct OwlTemplatePage: View {
   @State private var showAdvanced = false; @State private var diagnosticSelection: NSRange?
   init(palette: OwlCandidatePalette, theme: OwlCandidateTheme = OwlCandidatePanelSettings.live.currentSkin().theme,
        reduceTransparency: Bool = false, promptOnly: Bool = false, dataDir: URL = OwlApp.userDir,
-       defaults: UserDefaults = OwlDefaults.standard, onTemplatesChanged: (() -> Void)? = nil) {
-    self.palette = palette; self.theme = theme; self.reduceTransparency = reduceTransparency
+       defaults: UserDefaults = OwlDefaults.standard, cloudSync: OwlTemplateCloudSync = .shared, onTemplatesChanged: (() -> Void)? = nil) {
+    self.palette = palette; self.theme = theme; self.reduceTransparency = reduceTransparency; self.cloudSync = cloudSync
     _promptOnly = State(initialValue: promptOnly); self.onTemplatesChanged = onTemplatesChanged
     _model = StateObject(wrappedValue: OwlTemplateEditorModel(dataDir: dataDir, defaults: defaults, category: promptOnly ? .prompt : .general))
   }
   init(palette: OwlCandidatePalette, theme: OwlCandidateTheme = OwlCandidatePanelSettings.live.currentSkin().theme,
        reduceTransparency: Bool = false, promptOnly: Bool = false, model: OwlTemplateEditorModel,
-       hasLoadedLibrary: Bool = true, onTemplatesChanged: (() -> Void)? = nil) {
-    self.palette = palette; self.theme = theme; self.reduceTransparency = reduceTransparency
+       hasLoadedLibrary: Bool = true, cloudSync: OwlTemplateCloudSync = .shared, onTemplatesChanged: (() -> Void)? = nil) {
+    self.palette = palette; self.theme = theme; self.reduceTransparency = reduceTransparency; self.cloudSync = cloudSync
     _promptOnly = State(initialValue: promptOnly); self.onTemplatesChanged = onTemplatesChanged
     _model = StateObject(wrappedValue: model); _hasLoadedLibrary = State(initialValue: hasLoadedLibrary)
     _showAdvanced = State(initialValue: model.presentation.hasAdvancedSettings)
@@ -218,6 +220,7 @@ struct OwlTemplatePage: View {
         HStack(alignment: .top, spacing: 0) {
           VStack(alignment: .leading, spacing: 10) {
             libraryHeaderControls; libraryBodyContent(compact: false).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            OwlTemplateCloudSyncSection(sync: cloudSync, palette: palette, reduceTransparency: reduceTransparency)
             SettingsCardDivider(palette: palette); libraryManagementDisclosure
           }.padding(14).frame(width: 236).frame(maxHeight: .infinity)
           Rectangle().fill(palette.ink.opacity(0.08)).frame(width: 1).frame(maxHeight: .infinity)
@@ -226,14 +229,17 @@ struct OwlTemplatePage: View {
       } else {
         ScrollView {
           VStack(alignment: .leading, spacing: 14) {
-            libraryHeaderControls; libraryBodyContent(compact: true); libraryManagementDisclosure
+            libraryHeaderControls; libraryBodyContent(compact: true)
+            OwlTemplateCloudSyncSection(sync: cloudSync, palette: palette, reduceTransparency: reduceTransparency)
+            SettingsCardDivider(palette: palette); libraryManagementDisclosure
             SettingsCardDivider(palette: palette); editorCards
           }.padding(16)
         }.safeAreaInset(edge: .bottom, spacing: 0) { stickySaveBar }
       }
-    }.background(OwlTemplateFilePanelWindow(host: filePanelHost).frame(width: 0, height: 0)).onDisappear { filePanelHost.activePanel?.cancel(nil) }
+    }.background(OwlTemplateFilePanelWindow(host: filePanelHost).frame(width: 0, height: 0))
+      .onAppear { cloudSync.syncIfEnabled(minInterval: 5) }.onDisappear { filePanelHost.activePanel?.cancel(nil) }
       .task { guard !hasLoadedLibrary else { return }; await model.loadLibraryForEditing(); guard !Task.isCancelled else { return }; hasLoadedLibrary = true }
-      .onChange(of: model.tags) { _, tags in if let tag = selectedTag, !tags.contains(tag) { selectedTag = nil } }
+      .onChange(of: model.library) { _, latest in importPreview?.updateBaseline(latest) }.onChange(of: model.tags) { _, tags in if let tag = selectedTag, !tags.contains(tag) { selectedTag = nil } }
       .onChange(of: search) { filter() }.onChange(of: selectedTag) { filter() }.onChange(of: promptOnly, initial: true) { filter() }
       .onChange(of: model.draft.id, initial: true) { _, _ in showAdvanced = model.presentation.hasAdvancedSettings }
       .sheet(isPresented: $addingParameter) { OwlTemplateParameterForm(parameter: nil) { model.insertParameter(name: $0, required: $1, defaultValue: $2, options: $3, at: model.bodySelection) } }
@@ -265,7 +271,7 @@ struct OwlTemplatePage: View {
         .accessibilityValue(hotkeyLabel).accessibilityIdentifier(OwlAccessibilityID.Templates.panelHotkey)
       Button { model.setAutomaticEnabled(!model.automaticEnabled) } label: {
         HStack(spacing: 8) { Text("启用自动展开").font(.system(size: 13)).foregroundStyle(palette.ink); Spacer(minLength: 4); OwlPillToggle(isOn: model.automaticEnabled, palette: palette) }
-          .padding(.horizontal, 10).padding(.vertical, 7).owlSurface(reduceTransparency ? palette.card : palette.card.opacity(0.92), border: palette.ink.opacity(0.07))
+          .padding(.horizontal, 10).padding(.vertical, 7).owlTemplateSurface(reduceTransparency ? palette.card : palette.card.opacity(0.92), border: palette.ink.opacity(0.07))
       }.buttonStyle(.owlPlain).accessibilityElement(children: .combine).accessibilityAddTraits(model.automaticEnabled ? [.isButton, .isSelected] : .isButton)
         .accessibilityLabel("启用自动展开").accessibilityValue(model.automaticEnabled ? "on" : "off").accessibilityIdentifier(OwlAccessibilityID.Templates.automaticEnabled)
       if hasLoadedLibrary && model.migratableAutomaticCount > 0 {
@@ -413,8 +419,7 @@ struct OwlTemplatePage: View {
       .accessibilityValue(badge.label).accessibilityIdentifier(OwlAccessibilityID.Templates.triggerBadge)
   }
   private func bodyAndVariablesCard(parsed: OwlTemplateEngine.Parsed, presentation: OwlTemplateEditorPresentation) -> some View {
-    let preview = model.preview
-    let brackets = model.detectedBrackets
+    let preview = model.preview; let brackets = model.detectedBrackets
     return SettingsCard(title: "正文与动态变量", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
       VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 6) {
@@ -428,7 +433,7 @@ struct OwlTemplatePage: View {
         OwlTemplateBodyEditor(
           documentID: model.draft.id, text: Binding(get: { model.draft.body }, set: { model.setBody($0) }),
           selectedRange: $model.bodySelection, pendingCaretLocation: $model.pendingCaretLocation, diagnosticSelection: $diagnosticSelection, palette: palette
-        ).frame(height: 172).owlSurface(palette.card2, border: palette.ink.opacity(0.14))
+        ).frame(height: 172).owlTemplateSurface(palette.card2, border: palette.ink.opacity(0.14))
         if !preview.diagnostics.isEmpty { diagnosticsView(preview.diagnostics) }
         if presentation.showPreviewSection { SettingsCardDivider(palette: palette); previewSection(parsed: parsed, preview: preview) }
       }
@@ -444,12 +449,12 @@ struct OwlTemplatePage: View {
       Button("一键转为可填参数") { model.convertBracketsToParameters() }
         .font(.system(size: 12, weight: .medium)).foregroundStyle(palette.onAccent).padding(.horizontal, 10).padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(palette.accent)).buttonStyle(.owlPlain).accessibilityIdentifier(OwlAccessibilityID.Templates.convertBrackets)
-    }.padding(10).owlSurface(palette.accent.opacity(0.09), border: palette.accent.opacity(0.22))
+    }.padding(10).owlTemplateSurface(palette.accent.opacity(0.09), border: palette.accent.opacity(0.22))
   }
   private func toolbarChip(_ title: String, id: String, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(palette.ink).padding(.horizontal, 9).padding(.vertical, 5)
-        .owlSurface(palette.ink.opacity(0.06), border: palette.ink.opacity(0.10), radius: 6)
+        .owlTemplateSurface(palette.ink.opacity(0.06), border: palette.ink.opacity(0.10), radius: 6)
     }.buttonStyle(.owlPlain).accessibilityIdentifier(id)
   }
   private func triggerBodyInsertion(_ insertion: OwlTemplateLegacyInsertion) {
@@ -496,10 +501,9 @@ struct OwlTemplatePage: View {
       ScrollView(.vertical) {
         Text(verbatim: preview.previewText).font(.system(size: 12, design: .monospaced)).foregroundStyle(palette.ink)
           .textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .topLeading)
-      }.padding(10).frame(minHeight: 72, maxHeight: 132).owlSurface(palette.card2, border: palette.ink.opacity(0.08)).accessibilityIdentifier(OwlAccessibilityID.Templates.preview)
+      }.padding(10).frame(minHeight: 72, maxHeight: 132).owlTemplateSurface(palette.card2, border: palette.ink.opacity(0.08)).accessibilityIdentifier(OwlAccessibilityID.Templates.preview)
     }
   }
-
   private func diagnosticsView(_ diagnostics: [OwlTemplateEngine.Diagnostic]) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       ForEach(Array(diagnostics.enumerated()), id: \.offset) { _, diagnostic in
@@ -590,7 +594,7 @@ private struct OwlTemplateStarterCard: View {
       }
       Button("载入 3 条入门示例", action: onInstall).buttonStyle(OwlFilledButtonStyle(palette: palette)).disabled(!canEdit).accessibilityIdentifier(OwlAccessibilityID.Templates.installStarters)
     }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-      .owlSurface(reduceTransparency ? palette.card : palette.card.opacity(0.92), border: palette.accent.opacity(0.22), radius: theme.cornerRadius)
+      .owlTemplateSurface(reduceTransparency ? palette.card : palette.card.opacity(0.92), border: palette.accent.opacity(0.22), radius: theme.cornerRadius)
   }
 }
 private struct OwlTemplateEntryRow: View {
@@ -607,7 +611,7 @@ private struct OwlTemplateEntryRow: View {
         if let trigger = entry.trigger { Text(trigger).owlTriggerChip(palette) }
         if !entry.tags.isEmpty { Text(entry.tags.joined(separator: " · ")).font(.caption2).foregroundStyle(palette.ink3).lineLimit(1) }
       }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
-        .owlSurface(selected ? palette.accent.opacity(0.12) : .clear, border: selected ? palette.accent.opacity(0.28) : .clear).contentShape(Rectangle())
+        .owlTemplateSurface(selected ? palette.accent.opacity(0.12) : .clear, border: selected ? palette.accent.opacity(0.28) : .clear).contentShape(Rectangle())
     }.buttonStyle(.owlPlain).accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
       .accessibilityValue(selected ? "selected" : "unselected").accessibilityIdentifier(OwlAccessibilityID.Templates.entryRow(entry.id.uuidString))
   }
@@ -681,11 +685,6 @@ private struct OwlTemplateAdvancedCard: View {
   }
 }
 private extension View {
-  func owlSurface(_ fill: Color, border: Color, radius: CGFloat = 8) -> some View {
-    background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(fill))
-      .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-      .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(border, lineWidth: 1))
-  }
   func owlTriggerChip(_ palette: OwlCandidatePalette) -> some View {
     font(.system(size: 11, design: .monospaced)).foregroundStyle(palette.ink2)
       .padding(.horizontal, 6).padding(.vertical, 1.5).background(palette.ink.opacity(0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))

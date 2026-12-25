@@ -254,49 +254,94 @@ pub(crate) struct AutomaticConflictTracker {
 }
 
 impl AutomaticConflictTracker {
+    pub fn new() -> Self {
+        Self {
+            active_triggers: BTreeSet::new(),
+            automatic_entries: Vec::new(),
+        }
+    }
+
     pub fn from_entries<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Self {
-        let mut active_triggers = BTreeSet::new();
-        let mut automatic_entries = Vec::new();
+        let mut tracker = Self::new();
         for e in entries {
             if e.invocation_mode != Invocation::SearchOnly {
                 if let Some(t) = e.trigger.as_deref().filter(|s| !s.is_empty()) {
-                    active_triggers.insert(nfc(t));
+                    tracker.active_triggers.insert(nfc(t));
                     if e.invocation_mode == Invocation::Automatic && e.review_state.is_none() {
-                        automatic_entries.push((t.to_owned(), e.expansion_mode));
+                        tracker
+                            .automatic_entries
+                            .push((t.to_owned(), e.expansion_mode));
                     }
                 }
                 if e.invocation_mode == Invocation::Candidate {
                     for alias in &e.candidate_aliases {
-                        active_triggers.insert(nfc(alias));
+                        tracker.active_triggers.insert(nfc(alias));
                     }
                 }
             }
         }
-        Self {
-            active_triggers,
-            automatic_entries,
-        }
+        tracker
     }
 
-    pub fn try_register_immediate(&mut self, trigger: &str) -> bool {
-        if !automatic_valid(trigger) {
+    pub fn try_register_automatic(
+        &mut self,
+        trigger: &str,
+        expansion_mode: Expansion,
+        pending_review: bool,
+    ) -> bool {
+        if trigger.is_empty() || (!pending_review && !automatic_valid(trigger)) {
             return false;
         }
         let normalized = nfc(trigger);
         if self.active_triggers.contains(&normalized) {
             return false;
         }
-        let prefix_conflict = self.automatic_entries.iter().any(|(existing, mode)| {
-            existing.starts_with(trigger)
-                || (trigger.starts_with(existing.as_str()) && *mode == Expansion::Immediate)
-        });
-        if prefix_conflict {
-            return false;
+        if !pending_review {
+            let prefix_conflict = self.automatic_entries.iter().any(|(existing, mode)| {
+                (expansion_mode == Expansion::Immediate && existing.starts_with(trigger))
+                    || (*mode == Expansion::Immediate && trigger.starts_with(existing.as_str()))
+            });
+            if prefix_conflict {
+                return false;
+            }
         }
         self.active_triggers.insert(normalized);
-        self.automatic_entries
-            .push((trigger.to_owned(), Expansion::Immediate));
+        if !pending_review {
+            self.automatic_entries
+                .push((trigger.to_owned(), expansion_mode));
+        }
         true
+    }
+
+    pub fn try_register_immediate(&mut self, trigger: &str) -> bool {
+        self.try_register_automatic(trigger, Expansion::Immediate, false)
+    }
+
+    pub fn try_register_candidate(
+        &mut self,
+        trigger: &str,
+        aliases: &mut Vec<String>,
+    ) -> (bool, Vec<String>) {
+        if !code_valid(trigger) {
+            return (false, Vec::new());
+        }
+        let normalized = nfc(trigger);
+        if self.active_triggers.contains(&normalized) {
+            return (false, Vec::new());
+        }
+        self.active_triggers.insert(normalized);
+        let mut kept = Vec::with_capacity(aliases.len());
+        let mut dropped = Vec::new();
+        for alias in aliases.drain(..) {
+            let valid = alias.strip_prefix('v').is_some_and(code_valid);
+            if valid && self.active_triggers.insert(nfc(&alias)) {
+                kept.push(alias);
+            } else {
+                dropped.push(alias);
+            }
+        }
+        *aliases = kept;
+        (true, dropped)
     }
 }
 

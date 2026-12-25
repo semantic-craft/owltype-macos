@@ -38,6 +38,7 @@ pub(crate) fn save_unlocked<H: Host>(
     host: &mut H,
     library: &Library,
     expected: Option<&Library>,
+    now_ms: Option<u64>,
 ) -> Result<()> {
     validate(library)?;
     let existing = load_unlocked(host)?;
@@ -50,15 +51,26 @@ pub(crate) fn save_unlocked<H: Host>(
     bytes.push(b'\n');
     checkpoint(host, FILE, "transaction")?;
     write(host, FILE, &bytes, None)?;
+    super::sync::record_local_mutation_if_present(host, library, now_ms);
     effect(host, "library_committed", json!({}))?;
     Ok(())
 }
 
-pub fn save<H: Host>(host: &mut H, library: &Library, expected: Option<&Library>) -> Result<()> {
-    locked(host, |host| save_unlocked(host, library, expected))
+pub fn save<H: Host>(
+    host: &mut H,
+    library: &Library,
+    expected: Option<&Library>,
+    now_ms: Option<u64>,
+) -> Result<()> {
+    locked(host, |host| save_unlocked(host, library, expected, now_ms))
 }
 
-pub fn delete<H: Host>(host: &mut H, id: &str, expected: &Library) -> Result<Library> {
+pub fn delete<H: Host>(
+    host: &mut H,
+    id: &str,
+    expected: &Library,
+    now_ms: Option<u64>,
+) -> Result<Library> {
     locked(host, |host| {
         let existing = load_unlocked(host)?;
         if !same(&existing, expected) {
@@ -70,7 +82,7 @@ pub fn delete<H: Host>(host: &mut H, id: &str, expected: &Library) -> Result<Lib
         if next.entries.len() == before {
             return Err("missing_entry".into());
         }
-        save_unlocked(host, &next, None)?;
+        save_unlocked(host, &next, None, now_ms)?;
         Ok(next)
     })
 }
@@ -82,13 +94,15 @@ pub fn dispatch_storage<H: Host>(host: &mut H, operation: &str, args: Value) -> 
         "library_load" => Ok(json!(load(host)?)),
         "library_save" => {
             let expected: Option<Library> = decode(args["expected"].clone())?;
-            save(host, &library()?, expected.as_ref())?;
+            let now_ms: Option<u64> = decode(args["nowMs"].clone())?;
+            save(host, &library()?, expected.as_ref(), now_ms)?;
             Ok(json!(true))
         }
         "library_delete" => {
             let id = args["id"].as_str().ok_or("invalid_payload")?;
             let expected: Library = decode(args["expected"].clone())?;
-            Ok(json!(delete(host, id, &expected)?))
+            let now_ms: Option<u64> = decode(args["nowMs"].clone())?;
+            Ok(json!(delete(host, id, &expected, now_ms)?))
         }
         _ => Err("unknown_operation".into()),
     }

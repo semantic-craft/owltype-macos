@@ -102,6 +102,20 @@ final class OwlSettingsUITests: XCTestCase {
     XCTAssertTrue(app.buttons["uitest snippet"].waitForExistence(timeout: 3))
     XCTAssertTrue(app.buttons["uitest prompt"].exists)
 
+    let cloudSyncToggle = app.buttons[OwlAccessibilityID.Templates.iCloudSyncToggle]
+    XCTAssertTrue(cloudSyncToggle.waitForExistence(timeout: 3), "Quick Snippets iCloud sync toggle must render")
+    XCTAssertFalse(cloudSyncToggle.isSelected)
+    XCTAssertEqual(cloudSyncToggle.value as? String, "off")
+    app.activate()
+    cloudSyncToggle.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.5)).click()
+    XCTAssertTrue(cloudSyncToggle.isSelected)
+    XCTAssertEqual(cloudSyncToggle.value as? String, "on")
+    XCTAssertTrue(app.buttons[OwlAccessibilityID.Templates.iCloudSyncNow].waitForExistence(timeout: 3))
+    app.activate()
+    cloudSyncToggle.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.5)).click()
+    XCTAssertFalse(cloudSyncToggle.isSelected)
+    XCTAssertEqual(cloudSyncToggle.value as? String, "off")
+
     openPage("clipboard", in: app)
     XCTAssertTrue(app.staticTexts["uitest clipboard"].waitForExistence(timeout: 3))
     tapMany(["启用剪贴板面板", "清空记录"], in: app)

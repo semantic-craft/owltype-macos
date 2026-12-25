@@ -151,6 +151,10 @@ enum OwlAccessibilityID {
     static let raycastImportAutomatic = "raycast-import-automatic"
     static let raycastImportConfirm = "raycast-import-confirm"
     static let raycastImportCancel = "raycast-import-cancel"
+    static let iCloudSyncToggle = "template-icloud-sync-toggle"
+    static let iCloudSyncStatus = "template-icloud-sync-status"
+    static let iCloudSyncNow = "template-icloud-sync-now"
+    static let iCloudSyncWarning = "template-icloud-sync-warning"
 
     static func categoryFilterOption(_ promptOnly: Bool) -> String {
       promptOnly ? "snippet-category-filter-prompt" : "snippet-category-filter-all"
@@ -503,6 +507,10 @@ extension OwlAccessibilityID {
     Templates.raycastImportAutomatic,
     Templates.raycastImportConfirm,
     Templates.raycastImportCancel,
+    Templates.iCloudSyncToggle,
+    Templates.iCloudSyncStatus,
+    Templates.iCloudSyncNow,
+    Templates.iCloudSyncWarning,
     Clipboard.enabledToggle,
     Clipboard.captureButton,
     Clipboard.clearButton,

@@ -1,7 +1,7 @@
 # sources
 
 ## Overview
-The top-level `sources` files define Owltype's `@main` Swift application entry point, Objective-C/C bridging header for `owl_msime_ffi.h`, and foundational Swift helpers. `Main.swift` routes CLI administrative/installer/diagnostic commands, enforces IMK bundle-location and test-storage/UserDefaults isolation guards, and initializes `IMKServer`, `OwlApplicationDelegate`, the Rime/Rust runtime, and `OwlAgentAccess` for the live input method process.
+The top-level `sources` files define Owltype's `@main` Swift application entry point, Objective-C/C bridging header for `owl_msime_ffi.h`, and foundational Swift helpers. `Main.swift` routes CLI administrative/installer/diagnostic commands, enforces IMK bundle-location and test-storage/UserDefaults isolation guards, and initializes `IMKServer`, `OwlApplicationDelegate`, the Rime/Rust runtime, `OwlTemplateCloudSync`, and `OwlAgentAccess` for the live input method process.
 
 ## Interface
 - C FFI bridging import exposing Rust `owl_msime_ffi.h` to Swift `[Owltype-Bridging-Header.h:#import "owl_msime_ffi.h"]`
@@ -32,7 +32,7 @@ The top-level `sources` files define Owltype's `@main` Swift application entry p
 - `OwlDefaults.standard` isolates unit/UI/env-overridden test processes into a fresh UUID-scoped `UserDefaults` suite (`im.owltype.inputmethod.Owltype.tests.<UUID>`) instead of `.standard` `[Main.swift:OwlDefaults.standard]`
 - `--commit-install` requires 1 path arg (`args.count == 3`), `--finish-install` requires `first|update`, `sourceBefore`, and `version` (`args.count == 5`), and `--install-session-probe` requires an `Int32` PID and mode (`args.count == 4`), exiting with status `1` on validation or execution failure `[Main.swift:OwlApp.main]`
 - `--getascii` polls `RunLoop.current` in `0.01`s steps up to a `2.0`s timeout for `OwlASCIIModeResponse`, defaulting to printing `"nascii"` on timeout `[Main.swift:OwlApp.main]`
-- Live launch changes working directory to `Bundle.main.sharedSupportPath!` before calling `delegate.setupEngine()`, `delegate.runtime.start(fullCheck: false)`, `OwlAgentAccess.shared.start()`, and `app.run()`, then calls `delegate.runtime.engine.finalize()` on exit when `!runningUnitTests` `[Main.swift:OwlApp.main]`
+- Live launch changes working directory to `Bundle.main.sharedSupportPath!` before calling `delegate.setupEngine()`, `delegate.runtime.start(fullCheck: false)`, `OwlTemplateCloudSync.shared.start(...)`, `OwlAgentAccess.shared.start()`, and `app.run()`, then calls `delegate.runtime.engine.finalize()` on exit when `!runningUnitTests` `[Main.swift:OwlApp.main]`
 - `?=` only mutates `left` when `right` is non-nil `[BridgingFunctions.swift:?=]`
 
 ## Side Effects
@@ -42,7 +42,7 @@ The top-level `sources` files define Owltype's `@main` Swift application entry p
 - Posts `DistributedNotificationCenter` notifications (`OwlReloadNotification`, `OwlToggleASCIIModeNotification`, `OwlGetASCIIModeNotification`) with `deliverImmediately: true` and observes `OwlASCIIModeResponse` `[Main.swift:OwlApp.main]`
 - Terminates running `NSRunningApplication` instances matching `Bundle.main.bundleIdentifier!` on `--quit` `[Main.swift:OwlApp.main]`
 - Registers `IMKServer(name:bundleIdentifier:)`, sets `NSApplication` activation policy (`.regular` or `.accessory`), changes process cwd to `Bundle.main.sharedSupportPath!`, runs `NSApplication.shared.run()`, and finalizes the engine on exit `[Main.swift:OwlApp.main]`
-- Dispatches CLI installer/TIS/diagnostic actions to `OwlInstaller`, `OwlInstallFiles`, `OwlInstallSession`, and `OwlTISDiagnostics`, and starts `OwlApplicationDelegate` and `OwlAgentAccess.shared` on app launch `[Main.swift:OwlApp.main]`
+- Dispatches CLI installer/TIS/diagnostic actions to `OwlInstaller`, `OwlInstallFiles`, `OwlInstallSession`, and `OwlTISDiagnostics`, and starts `OwlApplicationDelegate`, `OwlTemplateCloudSync.shared`, and `OwlAgentAccess.shared` on app launch `[Main.swift:OwlApp.main]`
 - Writes CLI results/errors to stdout/stderr and emits `os.Logger` logs under subsystem `"im.owltype.inputmethod.Owltype"` (`"launch"` and `"perf"` categories) `[Main.swift:OwlPerf.since]`
 
 ## Verification
