@@ -324,7 +324,7 @@ extension OwlInputController {
     let privacy = privacyStateProvider()
     if privacy.isSecureInputEnabled || privacy.isPasswordLike { return true }
     if let app = NSWorkspace.shared.frontmostApplication,
-       AXIsProcessTrusted(), !app.isTerminated {
+       OwlAccessibilitySettings.isTargetTrusted(bundleIdentifier: app.bundleIdentifier), !app.isTerminated {
       let axApp = AXUIElementCreateApplication(app.processIdentifier)
       var ref: CFTypeRef?
       if AXUIElementCopyAttributeValue(axApp, kAXFocusedUIElementAttribute as CFString, &ref) == .success,

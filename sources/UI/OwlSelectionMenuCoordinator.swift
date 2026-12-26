@@ -206,8 +206,10 @@ final class OwlSelectionMenuCoordinator {
       OwlHotKeyMatcher.log.notice("summon dropped: Owltype not current input source")
       return
     }
-    guard AXIsProcessTrusted() else {
-      OwlHotKeyMatcher.log.notice("summon dropped: accessibility not trusted")
+    let frontApp = NSWorkspace.shared.frontmostApplication
+    guard OwlAccessibilitySettings.isTargetTrusted(bundleIdentifier: frontApp?.bundleIdentifier) else {
+      let axState = OwlAccessibilitySettings.currentState()
+      OwlHotKeyMatcher.log.notice("summon dropped: accessibility state=\(axState.rawValue, privacy: .public)")
       return
     }
     guard let snapshot = readCurrentSelection(), isAllowedSelection(snapshot.text) else {

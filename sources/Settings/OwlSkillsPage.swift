@@ -9,24 +9,398 @@ import Foundation
 import AppKit
 import ApplicationServices
 import Combine
+import CoreGraphics
+import Darwin
 import SwiftUI
 
-enum OwlAccessibilitySettings {
-  /// 当前进程是否已获辅助功能授权（静默查询，绝不弹窗）。
-  static var isTrusted: Bool { AXIsProcessTrusted() }
+struct OwlAccessibilityProbePayload: Codable, Sendable, Equatable {
+  let schema: String
+  let bundleID: String
+  let pid: Int32
+  let osVersion: String
+  let axState: String
+  let processTrusted: Bool
+  let allAppsTrusted: Bool?
+  let postEventAccess: Bool
+  let inputMonitoring: Bool
+  let paneTitle: String
 
-  /// 主动申请授权：仅首次会弹出系统授权框（每个签名只弹一次），之后静默无效。
-  /// 在用户开启划词菜单时调用——这是"用时申请"而非启动/更新时申请。
-  /// ponytail: 系统弹窗每签名一次的限制无法绕过；已拒绝/需重授权时走 `open()` 打开设置面板。
+  enum CodingKeys: String, CodingKey {
+    case schema
+    case bundleID = "bundle_id"
+    case pid
+    case osVersion = "os_version"
+    case axState = "ax_state"
+    case processTrusted = "process_trusted"
+    case allAppsTrusted = "all_apps_trusted"
+    case postEventAccess = "post_event_access"
+    case inputMonitoring = "input_monitoring"
+    case paneTitle = "pane_title"
+  }
+}
+
+private struct OwlAccessibilityTrustSnapshot {
+  let state: OwlAccessibilitySettings.State
+  let processTrusted: Bool
+  let allAppsTrusted: Bool?
+  let postEventTrusted: Bool
+}
+
+enum OwlAccessibilitySettings {
+  enum State: String, Codable, Sendable, Equatable {
+    case granted
+    case needsRestart = "needs_restart"
+    case limited
+    case denied
+  }
+
+  typealias ProbePayload = OwlAccessibilityProbePayload
+
+  private static let securityPrivacyAppexPath =
+    "/System/Library/ExtensionKit/Extensions/SecurityPrivacyExtension.appex"
+  private static let modernSettingsURLString =
+    "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility"
+  private static let legacySettingsURLString =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+
+  static func parseOSVersion(_ raw: String) -> OperatingSystemVersion? {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    let parts = trimmed.split(separator: ".").map(String.init)
+    guard let major = parts.first.flatMap(Int.init), major > 0 else { return nil }
+    let minor = parts.count > 1 ? (Int(parts[1]) ?? 0) : 0
+    let patch = parts.count > 2 ? (Int(parts[2]) ?? 0) : 0
+    return OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: patch)
+  }
+
+  static func currentOSVersion(
+    environment: [String: String] = ProcessInfo.processInfo.environment
+  ) -> OperatingSystemVersion {
+    if let override = environment["MACOS_PERM_OS_VERSION"],
+       let parsed = parseOSVersion(override) {
+      return parsed
+    }
+    return ProcessInfo.processInfo.operatingSystemVersion
+  }
+
+  static func formatOSVersion(_ version: OperatingSystemVersion) -> String {
+    "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+  }
+
+  static func isMacOS270OrLater(_ version: OperatingSystemVersion = currentOSVersion()) -> Bool {
+    version.majorVersion >= 27
+  }
+
+  static func isMacOS273OrLater(_ version: OperatingSystemVersion = currentOSVersion()) -> Bool {
+    version.majorVersion > 27 || (version.majorVersion == 27 && version.minorVersion >= 3)
+  }
+
+  private static func loadCFStringSymbol(_ symbolName: String) -> String? {
+    let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
+    guard let sym = dlsym(rtldDefault, symbolName) else { return nil }
+    let ref = sym.assumingMemoryBound(to: Optional<Unmanaged<CFString>>.self).pointee
+    return ref?.takeUnretainedValue() as String?
+  }
+
+  static func targetBundleOptionKey() -> String? {
+    loadCFStringSymbol("kAXTrustedCheckOptionTargetBundleIdentifier")
+  }
+
+  static func targetAllApplicationsValue() -> String {
+    loadCFStringSymbol("kAXTrustedCheckTargetAllApplications") ?? "*"
+  }
+
+  /// 纯函数评估 macOS 27.3+ 四态权限（granted / needs_restart / limited / denied）。
+  static func evaluateState(
+    osVersion: OperatingSystemVersion,
+    processTrusted: Bool,
+    allAppsTrusted: Bool?,
+    postEventTrusted: Bool
+  ) -> State {
+    if isMacOS273OrLater(osVersion) {
+      let globalTrusted = allAppsTrusted ?? (processTrusted && postEventTrusted)
+      if globalTrusted {
+        return postEventTrusted ? .granted : .needsRestart
+      }
+      return processTrusted ? .limited : .denied
+    }
+    if isMacOS270OrLater(osVersion) {
+      guard processTrusted else { return .denied }
+      return postEventTrusted ? .granted : .needsRestart
+    }
+    return processTrusted ? .granted : .denied
+  }
+
+  /// 查询当前进程的完整四态辅助功能 / 系统保护覆盖状态（静默查询，绝不弹窗）。
+  static func currentState(osVersion: OperatingSystemVersion = currentOSVersion()) -> State {
+    queryTrustSnapshot(osVersion: osVersion).state
+  }
+
+  private static func queryTrustSnapshot(
+    osVersion: OperatingSystemVersion = currentOSVersion()
+  ) -> OwlAccessibilityTrustSnapshot {
+    let processTrusted = AXIsProcessTrusted()
+    var allAppsTrusted: Bool?
+    if isMacOS273OrLater(osVersion), let targetKey = targetBundleOptionKey() {
+      let checkDict = [targetKey: targetAllApplicationsValue()] as CFDictionary
+      allAppsTrusted = AXIsProcessTrustedWithOptions(checkDict)
+    }
+    let postEventTrusted = CGPreflightPostEventAccess()
+    let state = evaluateState(
+      osVersion: osVersion,
+      processTrusted: processTrusted,
+      allAppsTrusted: allAppsTrusted,
+      postEventTrusted: postEventTrusted
+    )
+    return OwlAccessibilityTrustSnapshot(
+      state: state,
+      processTrusted: processTrusted,
+      allAppsTrusted: allAppsTrusted,
+      postEventTrusted: postEventTrusted
+    )
+  }
+
+  /// 当前进程是否已完整就绪（四态 == .granted，含 CGEvent 通道生效）。
+  static var isTrusted: Bool { currentState() == .granted }
+
+  /// 校验当前进程是否获准读取指定宿主 App 的辅助功能树，避免 macOS 27.3+ 下仅授权了无关单 App 时误判放行。
+  static func isTargetTrusted(
+    bundleIdentifier: String?,
+    osVersion: OperatingSystemVersion = currentOSVersion(),
+    processTrusted: () -> Bool = { AXIsProcessTrusted() },
+    targetChecker: ((String) -> Bool)? = nil
+  ) -> Bool {
+    guard isMacOS273OrLater(osVersion) else {
+      return processTrusted()
+    }
+    let trimmed = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let targetValue = trimmed.isEmpty ? targetAllApplicationsValue() : trimmed
+    if let targetChecker {
+      return targetChecker(targetValue)
+    }
+    guard let targetKey = targetBundleOptionKey() else {
+      return processTrusted() && CGPreflightPostEventAccess()
+    }
+    let checkDict = [targetKey: targetValue] as CFDictionary
+    return AXIsProcessTrustedWithOptions(checkDict)
+  }
+
+  static func systemSettingsPreferredLanguages(
+    environment: [String: String] = ProcessInfo.processInfo.environment
+  ) -> [String] {
+    if let rawOverride = environment["MACOS_PERM_LOCALE"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+       !rawOverride.isEmpty {
+      let items = rawOverride
+        .split(separator: ",")
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+      if !items.isEmpty { return items }
+    }
+    let settingsAppID = "com.apple.systempreferences" as CFString
+    if let langs = CFPreferencesCopyAppValue("AppleLanguages" as CFString, settingsAppID) as? [String] {
+      let cleaned = langs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+      if !cleaned.isEmpty { return cleaned }
+    }
+    if let globalLangs = CFPreferencesCopyAppValue("AppleLanguages" as CFString, kCFPreferencesAnyApplication) as? [String] {
+      let cleaned = globalLangs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+      if !cleaned.isEmpty { return cleaned }
+    }
+    let preferred = Locale.preferredLanguages
+    return preferred.isEmpty ? ["en-US"] : preferred
+  }
+
+  private static func chineseLocaleCandidate(for lower: String, keyMap: [String: String]) -> String? {
+    if lower.hasPrefix("zh_hans") || ["zh", "zh_cn", "zh_sg"].contains(lower) {
+      return keyMap["zh_cn"]
+    }
+    if lower.hasPrefix("zh_hant_hk") || lower.hasPrefix("zh_hant_mo") || lower == "zh_hk" {
+      return keyMap["zh_hk"] ?? keyMap["zh_tw"]
+    }
+    if lower.hasPrefix("zh_hant") || lower == "zh_tw" {
+      return keyMap["zh_tw"] ?? keyMap["zh_hk"]
+    }
+    return nil
+  }
+
+  static func matchLoctableLocale(preferredLanguages: [String], availableKeys: [String]) -> String {
+    let keyMap = Dictionary(uniqueKeysWithValues: availableKeys.map { ($0.lowercased(), $0) })
+    for raw in preferredLanguages {
+      let norm = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "-", with: "_")
+      guard !norm.isEmpty else { continue }
+      let lower = norm.lowercased()
+      if let exact = keyMap[lower] ?? chineseLocaleCandidate(for: lower, keyMap: keyMap) {
+        return exact
+      }
+      let parts = lower.split(separator: "_").map(String.init)
+      if parts.count >= 2, let first = parts.first, let last = parts.last,
+         let regionHit = keyMap["\(first)_\(last)"] {
+        return regionHit
+      }
+      if let first = parts.first, let baseHit = keyMap[first] {
+        return baseHit
+      }
+    }
+    return keyMap["en"] ?? "en"
+  }
+
+  private static func loadLoctableStrings(appexPath: String) -> [String: [String: String]] {
+    let loctableURL = URL(fileURLWithPath: appexPath)
+      .appendingPathComponent("Contents/Resources/Localizable.loctable")
+    guard let data = try? Data(contentsOf: loctableURL),
+          let raw = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+    else { return [:] }
+    var tables: [String: [String: String]] = [:]
+    for (localeKey, value) in raw where localeKey != "LocProvenance" {
+      guard let dict = value as? [String: Any] else { continue }
+      tables[localeKey] = dict.compactMapValues { $0 as? String }
+    }
+    return tables
+  }
+
+  static func resolvedPaneTitle(
+    osVersion: OperatingSystemVersion = currentOSVersion(),
+    preferredLanguages: [String]? = nil,
+    appexPath: String = securityPrivacyAppexPath
+  ) -> String {
+    let langs = preferredLanguages ?? systemSettingsPreferredLanguages()
+    let tables = loadLoctableStrings(appexPath: appexPath)
+    let available = tables.isEmpty ? ["en", "zh_CN", "zh_TW"] : Array(tables.keys)
+    let localeKey = matchLoctableLocale(preferredLanguages: langs, availableKeys: available)
+    let isTrad = localeKey == "zh_TW" || localeKey == "zh_HK"
+    let isSimp = localeKey == "zh_CN"
+    let table = tables[localeKey] ?? [:]
+
+    if isMacOS273OrLater(osVersion) {
+      if table["ACCESSIBILITY_BYPASS_ALLOW"] != nil,
+         let live = table["ACCESSIBILITY"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+         !live.isEmpty {
+        return live
+      }
+      return isTrad ? "覆蓋系統與App防護" : (isSimp ? "系统与App保护覆盖" : "System & App Protection Override")
+    }
+    if isMacOS270OrLater(osVersion) {
+      return (isSimp || isTrad) ? "设备控制与数据访问" : "Device Control and Data Access"
+    }
+    if let live = table["ACCESSIBILITY_APPS"]?.trimmingCharacters(in: .whitespacesAndNewlines), !live.isEmpty {
+      return live
+    }
+    return isTrad ? "輔助使用" : (isSimp ? "辅助功能" : "Accessibility")
+  }
+
+  static func settingsCandidateURLs(
+    osVersion: OperatingSystemVersion = currentOSVersion()
+  ) -> [URL] {
+    let modern = URL(string: modernSettingsURLString)
+    let legacy = URL(string: legacySettingsURLString)
+    if isMacOS270OrLater(osVersion) {
+      return [modern, legacy].compactMap { $0 }
+    }
+    return [legacy].compactMap { $0 }
+  }
+
+  /// 主动申请授权并预热 macOS 27.3+「最近请求 (Recently Requested)」列表。
+  /// 在用户开启划词工具箱或点击前往授权时调用；在 27.3+ 下附带全局目标 `*` 请求覆盖系统保护。
   static func request() {
-    guard !isTrusted else { return }
-    let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-    _ = AXIsProcessTrustedWithOptions(options)
+    let osVer = currentOSVersion()
+    let state = currentState(osVersion: osVer)
+    guard state == .denied || state == .limited else { return }
+    let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+    var dict: [String: Any] = [promptKey: true]
+    if isMacOS273OrLater(osVer), let targetKey = targetBundleOptionKey() {
+      dict[targetKey] = targetAllApplicationsValue()
+    }
+    _ = AXIsProcessTrustedWithOptions(dict as CFDictionary)
   }
 
   static func open() {
-    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-      NSWorkspace.shared.open(url)
+    let osVer = currentOSVersion()
+    let state = currentState(osVersion: osVer)
+    if state == .denied || state == .limited {
+      request()
+    }
+    for url in settingsCandidateURLs(osVersion: osVer) where NSWorkspace.shared.open(url) {
+      break
+    }
+  }
+
+  /// 供 `macos-perm` 非激活早退探测调用：`--macos-perm-probe <out.json> [--prompt]`。
+  static func runMacOSPermProbe(
+    arguments: [String],
+    environment: [String: String] = ProcessInfo.processInfo.environment
+  ) -> Int32 {
+    let filtered = arguments.filter { !$0.hasPrefix("-psn_") }
+    var outputPath: String?
+    var shouldPrompt = false
+    var idx = 1
+    while idx < filtered.count {
+      let arg = filtered[idx]
+      if arg == "--macos-perm-probe" {
+        guard idx + 1 < filtered.count else {
+          fputs("Owltype: --macos-perm-probe requires an output file path\n", stderr)
+          return 2
+        }
+        let candidate = filtered[idx + 1].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !candidate.isEmpty, !candidate.hasPrefix("-") else {
+          fputs("Owltype: invalid --macos-perm-probe output path\n", stderr)
+          return 2
+        }
+        outputPath = candidate
+        idx += 2
+      } else if arg == "--prompt" {
+        shouldPrompt = true
+        idx += 1
+      } else {
+        fputs("Owltype: unsupported flag with --macos-perm-probe: \(arg)\n", stderr)
+        return 2
+      }
+    }
+    guard let outputPath else {
+      fputs("Owltype: missing --macos-perm-probe output path\n", stderr)
+      return 2
+    }
+
+    let osVer = currentOSVersion(environment: environment)
+    if shouldPrompt {
+      let initial = currentState(osVersion: osVer)
+      if initial == .denied || initial == .limited {
+        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        var dict: [String: Any] = [promptKey: true]
+        if isMacOS273OrLater(osVer), let targetKey = targetBundleOptionKey() {
+          dict[targetKey] = targetAllApplicationsValue()
+        }
+        _ = AXIsProcessTrustedWithOptions(dict as CFDictionary)
+      }
+    }
+
+    let snap = queryTrustSnapshot(osVersion: osVer)
+    let langs = systemSettingsPreferredLanguages(environment: environment)
+    let payload = ProbePayload(
+      schema: "macos-perm-probe-v1",
+      bundleID: Bundle.main.bundleIdentifier ?? "im.owltype.inputmethod.Owltype",
+      pid: getpid(),
+      osVersion: formatOSVersion(osVer),
+      axState: snap.state.rawValue,
+      processTrusted: snap.processTrusted,
+      allAppsTrusted: snap.allAppsTrusted,
+      postEventAccess: snap.postEventTrusted,
+      inputMonitoring: CGPreflightListenEventAccess(),
+      paneTitle: resolvedPaneTitle(osVersion: osVer, preferredLanguages: langs)
+    )
+
+    let outURL = URL(fileURLWithPath: outputPath)
+    do {
+      try FileManager.default.createDirectory(
+        at: outURL.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+      )
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = .sortedKeys
+      let data = try encoder.encode(payload)
+      try data.write(to: outURL, options: .atomic)
+      return 0
+    } catch {
+      fputs("Owltype: failed writing perm probe output: \(error)\n", stderr)
+      return 1
     }
   }
 }
@@ -34,13 +408,13 @@ enum OwlAccessibilitySettings {
 // MARK: - 划词工具箱页
 
 /// Selection-menu skill platform. This page only writes preferences and opens the
-/// macOS Accessibility pane; the global selection watcher owns runtime permission checks.
+/// macOS Accessibility / System & App Protection Override pane; runtime coordinators own checks.
 struct OwlSkillsPage: View {
   let host: OwlSettingsHost
   let palette: OwlCandidatePalette
   let theme: OwlCandidateTheme
   let reduceTransparency: Bool
-  @State private var accessibilityTrusted = OwlAccessibilitySettings.isTrusted
+  @State private var accessibilityState = OwlAccessibilitySettings.currentState()
 
   var body: some View {
     ScrollView {
@@ -52,10 +426,50 @@ struct OwlSkillsPage: View {
       .padding(20)
     }
     // 授权态刷新：打开设置页时查一次，且每次窗口重新变为前台时再查一次——
-    // 用户去「系统设置」授权后切回本窗口即自动翻绿，无需重开设置页。
-    .onAppear { accessibilityTrusted = OwlAccessibilitySettings.isTrusted }
+    // 用户去「系统设置」授权后切回本窗口即自动更新四态徽章，无需重开设置页。
+    .onAppear { accessibilityState = OwlAccessibilitySettings.currentState() }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-      accessibilityTrusted = OwlAccessibilitySettings.isTrusted
+      accessibilityState = OwlAccessibilitySettings.currentState()
+    }
+  }
+
+  private var permissionBadgeSymbol: String {
+    switch accessibilityState {
+    case .granted: return "checkmark.circle.fill"
+    case .needsRestart: return "arrow.clockwise.circle.fill"
+    case .limited: return "exclamationmark.shield.fill"
+    case .denied: return "exclamationmark.triangle.fill"
+    }
+  }
+
+  private var permissionBadgeTitle: String {
+    switch accessibilityState {
+    case .granted: return "已授权"
+    case .needsRestart: return "已授权 · 需重切输入法"
+    case .limited: return "范围受限 · 去升级"
+    case .denied: return "未授权 · 去授权"
+    }
+  }
+
+  private var permissionBadgeColor: Color {
+    switch accessibilityState {
+    case .granted: return Color.green
+    case .needsRestart: return Color.orange
+    case .limited, .denied: return palette.accent
+    }
+  }
+
+  private var permissionSubtitle: String {
+    let paneTitle = OwlAccessibilitySettings.resolvedPaneTitle()
+    switch accessibilityState {
+    case .granted:
+      return "划词工具箱与跨宿主全局热键已获完整授权（系统设置 → \(paneTitle)）。点右侧按钮可随时查看权限设置。"
+    case .needsRestart:
+      return "系统设置（\(paneTitle)）已完成授权，但当前运行进程的事件通道缓存尚未刷新：请切到系统英文输入源再切回法墨（或菜单点重新部署）即可生效。"
+    case .limited:
+      return "当前仅获部分单应用授权（Choose Apps），全局热键与跨应用选区读取仍受限。点右侧按钮打开「\(paneTitle)」，将法墨切换为「覆盖系统保护 / Override System Protections」。"
+    case .denied:
+      return "划词工具箱需要读取当前选区。开启工具箱时会预热授权请求；请点右侧按钮打开系统设置「\(paneTitle)」完成授权，切回本窗口即自动更新。"
     }
   }
 
@@ -81,26 +495,26 @@ struct OwlSkillsPage: View {
             Text("辅助功能权限")
               .font(.system(size: 13.5, weight: .medium))
               .foregroundStyle(palette.ink)
-            Text("划词工具箱需要读取当前选区。开启工具箱时会请求系统授权；若已拒绝或需重新授权，点右侧按钮打开权限设置，授权后切回本窗口即自动更新。")
+            Text(permissionSubtitle)
               .font(.system(size: 12))
               .foregroundStyle(palette.ink3)
               .fixedSize(horizontal: false, vertical: true)
           }
           Spacer(minLength: 8)
-          // 单一按钮同时显示状态并作为授权入口：未授权（点开系统设置）/ 已授权（绿勾）。
+          // 单一按钮同时显示四态并作为授权入口。
           Button {
             OwlAccessibilitySettings.open()
           } label: {
             HStack(spacing: 4) {
-              Image(systemName: accessibilityTrusted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-              Text(accessibilityTrusted ? "已授权" : "未授权 · 去授权")
+              Image(systemName: permissionBadgeSymbol)
+              Text(permissionBadgeTitle)
             }
             .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(accessibilityTrusted ? Color.green : palette.accent)
+            .foregroundStyle(permissionBadgeColor)
           }
           .buttonStyle(.borderless)
-          .accessibilityLabel(accessibilityTrusted ? "辅助功能已授权，点此打开权限设置" : "辅助功能未授权，点此前往授权")
-          .accessibilityValue(accessibilityTrusted ? "trusted" : "untrusted")
+          .accessibilityLabel(accessibilityState == .granted ? "辅助功能已授权，点此打开权限设置" : "辅助功能未授权，点此前往授权")
+          .accessibilityValue(accessibilityState == .granted ? "trusted" : "untrusted")
           .accessibilityIdentifier(OwlAccessibilityID.Skills.accessibilityPermission)
         }
         .padding(.top, 10)

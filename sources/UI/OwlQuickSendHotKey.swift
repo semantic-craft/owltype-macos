@@ -322,8 +322,11 @@ final class OwlHotKeyEventTap: NSObject {
   /// Install the tap when possible. Safe to call repeatedly; no-op when installed or AX untrusted.
   func startIfPossible() {
     guard installed.withLock({ $0.port == nil }) else { return }
-    guard AXIsProcessTrusted() else {
-      OwlHotKeyMatcher.log.notice("event tap not installed: accessibility not trusted (IMK fallback)")
+    let axState = OwlAccessibilitySettings.currentState()
+    guard axState == .granted else {
+      OwlHotKeyMatcher.log.notice(
+        "event tap not installed: accessibility state=\(axState.rawValue, privacy: .public) (IMK fallback)"
+      )
       return
     }
     let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
@@ -449,7 +452,7 @@ struct OwlHotKeyRecorderRow: View {
   @State private var isRecording = false
   @State private var hint: Hint?
   @State private var keyMonitor: Any?
-  @State private var accessibilityTrusted = AXIsProcessTrusted()
+  @State private var accessibilityState = OwlAccessibilitySettings.currentState()
 
   private enum Hint: Equatable {
     case outOfRange
@@ -501,21 +504,37 @@ struct OwlHotKeyRecorderRow: View {
         Text(recordingHintText)
           .font(.system(size: 12))
           .foregroundStyle(palette.ink3)
-      } else if slot == .selectionMenu, combo != nil, !accessibilityTrusted {
+      } else if slot == .selectionMenu, combo != nil, accessibilityState != .granted {
         // 平行开关（产品决策 2026-07-19，重设计后延续）：热键召唤不依赖「启用划词工具箱」总开关
-        // （那只管双击 ⌥ 手势）；唯一硬前置是辅助功能权限（读选中文字必需）。未授权时点破，免得录了组合以为坏了。
-        Text("需辅助功能权限（划词工具箱 → 辅助功能授权），热键才能读取选中文字")
+        // （那只管双击 ⌥ 手势）；唯一硬前置是辅助功能权限（读选中文字必需）。按四态提示精确排障动作。
+        Text(selectionPermissionHintText)
           .font(.system(size: 12))
           .foregroundStyle(palette.ink3)
       }
     }
     .padding(.vertical, 4)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .onAppear { combo = slot.current }
+    .onAppear {
+      combo = slot.current
+      accessibilityState = OwlAccessibilitySettings.currentState()
+    }
     .onDisappear { stopRecording() }
     // 授权态刷新（同 OwlSkillsPage 徽章）：去系统设置授权后切回本窗口，提示即撤。
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-      accessibilityTrusted = AXIsProcessTrusted()
+      accessibilityState = OwlAccessibilitySettings.currentState()
+    }
+  }
+
+  private var selectionPermissionHintText: String {
+    switch accessibilityState {
+    case .granted:
+      return ""
+    case .needsRestart:
+      return "权限已开启，请切一次输入源（或重新部署）刷新事件通道后热键即可跨宿主生效"
+    case .limited:
+      return "当前权限范围受限（划词工具箱 → 辅助功能权限），升级为「覆盖系统保护」后热键才能跨应用读取选中文字"
+    case .denied:
+      return "需辅助功能权限（划词工具箱 → 辅助功能授权），热键才能读取选中文字"
     }
   }
 

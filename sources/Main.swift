@@ -77,9 +77,13 @@ struct OwlApp {
 
   // swiftlint:disable:next cyclomatic_complexity
   static func main() {
+    let rawArgs = CommandLine.arguments.filter { !$0.hasPrefix("-psn_") }
+    if rawArgs.dropFirst().contains("--macos-perm-probe") {
+      exit(OwlAccessibilitySettings.runMacOSPermProbe(arguments: rawArgs))
+    }
     let handled = autoreleasepool {
       let installer = OwlInstaller()
-      let args = CommandLine.arguments
+      let args = rawArgs
       if args.count > 1 {
         switch args[1] {
         case "--quit":
@@ -331,6 +335,7 @@ struct OwlApp {
     --current-input-source                print the current system input source id
     --detect-activation                   diagnose selected-but-not-enabled dead half-state
     --diagnose-tis                        print read-only six-layer TIS activation diagnosis (JSON)
+    --macos-perm-probe <path> [--prompt]  write non-activating TCC 4-state probe JSON and exit
     --ui-test-show-settings               open settings without IMK/Rime startup
   """
 }
