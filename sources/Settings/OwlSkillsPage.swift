@@ -323,6 +323,31 @@ enum OwlAccessibilitySettings {
     }
   }
 
+  /// 重启当前法墨进程以刷新 macOS 按 PID 缓存的 `CGPreflightPostEventAccess()` 拒绝态。
+  /// 测试宿主下默认跳过，避免中断 XCTest 进程；可通过闭包注入单测。
+  @discardableResult
+  static func relaunchForFreshEventAccess(
+    bundleURL: URL = Bundle.main.bundleURL,
+    isTestMode: Bool = OwlTestStorage.isEnabled,
+    spawnRelaunch: (URL) -> Bool = { targetURL in
+      let task = Process()
+      task.executableURL = URL(fileURLWithPath: "/bin/sh")
+      task.arguments = ["-c", "sleep 0.4 && /usr/bin/open -g \"$1\"", "owltype-relaunch", targetURL.path]
+      do {
+        try task.run()
+        return true
+      } catch {
+        return false
+      }
+    },
+    terminate: () -> Void = { NSApp.terminate(nil) }
+  ) -> Bool {
+    guard !isTestMode else { return false }
+    guard spawnRelaunch(bundleURL) else { return false }
+    terminate()
+    return true
+  }
+
   /// 供 `macos-perm` 非激活早退探测调用：`--macos-perm-probe <out.json> [--prompt]`。
   static func runMacOSPermProbe(
     arguments: [String],
@@ -445,7 +470,7 @@ struct OwlSkillsPage: View {
   private var permissionBadgeTitle: String {
     switch accessibilityState {
     case .granted: return "已授权"
-    case .needsRestart: return "已授权 · 需重切输入法"
+    case .needsRestart: return "已授权 · 点此重启生效"
     case .limited: return "范围受限 · 去升级"
     case .denied: return "未授权 · 去授权"
     }
@@ -465,7 +490,7 @@ struct OwlSkillsPage: View {
     case .granted:
       return "划词工具箱与跨宿主全局热键已获完整授权（系统设置 → \(paneTitle)）。点右侧按钮可随时查看权限设置。"
     case .needsRestart:
-      return "系统设置（\(paneTitle)）已完成授权，但当前运行进程的事件通道缓存尚未刷新：请切到系统英文输入源再切回法墨（或菜单点重新部署）即可生效。"
+      return "系统设置（\(paneTitle)）已完成授权，但当前运行进程的事件通道缓存尚未刷新：点右侧按钮重启法墨进程（或注销重登）即可使跨宿主热键与写回立即生效。"
     case .limited:
       return "当前仅获部分单应用授权（Choose Apps），全局热键与跨应用选区读取仍受限。点右侧按钮打开「\(paneTitle)」，将法墨切换为「覆盖系统保护 / Override System Protections」。"
     case .denied:
@@ -501,9 +526,13 @@ struct OwlSkillsPage: View {
               .fixedSize(horizontal: false, vertical: true)
           }
           Spacer(minLength: 8)
-          // 单一按钮同时显示四态并作为授权入口。
+          // 单一按钮同时显示四态并作为授权/重启恢复入口。
           Button {
-            OwlAccessibilitySettings.open()
+            if accessibilityState == .needsRestart {
+              OwlAccessibilitySettings.relaunchForFreshEventAccess()
+            } else {
+              OwlAccessibilitySettings.open()
+            }
           } label: {
             HStack(spacing: 4) {
               Image(systemName: permissionBadgeSymbol)

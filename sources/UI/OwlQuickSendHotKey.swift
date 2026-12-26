@@ -530,7 +530,7 @@ struct OwlHotKeyRecorderRow: View {
     case .granted:
       return ""
     case .needsRestart:
-      return "权限已开启，请切一次输入源（或重新部署）刷新事件通道后热键即可跨宿主生效"
+      return "权限已开启，请在「划词工具箱 → 辅助功能权限」点击重启生效（或注销重登）刷新事件通道"
     case .limited:
       return "当前权限范围受限（划词工具箱 → 辅助功能权限），升级为「覆盖系统保护」后热键才能跨应用读取选中文字"
     case .denied:

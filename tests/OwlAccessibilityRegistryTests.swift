@@ -613,6 +613,43 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
       OwlAccessibilitySettings.runMacOSPermProbe(arguments: ["Owltype", "--macos-perm-probe", outFile.path, "--unknown"]),
       2
     )
+
+    // Verify needs_restart relaunch recovery stays inert in test mode and terminates only after spawning relaunch in live mode.
+    var spawnedURLs: [URL] = []
+    var terminatedCount = 0
+    let sampleBundleURL = URL(fileURLWithPath: "/Library/Input Methods/Owltype.app")
+    XCTAssertFalse(
+      OwlAccessibilitySettings.relaunchForFreshEventAccess(
+        bundleURL: sampleBundleURL,
+        isTestMode: true,
+        spawnRelaunch: { url in spawnedURLs.append(url); return true },
+        terminate: { terminatedCount += 1 }
+      )
+    )
+    XCTAssertTrue(spawnedURLs.isEmpty)
+    XCTAssertEqual(terminatedCount, 0)
+
+    XCTAssertFalse(
+      OwlAccessibilitySettings.relaunchForFreshEventAccess(
+        bundleURL: sampleBundleURL,
+        isTestMode: false,
+        spawnRelaunch: { url in spawnedURLs.append(url); return false },
+        terminate: { terminatedCount += 1 }
+      )
+    )
+    XCTAssertEqual(spawnedURLs, [sampleBundleURL])
+    XCTAssertEqual(terminatedCount, 0)
+
+    XCTAssertTrue(
+      OwlAccessibilitySettings.relaunchForFreshEventAccess(
+        bundleURL: sampleBundleURL,
+        isTestMode: false,
+        spawnRelaunch: { url in spawnedURLs.append(url); return true },
+        terminate: { terminatedCount += 1 }
+      )
+    )
+    XCTAssertEqual(spawnedURLs.count, 2)
+    XCTAssertEqual(terminatedCount, 1)
   }
 
   @MainActor
