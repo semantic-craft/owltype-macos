@@ -378,7 +378,9 @@ final class OwlApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandard
     case .templatesChanged:
       MainActor.assumeIsolated { _ = runtime.refreshTemplateHostPhrases() }
     case .redeploy:
-      session.statusMessage = runtime.redeploy()
+      let succeeded = runtime.redeploy()
+      hotKeyTap.startIfPossible()
+      session.statusMessage = succeeded
         ? NSLocalizedString("已应用配置改动。", comment: "redeployed")
         : NSLocalizedString("应用配置失败，请查看诊断日志。", comment: "redeploy failed")
     case .resetUserDict:
@@ -817,6 +819,7 @@ private extension OwlApplicationDelegate {
   @objc func selectedInputSourceChanged(_: Notification) {
     let handle = { [weak self] in
       self?.finalizeStrandedComposition(currentInputSourceID: OwlInstaller.currentInputSourceID())
+      self?.hotKeyTap.startIfPossible()
       // S1/R5: if the selected source is a Owltype mode that is NOT truly enabled (the
       // key-swallowing dead half-state), log + surface copyable recovery guidance.
       // Not the IMK hot path: this fires only on selected-source CHANGE, not per keystroke.
@@ -843,6 +846,7 @@ private extension OwlApplicationDelegate {
     _ = try? OwlAutomaticExpansionRuntime.shared.reload(dataDir: OwlApp.userDir, defaults: OwlDefaults.standard)
     let ok = self.runtime.redeploy()
     if ok {
+      self.hotKeyTap.startIfPossible()
       EngineRuntime.deployLog.notice("reload deploy succeeded")
     } else {
       EngineRuntime.deployLog.error("reload deploy FAILED — see the engine log in \(OwlApp.logDir.path, privacy: .public)")

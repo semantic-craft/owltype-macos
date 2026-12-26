@@ -474,6 +474,184 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     }
   }
 
+  func testMacOS273FourStateAccessibilityEvaluationAndTargetScoping() throws {
+    let v264 = OperatingSystemVersion(majorVersion: 26, minorVersion: 4, patchVersion: 0)
+    let v271 = OperatingSystemVersion(majorVersion: 27, minorVersion: 1, patchVersion: 0)
+    let v273 = OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 1)
+
+    // Pre-27.0: pure two-state (granted vs denied)
+    XCTAssertEqual(
+      OwlAccessibilitySettings.evaluateState(osVersion: v264, processTrusted: true, allAppsTrusted: nil, postEventTrusted: false),
+      .granted
+    )
+    XCTAssertEqual(
+      OwlAccessibilitySettings.evaluateState(osVersion: v264, processTrusted: false, allAppsTrusted: nil, postEventTrusted: false),
+      .denied
+    )
+
+    // macOS 27.0–27.2: granted vs needs_restart vs denied (no Choose Apps tier yet)
+    XCTAssertEqual(
+      OwlAccessibilitySettings.evaluateState(osVersion: v271, processTrusted: true, allAppsTrusted: nil, postEventTrusted: true),
+      .granted
+    )
+    XCTAssertEqual(
+      OwlAccessibilitySettings.evaluateState(osVersion: v271, processTrusted: true, allAppsTrusted: nil, postEventTrusted: false),
+      .needsRestart
+    )
+    XCTAssertEqual(
+      OwlAccessibilitySettings.evaluateState(osVersion: v271, processTrusted: false, allAppsTrusted: nil, postEventTrusted: true),
+      .denied
+    )
+
+    // macOS 27.3+: 4-state (granted vs needs_restart vs limited vs denied)
+    XCTAssertEqual(
+      OwlAccessibilitySettings.evaluateState(osVersion: v273, processTrusted: true, allAppsTrusted: true, postEventTrusted: true),
+      .granted
+    )
+    XCTAssertEqual(
+      OwlAccessibilitySettings.evaluateState(osVersion: v273, processTrusted: true, allAppsTrusted: true, postEventTrusted: false),
+      .needsRestart
+    )
+    XCTAssertEqual(
+      OwlAccessibilitySettings.evaluateState(osVersion: v273, processTrusted: true, allAppsTrusted: false, postEventTrusted: false),
+      .limited
+    )
+    XCTAssertEqual(
+      OwlAccessibilitySettings.evaluateState(osVersion: v273, processTrusted: true, allAppsTrusted: false, postEventTrusted: true),
+      .limited
+    )
+    XCTAssertEqual(
+      OwlAccessibilitySettings.evaluateState(osVersion: v273, processTrusted: false, allAppsTrusted: false, postEventTrusted: false),
+      .denied
+    )
+
+    // Target bundle scoping prevents false-positive AX reads when Choose Apps only grants an unrelated app
+    var queriedTargets: [String] = []
+    XCTAssertTrue(
+      OwlAccessibilitySettings.isTargetTrusted(
+        bundleIdentifier: "com.apple.TextEdit",
+        osVersion: v273,
+        processTrusted: { true },
+        targetChecker: { target in
+          queriedTargets.append(target)
+          return target == "com.apple.TextEdit"
+        }
+      )
+    )
+    XCTAssertFalse(
+      OwlAccessibilitySettings.isTargetTrusted(
+        bundleIdentifier: "com.apple.Notes",
+        osVersion: v273,
+        processTrusted: { true },
+        targetChecker: { target in
+          queriedTargets.append(target)
+          return target == "com.apple.TextEdit"
+        }
+      )
+    )
+    XCTAssertFalse(
+      OwlAccessibilitySettings.isTargetTrusted(
+        bundleIdentifier: nil,
+        osVersion: v273,
+        processTrusted: { true },
+        targetChecker: { target in
+          queriedTargets.append(target)
+          return target == "com.apple.TextEdit"
+        }
+      )
+    )
+    XCTAssertEqual(queriedTargets, ["com.apple.TextEdit", "com.apple.Notes", OwlAccessibilitySettings.targetAllApplicationsValue()])
+
+    // Settings deep links & dynamic pane title resolution
+    let urls273 = OwlAccessibilitySettings.settingsCandidateURLs(osVersion: v273).map(\.absoluteString)
+    XCTAssertEqual(
+      urls273.first,
+      "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility"
+    )
+    let urls264 = OwlAccessibilitySettings.settingsCandidateURLs(osVersion: v264).map(\.absoluteString)
+    XCTAssertEqual(
+      urls264,
+      ["x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]
+    )
+    XCTAssertEqual(
+      OwlAccessibilitySettings.resolvedPaneTitle(osVersion: v273, preferredLanguages: ["en-US"], appexPath: "/nonexistent"),
+      "System & App Protection Override"
+    )
+    XCTAssertEqual(
+      OwlAccessibilitySettings.resolvedPaneTitle(osVersion: v273, preferredLanguages: ["zh-Hans-CN"], appexPath: "/nonexistent"),
+      "系统与App保护覆盖"
+    )
+  }
+
+  func testMacOSPermProbeWritesV1JSONAndRejectsMalformedArguments() throws {
+    let scratchDir = OwlTestStorage.root.appendingPathComponent("perm-probe-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: scratchDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: scratchDir) }
+
+    let outFile = scratchDir.appendingPathComponent("probe.json")
+    let exitCode = OwlAccessibilitySettings.runMacOSPermProbe(
+      arguments: ["/Library/Input Methods/Owltype.app/Contents/MacOS/Owltype", "-psn_0_4242", "--macos-perm-probe", outFile.path],
+      environment: ["MACOS_PERM_OS_VERSION": "27.3.1", "MACOS_PERM_LOCALE": "en-US"]
+    )
+    XCTAssertEqual(exitCode, 0)
+    let data = try Data(contentsOf: outFile)
+    let payload = try JSONDecoder().decode(OwlAccessibilitySettings.ProbePayload.self, from: data)
+    XCTAssertEqual(payload.schema, "macos-perm-probe-v1")
+    XCTAssertEqual(payload.osVersion, "27.3.1")
+    XCTAssertTrue(["granted", "needs_restart", "limited", "denied"].contains(payload.axState))
+    XCTAssertEqual(payload.paneTitle, "System & App Protection Override")
+    let rawJSON = try XCTUnwrap(String(data: data, encoding: .utf8))
+    XCTAssertTrue(rawJSON.contains("\"ax_state\""))
+    XCTAssertTrue(rawJSON.contains("\"process_trusted\""))
+    XCTAssertTrue(rawJSON.contains("\"post_event_access\""))
+
+    XCTAssertEqual(
+      OwlAccessibilitySettings.runMacOSPermProbe(arguments: ["Owltype", "--macos-perm-probe"]),
+      2
+    )
+    XCTAssertEqual(
+      OwlAccessibilitySettings.runMacOSPermProbe(arguments: ["Owltype", "--macos-perm-probe", outFile.path, "--unknown"]),
+      2
+    )
+
+    // Verify needs_restart relaunch recovery stays inert in test mode and terminates only after spawning relaunch in live mode.
+    var spawnedURLs: [URL] = []
+    var terminatedCount = 0
+    let sampleBundleURL = URL(fileURLWithPath: "/Library/Input Methods/Owltype.app")
+    XCTAssertFalse(
+      OwlAccessibilitySettings.relaunchForFreshEventAccess(
+        bundleURL: sampleBundleURL,
+        isTestMode: true,
+        spawnRelaunch: { url in spawnedURLs.append(url); return true },
+        terminate: { terminatedCount += 1 }
+      )
+    )
+    XCTAssertTrue(spawnedURLs.isEmpty)
+    XCTAssertEqual(terminatedCount, 0)
+
+    XCTAssertFalse(
+      OwlAccessibilitySettings.relaunchForFreshEventAccess(
+        bundleURL: sampleBundleURL,
+        isTestMode: false,
+        spawnRelaunch: { url in spawnedURLs.append(url); return false },
+        terminate: { terminatedCount += 1 }
+      )
+    )
+    XCTAssertEqual(spawnedURLs, [sampleBundleURL])
+    XCTAssertEqual(terminatedCount, 0)
+
+    XCTAssertTrue(
+      OwlAccessibilitySettings.relaunchForFreshEventAccess(
+        bundleURL: sampleBundleURL,
+        isTestMode: false,
+        spawnRelaunch: { url in spawnedURLs.append(url); return true },
+        terminate: { terminatedCount += 1 }
+      )
+    )
+    XCTAssertEqual(spawnedURLs.count, 2)
+    XCTAssertEqual(terminatedCount, 1)
+  }
+
   @MainActor
   func testRenderedAgentPageExposesCapabilityBridgeStatusAndCLIControls() throws {
     let palette = OwlCandidateTheme.shenda.palette(for: .light)

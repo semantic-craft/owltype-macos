@@ -649,7 +649,8 @@ final class OwlTemplateHostDelivery {
   }
 
   static func focusedField(_ application: NSRunningApplication) -> Field? {
-    guard AXIsProcessTrusted(), !application.isTerminated else { return nil }
+    guard OwlAccessibilitySettings.isTargetTrusted(bundleIdentifier: application.bundleIdentifier),
+          !application.isTerminated else { return nil }
     let app = AXUIElementCreateApplication(application.processIdentifier)
     AXUIElementSetMessagingTimeout(app, 0.05)
     var reference: CFTypeRef?
