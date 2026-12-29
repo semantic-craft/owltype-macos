@@ -88,7 +88,7 @@ pattern = re.compile(r"\bfinal\s+class\s+([A-Za-z0-9_]+LiveTests)\s*:\s*XCTestCa
 discovered = sorted(
     {
         match.group(1)
-        for swift_file in tests_dir.glob("*.swift")
+        for swift_file in tests_dir.rglob("*.swift")
         for match in pattern.finditer(swift_file.read_text())
     }
     - {"OwlLiveInputTraceTests"}
