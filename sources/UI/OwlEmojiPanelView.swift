@@ -1,270 +1,109 @@
-//
-//  OwlEmojiPanelView.swift
-//  法墨输入法 (Owltype) — 表情/符号面板 view
-//
-//  The Claude Design "Owltype Emoji Panel" handoff in SwiftUI: a glass floating panel with
-//  top category tabs (最近/表情/符号/颜文字/标点), a tiled grid (颜文字 take
-//  full-width rows), an optional 最近 row, and keyword search across all categories.
-//  深大红 themed via the chosen candidate-panel skin, reusing the candidate panel's
-//  glass language. Picking a glyph inserts through the active IMK client when present,
-//  otherwise copies to the pasteboard, and updates 最近.
-//
-//  Boundary (ADR-0001 / 0002 / 0003): SwiftUI UI layer only; the IMK key-event hot path
-//  is untouched.
-//
+import AppKit
 
-import SwiftUI
+final class OwlEmojiPanelView: OwlPanelView {
+  private let onPick: (String) -> Void
+  private let onClose: () -> Void
+  private var category: OwlEmojiCategory = .recent
+  private var picked = ""
+  private var recents = OwlEmojiRecents.current()
+  private var grid: NSScrollView?
+  private var toast: NSTextField?
 
-struct OwlEmojiPanelView: View {
-  /// A glyph was picked → host inserts it or falls back to the pasteboard.
-  let onPick: (String) -> Void
-  /// The ✕ / Esc closed the panel.
-  let onClose: () -> Void
-
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-  @Environment(\.colorScheme) private var colorScheme
-
-  @State private var category: OwlEmojiCategory = .recent
-  @State private var query = ""
-  @State private var picked = ""
-  @State private var copiedToast = ""
-  @State private var recents = OwlEmojiRecents.current()
-
-  /// Theme follows the chosen 皮肤 (read live, like the candidate panel).
-  private var theme: OwlCandidateTheme { OwlCandidatePanelSettings.live.currentSkin().theme }
-  private var palette: OwlCandidatePalette { theme.palette(for: colorScheme) }
-
-  private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
-
-  /// Items shown for the current view (search results / recent / a fixed category).
-  private var items: [OwlGlyph] {
-    if searching { return OwlEmojiData.search(query) }
-    if category == .recent { return OwlEmojiRecents.glyphs() }
-    return OwlEmojiData.items(for: category)
+  init(onPick: @escaping (String) -> Void, onClose: @escaping () -> Void) {
+    self.onPick = onPick
+    self.onClose = onClose
+    super.init(frame: .zero)
+    measure(372, 318)
+    refreshColors()
   }
 
-  var body: some View {
-    VStack(spacing: 0) {
-      headerRow
-      tabBar
-      ScrollView { gridBody.padding(.horizontal, 12).padding(.vertical, 10) }
-      if showsRecentRow { recentRow }
-    }
-    .frame(width: 372, height: 318)
-    .background { glass }
-    .overlay {
-      RoundedRectangle(cornerRadius: 14, style: .continuous)
-        .strokeBorder(palette.accentDeep.opacity(0.16), lineWidth: 1)
-    }
-    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .shadow(color: .black.opacity(colorScheme == .dark ? 0.5 : 0.18), radius: 22, y: 8)
-    .overlay(alignment: .bottom) { toast }
-    .onExitCommand(perform: onClose)
-  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
 
-  @ViewBuilder private var glass: some View {
-    let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-    if reduceTransparency {
-      shape.fill(palette.card)
-    } else {
-      ZStack { shape.fill(.regularMaterial); shape.fill(palette.card.opacity(0.86)) }
-    }
-  }
+  override func cancelOperation(_ sender: Any?) { onClose() }
 
-  // MARK: Header row
-
-  /// Slim title + close. (In-panel keyboard search is dropped — the panel is non-key so a
-  /// text field can't focus; users browse by category. See task 06-16-imk-client-insert Q3.)
-  private var headerRow: some View {
-    HStack(spacing: 8) {
-      Text("表情符号")
-        .font(.system(size: 13, weight: .semibold))
-        .foregroundStyle(palette.ink2)
-      Spacer(minLength: 0)
-      Button(action: onClose) {
-        Image(systemName: "xmark").font(.system(size: 12, weight: .medium)).foregroundStyle(palette.ink3)
-          .frame(width: 26, height: 26)
+  override func refreshColors() {
+    let offset = grid?.contentView.bounds.origin ?? .zero
+    clearContent()
+    let colors = palette
+    decorate(colors.card, radius: 14, border: colors.accentDeep.withAlphaComponent(0.16))
+    label("表情符号", NSRect(x: 12, y: 14, width: 180, height: 22), font: .systemFont(ofSize: 13, weight: .semibold), color: colors.ink2)
+    button("", NSRect(x: 334, y: 9, width: 26, height: 26), id: OwlAccessibilityID.EmojiPanel.close, help: "关闭", action: onClose).symbol("xmark")
+    for (index, tab) in OwlEmojiCategory.allCases.enumerated() {
+      let selected = category == tab
+      let rect = NSRect(x: 8 + index * 71, y: 39, width: 71, height: 31)
+      let control = button(tab.glyph + " " + tab.label, rect, id: OwlAccessibilityID.EmojiPanel.categoryTab(tab.id),
+                           value: selected ? "selected" : "unselected", help: tab.label) { [weak self] in
+        self?.category = tab
+        self?.grid = nil
+        self?.refreshColors()
       }
-      .buttonStyle(.owlPlain)
-      .accessibilityLabel("关闭")
-      .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.close)
-    }
-    .padding(.horizontal, 12)
-    .padding(.top, 11)
-    .padding(.bottom, 8)
-  }
-
-  // MARK: Tab bar
-
-  private var tabBar: some View {
-    HStack(spacing: 2) {
-      ForEach(OwlEmojiCategory.allCases) { tab in
-        tabButton(tab)
-      }
-      Spacer(minLength: 0)
-    }
-    .padding(.horizontal, 10)
-    .overlay(alignment: .bottom) { Rectangle().fill(palette.ink.opacity(0.08)).frame(height: 1) }
-  }
-
-  private func tabButton(_ tab: OwlEmojiCategory) -> some View {
-    let selected = !searching && category == tab
-    return Button {
-      category = tab
-      query = ""
-    } label: {
-      HStack(spacing: 5) {
-        Text(tab.glyph).font(.system(size: 13))
-        Text(tab.label).font(.system(size: 12.5, weight: selected ? .semibold : .regular))
-      }
-      .foregroundStyle(selected ? palette.accent : palette.ink2)
-      .padding(.horizontal, 9)
-      .padding(.vertical, 8)
-      .overlay(alignment: .bottom) {
-        Rectangle().fill(selected ? palette.accent : Color.clear).frame(height: 2)
+      control.contentTintColor = selected ? colors.accent : colors.ink2
+      if selected {
+        let bar = NSView()
+        bar.decorate(colors.accent)
+        place(bar, rect.minX, rect.maxY, rect.width, 2)
       }
     }
-    .buttonStyle(.owlPlain)
-    .accessibilityLabel(tab.label)
-    .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    .accessibilityValue(selected ? "selected" : "unselected")
-    .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.categoryTab(tab.id))
-  }
-
-  // MARK: Grid
-
-  @ViewBuilder private var gridBody: some View {
-    let list = items
-    if list.isEmpty {
-      emptyState
-    } else {
-      let narrow = list.filter { !$0.wide }
-      let wide = list.filter { $0.wide }
-      VStack(alignment: .leading, spacing: 6) {
-        if !narrow.isEmpty {
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 46), spacing: 3)], spacing: 3) {
-            ForEach(narrow) { glyphCell($0) }
-          }
-        }
-        if !wide.isEmpty {
-          VStack(spacing: 3) { ForEach(wide) { wideRow($0) } }
-        }
+    let items = category == .recent ? OwlEmojiRecents.glyphs() : OwlEmojiData.items(for: category)
+    let document = OwlPanelView()
+    var y: CGFloat = 6
+    if items.isEmpty {
+      document.label("最近还没有用过的符号", NSRect(x: 0, y: 44, width: 352, height: 20), color: colors.ink3).alignment = .center
+      y = 100
+    }
+    let narrow = items.filter { !$0.wide }
+    for (index, glyph) in narrow.enumerated() {
+      let rect = NSRect(x: CGFloat(index % 7 * 50), y: y + CGFloat(index / 7 * 43), width: 47, height: 40)
+      addGlyph(glyph, to: document, rect: rect, colors: colors)
+    }
+    y += CGFloat((narrow.count + 6) / 7 * 43)
+    for glyph in items where glyph.wide {
+      addGlyph(glyph, to: document, rect: NSRect(x: 0, y: y, width: 340, height: 32), colors: colors)
+      y += 35
+    }
+    document.measure(350, y + 6)
+    grid = scroll(document, NSRect(x: 11, y: 75, width: 350, height: category == .recent ? 237 : 200))
+    document.scroll(offset)
+    if category != .recent {
+      label("最近", NSRect(x: 10, y: 287, width: 32, height: 20), color: colors.ink3)
+      let strip = OwlPanelView()
+      var x: CGFloat = 0
+      for char in recents.filter({ $0.count <= 3 }).prefix(12) {
+        let cell = strip.button(char, NSRect(x: x, y: 0, width: 26, height: 26), id: OwlAccessibilityID.EmojiPanel.recentGlyph(char), help: char) { [weak self] in self?.pick(char) }
+        cell.font = .systemFont(ofSize: 16)
+        x += 28
       }
+      strip.measure(x, 26)
+      let recent = scroll(strip, NSRect(x: 46, y: 282, width: 314, height: 28))
+      recent.hasVerticalScroller = false
+      recent.hasHorizontalScroller = true
     }
   }
 
-  private func glyphCell(_ glyph: OwlGlyph) -> some View {
-    let selected = glyph.char == picked
-    let size: CGFloat = glyph.char.count > 1 ? 17 : 21
-    return Button { pick(glyph.char) } label: {
-      Text(glyph.char)
-        .font(.system(size: size))
-        .frame(maxWidth: .infinity)
-        .frame(height: 40)
-        .background { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(selected ? palette.accent.opacity(0.14) : Color.clear) }
-        .overlay {
-          RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .strokeBorder(selected ? palette.accent : Color.clear, lineWidth: 1.5)
-        }
-        .contentShape(Rectangle())
-    }
-    .buttonStyle(.owlPlain)
-    .help(glyph.keywords.isEmpty ? glyph.char : glyph.keywords)
-    .accessibilityLabel(glyph.keywords.isEmpty ? glyph.char : glyph.keywords)
-    .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    .accessibilityValue(selected ? "selected" : "unselected")
-    .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.glyph(glyph.char))
+  private func addGlyph(_ glyph: OwlGlyph, to document: NSView, rect: NSRect, colors: OwlNativePalette) {
+    let selected = picked == glyph.char
+    let cell = document.button(glyph.char, rect, id: OwlAccessibilityID.EmojiPanel.glyph(glyph.char), value: selected ? "selected" : "unselected",
+                               help: glyph.keywords.isEmpty ? glyph.char : glyph.keywords) { [weak self] in self?.pick(glyph.char) }
+    cell.font = glyph.wide ? .monospacedSystemFont(ofSize: 13, weight: .regular) : .systemFont(ofSize: glyph.char.count > 1 ? 17 : 21)
+    if glyph.wide { cell.alignment = .left }
+    if selected { cell.decorate(colors.accent.withAlphaComponent(0.14), radius: 9, border: colors.accent) }
   }
-
-  private func wideRow(_ glyph: OwlGlyph) -> some View {
-    let selected = glyph.char == picked
-    return Button { pick(glyph.char) } label: {
-      Text(glyph.char)
-        .font(.system(size: 13, design: .monospaced))
-        .foregroundStyle(palette.ink)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .frame(height: 32)
-        .background { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(selected ? palette.accent.opacity(0.14) : Color.clear) }
-        .overlay {
-          RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .strokeBorder(selected ? palette.accent : Color.clear, lineWidth: 1.5)
-        }
-        .contentShape(Rectangle())
-    }
-    .buttonStyle(.owlPlain)
-    .accessibilityLabel(glyph.keywords.isEmpty ? glyph.char : glyph.keywords)
-    .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    .accessibilityValue(selected ? "selected" : "unselected")
-    .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.glyph(glyph.char))
-  }
-
-  private var emptyState: some View {
-    Text(searching ? "没有匹配「\(query)」的符号" : "最近还没有用过的符号")
-      .font(.system(size: 12.5))
-      .foregroundStyle(palette.ink3)
-      .frame(maxWidth: .infinity)
-      .padding(.vertical, 40)
-  }
-
-  // MARK: Recent row
-
-  private var showsRecentRow: Bool { !searching && category != .recent }
-
-  private var recentRow: some View {
-    HStack(spacing: 7) {
-      Text("最近").font(.system(size: 10.5)).foregroundStyle(palette.ink3)
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 2) {
-          ForEach(recents.filter { $0.count <= 3 }.prefix(12), id: \.self) { char in
-            Button { pick(char) } label: {
-              Text(char)
-                .font(.system(size: 16))
-                .frame(width: 26, height: 26)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.owlPlain)
-            .accessibilityLabel(char)
-            .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.recentGlyph(char))
-          }
-        }
-      }
-    }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 8)
-    .overlay(alignment: .top) { Rectangle().fill(palette.ink.opacity(0.08)).frame(height: 1) }
-  }
-
-  // MARK: Toast
-
-  @ViewBuilder private var toast: some View {
-    if !copiedToast.isEmpty {
-      Text("已选择 \(copiedToast)")
-        .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(palette.onAccent)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background { Capsule().fill(palette.accent) }
-        .padding(.bottom, 14)
-        .transition(.opacity)
-        .accessibilityValue(copiedToast)
-        .accessibilityIdentifier(OwlAccessibilityID.EmojiPanel.toast)
-    }
-  }
-
-  // MARK: Pick
 
   private func pick(_ char: String) {
     picked = char
     recents = OwlEmojiRecents.push(char)
     onPick(char)
-    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { copiedToast = char }
-    let token = char
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
-      if copiedToast == token {
-        withAnimation(reduceMotion ? nil : .easeIn(duration: 0.2)) { copiedToast = "" }
-      }
+    refreshColors()
+    let field = label(" 已选择 \(char) ", .zero, color: palette.onAccent, id: OwlAccessibilityID.EmojiPanel.toast, value: char)
+    field.alignment = .center
+    let width = min(350, field.intrinsicContentSize.width + 18)
+    place(field, (372 - width) / 2, 280, width, 24)
+    field.decorate(palette.accent, radius: 12)
+    toast = field
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak self, weak field] in
+      field?.removeFromSuperview()
+      if self?.toast === field { self?.toast = nil }
     }
   }
 }

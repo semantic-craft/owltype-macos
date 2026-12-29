@@ -589,7 +589,7 @@ final class OwlAIWritingAuxiliaryTests: XCTestCase {
     let equalDiff = OwlTextDiffSummary(original: "你好世界", candidate: "世界你好")
     XCTAssertEqual(equalDiff.deltaCount, 0)
     XCTAssertEqual(equalDiff.badgeText, "±0 字")
-    XCTAssertEqual(equalDiff.badgeColor, .secondary)
+    XCTAssertEqual(equalDiff.badgeColor, .secondaryLabelColor)
 
     let plusDiff = OwlTextDiffSummary(original: "你好", candidate: "你好，世界！")
     XCTAssertEqual(plusDiff.deltaCount, 4)

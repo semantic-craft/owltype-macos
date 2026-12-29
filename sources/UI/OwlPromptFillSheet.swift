@@ -9,7 +9,6 @@
 //
 
 import AppKit
-import SwiftUI
 import Combine
 
 /// 填空 sheet 的视图模型：保序变量名 + 各自当前值。`@Published values` 驱动文本框双向绑定。
@@ -114,7 +113,7 @@ final class OwlPromptFillSheet: NSWindowController {
       onCancel: { [weak self] in self?.cancel() }
     )
     window?.title = model.isEditing ? "结果预览" : "结果已保留"
-    window?.contentView = NSHostingView(rootView: root)
+    window?.contentView = root
     sizeWindow(forVariableCount: model.variables.count)
     window?.center()
     guard showsWindows else { return }
@@ -126,6 +125,7 @@ final class OwlPromptFillSheet: NSWindowController {
       if let window { invocation.notePresentationTransition(window: window, active: true) }
       showWindow(nil)
       window?.makeKeyAndOrderFront(nil)
+      root.focusFirstField()
       if let window { invocation.notePresentationTransition(window: window, active: false) }
     }
   }
@@ -169,149 +169,210 @@ extension OwlPromptFillSheet: NSWindowDelegate {
 
 // MARK: - View
 
-private struct OwlPromptFillView: View {
-  @ObservedObject var model: OwlPromptFillModel
-  let onInsert: () -> Void
-  let onCancel: () -> Void
+private final class OwlPromptFillView: OwlPanelView, NSTextFieldDelegate, NSTextViewDelegate {
+  private let model: OwlPromptFillModel
+  private let onInsert: () -> Void
+  private let onCancel: () -> Void
+  private var multiline = Set<String>()
+  private var inputs: [String: NSView] = [:]
+  private var hints: [String: NSTextField] = [:]
+  private let output = OwlPanelView()
+  private let form = OwlPanelView()
+  private var formScroll: NSScrollView?
+  private var firstKey: String?
 
-  @Environment(\.colorScheme) private var colorScheme
-  @FocusState private var focused: String?
-  @State private var multiline = Set<String>()
-
-  private var palette: OwlCandidatePalette {
-    OwlCandidatePanelSettings.live.currentSkin().theme.palette(for: colorScheme)
+  init(model: OwlPromptFillModel, onInsert: @escaping () -> Void, onCancel: @escaping () -> Void) {
+    self.model = model
+    self.onInsert = onInsert
+    self.onCancel = onCancel
+    super.init(frame: .zero)
+    measure(580, min(CGFloat(max(model.variables.count, 1)) * 86 + 330, 760))
+    refreshColors()
+    observe(model.objectWillChange) { [weak self] _ in self?.updatePreview() }
   }
 
-  var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      header
-      if model.isEditing && !model.parameters.isEmpty {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 12) {
-          ForEach(model.parameters) { parameter in
-            field(parameter)
-          }
-        }
-        .padding(.vertical, 2)
-      }
-      }
-      if model.isEditing && model.evaluation.needsEmptyClipboardDecision {
-        VStack(alignment: .leading, spacing: 6) {
-          Text("本次没有可用剪贴板文本").font(.callout).foregroundStyle(.orange)
-          Text("可取消，复制材料后重新调用；或本次按空文本继续。")
-            .font(.caption).foregroundStyle(.secondary)
-          Button("本次按空文本继续") { model.continueWithEmptyClipboard() }
-            .accessibilityIdentifier(OwlAccessibilityID.PromptFill.continueEmptyClipboard)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(OwlAccessibilityID.PromptFill.missingClipboard)
-      }
-      if let failure = model.invocation.preparationFailure, model.isEditing {
-        Text(failure.message).font(.callout)
-          .accessibilityIdentifier(OwlAccessibilityID.PromptFill.preservationOutcome)
-      }
-      if let offset = model.invocation.retainedResult?.cursorOffset ?? model.evaluation.cursorOffset {
-        Text(OwlTemplateCursorPlacement.positionDescription(text: model.filledBody, offset: offset))
-          .font(.caption).accessibilityIdentifier(OwlAccessibilityID.PromptFill.cursorPreview)
-      }
-      if let outcome = model.invocation.outcome {
-        Text(outcome.message).font(.callout)
-          .accessibilityIdentifier(OwlAccessibilityID.PromptFill.deliveryOutcome)
-      }
-      Text("展开结果预览").font(.caption)
-      ScrollView([.horizontal, .vertical]) {
-        Text(verbatim: model.filledBody).font(.system(.body, design: .monospaced))
-          .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-      }.frame(minHeight: 100, maxHeight: 220).accessibilityIdentifier(OwlAccessibilityID.PromptFill.resultPreview)
-      if model.isEditing && !model.evaluation.diagnostics.isEmpty {
-        ScrollView {
-          VStack(alignment: .leading) {
-            ForEach(Array(model.evaluation.diagnostics.enumerated()), id: \.offset) { _, diagnostic in
-              Text(diagnostic.location(in: model.invocation.content.body) + "：" + diagnostic.message).font(.caption).foregroundStyle(diagnostic.severity == .error ? .red : .orange)
-            }
-          }
-        }.frame(maxHeight: 90)
-      }
-      if model.isEditing && !model.evaluation.missingKeys.isEmpty {
-        Text("请完成必填参数；可选参数也可明确选择本次留空。").font(.caption).foregroundStyle(.secondary)
-      }
-      buttons
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func refreshColors() {
+    clearContent()
+    decorate(palette.card)
+    label(model.title, NSRect(x: 18, y: 14, width: 544, height: 21), font: .systemFont(ofSize: 15, weight: .semibold), color: palette.ink)
+    let hint = model.isEditing ? "单行 ↩ 插入；多行 ↩ 换行、⌘↩ 插入。请先核对预览。" : "本次不会再次尝试插入；可明确复制完整结果。"
+    label(hint, NSRect(x: 18, y: 39, width: 544, height: 18), color: palette.ink2)
+    var top: CGFloat = 62
+    if model.isEditing && !model.parameters.isEmpty {
+      let height = measuredSize.height - 330
+      formScroll = scroll(form, NSRect(x: 18, y: top, width: 544, height: height))
+      buildFields()
+      top += height + 4
     }
-    .padding(18)
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .background(palette.card)
-    .onAppear {
-      guard model.isEditing else { return }
-      focused = model.parameters.first(where: { model.evaluation.missingKeys.contains($0.key) })
-        .map { model.invocation.valueKey(for: $0) } ?? model.variables.first
-    }
+    place(output, 18, top, 544, measuredSize.height - top - 14)
+    updatePreview()
   }
 
-  private var header: some View {
-    VStack(alignment: .leading, spacing: 3) {
-      Text(model.title)
-        .font(.system(size: 15, weight: .semibold))
-        .foregroundStyle(palette.ink)
-        .lineLimit(1)
-      Text(model.isEditing ? "单行 ↩ 插入；多行 ↩ 换行、⌘↩ 插入。请先核对预览。" : "本次不会再次尝试插入；可明确复制完整结果。")
-        .font(.system(size: 12))
-        .foregroundStyle(palette.ink3)
-    }
+  func focusFirstField() {
+    let key = model.parameters.first(where: { model.evaluation.missingKeys.contains($0.key) }).map { model.invocation.valueKey(for: $0) }
+    focus(key ?? firstKey)
   }
 
-  private func field(_ parameter: OwlTemplateEngine.Parameter) -> some View {
-    let key = model.invocation.valueKey(for: parameter)
-    return VStack(alignment: .leading, spacing: 4) {
-      HStack {
-        Text(parameter.name).font(.system(size: 12, weight: .medium))
-        Text(parameter.isRequired ? "必填" : "可选").font(.caption).foregroundStyle(.secondary)
-        Spacer()
-        if !parameter.isRequired { Button("本次留空") { model.values[key] = "" }.font(.caption) }
-        if let value = parameter.defaultValue { Button("恢复默认") { model.values[key] = value }.font(.caption) }
+  private func focus(_ key: String?) {
+    guard let key, let field = inputs[key] else { return }
+    window?.makeFirstResponder(field)
+    field.scrollToVisible(field.bounds)
+  }
+
+  private func buildFields() {
+    let offset = formScroll?.contentView.bounds.origin ?? .zero
+    form.clearContent()
+    inputs = [:]
+    hints = [:]
+    var y: CGFloat = 0
+    for parameter in model.parameters {
+      let key = model.invocation.valueKey(for: parameter)
+      if firstKey == nil { firstKey = key }
+      let name = parameter.name + (parameter.isRequired ? " · 必填" : " · 可选")
+      form.label(name, NSRect(x: 0, y: y + 4, width: 290, height: 18), color: palette.ink)
+      if !parameter.isRequired {
+        form.button("本次留空", NSRect(x: 296, y: y, width: 76, height: 23)) { [weak self] in self?.replace(key, with: "") }
       }
-      if parameter.options.isEmpty {
-        if multiline.contains(key) || model.values[key]?.contains("\n") == true {
-          TextEditor(text: Binding(get: { model.values[key] ?? "" }, set: { model.values[key] = $0 }))
-            .frame(height: 80).focused($focused, equals: key)
-            .accessibilityIdentifier(OwlAccessibilityID.PromptFill.parameterField(key))
-        } else {
-          TextField(parameter.name, text: Binding(get: { model.values[key] ?? "" }, set: { model.values[key] = $0 }))
-            .textFieldStyle(.roundedBorder).focused($focused, equals: key).onSubmit { if model.canConfirm { onInsert() } }
-            .accessibilityIdentifier(OwlAccessibilityID.PromptFill.parameterField(key))
-          Button("多行输入") { multiline.insert(key) }.font(.caption)
+      if let value = parameter.defaultValue {
+        form.button("恢复默认", NSRect(x: 376, y: y, width: 76, height: 23)) { [weak self] in self?.replace(key, with: value) }
+      }
+      let value = model.values[key]
+      let field: NSView
+      let rect = NSRect(x: 1, y: y + 27, width: 526, height: 26)
+      if !parameter.options.isEmpty {
+        let popup = NSPopUpButton(frame: rect, pullsDown: false)
+        let choices: [String?] = [nil] + (parameter.isRequired ? [] : [""]) + parameter.options
+        for (index, choice) in choices.enumerated() {
+          let title = choice.map { $0.isEmpty ? "本次留空" : $0 } ?? "请选择"
+          popup.menu?.addItem(OwlPanelMenuItem(title) { [weak self] in self?.model.values[key] = choice })
+          if choice == value { popup.selectItem(at: index) }
         }
+        form.addSubview(popup)
+        field = popup
+      } else if multiline.contains(key) || value?.contains("\n") == true {
+        multiline.insert(key)
+        let editor = form.textPreview(value ?? "", NSRect(x: 1, y: y + 27, width: 526, height: 80))
+        editor.drawsBackground = true
+        editor.isEditable = true
+        editor.isRichText = false
+        editor.delegate = self
+        field = editor
+        y += 54
       } else {
-        Picker(parameter.name, selection: Binding<String?>(get: { model.values[key] }, set: { model.values[key] = $0 })) {
-          Text("请选择").tag(nil as String?)
-          if !parameter.isRequired { Text("本次留空").tag(Optional("")) }
-          ForEach(parameter.options, id: \.self) { option in Text(option).tag(Optional(option)) }
-        }.labelsHidden().focused($focused, equals: key)
-          .accessibilityIdentifier(OwlAccessibilityID.PromptFill.parameterField(key))
+        let input = NSTextField(frame: rect)
+        input.bezelStyle = .roundedBezel
+        input.placeholderString = parameter.name
+        input.stringValue = value ?? ""
+        input.delegate = self
+        input.target = self
+        input.action = #selector(submit)
+        form.addSubview(input)
+        field = input
+        form.button("多行输入", NSRect(x: 456, y: y, width: 76, height: 23)) { [weak self] in
+          self?.multiline.insert(key)
+          self?.buildFields()
+          self?.focus(key)
+        }
       }
-      if model.evaluation.missingKeys.contains(parameter.key) {
-        Text(parameter.isRequired ? "此参数尚未完成。" : "尚未填写；可选择本次留空。").font(.caption).foregroundStyle(.secondary)
-      }
+      field.setAccessibilityIdentifier(OwlAccessibilityID.PromptFill.parameterField(key))
+      field.setAccessibilityLabel(name)
+      inputs[key] = field
+      let message = parameter.isRequired ? "此参数尚未完成。" : "尚未填写；可选择本次留空。"
+      hints[key] = form.label(message, NSRect(x: 0, y: y + 57, width: 520, height: 18), color: palette.ink3)
+      y += 82
+    }
+    form.setFrameSize(NSSize(width: 528, height: y))
+    form.scroll(offset)
+    updateHints()
+  }
+
+  private func replace(_ key: String, with value: String) {
+    model.values[key] = value
+    buildFields()
+    focus(key)
+  }
+
+  @objc private func submit() {
+    if model.canConfirm { onInsert() }
+  }
+
+  func controlTextDidChange(_ obj: Notification) {
+    guard let control = obj.object as? NSTextField, let key = inputs.first(where: { $0.value === control })?.key else { return }
+    model.values[key] = control.stringValue
+  }
+
+  func textDidChange(_ notification: Notification) {
+    guard let editor = notification.object as? NSTextView, let key = inputs.first(where: { $0.value === editor })?.key else { return }
+    model.values[key] = editor.string
+  }
+
+  private func updateHints() {
+    let missing = model.evaluation.missingKeys
+    for parameter in model.parameters {
+      hints[model.invocation.valueKey(for: parameter)]?.isHidden = !missing.contains(parameter.key)
     }
   }
 
-  private var buttons: some View {
-    HStack(spacing: 10) {
-      if let status = model.copyStatus {
-        Text(status).font(.caption).accessibilityIdentifier(OwlAccessibilityID.PromptFill.copyStatus)
+  private func updatePreview() {
+    updateHints()
+    output.clearContent()
+    let evaluation = model.evaluation
+    let bottom = output.bounds.height - 30
+    let document = OwlPanelView()
+    var y: CGFloat = 0
+    if model.isEditing && evaluation.needsEmptyClipboardDecision {
+      let group = OwlPanelView()
+      group.setAccessibilityElement(true)
+      group.setAccessibilityRole(.group)
+      group.setAccessibilityIdentifier(OwlAccessibilityID.PromptFill.missingClipboard)
+      document.place(group, 0, y, 528, 50)
+      group.label("本次没有可用剪贴板文本", NSRect(x: 0, y: 0, width: 350, height: 20), color: .systemOrange)
+      group.label("可取消，复制材料后重新调用；或本次按空文本继续。", NSRect(x: 0, y: 22, width: 359, height: 20))
+      group.button("本次按空文本继续", NSRect(x: 370, y: 8, width: 150, height: 28), id: OwlAccessibilityID.PromptFill.continueEmptyClipboard) { [model] in
+        model.continueWithEmptyClipboard()
+      }.style(palette)
+      y += 50
+    }
+    func line(_ text: String, id: String? = nil, color: NSColor = .secondaryLabelColor) {
+      let field = document.label(text, NSRect(x: 0, y: y, width: 526, height: 20), color: color, id: id)
+      field.lineBreakMode = .byWordWrapping
+      field.maximumNumberOfLines = 0
+      field.frame.size.height = ceil(field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 526, height: 10000)).height ?? 20)
+      y += field.frame.height + 5
+    }
+    if let failure = model.invocation.preparationFailure, model.isEditing { line(failure.message, id: OwlAccessibilityID.PromptFill.preservationOutcome) }
+    if let offset = model.invocation.retainedResult?.cursorOffset ?? evaluation.cursorOffset {
+      line(OwlTemplateCursorPlacement.positionDescription(text: model.filledBody, offset: offset), id: OwlAccessibilityID.PromptFill.cursorPreview)
+    }
+    if let outcome = model.invocation.outcome { line(outcome.message, id: OwlAccessibilityID.PromptFill.deliveryOutcome) }
+    line("展开结果预览")
+    let height = min(220, max(100, bottom - y - (evaluation.diagnostics.isEmpty ? 34 : 90)))
+    document.textPreview(model.filledBody, NSRect(x: 0, y: y, width: 526, height: height), id: OwlAccessibilityID.PromptFill.resultPreview)
+    y += height + 8
+    if model.isEditing {
+      for diagnostic in evaluation.diagnostics {
+        line(diagnostic.location(in: model.invocation.content.body) + "：" + diagnostic.message, color: diagnostic.severity == .error ? .systemRed : .systemOrange)
       }
-      Spacer()
-      Button(model.isEditing ? "取消" : "关闭", action: onCancel)
-        .keyboardShortcut(.cancelAction)
-        .accessibilityIdentifier(OwlAccessibilityID.PromptFill.cancel)
-      if model.invocation.outcome != nil {
-        Button("复制结果") { model.copyResult() }
-          .accessibilityIdentifier(OwlAccessibilityID.PromptFill.copyResult)
-      } else {
-        Button(model.invocation.preparationFailure == nil ? "插入" : "保留结果供复制", action: onInsert)
-          .keyboardShortcut(.return, modifiers: .command)
-          .disabled(!model.canConfirm)
-          .accessibilityIdentifier(OwlAccessibilityID.PromptFill.confirm)
-      }
+      if !evaluation.missingKeys.isEmpty { line("请完成必填参数；可选参数也可明确选择本次留空。") }
+    }
+    document.measure(528, y)
+    output.scroll(document, NSRect(x: 0, y: 0, width: 544, height: bottom - 4))
+    if let status = model.copyStatus { output.label(status, NSRect(x: 0, y: bottom + 5, width: 300, height: 22), id: OwlAccessibilityID.PromptFill.copyStatus) }
+    let cancel = output.button(model.isEditing ? "取消" : "关闭", NSRect(x: 310, y: bottom, width: 68, height: 28), id: OwlAccessibilityID.PromptFill.cancel, action: onCancel)
+    cancel.keyEquivalent = "\u{1b}"
+    cancel.keyEquivalentModifierMask = []
+    let rect = NSRect(x: 390, y: bottom, width: 152, height: 28)
+    if model.invocation.outcome != nil {
+      output.button("复制结果", rect, id: OwlAccessibilityID.PromptFill.copyResult) { [model] in model.copyResult() }.style(palette, primary: true)
+    } else {
+      let confirm = output.button(model.invocation.preparationFailure == nil ? "插入" : "保留结果供复制", rect, id: OwlAccessibilityID.PromptFill.confirm, action: onInsert)
+      confirm.style(palette, primary: true)
+      confirm.keyEquivalent = "\r"
+      confirm.keyEquivalentModifierMask = .command
+      confirm.isEnabled = model.canConfirm
     }
   }
 }

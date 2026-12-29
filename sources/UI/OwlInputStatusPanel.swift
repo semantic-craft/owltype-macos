@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 /// A single nonactivating surface follows the active IMK session, never a background controller.
 @MainActor
@@ -79,29 +78,28 @@ final class OwlInputStatusPanel: OwlFloatingPanel {
                              settings: settings)
     if value != lastPresentation {
       lastPresentation = value
-      switch value.settings.appearance {
-      case .system: appearance = nil
-      case .light: appearance = NSAppearance(named: .aqua)
-      case .dark: appearance = NSAppearance(named: .darkAqua)
-      }
+      appearance = OwlCandidatePanelSettings.live.appKitAppearance(for: value.settings)
       let view = OwlInputStatusView(presentation: value, action: { [weak self, weak controller] action in
         guard let self, let controller, self.owner === controller else { return }
-        switch action {
-        case .language: controller.toggleASCIIModeFromMenu()
-        case .punctuation: controller.toggleASCIIPunctuationFromMenu()
-        case .width: controller.toggleFullShapeFromMenu()
-        case .traditional: controller.toggleTraditionalInputFromMenu()
-        case .settings: controller.showOwltypeSettings()
-        case .schema: NSApp.owlAppDelegate.showSettings(selectedPage: .keyboard)
-        case .hide: self.toggleVisibility(controller)
-        }
+        self.handle(action, controller: controller)
       })
-      let hosting = OwlFirstClickHostingView(rootView: view)
-      contentView = hosting
-      setContentSize(hosting.fittingSize)
+      contentView = view
+      setPanelFrame(NSRect(origin: frame.origin, size: view.fittingSize))
     }
     keepOnScreen()
     if !isVisible { orderFrontRegardless() }
+  }
+
+  private func handle(_ action: OwlInputStatusView.Action, controller: OwlInputController) {
+    switch action {
+    case .language: controller.toggleASCIIModeFromMenu()
+    case .punctuation: controller.toggleASCIIPunctuationFromMenu()
+    case .width: controller.toggleFullShapeFromMenu()
+    case .traditional: controller.toggleTraditionalInputFromMenu()
+    case .settings: controller.showOwltypeSettings()
+    case .schema: NSApp.owlAppDelegate.showSettings(selectedPage: .keyboard)
+    case .hide: self.toggleVisibility(controller)
+    }
   }
 
   private func keepOnScreen() {
@@ -110,25 +108,54 @@ final class OwlInputStatusPanel: OwlFloatingPanel {
   }
 }
 
-struct OwlInputStatusView: View {
+final class OwlInputStatusView: OwlPanelView {
   enum Action { case language, punctuation, width, traditional, settings, schema, hide }
   let presentation: OwlInputStatusPanel.Presentation
   let action: (Action) -> Void
-  @Environment(\.colorScheme) private var colorScheme
-  private var palette: OwlCandidatePalette { presentation.settings.skin.theme.palette(for: colorScheme) }
+  override var palette: OwlNativePalette { presentation.settings.skin.theme.palette(for: effectiveAppearance) }
 
-  var body: some View {
-    HStack(spacing: 3) {
-      StatusDragHandle().frame(width: 16, height: 32).help("拖动状态栏")
-      button(
+  init(presentation: OwlInputStatusPanel.Presentation, action: @escaping (Action) -> Void) {
+    self.presentation = presentation
+    self.action = action
+    super.init(frame: .zero)
+    let menu = NSMenu()
+    menu.addItem(OwlPanelMenuItem("隐藏状态栏（可从输入法菜单恢复）") { action(.hide) })
+    self.menu = menu
+    refreshColors()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func refreshColors() {
+    clearContent()
+    let handle = Handle()
+    handle.toolTip = "拖动状态栏"
+    place(handle, 7, 7, 16, 32)
+    decorate(palette.card, radius: presentation.settings.skin.theme.cornerRadius, border: palette.accentDeep.withAlphaComponent(0.18))
+    var x: CGFloat = 26
+    func item(_ text: String, label: String, action selected: Action, accent: Bool = false,
+              accessibilityID: String, accessibilityValue: String) {
+      let control = button(text, .zero, id: accessibilityID, value: accessibilityValue, help: label) { [action] in action(selected) }
+      control.font = .systemFont(ofSize: 15, weight: .medium)
+      control.contentTintColor = accent ? palette.accent : palette.ink
+      control.menu = menu
+      let width = max(32, control.intrinsicContentSize.width) + (text.count > 1 ? 8 : 0)
+      place(control, x, 7, width, 32)
+      x += width + 3
+    }
+    item(
         schemaLabel,
         label: "输入方案：\(OwlRustSchemaMap.displayName(for: presentation.schema))；打开键盘设置",
         action: .schema,
         accessibilityID: OwlAccessibilityID.StatusBar.schema,
         accessibilityValue: presentation.schema
       )
-      Rectangle().fill(palette.ink.opacity(0.12)).frame(width: 1, height: 18).padding(.horizontal, 4)
-      button(
+    let divider = NSView()
+    divider.decorate(palette.ink.withAlphaComponent(0.12))
+    place(divider, x + 4, 14, 1, 18)
+    x += 12
+    item(
         presentation.ascii ? "英" : "中",
         label: presentation.ascii ? "英文输入；切换中文" : "中文输入；切换英文",
         action: .language,
@@ -136,39 +163,32 @@ struct OwlInputStatusView: View {
         accessibilityID: OwlAccessibilityID.StatusBar.language,
         accessibilityValue: presentation.ascii ? "en" : "zh"
       )
-      button(
+    item(
         presentation.punctuation ? "." : "。",
         label: presentation.punctuation ? "英文标点；切换中文标点" : "中文标点；切换英文标点",
         action: .punctuation,
         accessibilityID: OwlAccessibilityID.StatusBar.punctuation,
         accessibilityValue: presentation.punctuation ? "en" : "zh"
       )
-      button(
+    item(
         presentation.fullShape ? "全" : "半",
         label: presentation.fullShape ? "全角；切换半角" : "半角；切换全角",
         action: .width,
         accessibilityID: OwlAccessibilityID.StatusBar.fullShape,
         accessibilityValue: presentation.fullShape ? "full" : "half"
       )
-      button(
+    item(
         presentation.traditional ? "繁" : "简",
         label: presentation.traditional ? "繁体输出；切换简体" : "简体输出；切换繁体",
         action: .traditional,
         accessibilityID: OwlAccessibilityID.StatusBar.traditional,
         accessibilityValue: presentation.traditional ? "traditional" : "simplified"
       )
-      Button { action(.settings) } label: {
-        Image(systemName: "gearshape").font(.system(size: 17)).frame(width: 32, height: 32)
-      }.buttonStyle(StatusButtonStyle(palette: palette)).help("法墨设置")
-        .accessibilityLabel("法墨设置")
-        .accessibilityIdentifier(OwlAccessibilityID.StatusBar.settings)
-    }
-    .padding(7)
-    .background(RoundedRectangle(cornerRadius: presentation.settings.skin.theme.cornerRadius).fill(palette.card))
-    .overlay(RoundedRectangle(cornerRadius: presentation.settings.skin.theme.cornerRadius)
-      .strokeBorder(palette.accentDeep.opacity(0.18), lineWidth: 1))
-    .contextMenu { Button("隐藏状态栏（可从输入法菜单恢复）") { action(.hide) } }
-    .fixedSize()
+    let gear = button("", NSRect(x: x, y: 7, width: 32, height: 32), id: OwlAccessibilityID.StatusBar.settings, help: "法墨设置") { [action] in action(.settings) }
+    gear.symbol("gearshape")
+    gear.contentTintColor = palette.ink
+    gear.menu = menu
+    measure(x + 39, 46)
   }
 
   private var schemaLabel: String {
@@ -178,42 +198,6 @@ struct OwlInputStatusView: View {
     if ["rime_ice", "pinyin_simp"].contains(presentation.schema) { return "拼音" }
     return String(OwlRustSchemaMap.displayName(for: presentation.schema).prefix(4))
   }
-
-  private func button(
-    _ text: String,
-    label: String,
-    action selected: Action,
-    accent: Bool = false,
-    accessibilityID: String,
-    accessibilityValue: String
-  ) -> some View {
-    Button { action(selected) } label: {
-      Text(text).font(.system(size: 15, weight: .medium))
-        .foregroundStyle(accent ? palette.accent : palette.ink)
-        .frame(minWidth: 32, minHeight: 32)
-        .padding(.horizontal, text.count > 1 ? 4 : 0)
-    }
-    .buttonStyle(StatusButtonStyle(palette: palette))
-    .help(label)
-    .accessibilityLabel(label)
-    .accessibilityValue(accessibilityValue)
-    .accessibilityIdentifier(accessibilityID)
-  }
-}
-
-private struct StatusButtonStyle: ButtonStyle {
-  let palette: OwlCandidatePalette
-  func makeBody(configuration: Configuration) -> some View {
-    configuration.label.foregroundStyle(palette.ink)
-      .background(RoundedRectangle(cornerRadius: 7)
-        .fill(configuration.isPressed ? palette.accent.opacity(0.16) : Color.clear))
-      .contentShape(.interaction, Rectangle())
-  }
-}
-
-private struct StatusDragHandle: NSViewRepresentable {
-  func makeNSView(context: Context) -> Handle { Handle() }
-  func updateNSView(_ nsView: Handle, context: Context) {}
 
   final class Handle: NSView {
     override var acceptsFirstResponder: Bool { false }

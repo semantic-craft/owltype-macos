@@ -2,8 +2,8 @@
 //  OwlPanelContentTests.swift
 //  OwltypeTests — candidate-panel content-value dedup (B5)
 //
-//  Locks the pure `OwlPanelContent` that lets the candidate panel skip its two SwiftUI
-//  layout passes when an `update(...)` is byte-identical to the one already on screen. The
+//  Locks the pure `OwlPanelContent` that lets the candidate panel skip layout
+//  and rendering when an `update(...)` is byte-identical to the one already on screen. The
 //  correctness contract: identical inputs → equal signature (→ early-out); flipping ANY single
 //  field — preedit, EACH `CandidateViewModel` rendering field (id/label/text/comment/provenance),
 //  highlightedIndex, page, hasPrevPage, hasNextPage, isVertical, schemaID,
@@ -18,7 +18,6 @@
 //
 
 import AppKit
-import SwiftUI
 import XCTest
 @testable import Owltype
 
@@ -370,8 +369,7 @@ final class OwlScrollRowsPlanTests: XCTestCase {
     XCTAssertEqual(rows.map { $0.candidates.map(\.text) }, [["一", "二", "三"], ["四", "五", "六"]])
   }
 
-  /// 行 id = 引擎页号。这是多行动画的身份来源：翻页后同一页号的行必须仍是同一行，
-  /// SwiftUI 才会把它动画成「上滚一格」而不是整块重建。
+  /// 行 id = 引擎页号。翻页后同一页号的行必须保持相同的 id。
   func testRowIDIsThePageNumber() {
     let rows = OwlScrollRowsPlan.rows(
       from: ["一", "二", "三", "四"].map(cand), pageSize: 2, startPage: 3)
@@ -713,7 +711,7 @@ final class OwlCandidateLabelSlotTests: XCTestCase {
   }
 }
 
-/// Measure the actual SwiftUI accessibility frames, not a duplicate width formula.
+/// Measure the actual AppKit accessibility frames, not a duplicate width formula.
 @MainActor
 final class OwlScrollLayoutTests: XCTestCase {
   private func state() -> CandidatePanelState {
@@ -743,12 +741,11 @@ final class OwlScrollLayoutTests: XCTestCase {
     // A fresh test host has no external AX client. Request the same enhanced tree explicitly
     // instead of depending on a prior UI test having enabled accessibility for this build path.
     NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
-    let host = NSHostingView(rootView: OwlCandidatePanelView(state: state, onSelect: { _ in }, onPage: { _ in }))
+    let host = OwlCandidatePanelView(state: state, onSelect: { _ in }, onPage: { _ in })
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 300),
                           styleMask: [.borderless], backing: .buffered, defer: false)
     window.contentView = host
     window.setContentSize(host.fittingSize)
-    // SwiftUI publishes accessibility geometry only after the window is presented.
     window.orderFront(nil)
     defer { window.orderOut(nil) }
     host.layoutSubtreeIfNeeded()
@@ -758,8 +755,9 @@ final class OwlScrollLayoutTests: XCTestCase {
     }
     var frames: [String: NSRect] = [:]
     for node in host.accessibilityChildren() ?? [] {
-      if let element = node as? NSAccessibilityElementProtocol,
-         let identifier = element.accessibilityIdentifier?() {
+      if let view = node as? NSView {
+        frames[view.accessibilityIdentifier()] = view.accessibilityFrame()
+      } else if let element = node as? NSAccessibilityElementProtocol, let identifier = element.accessibilityIdentifier?() {
         frames[identifier] = element.accessibilityFrame()
       }
     }

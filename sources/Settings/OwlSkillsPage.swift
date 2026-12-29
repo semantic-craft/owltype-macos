@@ -1,17 +1,9 @@
-//
-//  OwlSkillsPage.swift
-//  法墨输入法 (Owltype) — 划词工具箱页 (Skills) settings page + 辅助功能授权
-//
-//  Boundary (ADR-0001 / 0002 / 0003): SwiftUI settings UI only; not @MainActor-isolated.
-//
-
 import Foundation
 import AppKit
 import ApplicationServices
 import Combine
 import CoreGraphics
 import Darwin
-import SwiftUI
 
 struct OwlAccessibilityProbePayload: Codable, Sendable, Equatable {
   let schema: String
@@ -434,28 +426,20 @@ enum OwlAccessibilitySettings {
 
 /// Selection-menu skill platform. This page only writes preferences and opens the
 /// macOS Accessibility / System & App Protection Override pane; runtime coordinators own checks.
-struct OwlSkillsPage: View {
-  let host: OwlSettingsHost
-  let palette: OwlCandidatePalette
-  let theme: OwlCandidateTheme
-  let reduceTransparency: Bool
-  @State private var accessibilityState = OwlAccessibilitySettings.currentState()
+final class OwlSkillsPage: OwlSettingsPageView {
+  private let host: OwlSettingsHost
+  private var accessibilityState = OwlAccessibilitySettings.currentState()
 
-  var body: some View {
-    ScrollView {
-      VStack(spacing: 20) {
-        selectionMenuCard
-        cloudCard
-        builtInSkillsCard
-      }
-      .padding(20)
-    }
-    // 授权态刷新：打开设置页时查一次，且每次窗口重新变为前台时再查一次——
-    // 用户去「系统设置」授权后切回本窗口即自动更新四态徽章，无需重开设置页。
-    .onAppear { accessibilityState = OwlAccessibilitySettings.currentState() }
-    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-      accessibilityState = OwlAccessibilitySettings.currentState()
-    }
+  init(host: OwlSettingsHost) {
+    self.host = host
+    super.init()
+    NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: NSApplication.didBecomeActiveNotification, object: nil)
+    reload()
+  }
+
+  @objc private func refresh() {
+    accessibilityState = OwlAccessibilitySettings.currentState()
+    reload()
   }
 
   private var permissionBadgeSymbol: String {
@@ -476,14 +460,6 @@ struct OwlSkillsPage: View {
     }
   }
 
-  private var permissionBadgeColor: Color {
-    switch accessibilityState {
-    case .granted: return Color.green
-    case .needsRestart: return Color.orange
-    case .limited, .denied: return palette.accent
-    }
-  }
-
   private var permissionSubtitle: String {
     let paneTitle = OwlAccessibilitySettings.resolvedPaneTitle()
     switch accessibilityState {
@@ -498,207 +474,48 @@ struct OwlSkillsPage: View {
     }
   }
 
-  private var selectionMenuCard: some View {
-    SettingsCard(title: "启用与权限", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      VStack(spacing: 0) {
-        SettingsToggleRow(
-          title: "启用划词工具箱",
-          subtitle: "开启后，在任意 App 里选中文字、快速双击 ⌥（Option）键即可呼出工具箱：用下方技能加工选中文本，或直接下指令。不会一选中就自动弹出；关闭后双击不响应，仍可用录制的召唤快捷键呼出。",
-          isOn: host.skills.isEnabled,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.Skills.selectionMenuEnabled,
-          onToggle: {
-            host.skills.isEnabled.toggle()
-            if host.skills.isEnabled { host.perform(.requestAccessibility) }
-          }
-        )
-        SettingsCardDivider(palette: palette)
-        HStack(spacing: 10) {
-          Image(systemName: "accessibility")
-            .foregroundStyle(palette.accent)
-          VStack(alignment: .leading, spacing: 2) {
-            Text("辅助功能权限")
-              .font(.system(size: 13.5, weight: .medium))
-              .foregroundStyle(palette.ink)
-            Text(permissionSubtitle)
-              .font(.system(size: 12))
-              .foregroundStyle(palette.ink3)
-              .fixedSize(horizontal: false, vertical: true)
-          }
-          Spacer(minLength: 8)
-          // 单一按钮同时显示四态并作为授权/重启恢复入口。
-          Button {
-            if accessibilityState == .needsRestart {
-              OwlAccessibilitySettings.relaunchForFreshEventAccess()
-            } else {
-              OwlAccessibilitySettings.open()
-            }
-          } label: {
-            HStack(spacing: 4) {
-              Image(systemName: permissionBadgeSymbol)
-              Text(permissionBadgeTitle)
-            }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(permissionBadgeColor)
-          }
-          .buttonStyle(.borderless)
-          .accessibilityLabel(accessibilityState == .granted ? "辅助功能已授权，点此打开权限设置" : "辅助功能未授权，点此前往授权")
-          .accessibilityValue(accessibilityState == .granted ? "trusted" : "untrusted")
-          .accessibilityIdentifier(OwlAccessibilityID.Skills.accessibilityPermission)
-        }
-        .padding(.top, 10)
+  private func reload() {
+    let permission = OwlForm.button(permissionBadgeTitle, OwlAccessibilityID.Skills.accessibilityPermission) { [weak self] in
+      if self?.accessibilityState == .needsRestart {
+        OwlAccessibilitySettings.relaunchForFreshEventAccess()
+      } else {
+        OwlAccessibilitySettings.open()
       }
     }
-  }
-
-  // MARK: - 云端 AI（全局）
-
-  /// The single global on/off for every cloud-AI feature. Lives here (not on the AI 配置 page)
-  /// because 划词工具箱页 only does anything once 云端 AI is on: `enabledActions` returns an empty
-  /// menu when it is off, and the 内置技能 rows below disable in lockstep.
-  /// No separate 辅助功能权限 block: `selectionMenuCard` above already shows that status.
-  private var cloudCard: some View {
-    SettingsCard(title: "云端 AI（全局）", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      VStack(spacing: 0) {
-        SettingsToggleRow(
-          title: "启用云端 AI",
-          subtitle: "下方全部内置技能都要联网，都归这个开关管。关闭后技能列表整体停用，双击 ⌥ 与召唤快捷键都不再打开工具箱，「任意提问」也一并停用。",
-          isOn: host.ai.cloudEnabled,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.Skills.cloudEnabled,
-          onToggle: {
-            host.ai.cloudEnabled.toggle()
-          }
-        )
-        SettingsCardDivider(palette: palette)
-        Text("🔒 AI 只在你主动触发时工作：划词技能发送你选中的文本，任意提问发送你输入的问题；打字时的主候选始终由本地水杉引擎计算，绝不上云。")
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-          .fixedSize(horizontal: false, vertical: true)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.top, 8)
-      }
-    }
-  }
-
-  /// 内置技能 rows. Every row is disabled while 云端 AI is off — these all need the network, and
-  /// `enabledActions` hides them wholesale in that state, so a live-looking toggle would lie.
-  /// 「任意提问」置顶成独立一段：它是全部技能的兜底（固定功能，2026-07-26 起有真开关、默认开），
-  /// 与下面按需启停的具体技能用分隔线隔开。
-  private var builtInSkillsCard: some View {
-    SettingsCard(title: "内置技能", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      VStack(spacing: 0) {
-        SettingsToggleRow(
-          title: "任意提问",
-          subtitle: "全部技能的兜底，也是工具箱的输入框：对选中文本直接下指令（改写、排版、拟回复…）或提问；只回结果、一键复制，不改动原文",
-          systemImage: "text.bubble",
-          isOn: host.skills.askEnabled,
-          palette: palette,
-          isEnabled: host.ai.cloudEnabled,
-          accessibilityID: OwlAccessibilityID.Skills.askAnything,
-          onToggle: {
-            host.skills.askEnabled.toggle()
-          }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "来源核验",
-          subtitle: "选中引文或法条，核验来源与版本是否一致",
-          systemImage: "checkmark.shield",
-          isOn: host.skills.sourceVerificationEnabled,
-          palette: palette,
-          isEnabled: host.ai.cloudEnabled,
-          accessibilityID: OwlAccessibilityID.Skills.sourceVerification,
-          onToggle: {
-            host.skills.sourceVerificationEnabled.toggle()
-          }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "辅助检索",
-          subtitle: "选中关键词，生成检索式与可查线索",
-          systemImage: "magnifyingglass",
-          isOn: host.skills.researchAssistEnabled,
-          palette: palette,
-          isEnabled: host.ai.cloudEnabled,
-          accessibilityID: OwlAccessibilityID.Skills.researchAssist,
-          onToggle: {
-            host.skills.researchAssistEnabled.toggle()
-          }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "规范排版",
-          subtitle: "选中从 PDF/网页复制的中文，修正冗余换行、引号与全半角，规范为大陆出版排版；内容一字不改",
-          systemImage: "text.justify",
-          isOn: host.skills.publishFormattingEnabled,
-          palette: palette,
-          isEnabled: host.ai.cloudEnabled,
-          accessibilityID: OwlAccessibilityID.Skills.publishFormatting,
-          onToggle: {
-            host.skills.publishFormattingEnabled.toggle()
-          }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "划词翻译",
-          subtitle: "选中文本，意译成中/英，结果在窗口显示、可复制，不改动原文",
-          systemImage: "globe",
-          isOn: host.skills.translationEnabled,
-          palette: palette,
-          isEnabled: host.ai.cloudEnabled,
-          accessibilityID: OwlAccessibilityID.Skills.translation,
-          onToggle: {
-            host.skills.translationEnabled.toggle()
-          }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "润色",
-          subtitle: "选中文本，AI 改写一版并直接替换原文；宿主不允许替换时改为复制到剪贴板",
-          systemImage: "wand.and.stars",
-          isOn: host.skills.polishEnabled,
-          palette: palette,
-          isEnabled: host.ai.cloudEnabled,
-          accessibilityID: OwlAccessibilityID.Skills.polish,
-          onToggle: {
-            host.skills.polishEnabled.toggle()
-          }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "提示词优化",
-          subtitle: "选中写给 AI 的草稿提示词，改写成结构化提示词：补齐意图、目标、约束、产出形态，并按语义加上成对 XML 标签；预览确认后替换原文。用系统听写口述出草稿后选中即可",
-          systemImage: "sparkles",
-          isOn: host.skills.promptOptimizeEnabled,
-          palette: palette,
-          isEnabled: host.ai.cloudEnabled,
-          accessibilityID: OwlAccessibilityID.Skills.promptOptimize,
-          onToggle: {
-            host.skills.promptOptimizeEnabled.toggle()
-          }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "任务书",
-          subtitle: "选中口述的模糊需求，按「目标七问」整理成 AI Agent 可独立执行的目标任务书：目的、完成态、证据、反作弊、边界、取舍逐节补齐，说不清的列进「未知」待你裁决；预览确认后替换原文",
-          systemImage: "checklist",
-          isOn: host.skills.goalBriefEnabled,
-          palette: palette,
-          isEnabled: host.ai.cloudEnabled,
-          accessibilityID: OwlAccessibilityID.Skills.goalBrief,
-          onToggle: {
-            host.skills.goalBriefEnabled.toggle()
-          }
-        )
-        SettingsCardDivider(palette: palette)
-        Text("召唤工具箱（双击 ⌥ 或快捷键）后，这些已启用的技能是窗口顶部的按钮。没有现成技能可用的个性化加工需求（多版本挑选、仿写、公文语体…），在输入框对选中文本直接下指令兜住。")
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-          .fixedSize(horizontal: false, vertical: true)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.top, 8)
-      }
-    }
+    permission.image = NSImage(systemSymbolName: permissionBadgeSymbol, accessibilityDescription: nil)
+    permission.imagePosition = .imageLeading
+    permission.setAccessibilityLabel(accessibilityState == .granted ? "辅助功能已授权，点此打开权限设置" : "辅助功能未授权，点此前往授权")
+    permission.value = accessibilityState == .granted ? "trusted" : "untrusted"
+    let selection = OwlForm.card("启用与权限", [
+      OwlForm.toggle("启用划词工具箱", read: { [host] in host.skills.isEnabled }, OwlAccessibilityID.Skills.selectionMenuEnabled, action: { [host] in
+        host.skills.isEnabled = $0
+        if $0 { host.perform(.requestAccessibility) }
+      }),
+      OwlForm.note("选中文字后快速双击 ⌥（Option）键呼出工具箱。关闭后仍可用录制的快捷键呼出。"),
+      OwlForm.row([OwlForm.label("辅助功能权限"), permission]), OwlForm.note(permissionSubtitle)
+    ])
+    let cloud = OwlForm.card("云端 AI（全局）", [
+      OwlForm.toggle("启用云端 AI", host.ai, \.cloudEnabled, OwlAccessibilityID.Skills.cloudEnabled),
+      OwlForm.note("关闭后工具箱和全部内置技能停用。主动使用划词技能会发送所选文本，任意提问会发送输入的问题。主候选始终由本地水杉引擎计算。")
+    ])
+    let skills = OwlForm.card("内置技能", [
+      OwlForm.toggle("任意提问", host.skills, \.askEnabled, OwlAccessibilityID.Skills.askAnything, enabled: { [host] in host.ai.cloudEnabled }),
+      OwlForm.note("全部技能的兜底，也是工具箱的输入框：对选中文本直接下指令（改写、排版、拟回复…）或提问；只回结果、一键复制，不改动原文"),
+      OwlForm.toggle("来源核验", host.skills, \.sourceVerificationEnabled, OwlAccessibilityID.Skills.sourceVerification, enabled: { [host] in host.ai.cloudEnabled }),
+      OwlForm.note("选中引文或法条，核验来源与版本是否一致"),
+      OwlForm.toggle("辅助检索", host.skills, \.researchAssistEnabled, OwlAccessibilityID.Skills.researchAssist, enabled: { [host] in host.ai.cloudEnabled }),
+      OwlForm.note("选中关键词，生成检索式与可查线索"),
+      OwlForm.toggle("规范排版", host.skills, \.publishFormattingEnabled, OwlAccessibilityID.Skills.publishFormatting, enabled: { [host] in host.ai.cloudEnabled }),
+      OwlForm.note("选中从 PDF/网页复制的中文，修正冗余换行、引号与全半角，规范为大陆出版排版；内容一字不改"),
+      OwlForm.toggle("划词翻译", host.skills, \.translationEnabled, OwlAccessibilityID.Skills.translation, enabled: { [host] in host.ai.cloudEnabled }),
+      OwlForm.note("选中文本，意译成中/英，结果在窗口显示、可复制，不改动原文"),
+      OwlForm.toggle("润色", host.skills, \.polishEnabled, OwlAccessibilityID.Skills.polish, enabled: { [host] in host.ai.cloudEnabled }),
+      OwlForm.note("选中文本，AI 改写一版并直接替换原文；宿主不允许替换时改为复制到剪贴板"),
+      OwlForm.toggle("提示词优化", host.skills, \.promptOptimizeEnabled, OwlAccessibilityID.Skills.promptOptimize, enabled: { [host] in host.ai.cloudEnabled }),
+      OwlForm.note("选中写给 AI 的草稿提示词，改写成结构化提示词：补齐意图、目标、约束、产出形态，并按语义加上成对 XML 标签；预览确认后替换原文。用系统听写口述出草稿后选中即可"),
+      OwlForm.toggle("任务书", host.skills, \.goalBriefEnabled, OwlAccessibilityID.Skills.goalBrief, enabled: { [host] in host.ai.cloudEnabled }),
+      OwlForm.note("选中口述的模糊需求，按「目标七问」整理成 AI Agent 可独立执行的目标任务书：目的、完成态、证据、反作弊、边界、取舍逐节补齐，说不清的列进「未知」待你裁决；预览确认后替换原文")
+    ])
+    displayCards([selection, cloud, skills])
   }
 }

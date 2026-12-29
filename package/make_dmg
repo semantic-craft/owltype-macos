@@ -94,6 +94,7 @@ if [ ! -d "${INSTALLER_APP}" ]; then
     exit 1
 fi
 
+bash "${PROJECT_ROOT}/scripts/check-appkit-linkage.sh" "${INSTALLER_APP}/Contents/MacOS/OwltypeInstaller"
 [[ "$(lipo -archs "${INSTALLER_APP}/Contents/MacOS/OwltypeInstaller")" == arm64 ]] || {
     echo >&2 "ERROR: OwltypeInstaller must contain only arm64"
     exit 1

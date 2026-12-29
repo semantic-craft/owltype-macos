@@ -2,7 +2,7 @@
 //  OwlPanelPreferences.swift
 //  法墨输入法 (Owltype) — candidate panel preference value types
 //
-//  v0.2.2: user-customizable appearance for the SwiftUI candidate panel.
+//  v0.2.2: user-customizable appearance for the AppKit candidate panel.
 //  Persistence and runtime snapshots live exclusively in `OwlCandidatePanelSettings`.
 //  NOT written to the user's `owltype.custom.yaml`.
 //
@@ -81,7 +81,7 @@ enum OwlNotificationWhen: String, CaseIterable, Sendable {
 }
 
 /// Candidate cell layout preset (Feature 7). Owltype draws label + text + comment itself, so
-/// `squirrel.yaml candidate_format` is inert — these presets drive the SwiftUI panel directly.
+/// `squirrel.yaml candidate_format` is inert — these presets drive the AppKit panel directly.
 /// Provenance tags are NOT governed here (design core).
 enum OwlCandidateFormat: String, CaseIterable, Sendable {
   /// 标签 + 候选 + 注释 (the shipping default).

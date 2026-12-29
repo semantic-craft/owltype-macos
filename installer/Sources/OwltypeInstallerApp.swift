@@ -9,25 +9,30 @@
 //     OwlInstallSession 在用户会话完成启用、选择读回、服务刷新和进程自检。
 //   - 更新/修复也走同一安装器路径，不要求先卸载旧版本；更新整段跳过 enable（防幽灵态）。
 
-import SwiftUI
 import AppKit
 
-// 入口在 main.swift（不用 @main）：`--tis-probe` 自探针要在 SwiftUI 生命周期启动前被拦截。
-struct OwltypeInstallerApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-
-    var body: some Scene {
-        WindowGroup("法墨安装器") {
-            ContentView()
-        }
-        .windowResizability(.contentSize)
+@MainActor
+enum OwltypeInstallerApp {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
     }
 }
 
-/// 让安装器成为前台可见 App，并在最后一个窗口关闭时退出。
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var window: NSWindow?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        let window = NSWindow(contentViewController: ContentView())
+        window.title = "法墨安装器"
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.isReleasedWhenClosed = false
+        self.window = window
+        window.center()
+        window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 

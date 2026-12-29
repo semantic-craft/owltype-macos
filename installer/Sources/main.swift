@@ -1,4 +1,4 @@
-// Standalone fresh TIS diagnostics remain available before SwiftUI starts.
+// Standalone fresh TIS diagnostics remain available before AppKit starts.
 
 import Foundation
 
@@ -7,4 +7,4 @@ if CommandLine.arguments.dropFirst().contains("--tis-probe") {
     exit(0)
 }
 
-OwltypeInstallerApp.main()
+MainActor.assumeIsolated { OwltypeInstallerApp.main() }

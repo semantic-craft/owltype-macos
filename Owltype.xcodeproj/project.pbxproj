@@ -39,6 +39,7 @@
 		AB162005CAFE0001CAFE0001 /* OwlTemplateCloudSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB162005CAFE0002CAFE0002 /* OwlTemplateCloudSync.swift */; };
 		AB162004CAFE0001CAFE0001 /* OwlTemplateStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB162004CAFE0002CAFE0002 /* OwlTemplateStoreTests.swift */; };
 		AB162003CAFE0001CAFE0001 /* OwlTemplatePickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB162003CAFE0002CAFE0002 /* OwlTemplatePickerView.swift */; };
+		AB16D102CAFE0001CAFE0001 /* OwlTemplateEditorModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB16D102CAFE0002CAFE0002 /* OwlTemplateEditorModel.swift */; };
 		AB162002CAFE0001CAFE0001 /* OwlTemplatePage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB162002CAFE0002CAFE0002 /* OwlTemplatePage.swift */; };
 		AB162001CAFE0001CAFE0001 /* OwlTemplateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB162001CAFE0002CAFE0002 /* OwlTemplateStore.swift */; };
 		AB161001CAFE0001CAFE0001 /* OwlTemplateInvocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB161002CAFE0002CAFE0002 /* OwlTemplateInvocation.swift */; };
@@ -319,6 +320,7 @@
 		AB162005CAFE0002CAFE0002 /* OwlTemplateCloudSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlTemplateCloudSync.swift; path = sources/Settings/OwlTemplateCloudSync.swift; sourceTree = "<group>"; };
 		AB162004CAFE0002CAFE0002 /* OwlTemplateStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlTemplateStoreTests.swift; path = tests/OwlTemplateStoreTests.swift; sourceTree = "<group>"; };
 		AB162003CAFE0002CAFE0002 /* OwlTemplatePickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlTemplatePickerView.swift; path = sources/UI/OwlTemplatePickerView.swift; sourceTree = "<group>"; };
+		AB16D102CAFE0002CAFE0002 /* OwlTemplateEditorModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlTemplateEditorModel.swift; path = sources/Settings/OwlTemplateEditorModel.swift; sourceTree = "<group>"; };
 		AB162002CAFE0002CAFE0002 /* OwlTemplatePage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlTemplatePage.swift; path = sources/Settings/OwlTemplatePage.swift; sourceTree = "<group>"; };
 		AB162001CAFE0002CAFE0002 /* OwlTemplateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlTemplateStore.swift; path = sources/Settings/OwlTemplateStore.swift; sourceTree = "<group>"; };
 		AB161002CAFE0002CAFE0002 /* OwlTemplateInvocation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwlTemplateInvocation.swift; path = sources/UI/OwlTemplateInvocation.swift; sourceTree = "<group>"; };
@@ -618,6 +620,7 @@
 				AB162003CAFE0002CAFE0002 /* OwlTemplatePickerView.swift */,
 				AB162006CAFE0002CAFE0002 /* OwlTemplateCloudSyncSection.swift */,
 				AB162005CAFE0002CAFE0002 /* OwlTemplateCloudSync.swift */,
+				AB16D102CAFE0002CAFE0002 /* OwlTemplateEditorModel.swift */,
 				AB162002CAFE0002CAFE0002 /* OwlTemplatePage.swift */,
 				AB162001CAFE0002CAFE0002 /* OwlTemplateStore.swift */,
 				AB165001CAFE0002CAFE0002 /* OwlTemplateEngine.swift */,
@@ -1100,6 +1103,7 @@
 				AB162003CAFE0001CAFE0001 /* OwlTemplatePickerView.swift in Sources */,
 				AB162006CAFE0001CAFE0001 /* OwlTemplateCloudSyncSection.swift in Sources */,
 				AB162005CAFE0001CAFE0001 /* OwlTemplateCloudSync.swift in Sources */,
+				AB16D102CAFE0001CAFE0001 /* OwlTemplateEditorModel.swift in Sources */,
 				AB162002CAFE0001CAFE0001 /* OwlTemplatePage.swift in Sources */,
 				AB162001CAFE0001CAFE0001 /* OwlTemplateStore.swift in Sources */,
 				AB165001CAFE0001CAFE0001 /* OwlTemplateEngine.swift in Sources */,

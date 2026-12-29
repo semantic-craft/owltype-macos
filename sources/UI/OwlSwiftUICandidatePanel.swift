@@ -1,19 +1,4 @@
-//
-//  OwlSwiftUICandidatePanel.swift
-//  法墨输入法 (Owltype) — SwiftUI candidate panel
-//
-//  A non-activating NSPanel hosting the SwiftUI candidate view. This is the SOLE
-//  candidate renderer (the legacy AppKit OwlPanel was retired when SwiftUI became
-//  the only renderer). Created lazily by OwlApplicationDelegate on first composition.
-//
-//  Boundary (ADR-0001 / 0002): this view layer renders candidates only. Key
-//  events, marked text, and commit must stay on the native IMK hot path
-//  (OwlInputController). A non-activating panel must never steal focus
-//  from the host app.
-//
-
 import AppKit
-import SwiftUI
 
 /// Pure validator for the IMK caret anchor (B3 — anchor validation cascade).
 ///
@@ -102,7 +87,7 @@ enum OwlCandidateAnchor {
 ///
 /// Its `Equatable` conformance doubles as the B5 render-dedup key: an identical re-push (a
 /// `showPanel` right after commit, or an identical per-key re-paint) early-outs instead of running
-/// two SwiftUI layout passes. Any single visible change — preedit, any candidate field, highlight,
+/// layout pass. Any single visible change — preedit, any candidate field, highlight,
 /// page, paging flags, orientation, schema, or the caret anchor — makes it unequal so the full
 /// render still runs. The candidate part is the `[CandidateViewModel]` array itself (already
 /// `Equatable` over its rendering fields), so array equality covers every per-candidate change.
@@ -219,13 +204,15 @@ enum OwlScrollRowsPlan {
   }
 }
 
-final class OwlSwiftUICandidatePanel: OwlFloatingPanel {
+typealias OwlSwiftUICandidatePanel = OwlCandidatePanel
+
+final class OwlCandidatePanel: OwlFloatingPanel {
   let panelState = CandidatePanelState()
   private var lastEngineVertical = false
   private var lastSchemaID = ""
 
   /// The content + settings of the last fully-rendered `update(_:settings:)` (B5). Used to skip the
-  /// two SwiftUI layout passes when an identical update arrives while the panel is visible.
+  /// layout pass when an identical update arrives while the panel is visible.
   /// Both invalidated (set `nil`) on `hidePanel()` and `refreshPreferences()` so the next show /
   /// settings-driven look change always re-renders fully.
   private var lastContent: OwlPanelContent?
@@ -259,34 +246,31 @@ final class OwlSwiftUICandidatePanel: OwlFloatingPanel {
     )
     level = .popUpMenu
 
-    contentView = OwlFirstClickHostingView(
-      rootView: OwlCandidatePanelView(
-        state: panelState,
-        onSelect: { [weak self] index in self?.onSelect?(index) },
-        onPage: { [weak self] up in self?.onPage?(up) },
-        onSelectAbsolute: { [weak self] index in self?.onSelectAbsolute?(index) },
-        onSelectToken: { [weak self] token in
-          guard let self else { return }
-          if let onSelectToken = self.onSelectToken {
-            onSelectToken(token)
-          } else if token.isAbsolute {
-            self.onSelectAbsolute?(token.candidateID)
-          } else {
-            self.onSelect?(token.candidateID)
-          }
-        },
-        onToggleExpand: { [weak self] in self?.reframeToFit() },
-        canPin: { [weak self] in self?.canPin?($0) ?? false },
-        onPin: { [weak self] in self?.onPin?($0) },
-        onRemove: { [weak self] in self?.onRemove?($0) }
-      )
+    contentView = OwlCandidatePanelView(
+      state: panelState,
+      onSelect: { [weak self] index in self?.onSelect?(index) },
+      onPage: { [weak self] up in self?.onPage?(up) },
+      onSelectAbsolute: { [weak self] index in self?.onSelectAbsolute?(index) },
+      onSelectToken: { [weak self] token in
+        guard let self else { return }
+        if let onSelectToken = self.onSelectToken {
+          onSelectToken(token)
+        } else if token.isAbsolute {
+          self.onSelectAbsolute?(token.candidateID)
+        } else {
+          self.onSelect?(token.candidateID)
+        }
+      },
+      onToggleExpand: { [weak self] in self?.reframeToFit() },
+      canPin: { [weak self] in self?.canPin?($0) ?? false },
+      onPin: { [weak self] in self?.onPin?($0) },
+      onRemove: { [weak self] in self?.onRemove?($0) }
     )
   }
 
   /// The caret anchor from the most recent `update(...)`, so an in-view expand toggle
   /// can re-fit the panel relative to the same anchor.
   private var lastAnchor: NSRect = .zero
-  private(set) var hasPendingReframe = false
 
   @discardableResult
   func update(
@@ -299,7 +283,7 @@ final class OwlSwiftUICandidatePanel: OwlFloatingPanel {
       hidePanel()
       return false
     }
-    // B5: skip both layout passes when this update is byte-identical to the one already on
+    // B5: skip layout when this update is byte-identical to the one already on
     // screen. Guarded by `isVisible` (so the first show after a hide always renders) and by
     // `lastContent`/`lastSettings` being reset to nil on hide/refreshPreferences. The early-out
     // body is a harmless ensure-visible — no panelState mutation, no layout, no reframeToFit.
@@ -332,15 +316,14 @@ final class OwlSwiftUICandidatePanel: OwlFloatingPanel {
     }
 
     lastAnchor = content.anchor
-    contentView?.layoutSubtreeIfNeeded()
+    (contentView as? OwlCandidatePanelView)?.render()
     let fittingSize = contentView?.fittingSize ?? NSSize(width: 320, height: 120)
-    setFrameAndShadow(clampedFrame(anchor: content.anchor, size: fittingSize))
+    setPanelFrame(clampedFrame(anchor: content.anchor, size: fittingSize))
 
     if !isVisible {
       orderFrontRegardless()
       OwlLatencyTrace.event("candidatePanel.firstVisible")
     }
-    reframeToFit()
     // B5: remember what we just rendered so an identical re-push can early-out next time.
     lastContent = content
     lastSettings = settings
@@ -354,40 +337,13 @@ final class OwlSwiftUICandidatePanel: OwlFloatingPanel {
     if let lastContent {
       self.lastContent = lastContent.replacing(anchor: anchor)
     }
-    contentView?.layoutSubtreeIfNeeded()
     let fittingSize = contentView?.fittingSize ?? frame.size
-    setFrameAndShadow(clampedFrame(anchor: anchor, size: fittingSize))
+    setPanelFrame(clampedFrame(anchor: anchor, size: fittingSize))
   }
 
-  /// `setFrame` + 仅在**尺寸真的变了**时重算窗口投影。
-  ///
-  /// AppKit 的窗口投影按内容 alpha 算，是这条热路径上唯一新增的成本；而候选窗每次按键都会
-  /// `setFrame`，其中相当一部分（移高亮、翻到等宽的一页、只挪位置不改内容）尺寸并没变——
-  /// 那些情况下旧投影形状依然正确，不必重算。面板形状恒为 radius 13 的圆角矩形，尺寸不变
-  /// 即形状不变，所以这个判据是充分的。
-  private func setFrameAndShadow(_ newFrame: NSRect) {
-    let sizeChanged = newFrame.size != frame.size
-    setFrame(newFrame, display: true)
-    if sizeChanged { invalidateShadow() }
-  }
-
-  /// Re-fit the panel to the current content size against the last caret anchor. Called
-  /// when the expand chevron toggles `isExpanded` in-view (no new `update(...)` arrives),
-  /// so the revealed list isn't clipped. Dispatched async so SwiftUI re-lays-out the
-  /// hosting view before we read `fittingSize`.
-  func reframeToFit() {
-    guard !hasPendingReframe else { return }
-    hasPendingReframe = true
-    DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      self.hasPendingReframe = false
-      guard self.isVisible else { return }
-      let fittingSize = self.contentView?.fittingSize ?? self.frame.size
-      let targetFrame = self.clampedFrame(anchor: self.lastAnchor, size: fittingSize)
-      if targetFrame != self.frame {
-        self.setFrameAndShadow(targetFrame)
-      }
-    }
+  private func reframeToFit() {
+    guard isVisible, let contentView else { return }
+    setPanelFrame(clampedFrame(anchor: lastAnchor, size: contentView.fittingSize))
   }
 
   var hasRenderedComposition: Bool {
@@ -398,14 +354,14 @@ final class OwlSwiftUICandidatePanel: OwlFloatingPanel {
     orderOut(nil)
     if hasRenderedComposition {
       panelState.resetComposition()
-      contentView?.layoutSubtreeIfNeeded()
+      (contentView as? OwlCandidatePanelView)?.render()
     }
     lastContent = nil
     lastSettings = nil
   }
 
   /// Refresh visual preferences while the settings window is open. This is deliberately
-  /// panel-only (UserDefaults -> state -> SwiftUI redraw) and does not touch Rime or IMK
+  /// panel-only (UserDefaults -> state -> redraw) and does not touch Rime or IMK
   /// key handling.
   func refreshPreferences() {
     // B5: a settings-driven look change (font/skin/orientation default/appearance) invalidates
@@ -418,7 +374,7 @@ final class OwlSwiftUICandidatePanel: OwlFloatingPanel {
       engineVertical: lastEngineVertical,
       schemaID: lastSchemaID
     )
-    contentView?.layoutSubtreeIfNeeded()
+    (contentView as? OwlCandidatePanelView)?.render()
     reframeToFit()
   }
 

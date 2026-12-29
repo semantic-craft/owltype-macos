@@ -1,27 +1,4 @@
-//
-//  OwlEmojiPanel.swift
-//  法墨输入法 (Owltype) — 表情/符号面板 host
-//
-//  A floating NSPanel hosting `OwlEmojiPanelView`. NON-activating and NOT key-capable —
-//  so summoning it never steals focus from the host document, which keeps the active IME
-//  session (and its `client`) alive. That is what lets a pick INSERT at the cursor: the
-//  input controller summons this panel and points `pickHandler` at its `commit(string:)`,
-//  which calls `client.insertText`. When summoned from the 表情符号 settings page (no
-//  document client), `pickHandler` is nil and a pick falls back to copying to the pasteboard.
-//
-//  Trade-off (ADR / task 06-16-imk-client-insert, decision Q1=A): a non-key panel cannot
-//  focus a text field, so in-panel keyboard search is dropped in favor of category browse.
-//
-//  Boundary (ADR-0001 / 0002 / 0003): SwiftUI UI layer only; the IMK key-event hot path
-//  (OwlInputController) is untouched — we only ADD a caller of the existing
-//  `commit(string:)`, never modify handle/process_key/setMarkedText/insertText/commit.
-//
-//  Concurrency: not `@MainActor`-isolated (matches the rest of the Owltype panels); the
-//  non-isolated delegate creates/shows it on the main thread.
-//
-
 import AppKit
-import SwiftUI
 
 final class OwlEmojiPanel: OwlFloatingPanel {
   /// Where a picked glyph goes. Set by the input controller to insert at the cursor
@@ -39,20 +16,15 @@ final class OwlEmojiPanel: OwlFloatingPanel {
 
     titleVisibility = .hidden
     titlebarAppearsTransparent = true
-    // NOT movable-by-background: with it on, AppKit's window-drag machinery swallows
-    // mouseDown on non-control SwiftUI views (our glyph cells are Text + .onTapGesture,
-    // not Buttons), so picking a glyph silently did nothing ("选字没有"). Off → every
-    // tap lands. The panel is centered on show; drag-to-move isn't needed in v1.
+    // Background dragging would intercept the first click on a glyph.
     isMovableByWindowBackground = false
     standardWindowButton(.miniaturizeButton)?.isHidden = true
     standardWindowButton(.zoomButton)?.isHidden = true
     standardWindowButton(.closeButton)?.isHidden = true
 
-    contentView = NSHostingView(
-      rootView: OwlEmojiPanelView(
+    contentView = OwlEmojiPanelView(
         onPick: { [weak self] char in self?.handlePick(char) },
         onClose: { [weak self] in self?.hidePanel() }
-      )
     )
   }
 

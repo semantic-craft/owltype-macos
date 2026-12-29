@@ -1,128 +1,60 @@
-//
-//  OwlSettingsPages.swift
-//  法墨输入法 (Owltype) — SwiftUI settings window
-//
-//  v0.3: the 关于 (About) sidebar page + the 皮肤预览 section for the
-//  NavigationSplitView shell in `OwlSettingsView`. The 候选窗外观 / 输入方案 pages
-//  stay inline in `OwlSettingsView` because they reuse its v0.2.x section builders;
-//  the 键盘输入 page moved to its own `OwlKeyboardPage.swift` (v0.3.1) once it grew
-//  the full option groups.
-//
-//  Both use the shared `SettingsCard` kit (`OwlSettingsComponents.swift`) and are
-//  palette-driven (no hardcoded colors). 关于 reads versions/credits from the
-//  passed-in `state` (seeded by the delegate) + `Bundle.main`.
-//
-//  Boundary (ADR-0001 / 0002 / 0003): SwiftUI is the settings UI layer only.
-//
-//  Concurrency: not `@MainActor`-isolated (matches the rest of the settings UI).
-//
-
 import AppKit
-import SwiftUI
 
-// MARK: - 关于 (About)
+final class OwlAboutPage: OwlSettingsPageView {
+  private let state: OwlSettingsSession
+  private let host: OwlSettingsHost
 
-/// About page: app version, input-engine version, installed-schema count, maintenance /
-/// diagnostic actions + status line, and a credits card.
-///
-/// `actionSection` / `statusLine` are passed in as builders so the page reuses
-/// `OwlSettingsView`'s v0.2.x section builders verbatim (same callbacks/state),
-/// rather than duplicating the button chrome.
-struct OwlAboutPage: View {
-  let state: OwlSettingsSession
-  let host: OwlSettingsHost
-  let palette: OwlCandidatePalette
-  let theme: OwlCandidateTheme
-  let reduceTransparency: Bool
-  let actionSection: () -> AnyView
-  let statusLine: () -> AnyView
-
-  var body: some View {
-    ScrollView {
-      VStack(spacing: 20) {
-        infoCard
-        actionSection()
-        if !state.statusMessage.isEmpty {
-          statusLine()
-        }
-        creditsCard
-      }
-      .padding(20)
-    }
+  init(state: OwlSettingsSession, host: OwlSettingsHost) {
+    self.state = state
+    self.host = host
+    super.init()
+    observeSettings { [weak self] in self?.reload() }
   }
 
-  // MARK: Version / count
-
-  private var infoCard: some View {
-    SettingsCard(
-      title: "关于法墨",
-      palette: palette,
-      theme: theme,
-      reduceTransparency: reduceTransparency
-    ) {
-      VStack(alignment: .leading, spacing: 0) {
-        infoRow(label: "法墨输入法", value: appVersionDisplay, accessibilityID: OwlAccessibilityID.About.appVersion)
-        SettingsCardDivider(palette: palette)
-        infoRow(label: "构建标识", value: appBuildIdentityDisplay, accessibilityID: OwlAccessibilityID.About.buildIdentity)
-        SettingsCardDivider(palette: palette)
-        infoRow(label: "设计与开发", value: "深圳大学法律人工智能实训实验室")
-        if !state.engineVersion.isEmpty {
-          SettingsCardDivider(palette: palette)
-          infoRow(label: "水杉 Rust 引擎", value: state.engineVersion, accessibilityID: OwlAccessibilityID.About.engineVersion)
-        }
-        SettingsCardDivider(palette: palette)
-        infoRow(label: "已安装方案", value: "\(state.schemas.count) 个", accessibilityID: OwlAccessibilityID.About.schemaCount, accessibilityValue: "\(state.schemas.count)")
-        if !state.currentInputSourceDisplayName.isEmpty {
-          SettingsCardDivider(palette: palette)
-          infoRow(label: "当前系统输入源", value: state.currentInputSourceDisplayName, accessibilityID: OwlAccessibilityID.About.currentInputSource)
-        }
-        SettingsCardDivider(palette: palette)
-        updateRow
-      }
+  private func reload() {
+    var rows: [[NSView]] = []
+    func infoRow(label: String, value: String, accessibilityID: String? = nil, accessibilityValue: String? = nil) {
+      let text = OwlForm.label(value, accessibilityID, value: accessibilityValue ?? value)
+      text.isSelectable = true
+      rows.append([OwlForm.note(label), text])
     }
+    infoRow(label: "法墨输入法", value: appVersionDisplay, accessibilityID: OwlAccessibilityID.About.appVersion)
+    infoRow(label: "构建标识", value: appBuildIdentityDisplay, accessibilityID: OwlAccessibilityID.About.buildIdentity)
+    infoRow(label: "设计与开发", value: "深圳大学法律人工智能实训实验室")
+    if !state.engineVersion.isEmpty {
+      infoRow(label: "水杉 Rust 引擎", value: state.engineVersion, accessibilityID: OwlAccessibilityID.About.engineVersion)
+    }
+    infoRow(label: "已安装方案", value: "\(state.schemas.count) 个", accessibilityID: OwlAccessibilityID.About.schemaCount, accessibilityValue: "\(state.schemas.count)")
+    if !state.currentInputSourceDisplayName.isEmpty {
+      infoRow(label: "当前系统输入源", value: state.currentInputSourceDisplayName, accessibilityID: OwlAccessibilityID.About.currentInputSource)
+    }
+
+    let grid = NSGridView(views: rows)
+    grid.rowSpacing = 10
+    grid.columnSpacing = 32
+    grid.column(at: 0).width = 118
+    let info = OwlForm.card("关于法墨", [grid,
+      OwlForm.button("检查更新", OwlAccessibilityID.About.checkForUpdates, enabled: host.canCheckForUpdates()) { [host] in host.perform(.checkForUpdates) }
+    ])
+    let actions: [(String, String, OwlSettingsHost.Action)] = [
+      (OwlInputMenuTitles.deploy, OwlAccessibilityID.About.deploy, .redeploy),
+      (OwlInputMenuTitles.resetUserDict, OwlAccessibilityID.About.resetUserDict, .resetUserDict),
+      (OwlInputMenuTitles.configFolder, OwlAccessibilityID.About.configFolder, .openDataFolder),
+      (OwlInputMenuTitles.logs, OwlAccessibilityID.About.logs, .openLogFolder),
+      (OwlInputMenuTitles.onboarding, OwlAccessibilityID.About.onboarding, .showOnboarding)
+    ]
+    var buttons: [NSView] = actions.map { title, id, action in
+      OwlForm.button(title, id) { [host] in host.perform(action) }
+    }
+    if !state.statusMessage.isEmpty { buttons.append(OwlForm.note(state.statusMessage, OwlAccessibilityID.Settings.statusLine)) }
+    displayCards([info, OwlForm.card("维护与诊断", buttons), OwlForm.card("致谢与开源许可", [
+      OwlForm.note("Squirrel（鼠须管） · GPLv3"),
+      OwlForm.note("水杉输入法（Metasequoia IME） · GPLv3 · Rust 引擎"),
+      OwlForm.note("雾凇拼音 rime-ice（iDvel） · GPLv3 · 拼音底座"),
+      OwlForm.note("极点五笔86（KyleBing） · Apache-2.0 · 五笔全套")
+    ])])
   }
 
-  /// 软件更新 row: a single Sparkle 检查更新 button (mirrors the responsay About pattern, minimal).
-  /// Disabled when the updater can't check yet (no feed / in-flight), matching the delegate guard
-  /// in `checkForUpdates()`. Off the IMK hot path — settings UI only.
-  private var updateRow: some View {
-    HStack(spacing: 10) {
-      Text("软件更新")
-        .font(.system(size: 14))
-        .foregroundStyle(palette.ink)
-      Spacer(minLength: 8)
-      Button("检查更新") { host.perform(.checkForUpdates) }
-        .disabled(!host.canCheckForUpdates())
-        .accessibilityIdentifier(OwlAccessibilityID.About.checkForUpdates)
-    }
-    .padding(.vertical, 8)
-  }
-
-  @ViewBuilder
-  private func infoRow(label: String, value: String, accessibilityID: String? = nil, accessibilityValue: String? = nil) -> some View {
-    let row = HStack(spacing: 10) {
-      Text(label)
-        .font(.system(size: 14))
-        .foregroundStyle(palette.ink)
-      Spacer(minLength: 8)
-      Text(value)
-        .font(.system(size: 13, weight: .medium))
-        .foregroundStyle(palette.ink2)
-        .textSelection(.enabled)
-    }
-    .padding(.vertical, 8)
-    if let accessibilityID {
-      row.accessibilityRepresentation {
-        Text("\(label)：\(value)")
-          .accessibilityValue(accessibilityValue ?? value)
-          .accessibilityIdentifier(accessibilityID)
-      }
-    } else {
-      row
-    }
-  }
-
-  /// "1.0 (42)" from Info.plist, or "未知" if the keys are missing (never crashes).
   private var appVersionDisplay: String {
     Self.versionDisplay(info: Bundle.main.infoDictionary)
   }
@@ -131,214 +63,92 @@ struct OwlAboutPage: View {
     Self.buildIdentityDisplay(bundleIdentifier: Bundle.main.bundleIdentifier)
   }
 
-  static func versionDisplay(info: [String: Any]?) -> String {
+  nonisolated static func versionDisplay(info: [String: Any]?) -> String {
     let short = info?["CFBundleShortVersionString"] as? String
     let build = info?["CFBundleVersion"] as? String
     switch (short, build) {
-    case let (.some(s), .some(b)): return "\(s) (\(b))"
-    case let (.some(s), .none): return s
+    case let (.some(version), .some(b)): return "\(version) (\(b))"
+    case let (.some(version), .none): return version
     case let (.none, .some(b)): return b
     default: return "未知"
     }
   }
 
-  static func buildIdentityDisplay(bundleIdentifier: String?) -> String {
+  nonisolated static func buildIdentityDisplay(bundleIdentifier: String?) -> String {
     bundleIdentifier?.isEmpty == false ? bundleIdentifier! : "未知"
   }
 
-  // MARK: Credits
-
-  private var creditsCard: some View {
-    SettingsCard(
-      title: "致谢与开源许可",
-      palette: palette,
-      theme: theme,
-      reduceTransparency: reduceTransparency
-    ) {
-      VStack(alignment: .leading, spacing: 8) {
-        creditLine(name: "Squirrel（鼠须管）", license: "GPLv3")
-        creditLine(name: "水杉输入法（Metasequoia IME）", license: "GPLv3 · Rust 引擎")
-        creditLine(name: "雾凇拼音 rime-ice（iDvel）", license: "GPLv3 · 拼音底座")
-        creditLine(name: "极点五笔86（KyleBing）", license: "Apache-2.0 · 五笔全套")
-      }
-    }
-  }
-
-  @ViewBuilder
-  private func creditLine(name: String, license: String) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: 8) {
-      Text(name)
-        .font(.system(size: 13))
-        .foregroundStyle(palette.ink2)
-      Spacer(minLength: 8)
-      Text(license)
-        .font(.system(size: 11))
-        .foregroundStyle(palette.ink3)
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-  }
 }
 
-// MARK: - 诊断 (Diagnostics)
+final class OwlDiagnosticsPage: OwlSettingsPageView {
+  private var makeDefaultStatus = OwlDiagnosticsPage.makeDefaultStatusText(nil)
+  private var request: Task<Void, Never>?
 
-/// Read-only activation-diagnostics page: renders `OwlTISDiagnostics.buildReport()`
-/// (six TIS layers + OWL-* codes + actionable text + install/data identity) and exports a
-/// redacted support bundle. Lives here rather than a new file to stay off the pbxproj — the
-/// only cross-session merge-conflict point. Off the IMK hot path; settings UI only.
-struct OwlDiagnosticsPage: View {
-  let palette: OwlCandidatePalette
-  let theme: OwlCandidateTheme
-  let reduceTransparency: Bool
+  override init() {
+    super.init()
+    displayCards([OwlForm.note("正在读取诊断…")])
+    refresh()
+  }
 
-  @State private var report: OwlTISReport?
-  @State private var refreshID = UUID()
-  @State private var makeDefaultStatus: String = OwlDiagnosticsPage.makeDefaultStatusText(nil)
-
-  var body: some View {
-    ScrollView {
-      VStack(spacing: 20) {
-        if let report {
-          summaryCard(report)
-          layersCard(report)
-          identityCard(report)
-          actionsCard(report)
-        } else {
-          ProgressView("正在读取诊断…")
-        }
-      }
-      .padding(20)
-    }
-    .task(id: refreshID) {
-      // Carbon's TIS APIs assert the main queue. Pass only value snapshots to the worker.
-      let sources = OwlInstaller().owlSourceStates()
-      let currentID = OwlInstaller.currentInputSourceID()
+  private func refresh() {
+    request?.cancel()
+    let sources = OwlInstaller().owlSourceStates()
+    let currentID = OwlInstaller.currentInputSourceID()
+    request = Task { [weak self] in
       let snapshot = await Task.detached(priority: .utility) {
         OwlTISDiagnostics.buildReport(sources: sources, currentID: currentID)
       }.value
-      guard !Task.isCancelled else { return }
-      report = snapshot
+      if !Task.isCancelled { self?.show(snapshot) }
     }
   }
 
-  // MARK: Summary
-
-  private func summaryCard(_ report: OwlTISReport) -> some View {
-    SettingsCard(title: "诊断概要", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      VStack(alignment: .leading, spacing: 8) {
-        line(
-          label: "结论",
-          value: report.summary.code ?? "全部可判定 TIS 层健康",
-          accessibilityID: OwlAccessibilityID.Diagnostics.summaryCode,
-          accessibilityValue: report.summary.code ?? "healthy"
-        )
-        if let message = report.summary.userMessage {
-          line(label: "说明", value: message)
-        }
-        Text(report.summary.actionable)
-          .font(.system(size: 13))
-          .foregroundStyle(palette.ink2)
-          .textSelection(.enabled)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      }
+  private func show(_ report: OwlTISReport) {
+    var summary: [NSView] = [
+      OwlForm.label(report.summary.code ?? "全部可判定 TIS 层健康", OwlAccessibilityID.Diagnostics.summaryCode, value: report.summary.code ?? "healthy")
+    ]
+    if let message = report.summary.userMessage { summary.append(OwlForm.note(message)) }
+    summary.append(OwlForm.note(report.summary.actionable))
+    var identity: [NSView] = []
+    func line(label: String, value: String) {
+      let field = OwlForm.label("\(label)　\(value)")
+      field.isSelectable = true
+      identity.append(field)
     }
+    line(label: "已安装", value: report.identity.installed ? "是" : "否")
+    line(label: "Bundle ID 匹配", value: report.identity.bundleIDMatches ? "是" : "否")
+    line(label: "安装路径", value: report.identity.installPath)
+    line(label: "当前系统输入源", value: report.currentSourceID ?? "无")
+    line(label: "数据目录", value: report.dataRoot.path)
+    line(label: "数据目录存在", value: report.dataRoot.exists ? "是" : "否")
+    identity.append(OwlForm.button("设为系统默认输入法", OwlAccessibilityID.Diagnostics.makeDefault,
+                                    enabled: !OwlTestStorage.isEnabled) { [weak self] in
+      self?.makeDefaultStatus = Self.makeDefaultStatusText(OwlInstaller().makeDefault())
+      self?.refresh()
+    })
+    identity.append(OwlForm.note(makeDefaultStatus, OwlAccessibilityID.Diagnostics.makeDefaultStatus))
+    displayCards([
+      OwlForm.card("诊断概要", summary),
+      OwlForm.card("六层激活诊断", report.layers.map(layerRow)),
+      OwlForm.card("安装与数据", identity),
+      OwlForm.card("支持", [OwlForm.row([
+        OwlForm.button("刷新", OwlAccessibilityID.Diagnostics.refresh) { [weak self] in self?.refresh() },
+        OwlForm.button("导出诊断包", OwlAccessibilityID.Diagnostics.exportBundle) { [weak self] in self?.exportSupportBundle(report) }
+      ])])
+    ])
   }
 
-  // MARK: Six layers
-
-  private func layersCard(_ report: OwlTISReport) -> some View {
-    SettingsCard(title: "六层激活诊断", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      VStack(alignment: .leading, spacing: 0) {
-        ForEach(Array(report.layers.enumerated()), id: \.offset) { index, layer in
-          if index > 0 { SettingsCardDivider(palette: palette) }
-          layerRow(layer)
-        }
-      }
-    }
+  func layerRow(_ layer: LayerResult) -> NSView {
+    let title = OwlForm.label("\(Self.glyph(layer.ok))  \(Self.layerName(layer.layer))",
+                              OwlAccessibilityID.Diagnostics.layerRow(layer.layer.rawValue),
+                              value: layer.ok == true ? "ok" : (layer.ok == false ? "failed" : "unknown"))
+    let detail = OwlForm.note(layer.detail)
+    detail.isSelectable = true
+    var rows: [NSView] = [title]
+    if let code = layer.code { rows.append(OwlForm.label(code)) }
+    return OwlForm.column(rows + [detail], spacing: 4)
   }
 
-  @ViewBuilder
-  func layerRow(_ layer: LayerResult) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      HStack(spacing: 8) {
-        HStack(spacing: 8) {
-          Text(Self.glyph(layer.ok))
-            .font(.system(size: 14, weight: .bold))
-            .foregroundStyle(Self.color(layer.ok, palette: palette))
-          Text(Self.layerName(layer.layer))
-            .font(.system(size: 14))
-            .foregroundStyle(palette.ink)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(layer.ok == true ? "ok" : (layer.ok == false ? "failed" : "unknown"))
-        .accessibilityIdentifier(OwlAccessibilityID.Diagnostics.layerRow(layer.layer.rawValue))
-        if let code = layer.code {
-          Spacer(minLength: 8)
-          Text(code)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(palette.ink3)
-        }
-      }
-      Text(layer.detail)
-        .font(.system(size: 12))
-        .foregroundStyle(palette.ink2)
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    .padding(.vertical, 8)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .accessibilityElement(children: .contain)
-  }
-
-  // MARK: Identity / data root
-
-  private func identityCard(_ report: OwlTISReport) -> some View {
-    SettingsCard(title: "安装与数据", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      VStack(alignment: .leading, spacing: 0) {
-        line(label: "已安装", value: report.identity.installed ? "是" : "否")
-        SettingsCardDivider(palette: palette)
-        line(label: "Bundle ID 匹配", value: report.identity.bundleIDMatches ? "是" : "否")
-        SettingsCardDivider(palette: palette)
-        line(label: "安装路径", value: report.identity.installPath)
-        SettingsCardDivider(palette: palette)
-        line(label: "当前系统输入源", value: report.currentSourceID ?? "无")
-        SettingsCardDivider(palette: palette)
-        makeDefaultRow
-        SettingsCardDivider(palette: palette)
-        line(label: "数据目录", value: report.dataRoot.path)
-        SettingsCardDivider(palette: palette)
-        line(label: "数据目录存在", value: report.dataRoot.exists ? "是" : "否")
-      }
-    }
-  }
-
-  /// 「设为系统默认输入法」= enable + select：系统随即把法墨
-  /// 写进 `AppleSelectedInputSources`，下次登录自动恢复法墨。这个按钮是全仓唯一允许调用
-  /// `makeDefault()` 的地方 —— 用户显式点击才动当前输入源，安装 / 更新 / 启动路径一律不得复用。
-  private var makeDefaultRow: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 10) {
-        Button("设为系统默认输入法") {
-          makeDefaultStatus = Self.makeDefaultStatusText(OwlInstaller().makeDefault())
-          refreshID = UUID()
-        }
-        .disabled(OwlTestStorage.isEnabled)
-        .accessibilityIdentifier(OwlAccessibilityID.Diagnostics.makeDefault)
-        Spacer(minLength: 8)
-      }
-      Text(makeDefaultStatus)
-        .font(.system(size: 12))
-        .foregroundStyle(palette.ink2)
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier(OwlAccessibilityID.Diagnostics.makeDefaultStatus)
-        .accessibilityValue(makeDefaultStatus)
-    }
-    .padding(.vertical, 8)
-    .frame(maxWidth: .infinity, alignment: .leading)
-  }
-
-  /// 三态结果文案（`nil` = 还没点，给一句说明按钮到底做什么）。纯函数，覆盖在 ActivationPolicyTests。
-  static func makeDefaultStatusText(_ result: OwlInstaller.MakeDefaultResult?) -> String {
+  nonisolated static func makeDefaultStatusText(_ result: OwlInstaller.MakeDefaultResult?) -> String {
     switch result {
     case .none:
       return "把法墨切成当前输入源，系统会记住它：下次登录自动恢复法墨。（macOS 没有「默认输入法」开关，这就是「默认」的全部含义。）"
@@ -353,63 +163,15 @@ struct OwlDiagnosticsPage: View {
 
   // MARK: Actions
 
-  private func actionsCard(_ report: OwlTISReport) -> some View {
-    SettingsCard(title: "支持", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      HStack(spacing: 10) {
-        Button("刷新") { refreshID = UUID() }
-          .accessibilityIdentifier(OwlAccessibilityID.Diagnostics.refresh)
-        Button("导出诊断包") { exportSupportBundle(report) }
-          .accessibilityIdentifier(OwlAccessibilityID.Diagnostics.exportBundle)
-        Spacer()
-      }
-    }
-  }
-
-  @ViewBuilder
-  private func line(label: String, value: String, accessibilityID: String? = nil, accessibilityValue: String? = nil) -> some View {
-    let row = HStack(alignment: .firstTextBaseline, spacing: 10) {
-      Text(label)
-        .font(.system(size: 14))
-        .foregroundStyle(palette.ink)
-      Spacer(minLength: 8)
-      Text(value)
-        .font(.system(size: 13, weight: .medium))
-        .foregroundStyle(palette.ink2)
-        .textSelection(.enabled)
-        .multilineTextAlignment(.trailing)
-    }
-    .padding(.vertical, 8)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    if let accessibilityID {
-      row.accessibilityRepresentation {
-        Text("\(label)：\(value)")
-          .accessibilityValue(accessibilityValue ?? value)
-          .accessibilityIdentifier(accessibilityID)
-      }
-    } else {
-      row
-    }
-  }
-
-  // MARK: Presentation helpers (pure)
-
-  static func glyph(_ ok: Bool?) -> String {
-    switch ok {
+  nonisolated static func glyph(_ result: Bool?) -> String {
+    switch result {
     case .some(true): return "✓"
     case .some(false): return "✗"
     case .none: return "—"
     }
   }
 
-  static func color(_ ok: Bool?, palette: OwlCandidatePalette) -> Color {
-    switch ok {
-    case .some(true): return palette.accent
-    case .some(false): return .red
-    case .none: return palette.ink3
-    }
-  }
-
-  static func layerName(_ layer: ActivationLayer) -> String {
+  nonisolated static func layerName(_ layer: ActivationLayer) -> String {
     switch layer {
     case .register: return "注册 register"
     case .enumerate: return "枚举 enumerate"
@@ -432,16 +194,16 @@ struct OwlDiagnosticsPage: View {
   }
 
   /// Assemble the redacted support bundle: version/OS header + report JSON + recent unified logs.
-  static func supportBundleText(report: OwlTISReport) -> String {
+  nonisolated static func supportBundleText(report: OwlTISReport) -> String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
     let json = (try? encoder.encode(report)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
     let version = OwlAboutPage.versionDisplay(info: Bundle.main.infoDictionary)
-    let os = ProcessInfo.processInfo.operatingSystemVersionString
+    let system = ProcessInfo.processInfo.operatingSystemVersionString
     let raw = """
     # 法墨诊断支持包
     版本: \(version)
-    系统: \(os)
+    系统: \(system)
 
     ## TIS 六层诊断 (JSON)
     \(json)
@@ -458,20 +220,20 @@ struct OwlDiagnosticsPage: View {
 
   /// 脱敏：把用户主目录路径（含用户名）收敛成 ~。ponytail: 主目录是唯一 PII 面——
   /// 报告本身只含 TIS/身份/路径、无密钥；日志将来若带更多敏感字段再扩。
-  static func redact(_ text: String) -> String {
+  nonisolated static func redact(_ text: String) -> String {
     text.replacingOccurrences(of: NSHomeDirectory(), with: "~")
   }
 
   /// Owltype 用统一日志（无文件日志）。窄子系统谓词 + 近 30 分钟 compact，够快、有界。
   /// 先读到 EOF 再 waitUntilExit（避免 launchctl 式管道满死锁）；输出 64KB 上界；
   /// 失败/空则给「控制台」App 指引。
-  static func recentUnifiedLogs() -> String {
+  nonisolated static func recentUnifiedLogs() -> String {
     let hint = "（近 30 分钟无子系统日志。如需更多，请在「控制台」App 按子系统 im.owltype.inputmethod.Owltype 过滤导出。）"
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/log")
     process.arguments = [
       "show", "--last", "30m", "--style", "compact",
-      "--predicate", "subsystem == \"im.owltype.inputmethod.Owltype\"",
+      "--predicate", "subsystem == \"im.owltype.inputmethod.Owltype\""
     ]
     let pipe = Pipe()
     process.standardOutput = pipe

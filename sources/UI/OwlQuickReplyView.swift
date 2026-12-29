@@ -8,7 +8,7 @@
 //
 
 import AppKit
-import SwiftUI
+import Combine
 
 // MARK: - View Model
 
@@ -17,7 +17,7 @@ final class OwlQuickReplyViewModel: ObservableObject {
   @Published var selectedTemplate: OwlReplyTemplate = .agree
   @Published var candidates: [String] = []
   @Published var isLoading: Bool = false
-  @Published var errorMessage: String? = nil
+  @Published var errorMessage: String?
 
   let contextText: String
   let invocationContext: OwlAIInvocationContext
@@ -85,169 +85,67 @@ final class OwlQuickReplyViewModel: ObservableObject {
   }
 }
 
-// MARK: - Reply Skeleton View
+// MARK: - Quick reply cards
 
-struct OwlReplySkeletonView: View {
-  let template: OwlReplyTemplate
-  let palette: OwlCandidatePalette
-  @State private var shimmerPhase: Bool = false
+final class OwlQuickReplyView: OwlWritingCards {
+  private let model: OwlQuickReplyViewModel
 
-  init(template: OwlReplyTemplate, palette: OwlCandidatePalette) {
-    self.template = template
-    self.palette = palette
-  }
-
-  var body: some View {
-    VStack(spacing: 8) {
-      ForEach(1...3, id: \.self) { idx in
-        skeletonCard(index: idx)
-      }
-      HStack(spacing: 6) {
-        ProgressView()
-          .controlSize(.small)
-        Text("正在生成「\(template.rawValue)」回复候选…")
-          .font(.system(size: 11.5))
-          .foregroundColor(palette.ink2)
-      }
-      .padding(.top, 2)
-    }
-    .onAppear {
-      withAnimation(Animation.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
-        shimmerPhase.toggle()
-      }
-    }
-  }
-
-  private func skeletonCard(index: Int) -> some View {
-    HStack(alignment: .center, spacing: 10) {
-      Text("[\(index)]")
-        .font(.system(size: 11, weight: .bold, design: .monospaced))
-        .foregroundColor(palette.accent.opacity(0.6))
-      VStack(alignment: .leading, spacing: 6) {
-        RoundedRectangle(cornerRadius: 3)
-          .fill(palette.ink3.opacity(shimmerPhase ? 0.3 : 0.15))
-          .frame(maxWidth: .infinity, maxHeight: 11)
-        RoundedRectangle(cornerRadius: 3)
-          .fill(palette.ink3.opacity(shimmerPhase ? 0.25 : 0.12))
-          .frame(maxWidth: .infinity * 0.7, maxHeight: 11)
-      }
-    }
-    .padding(.horizontal, 10)
-    .padding(.vertical, 8)
-    .background(RoundedRectangle(cornerRadius: 7).fill(palette.card2.opacity(0.4)))
-    .overlay(RoundedRectangle(cornerRadius: 7).stroke(palette.ink3.opacity(0.15), lineWidth: 0.8))
-  }
-}
-
-// MARK: - Quick Reply View
-
-struct OwlQuickReplyView: View {
-  @ObservedObject var viewModel: OwlQuickReplyViewModel
-  let palette: OwlCandidatePalette
-  var inputFocused: Bool = false
-  let onChoose: (String) -> Void
-
-  init(
-    viewModel: OwlQuickReplyViewModel,
-    palette: OwlCandidatePalette,
-    inputFocused: Bool = false,
-    onChoose: @escaping (String) -> Void
-  ) {
-    self.viewModel = viewModel
-    self.palette = palette
-    self.inputFocused = inputFocused
+  init(model: OwlQuickReplyViewModel, onChoose: ((String) -> Void)?) {
+    self.model = model
+    super.init(frame: .zero)
     self.onChoose = onChoose
+    observe(model.objectWillChange) { $0.refreshColors() }
+    if model.candidates.isEmpty && !model.isLoading { model.load() }
   }
 
-  var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      // 1. 5-Template Switcher Bar
-      templateChipsBar
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
 
-      // 2. Candidates Display Area
-      if viewModel.isLoading {
-        OwlReplySkeletonView(template: viewModel.selectedTemplate, palette: palette)
-          .frame(minHeight: 140)
-      } else if let error = viewModel.errorMessage {
-        errorPlaceholder(error)
-      } else if viewModel.candidates.count >= 3 {
-        cardsStack
-      } else {
-        emptyPlaceholder
-      }
-    }
-    .onAppear {
-      if viewModel.candidates.isEmpty && !viewModel.isLoading {
-        viewModel.load()
-      }
-    }
-    .onKeyPress(phases: .down) { press in
-      guard !inputFocused else { return .ignored }
-      guard !viewModel.isLoading, viewModel.candidates.count >= 3 else { return .ignored }
-      if press.characters == "1" {
-        onChoose(viewModel.candidates[0])
-        return .handled
-      } else if press.characters == "2" {
-        onChoose(viewModel.candidates[1])
-        return .handled
-      } else if press.characters == "3" {
-        onChoose(viewModel.candidates[2])
-        return .handled
-      }
-      return .ignored
-    }
-    // Universal ⌘1 / ⌘2 / ⌘3 shortcuts
-    .background(
-      Group {
-        if viewModel.candidates.count >= 3 {
-          Button("") { onChoose(viewModel.candidates[0]) }
-            .keyboardShortcut("1", modifiers: [.command])
-            .opacity(0)
-          Button("") { onChoose(viewModel.candidates[1]) }
-            .keyboardShortcut("2", modifiers: [.command])
-            .opacity(0)
-          Button("") { onChoose(viewModel.candidates[2]) }
-            .keyboardShortcut("3", modifiers: [.command])
-            .opacity(0)
-        }
-      }
-    )
+  override func choose(_ index: Int) -> Bool {
+    guard !model.isLoading, model.errorMessage == nil, model.candidates.count >= 3, (1...3).contains(index) else { return false }
+    onChoose?(model.candidates[index - 1])
+    return true
   }
 
-  private var templateChipsBar: some View {
-    HStack(spacing: 5) {
-      ForEach(OwlReplyTemplate.allCases) { template in
-        let isSelected = (template == viewModel.selectedTemplate)
-        Button {
-          guard !viewModel.isLoading, viewModel.selectedTemplate != template else { return }
-          viewModel.selectTemplate(template)
-        } label: {
-          HStack(spacing: 4) {
-            Image(systemName: template.iconName)
-              .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
-            Text(template.title)
-              .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
-          }
-          .padding(.horizontal, 8)
-          .padding(.vertical, 4.5)
-          .background(
-            RoundedRectangle(cornerRadius: 6)
-              .fill(isSelected ? palette.accent.opacity(0.18) : palette.card2.opacity(0.6))
-          )
-          .overlay(
-            RoundedRectangle(cornerRadius: 6)
-              .stroke(isSelected ? palette.accent : palette.ink3.opacity(0.2), lineWidth: isSelected ? 1.2 : 0.8)
-          )
-          .foregroundColor(isSelected ? palette.accent : palette.ink)
-        }
-        .buttonStyle(.owlPlain)
-        .disabled(viewModel.isLoading)
-        .help(template.subtitle)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityValue(isSelected ? "selected" : "unselected")
-        .accessibilityIdentifier(OwlAccessibilityID.AIWindow.quickReplyTemplate(templateKey(template)))
+  override func refreshColors() {
+    guard bounds.width > 0 else { return }
+    clearContent()
+    let colors = palette
+    let cell = bounds.width / CGFloat(OwlReplyTemplate.allCases.count)
+    for (index, template) in OwlReplyTemplate.allCases.enumerated() {
+      let selected = template == model.selectedTemplate
+      let control = button(template.title, NSRect(x: CGFloat(index) * cell, y: 0, width: cell - 3, height: 26),
+                           id: OwlAccessibilityID.AIWindow.quickReplyTemplate(templateKey(template)), value: selected ? "selected" : "unselected") { [model] in
+        if template != model.selectedTemplate { model.selectTemplate(template) }
       }
-      Spacer()
+      control.style(colors, primary: selected)
+      control.font = .systemFont(ofSize: 11)
+      if cell >= 90 { control.symbol(template.iconName) }
+      control.toolTip = template.subtitle
+      control.isEnabled = !model.isLoading
+    }
+    if model.isLoading {
+      loading("正在生成「\(model.selectedTemplate.rawValue)」回复候选…", count: 3, horizontal: false)
+    } else if model.errorMessage != nil || model.candidates.count < 3 {
+      placeholder(model.errorMessage, empty: "暂无回复候选", retry: OwlAccessibilityID.AIWindow.quickReplyRetry, regenerate: OwlAccessibilityID.AIWindow.quickReplyRegenerate, action: model.load)
+    } else {
+      let perspectives = model.selectedTemplate.candidatePerspectives
+      let titles = [perspectives.first, perspectives.second, perspectives.third]
+      let height = (bounds.height - 36) / 3
+      for index in 1...3 {
+        let card = OwlPanelView()
+        let width = bounds.width
+        place(card, 0, 36 + CGFloat(index - 1) * height, width, height - 5)
+        card.decorate(colors.card2, radius: 7)
+        card.label("[\(index)] \(titles[index - 1])", NSRect(x: 5, y: 10, width: 80, height: 24), font: .systemFont(ofSize: 10), color: colors.accent)
+        card.textPreview(model.candidates[index - 1], NSRect(x: 86, y: 6, width: width - 206, height: height - 17), font: .owlSerif(size: 13)).textColor = colors.ink
+        let choose = card.button("\(model.invocationContext.primaryActionTitle) [\(index)]",
+                                 NSRect(x: width - 114, y: (height - 31) / 2, width: 106, height: 26),
+                                 id: OwlAccessibilityID.AIWindow.quickReplyChoose(index)) { [weak self] in _ = self?.choose(index) }
+        choose.font = .systemFont(ofSize: 11)
+        choose.style(colors, primary: true)
+        choose.keyEquivalent = String(index)
+      }
     }
   }
 
@@ -259,101 +157,5 @@ struct OwlQuickReplyView: View {
     case .gratitude: return "gratitude"
     case .followUp: return "followUp"
     }
-  }
-
-  private var cardsStack: some View {
-    let perspectives = viewModel.selectedTemplate.candidatePerspectives
-    let labels = [perspectives.first, perspectives.second, perspectives.third]
-
-    return VStack(spacing: 8) {
-      ForEach(0..<min(3, viewModel.candidates.count), id: \.self) { idx in
-        replyCard(
-          index: idx + 1,
-          perspective: labels[idx],
-          text: viewModel.candidates[idx],
-          shortcut: "\(idx + 1)"
-        )
-      }
-    }
-  }
-
-  private func replyCard(index: Int, perspective: String, text: String, shortcut: String) -> some View {
-    let actionTitle = viewModel.invocationContext.primaryActionTitle
-
-    return HStack(alignment: .top, spacing: 8) {
-      // Index badge + Perspective
-      VStack(alignment: .leading, spacing: 3) {
-        HStack(spacing: 4) {
-          Text("[\(index)]")
-            .font(.system(size: 11, weight: .bold, design: .monospaced))
-            .foregroundColor(palette.accent)
-          Text(perspective)
-            .font(.system(size: 10, weight: .medium))
-            .foregroundColor(palette.ink2)
-        }
-
-        // macOS Keycap Badge
-        Text("[ \(shortcut) ]")
-          .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-          .padding(.horizontal, 3.5)
-          .padding(.vertical, 1)
-          .background(palette.card)
-          .foregroundColor(palette.ink2)
-          .overlay(RoundedRectangle(cornerRadius: 3).stroke(palette.ink3.opacity(0.35), lineWidth: 0.8))
-      }
-      .frame(width: 65, alignment: .leading)
-
-      // Text
-      Text(text)
-        .font(Font.owlSerif(size: 13))
-        .lineSpacing(3)
-        .foregroundColor(palette.ink)
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-
-      // Action Button
-      Button(action: { onChoose(text) }) {
-        Text("\(actionTitle) [\(shortcut)]")
-          .font(.system(size: 11, weight: .semibold))
-          .padding(.horizontal, 8)
-          .padding(.vertical, 4)
-          .background(palette.accent.opacity(0.9))
-          .foregroundColor(palette.onAccent)
-          .cornerRadius(5)
-      }
-      .buttonStyle(.owlPlain)
-      .accessibilityIdentifier(OwlAccessibilityID.AIWindow.quickReplyChoose(index))
-    }
-    .padding(8)
-    .background(RoundedRectangle(cornerRadius: 7).fill(palette.card2.opacity(0.85)))
-    .overlay(RoundedRectangle(cornerRadius: 7).stroke(palette.ink3.opacity(0.2), lineWidth: 0.8))
-  }
-
-  private func errorPlaceholder(_ error: String) -> some View {
-    VStack(spacing: 8) {
-      Text(error)
-        .font(.system(size: 12))
-        .foregroundColor(.red)
-      Button("重试") {
-        viewModel.load()
-      }
-      .buttonStyle(.owlPlain)
-      .accessibilityIdentifier(OwlAccessibilityID.AIWindow.quickReplyRetry)
-    }
-    .frame(maxWidth: .infinity, minHeight: 90)
-  }
-
-  private var emptyPlaceholder: some View {
-    VStack(spacing: 8) {
-      Text("暂无回复候选")
-        .font(.system(size: 12))
-        .foregroundColor(palette.ink3)
-      Button("重新生成") {
-        viewModel.load()
-      }
-      .buttonStyle(.owlPlain)
-      .accessibilityIdentifier(OwlAccessibilityID.AIWindow.quickReplyRegenerate)
-    }
-    .frame(maxWidth: .infinity, minHeight: 90)
   }
 }

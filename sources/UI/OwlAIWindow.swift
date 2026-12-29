@@ -1,27 +1,4 @@
-//
-//  OwlAIWindow.swift
-//  法墨输入法 (Owltype) — AI conversation window (roadmap B10, v1)
-//
-//  A small Owltype-owned chat window that already knows the user's current composition context.
-//  azooKey-style lifecycle: a SINGLE reused instance (`isReleasedWhenClosed = false`), takes key
-//  focus for its question field (`canBecomeKey = true`) but captures the frontmost app BEFORE
-//  showing and restores it on EVERY close path (submit-done / cancel / Esc / close). All stored
-//  callbacks are `[weak self]` and nilled in `close()` so the window↔model retain cycle is broken.
-//
-//  The window is COPY-ONLY: the streamed answer is never auto-inserted into the target app and there
-//  is no replace-selection. Opening / using it never mutates the engine session or the composition
-//  — it only reads the captured snapshot (already a plain value) and talks to the cloud provider.
-//
-//  Boundary: SwiftUI is the sole renderer (the view is hosted via `NSHostingView`); the IMK
-//  key-event hot path is untouched. AppKit window lifecycle is not headless-unit-testable, so the
-//  view model + assembler (both fully tested) are the safety net; this file is intentionally thin.
-//
-//  Concurrency: not `@MainActor`-isolated at the class level (mirrors `OwlSettingsWindow` /
-//  `OwlSwiftUICandidatePanel`); the non-isolated controller calls `show(...)` on the main thread.
-//
-
 import AppKit
-import SwiftUI
 
 /// 工具箱模式的上下文（2026-07-26 重设计）：召唤（双击 ⌥ / 热键）打开本窗时带上已启用技能，
 /// 窗口在选区引文下方渲染技能按钮行，点击经 `onSkill` 派回协调器分发（选区快照捕获在闭包里）。
@@ -31,6 +8,15 @@ struct OwlAIToolboxContext {
   let actions: [OwlSelectionMenuAction]
   let askEnabled: Bool
   let onSkill: (OwlSelectionMenuAction) -> Void
+}
+
+// Writing commands must reach the panel even when the field editor owns first responder.
+// swiftlint:disable:next owl_floating_panel_subclass
+private final class OwlAIConversationPanel: NSPanel {
+  override func sendEvent(_ event: NSEvent) {
+    if (contentView as? OwlAIConversationView)?.handle(event) == true { return }
+    super.sendEvent(event)
+  }
 }
 
 final class OwlAIWindow: NSWindowController {
@@ -48,13 +34,13 @@ final class OwlAIWindow: NSWindowController {
   private weak var previousApp: NSRunningApplication?
 
   init() {
-    let panel = NSPanel(
+    let panel = OwlAIConversationPanel(
       contentRect: NSRect(x: 0, y: 0, width: 460, height: 420),
       styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
       backing: .buffered,
       defer: false
     )
-    // Keep the title for a11y / the Window menu, but hide it and let the SwiftUI paper flow under a
+    // Keep the title for a11y / the Window menu, but hide it and let the content flow under a
     // transparent titlebar (方案 C) — no duplicate "法墨 AI 对话" over the content header.
     panel.title = NSLocalizedString("法墨 AI 对话", comment: "Owltype AI conversation window title")
     panel.titleVisibility = .hidden
@@ -132,10 +118,11 @@ final class OwlAIWindow: NSWindowController {
       onCopy: { [weak self] text in self?.copy(text) },
       onClose: { [weak self] in self?.window?.close() }
     )
-    window?.contentView = NSHostingView(rootView: rootView)
+    window?.contentView = rootView
 
     showWindow(nil)
     window?.makeKeyAndOrderFront(nil)
+    rootView.focusInput()
     return model
   }
 
@@ -174,6 +161,7 @@ extension OwlAIWindow: NSWindowDelegate {
     // the window↔model cycle is broken on every close path (button / Esc / red traffic light).
     model?.teardown()
     model = nil
+    window?.contentView = nil
     restorePreviousApp()
   }
 }

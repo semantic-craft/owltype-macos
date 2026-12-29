@@ -6,10 +6,9 @@
 import AppKit
 import CoreText
 import Observation
-import SwiftUI
 
 /// Candidate-panel appearance mode. `system` follows the host environment; `light` / `dark`
-/// force the hosting panel's AppKit appearance and therefore SwiftUI color scheme.
+/// force the hosting panel's AppKit appearance.
 enum OwlPanelAppearance: String, CaseIterable, Sendable {
   case system
   case light
@@ -43,14 +42,6 @@ struct OwlCandidateFont: Sendable, Equatable {
     case rounded
     case monospaced
 
-    fileprivate var swiftUIDesign: Font.Design {
-      switch self {
-      case .default: .default
-      case .serif: .serif
-      case .rounded: .rounded
-      case .monospaced: .monospaced
-      }
-    }
   }
 
   enum Resolution: Sendable, Equatable {
@@ -70,14 +61,6 @@ struct OwlCandidateFont: Sendable, Equatable {
     return selection
   }
 
-  func font(size: CGFloat) -> Font {
-    switch resolution {
-    case .system(let design), .fallback(let design):
-      .system(size: size, design: design.swiftUIDesign)
-    case .installedFamily(let family):
-      .custom(family, size: size)
-    }
-  }
 }
 
 /// Local font-discovery boundary. The AppKit adapter is the only place that reads
@@ -518,7 +501,7 @@ final class OwlCandidatePanelSettings: @unchecked Sendable {
     return OwlCandidateFont(selection: selection, resolution: resolution)
   }
 
-  private func resolvedAppearance(_ appearance: OwlPanelAppearance) -> NSAppearance? {
+  func resolvedAppearance(_ appearance: OwlPanelAppearance) -> NSAppearance? {
     switch appearance {
     case .system: nil
     case .light: NSAppearance(named: .aqua)

@@ -1,15 +1,4 @@
-//
-//  OwlCandidatePanelState.swift
-//  法墨输入法 (Owltype) — SwiftUI candidate panel
-//
-//  This SwiftUI candidate panel renders the candidate UI only; key events, marked
-//  text, and commit stay on the native IMK hot path (OwlInputController).
-//
-//  Boundary (ADR-0001 / 0002): SwiftUI renders the candidate UI only.
-//
-
 import Foundation
-import SwiftUI
 import Observation
 
 /// Observable snapshot of the current composition + candidate page.
@@ -46,7 +35,7 @@ final class CandidatePanelState {
   var schemaID: String = ""
   /// Whether the horizontal pill bar is expanded into the full wrapped/vertical list.
   /// Toggled by the trailing expand chevron in `OwlCandidatePanelView`; reset to
-  /// false at the start of each new composition (in `OwlSwiftUICandidatePanel.update`)
+  /// false at the start of each new composition (in `OwlCandidatePanel.update`)
   /// so every composition begins compact. Ignored when `isVertical` is true.
   var isExpanded: Bool = false
   /// Persisted appearance intent. The hosting panel applies it to `NSWindow.appearance`; retaining
@@ -117,7 +106,7 @@ final class CandidatePanelState {
 }
 
 /// 多行里的一整页候选（前页行或后页行）。`id` 取 the engine 的**页号**，这是多行动画的关键：
-/// 翻一页后行集合从 [p−1, p, p+1, …] 变成 [p, p+1, p+2, …]，页号不变的行保住 SwiftUI
+/// 翻一页后行集合从 [p−1, p, p+1, …] 变成 [p, p+1, p+2, …]，页号不变的行保住 AppKit
 /// 身份、于是被动画成「上滚一行」，而不是整块闪替。
 ///
 /// `candidates` 里的 `id` 是**候选在整张候选列表里的绝对下标**（不是页内偏移）——前/后页行
@@ -127,7 +116,7 @@ struct OwlScrollRow: Identifiable, Sendable, Equatable {
   let candidates: [CandidateViewModel]
 }
 
-/// Stable identity token for selecting a candidate across the SwiftUI panel and engine seam (#264).
+/// Stable identity token for selecting a candidate across the AppKit panel and engine seam (#264).
 /// Carries the session and generation when the snapshot was produced so stale clicks or async
 /// events never select the wrong candidate after a composition change.
 struct OwlCandidateToken: Hashable, Sendable, Codable {
@@ -284,86 +273,6 @@ enum OwlAICandidateLayout {
   }
 }
 
-/// sRGB color built from a `#RRGGBB` hex string (no alpha). Used by the 深大红 theme.
-/// Falls back to opaque black for malformed input — values here are all hardcoded and valid.
-func owlColor(hex: String) -> Color {
-  var value: UInt64 = 0
-  let trimmed = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
-  Scanner(string: trimmed).scanHexInt64(&value)
-  let r = Double((value & 0xFF0000) >> 16) / 255.0
-  let g = Double((value & 0x00FF00) >> 8) / 255.0
-  let b = Double(value & 0x0000FF) / 255.0
-  return Color(.sRGB, red: r, green: g, blue: b, opacity: 1.0)
-}
-
-/// One resolved palette (light or dark) of the 深大红 (shenda) theme.
-/// 8 tokens; source of truth `packages/rime-law-config/skins/colors.md` (shenda).
-struct OwlCandidatePalette: Sendable, Equatable {
-  let accent: Color
-  let accentDeep: Color
-  let onAccent: Color
-  let card: Color
-  let card2: Color
-  let ink: Color
-  let ink2: Color
-  let ink3: Color
-}
-
-/// Visual theme parameters + the 深大红 (shenda) color palettes (light / dark).
-///
-/// Colors are hardcoded from the project color source of truth
-/// `packages/rime-law-config/skins/colors.md` (shenda) — v0.1.1 does not read
-/// them live from owltype.custom.yaml. Pick light/dark via `@Environment(\.colorScheme)`.
-///
-/// Token → use mapping:
-///   panel bg = card; selected candidate pill = accent, its text/label = onAccent;
-///   normal candidate text = ink; label/comment = ink3; preedit = ink2 on card2;
-///   border = accentDeep.
-struct OwlCandidateTheme: Sendable, Equatable {
-  var cornerRadius: CGFloat
-  var light: OwlCandidatePalette
-  var dark: OwlCandidatePalette
-
-  /// Pick the palette for the active color scheme.
-  func palette(for scheme: ColorScheme) -> OwlCandidatePalette {
-    scheme == .dark ? dark : light
-  }
-
-  static let shenda = OwlCandidateTheme(
-    cornerRadius: 13,
-    light: OwlCandidatePalette(
-      accent: owlColor(hex: "A82C53"),
-      accentDeep: owlColor(hex: "8E2447"),
-      onAccent: owlColor(hex: "FBF9F5"),
-      card: owlColor(hex: "FBF9F5"),
-      card2: owlColor(hex: "F3EFE7"),
-      ink: owlColor(hex: "2A2622"),
-      ink2: owlColor(hex: "6B6A64"),
-      ink3: owlColor(hex: "9A9387")
-    ),
-    dark: OwlCandidatePalette(
-      accent: owlColor(hex: "E06A8E"),
-      accentDeep: owlColor(hex: "C24E72"),
-      onAccent: owlColor(hex: "1A1816"),
-      card: owlColor(hex: "262321"),
-      card2: owlColor(hex: "211E1C"),
-      ink: owlColor(hex: "ECE4D8"),
-      ink2: owlColor(hex: "A89E90"),
-      ink3: owlColor(hex: "766D62")
-    )
-  )
-}
-
-/// G3 候选来源标签颜色（provenance）。
-/// AI 与 Claude design accent 同值 (#C96442)，确保 AI 候选与强调色一致。
-/// 单一真相源 `packages/rime-law-config/skins/colors.md`（provenance 段）。
-enum OwlProvenanceColor {
-  static let personal = owlColor(hex: "5E7F6B")  // 个人
-  static let project  = owlColor(hex: "3F6E9C")  // 场景
-  static let verified = owlColor(hex: "3C7A52")  // 已核验
-  static let ai       = owlColor(hex: "C96442")  // AI（= Claude accent）
-}
-
 /// G3 候选来源标签；`nil` 表示普通拼音候选，不渲染标签。
 /// 展示名 + token 颜色都在此集中，视图层不散落硬编码 hex。
 enum OwlProvenance: String, Sendable, Equatable, CaseIterable {
@@ -377,15 +286,6 @@ enum OwlProvenance: String, Sendable, Equatable, CaseIterable {
     case .personal: return "个人"
     case .project:  return "场景"
     case .ai:       return "AI"
-    }
-  }
-
-  /// Token color (provenance §07 / colors.md). Selected-state inversion is the view's job.
-  var color: Color {
-    switch self {
-    case .personal: return OwlProvenanceColor.personal
-    case .project:  return OwlProvenanceColor.project
-    case .ai:       return OwlProvenanceColor.ai
     }
   }
 

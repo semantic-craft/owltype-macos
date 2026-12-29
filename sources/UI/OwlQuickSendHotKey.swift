@@ -3,7 +3,7 @@
 //  法墨输入法 (Owltype) — 全局唤起热键（快捷短语面板 PR3 + 划词菜单召唤）
 //
 //  Both 快捷短语面板 and 划词菜单 use the SAME shape: a user-RECORDED combo inside a restricted range
-//  (`OwlRecordedHotKey` + `OwlHotKeySlot` + the shared recorder row below), default OFF — a global
+//  (`OwlRecordedHotKey` + `OwlHotKeySlot` + the shared recorder below), default OFF — a global
 //  hotkey shouldn't claim a key uninvited. 快捷短语面板 used to ship three Space-based presets with
 //  ⌃⇧Space as the default; those rawValues are outside the recordable range and deliberately have
 //  no legacy decode, so upgrading migrates them to 未设置 (product decision 2026-07-19).
@@ -25,7 +25,6 @@ import AppKit
 import Carbon
 import Combine
 import os
-import SwiftUI
 
 /// Hotkey slots share the recorder and conflict checks. Quick-send defaults to Control Shift S,
 /// AI writing panel defaults to Control Shift K, and candidate pinning defaults to Control Shift P
@@ -438,91 +437,82 @@ final class OwlHotKeyEventTap: NSObject {
   }
 }
 
-/// Recorder row shared by the 快捷短语面板 and 划词菜单 设置卡: click the combo button, press the
-/// desired keys, done. Captures the next key press with a LOCAL `NSEvent` monitor (the settings
-/// window is in-process — no event tap / Accessibility permission involved) and accepts only combos
-/// inside the allowed range; out-of-range or already-taken presses show a hint and keep listening,
-/// Esc cancels. All key events are consumed while recording so they can't leak into the window.
-/// Labels live in this UI-layer file, invisible to `OwlSettingsCoverageTests`.
-struct OwlHotKeyRecorderRow: View {
-  let slot: OwlHotKeySlot
-  let palette: OwlCandidatePalette
-
-  @State private var combo: OwlRecordedHotKey?
-  @State private var isRecording = false
-  @State private var hint: Hint?
-  @State private var keyMonitor: Any?
-  @State private var accessibilityState = OwlAccessibilitySettings.currentState()
+final class OwlHotKeyRecorder: OwlPanelView {
+  private let slot: OwlHotKeySlot
+  private var combo: OwlRecordedHotKey?
+  private var isRecording = false
+  private var hint: Hint?
+  private var keyMonitor: Any?
+  private var accessibilityState = OwlAccessibilitySettings.currentState()
+  var colors: OwlNativePalette { didSet { render() } }
 
   private enum Hint: Equatable {
     case outOfRange
     case taken(by: String)
   }
 
-  init(slot: OwlHotKeySlot, palette: OwlCandidatePalette) {
+  init(slot: OwlHotKeySlot, palette: OwlNativePalette) {
     self.slot = slot
-    self.palette = palette
-    _combo = State(initialValue: slot.current)
+    colors = palette
+    combo = slot.current
+    super.init(frame: NSRect(x: 0, y: 0, width: 400, height: 42))
+    NotificationCenter.default.addObserver(self, selector: #selector(reload), name: NSApplication.didBecomeActiveNotification, object: nil)
+    render()
   }
 
-  var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 10) {
-        Text(slot == .pinCandidate ? "置顶 / 取消置顶" : "唤起热键")
-          .font(.system(size: 14))
-          .foregroundStyle(palette.ink)
-        Spacer(minLength: 8)
-        if combo != nil, !isRecording {
-          Button(action: clear) {
-            Text("清除")
-              .font(.system(size: 13))
-              .foregroundStyle(palette.ink3)
-          }
-          .buttonStyle(.owlPlain)
-          .accessibilityLabel("清除\(slot.displayName)快捷键")
-          .accessibilityIdentifier(OwlAccessibilityID.Shortcuts.hotKeyClear(slot.accessibilityKey))
-        }
-        Button(action: toggleRecording) {
-          Text(isRecording ? "请按下快捷键…" : (combo?.label ?? "点击录制"))
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(palette.onAccent)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background {
-              RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isRecording ? palette.accentDeep : palette.accent)
-            }
-        }
-        .buttonStyle(.owlPlain)
-        .accessibilityLabel(isRecording
-                            ? "正在录制\(slot.displayName)快捷键，Esc 取消"
-                            : "录制\(slot.displayName)快捷键")
-        .accessibilityValue(isRecording ? "recording" : (combo?.label ?? "unset"))
-        .accessibilityIdentifier(OwlAccessibilityID.Shortcuts.hotKeyRecorder(slot.accessibilityKey))
-      }
-      if isRecording {
-        Text(recordingHintText)
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-      } else if slot == .selectionMenu, combo != nil, accessibilityState != .granted {
-        // 平行开关（产品决策 2026-07-19，重设计后延续）：热键召唤不依赖「启用划词工具箱」总开关
-        // （那只管双击 ⌥ 手势）；唯一硬前置是辅助功能权限（读选中文字必需）。按四态提示精确排障动作。
-        Text(selectionPermissionHintText)
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-      }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isHidden: Bool {
+    didSet { if isHidden { stopRecording() } }
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if newWindow == nil { stopRecording() }
+    super.viewWillMove(toWindow: newWindow)
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil { reload() }
+  }
+
+  @objc private func reload() {
+    combo = slot.current
+    accessibilityState = OwlAccessibilitySettings.currentState()
+    render()
+  }
+
+  override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: measuredSize.height) }
+
+  private func render() {
+    clearContent()
+    let width = bounds.width
+    let title = slot == .pinCandidate ? "置顶 / 取消置顶" : "唤起热键"
+    label(title, NSRect(x: 0, y: 11, width: 130, height: 22), font: .systemFont(ofSize: 14), color: colors.ink)
+    if combo != nil, !isRecording {
+      let clear = button("清除", NSRect(x: width - 188, y: 5, width: 44, height: 32),
+                         id: OwlAccessibilityID.Shortcuts.hotKeyClear(slot.accessibilityKey),
+                         help: "清除\(slot.displayName)快捷键") { [weak self] in self?.clear() }
+      clear.autoresizingMask = [.minXMargin]
+      clear.contentTintColor = colors.ink3
     }
-    .padding(.vertical, 4)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .onAppear {
-      combo = slot.current
-      accessibilityState = OwlAccessibilitySettings.currentState()
+    let record = button(isRecording ? "请按下快捷键…" : combo?.label ?? "点击录制", NSRect(x: width - 136, y: 5, width: 136, height: 32),
+                        id: OwlAccessibilityID.Shortcuts.hotKeyRecorder(slot.accessibilityKey), value: isRecording ? "recording" : combo?.label ?? "unset",
+                        help: isRecording ? "正在录制\(slot.displayName)快捷键，Esc 取消" : "录制\(slot.displayName)快捷键") { [weak self] in self?.toggleRecording() }
+    record.autoresizingMask = [.minXMargin]
+    record.contentTintColor = colors.onAccent
+    record.decorate(isRecording ? colors.accentDeep : colors.accent, radius: 8)
+    let permission = slot == .selectionMenu && combo != nil ? selectionPermissionHintText : ""
+    let message = isRecording ? recordingHintText : permission
+    if !message.isEmpty {
+      let note = label(message, NSRect(x: 0, y: 43, width: width, height: 50), color: colors.ink3)
+      note.autoresizingMask = [.width]
+      note.lineBreakMode = .byWordWrapping
+      note.maximumNumberOfLines = 3
     }
-    .onDisappear { stopRecording() }
-    // 授权态刷新（同 OwlSkillsPage 徽章）：去系统设置授权后切回本窗口，提示即撤。
-    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-      accessibilityState = OwlAccessibilitySettings.currentState()
-    }
+    measure(width, message.isEmpty ? 42 : 94)
+    invalidateIntrinsicContentSize()
   }
 
   private var selectionPermissionHintText: String {
@@ -554,16 +544,19 @@ struct OwlHotKeyRecorderRow: View {
   }
 
   private func startRecording() {
+    defer { render() }
     isRecording = true
     hint = nil
     OwlHotKeyEventTap.isSuppressed = true // let the recorder see combos the tap would consume
-    keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-      handleKeyDown(event)
+    keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      self?.handleKeyDown(event)
       return nil // consume every key press while recording
     }
   }
 
-  private func stopRecording() {
+  func stopRecording() {
+    guard isRecording else { return }
+    defer { render() }
     if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     keyMonitor = nil
     isRecording = false
@@ -572,6 +565,7 @@ struct OwlHotKeyRecorderRow: View {
   }
 
   private func handleKeyDown(_ event: NSEvent) {
+    defer { render() }
     if event.keyCode == UInt16(kVK_Escape) {
       stopRecording()
       return
@@ -596,6 +590,7 @@ struct OwlHotKeyRecorderRow: View {
   }
 
   private func clear() {
+    defer { render() }
     combo = nil
     slot.current = nil
     OwlHotKeyMatcher.log.notice("\(String(describing: self.slot), privacy: .public) combo cleared")

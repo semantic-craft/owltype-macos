@@ -1,519 +1,505 @@
-//
-//  OwlSettingsComponents.swift
-//  法墨输入法 (Owltype) — SwiftUI settings window
-//
-//  Reusable card kit for the sidebar-nav settings window, refreshed to the Claude Design
-//  settings handoff visual: lighter cards floating on a darker window with a 1px hairline
-//  border + soft shadow; square check, ring-dot radio, keycap KeyChip, and a pill toggle.
-//  Palette-driven — no hardcoded colors; honors Reduce Transparency like the candidate panel.
-//
-//  Boundary (ADR-0001 / 0002 / 0003): SwiftUI is the settings UI layer only.
-//
-//  Concurrency: not `@MainActor`-isolated (matches the rest of the settings /
-//  candidate UI); rendered on the main thread via the non-isolated delegate.
-//
+import AppKit
+import Observation
 
-import SwiftUI
+/// Observation fires on the writer's thread before the write. Read again on
+/// the main queue and discard pending callbacks from a previous attachment.
+@MainActor
+final class OwlSettingsObservation {
+  private var generation = 0
+  private var update: (() -> Void)?
 
-/// Grouped, rounded 深大红 card with a section header — the shared chrome for the
-/// settings detail pages. Mirrors the macOS System Settings / 豆包 card look: a lighter
-/// `card` fill on the darker window, a hairline border, and a soft shadow.
-///
-/// Palette + theme are passed in (not read from a hardcoded constant) so a single
-/// instance reflects the window's active color scheme + chosen skin. `reduceTransparency`
-/// drops the card's translucency for the accessibility setting.
-struct SettingsCard<Content: View>: View {
-  let title: String
-  let palette: OwlCandidatePalette
+  func start(_ update: @escaping () -> Void) {
+    cancel()
+    self.update = update
+    track()
+  }
+
+  func cancel() {
+    generation += 1
+    update = nil
+  }
+
+  private func track() {
+    withObservationTracking {
+      update?()
+    } onChange: { [weak self, generation] in
+      DispatchQueue.main.async { [weak self] in
+        guard let self, generation == self.generation else { return }
+        self.track()
+      }
+    }
+  }
+}
+
+@MainActor
+struct OwlFormStyle: Equatable {
   let theme: OwlCandidateTheme
+  let palette: OwlNativePalette
   let reduceTransparency: Bool
-  @ViewBuilder let content: () -> Content
 
-  init(
-    title: String,
-    palette: OwlCandidatePalette,
-    theme: OwlCandidateTheme,
-    reduceTransparency: Bool,
-    @ViewBuilder content: @escaping () -> Content
-  ) {
-    self.title = title
-    self.palette = palette
-    self.theme = theme
-    self.reduceTransparency = reduceTransparency
-    self.content = content
+  static func current(in window: NSWindow?) -> Self? {
+    let parent = window?.sheetParent ?? window
+    return (parent?.contentView as? OwlSettingsView)?.formStyle
   }
 
-  var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      if !title.isEmpty {
-        Text(title)
-          .font(.owlSerif(size: 12))
-          .kerning(0.4)
-          .foregroundStyle(palette.ink2)
-      }
-      content()
+  func apply(to view: NSView) {
+    switch view {
+    case let recorder as OwlHotKeyRecorder:
+      if recorder.colors != palette { recorder.colors = palette }
+      return
+    case let card as OwlFormCard: card.apply(self)
+    case let label as OwlFormLabel: label.apply(palette)
+    case let button as OwlFormButton: button.apply(palette)
+    default: break
     }
-    .padding(14)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background {
-      RoundedRectangle(cornerRadius: theme.cornerRadius, style: .continuous)
-        .fill(reduceTransparency ? palette.card : palette.card.opacity(0.92))
-    }
-    .overlay {
-      RoundedRectangle(cornerRadius: theme.cornerRadius, style: .continuous)
-        .strokeBorder(palette.ink.opacity(0.07), lineWidth: 1)
-    }
-    .shadow(color: .black.opacity(0.05), radius: 2, x: 0, y: 1)
+    for child in view.subviews { apply(to: child) }
   }
 }
 
-/// Hairline row separator for stacking rows inside a `SettingsCard`. Palette-driven.
-struct SettingsCardDivider: View {
-  let palette: OwlCandidatePalette
-
-  var body: some View {
-    Rectangle()
-      .fill(palette.ink.opacity(0.08))
-      .frame(height: 1)
-  }
-}
-
-// MARK: - Leading controls (square check / ring-dot radio)
-
-/// 18×18 square checkbox: filled accent + white ✓ when on, hairline ring when off.
-/// State change is conveyed by fill + shape, not color alone.
-struct SettingsCheckBox: View {
-  let isOn: Bool
-  let palette: OwlCandidatePalette
-
-  var body: some View {
-    ZStack {
-      RoundedRectangle(cornerRadius: 5, style: .continuous)
-        .fill(isOn ? palette.accent : Color.clear)
-      RoundedRectangle(cornerRadius: 5, style: .continuous)
-        .strokeBorder(isOn ? palette.accent : palette.ink3.opacity(0.55), lineWidth: 1.5)
-      if isOn {
-        Image(systemName: "checkmark")
-          .font(.system(size: 10, weight: .bold))
-          .foregroundStyle(palette.onAccent)
-      }
-    }
-    .frame(width: 18, height: 18)
-    .accessibilityHidden(true)
-  }
-}
-
-/// 18×18 radio: a 2px ring + a 9px inner accent dot when selected.
-struct SettingsRadioDot: View {
-  let isOn: Bool
-  let palette: OwlCandidatePalette
-
-  var body: some View {
-    ZStack {
-      Circle()
-        .strokeBorder(isOn ? palette.accent : palette.ink3.opacity(0.55), lineWidth: 2)
-      if isOn {
-        Circle().fill(palette.accent).frame(width: 9, height: 9)
-      }
-    }
-    .frame(width: 18, height: 18)
-    .accessibilityHidden(true)
-  }
-}
-
-/// 38×22 pill toggle: accent track + right knob when on, muted track + left knob when off.
-/// Position (not just color) carries the state. Honors Reduce Motion.
-struct OwlPillToggle: View {
-  let isOn: Bool
-  let palette: OwlCandidatePalette
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-  var body: some View {
-    ZStack(alignment: isOn ? .trailing : .leading) {
-      Capsule()
-        .fill(isOn ? palette.accent : palette.ink3.opacity(0.35))
-        .frame(width: 38, height: 22)
-      Circle()
-        .fill(.white)
-        .frame(width: 18, height: 18)
-        .padding(2)
-        .shadow(color: .black.opacity(0.25), radius: 1, x: 0, y: 0.5)
-    }
-    .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: isOn)
-    .accessibilityHidden(true)
-  }
-}
-
-// MARK: - Primary button
-
-/// Flat filled primary button in the brand accent — matches the app's existing maroon action
-/// buttons (`actionButton` / `smallButton` / 打开表情面板). Use in place of
-/// `.buttonStyle(.borderedProminent).tint(...)`, whose macOS prominent chrome reads as a
-/// different shape than the rest of the settings buttons. Dims when pressed or disabled.
-struct OwlFilledButtonStyle: ButtonStyle {
-  let palette: OwlCandidatePalette
-
-  func makeBody(configuration: Configuration) -> some View {
-    FilledLabel(configuration: configuration, palette: palette)
+private final class OwlFormCard: NSStackView {
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    refreshBackground()
   }
 
-  private struct FilledLabel: View {
-    let configuration: ButtonStyleConfiguration
-    let palette: OwlCandidatePalette
-    @Environment(\.isEnabled) private var isEnabled
-
-    var body: some View {
-      configuration.label
-        .font(.system(size: 14, weight: .medium))
-        .foregroundStyle(palette.onAccent)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity)
-        .background {
-          RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(palette.accent)
-        }
-        .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.5)
-        .contentShape(Rectangle())
-    }
-  }
-}
-
-// MARK: - Segmented control
-
-/// Palette-driven segmented control — the maroon sibling of `OwlPillToggle`. Replaces
-/// `Picker(...).pickerStyle(.segmented)`, whose selected segment on macOS always paints with
-/// the system accent (blue) and ignores `.tint`. A light track holds equal-width segments;
-/// the selected one fills with `palette.accent` + `palette.onAccent` text. Honors Reduce
-/// Motion and dims when `.disabled`.
-struct OwlSegmentedControl<Value: Hashable>: View {
-  @Binding var selection: Value
-  let options: [(String, Value)]
-  let palette: OwlCandidatePalette
-  let accessibilityID: String?
-  let segmentID: ((Value) -> String)?
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.isEnabled) private var isEnabled
-
-  init(
-    selection: Binding<Value>,
-    options: [(String, Value)],
-    palette: OwlCandidatePalette,
-    accessibilityID: String? = nil,
-    segmentID: ((Value) -> String)? = nil
-  ) {
-    _selection = selection
-    self.options = options
-    self.palette = palette
-    self.accessibilityID = accessibilityID
-    self.segmentID = segmentID
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    refreshBackground()
   }
 
-  var body: some View {
-    HStack(spacing: 3) {
-      ForEach(options.indices, id: \.self) { index in
-        let title = options[index].0
-        let value = options[index].1
-        let isOn = value == selection
-        Button { selection = value } label: {
-          Text(title)
-            .font(.system(size: 13, weight: isOn ? .semibold : .regular))
-            .foregroundStyle(isOn ? palette.onAccent : palette.ink2)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.owlPlain)
-        .background {
-          if isOn {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-              .fill(palette.accent)
-              .shadow(color: .black.opacity(0.12), radius: 1, x: 0, y: 0.5)
-          }
-        }
-        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
-        .accessibilityLabel(title)
-        .accessibilityValue(isOn ? "selected" : "unselected")
-        .owlAccessibilityIdentifier(segmentID?(value))
-      }
-    }
-    .padding(3)
-    .background {
-      RoundedRectangle(cornerRadius: 8, style: .continuous)
-        .fill(palette.ink3.opacity(0.16))
-    }
-    .opacity(isEnabled ? 1 : 0.5)
-    .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: selection)
-    .accessibilityElement(children: .contain)
-    .owlAccessibilityIdentifier(accessibilityID)
-  }
-}
-
-// MARK: - Key chips
-
-/// A small rounded keycap chip for a row's trailing edge — the 豆包-style shortcut hint
-/// (⇧ / "- =" / "⌥⇧H"). Keycap look: `card2` fill, hairline inset border, a 1px bottom
-/// edge. Monospaced so multi-glyph hints stay legible. Decorative — the row carries the
-/// accessibility label.
-struct KeyChip: View {
-  let label: String
-  let palette: OwlCandidatePalette
-
-  init(_ label: String, palette: OwlCandidatePalette) {
-    self.label = label
-    self.palette = palette
-  }
-
-  var body: some View {
-    Text(label)
-      .font(.system(size: 11, weight: .medium, design: .monospaced))
-      .foregroundStyle(palette.ink2)
-      .padding(.horizontal, 6)
-      .padding(.vertical, 3)
-      .frame(minWidth: 22)
-      .background {
-        RoundedRectangle(cornerRadius: 5, style: .continuous)
-          .fill(palette.card2)
-      }
-      .overlay {
-        RoundedRectangle(cornerRadius: 5, style: .continuous)
-          .strokeBorder(palette.ink.opacity(0.14), lineWidth: 1)
-      }
-      .shadow(color: palette.ink.opacity(0.12), radius: 0, x: 0, y: 1)
-      .accessibilityHidden(true)
-  }
-}
-
-/// Trailing strip of `KeyChip`s for an option row. Extracted so check / radio rows share
-/// the same spacing and so an empty list renders nothing.
-private struct KeyChipStrip: View {
-  let keys: [String]
-  let palette: OwlCandidatePalette
-
-  var body: some View {
-    if !keys.isEmpty {
-      HStack(spacing: 6) {
-        ForEach(keys, id: \.self) { key in
-          KeyChip(key, palette: palette)
-        }
-      }
-    }
-  }
-}
-
-// MARK: - Option rows
-
-/// A whole-row checkbox option with an optional trailing key-chip hint (☑ 使用 Shift
-/// 切换中英文 [⇧]). State + side-effect are owned by the caller (`isOn` + an `onToggle`
-/// write-through). Tappable across the full row; exposed to accessibility as a selectable
-/// button.
-struct SettingsCheckRow: View {
-  let title: String
-  let isOn: Bool
-  let keys: [String]
-  let palette: OwlCandidatePalette
-  let isEnabled: Bool
-  let accessibilityID: String?
-  let onToggle: () -> Void
-
-  init(
-    title: String,
-    isOn: Bool,
-    keys: [String] = [],
-    palette: OwlCandidatePalette,
-    isEnabled: Bool = true,
-    accessibilityID: String? = nil,
-    onToggle: @escaping () -> Void
-  ) {
-    self.title = title
-    self.isOn = isOn
-    self.keys = keys
-    self.palette = palette
-    self.isEnabled = isEnabled
-    self.accessibilityID = accessibilityID
-    self.onToggle = onToggle
-  }
-
-  var body: some View {
-    Button(action: onToggle) {
-      HStack(spacing: 11) {
-        SettingsCheckBox(isOn: isOn, palette: palette)
-        Text(title)
-          .font(.system(size: 14))
-          .foregroundStyle(palette.ink)
-        Spacer(minLength: 8)
-        KeyChipStrip(keys: keys, palette: palette)
-      }
-      .padding(.vertical, 8)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.owlPlain)
-    .disabled(!isEnabled)
-    .opacity(isEnabled ? 1 : 0.55)
-    .accessibilityElement(children: .combine)
-    .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
-    .accessibilityLabel(title)
-    .accessibilityValue(isOn ? "on" : "off")
-    .owlAccessibilityIdentifier(accessibilityID)
-  }
-}
-
-/// A whole-row radio option with an optional trailing view (e.g. a 双拼方案 `Picker`)
-/// and/or key-chip hints (◉ 拼音输入 / ○ 双拼输入 ▼). State + side-effect are owned by the
-/// caller: `isSelected` + an `onSelect` write-through. Tapping the leading control + title
-/// selects it; the trailing view handles its own interaction.
-struct SettingsRadioRow<Trailing: View>: View {
-  let title: String
-  let isSelected: Bool
-  let keys: [String]
-  let palette: OwlCandidatePalette
-  let accessibilityID: String?
-  let onSelect: () -> Void
-  @ViewBuilder let trailing: () -> Trailing
-
-  init(
-    title: String,
-    isSelected: Bool,
-    keys: [String] = [],
-    palette: OwlCandidatePalette,
-    accessibilityID: String? = nil,
-    onSelect: @escaping () -> Void,
-    @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
-  ) {
-    self.title = title
-    self.isSelected = isSelected
-    self.keys = keys
-    self.palette = palette
-    self.accessibilityID = accessibilityID
-    self.onSelect = onSelect
-    self.trailing = trailing
-  }
-
-  var body: some View {
-    HStack(spacing: 0) {
-      Button(action: onSelect) {
-        HStack(spacing: 11) {
-          SettingsRadioDot(isOn: isSelected, palette: palette)
-          Text(title)
-            .font(.system(size: 14))
-            .foregroundStyle(palette.ink)
-          Spacer(minLength: 8)
-          KeyChipStrip(keys: keys, palette: palette)
-        }
-        .padding(.vertical, 8)
-      }
-      .buttonStyle(.owlPlain)
-      // Combining the row makes the trailing Picker replace the radio in the AX tree.
-      .accessibilityLabel(title)
-      .accessibilityValue(isSelected ? "selected" : "unselected")
-      .accessibilityAddTraits(isSelected ? .isSelected : [])
-      .owlAccessibilityIdentifier(accessibilityID)
-      trailing()
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-  }
-}
-
-/// A whole-row toggle option (符号 / 表情 enable). State + side-effect owned by the caller.
-/// Optional `systemImage` + `subtitle` upgrade it to the icon＋标题＋一行说明 rich row used by
-/// 内置技能 / 辅助功能权限 / 供应商行; omitted, it renders the original title-only row.
-struct SettingsToggleRow: View {
-  let title: String
-  let subtitle: String?
-  let systemImage: String?
-  let isOn: Bool
-  let palette: OwlCandidatePalette
-  let isEnabled: Bool
-  let accessibilityID: String?
-  let onToggle: () -> Void
-
-  init(
-    title: String,
-    subtitle: String? = nil,
-    systemImage: String? = nil,
-    isOn: Bool,
-    palette: OwlCandidatePalette,
-    isEnabled: Bool = true,
-    accessibilityID: String? = nil,
-    onToggle: @escaping () -> Void
-  ) {
-    self.title = title
-    self.subtitle = subtitle
-    self.systemImage = systemImage
-    self.isOn = isOn
-    self.palette = palette
-    self.isEnabled = isEnabled
-    self.accessibilityID = accessibilityID
-    self.onToggle = onToggle
-  }
-
-  var body: some View {
-    Button(action: onToggle) {
-      HStack(spacing: 11) {
-        if let systemImage {
-          Image(systemName: systemImage)
-            .font(.system(size: 13))
-            .foregroundStyle(palette.accent)
-            .frame(width: 26, height: 26)
-            .background {
-              RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(palette.accent.opacity(0.10))
-            }
-            .accessibilityHidden(true)
-        }
-        VStack(alignment: .leading, spacing: 2) {
-          Text(title)
-            .font(.system(size: 14))
-            .foregroundStyle(palette.ink)
-          if let subtitle {
-            Text(subtitle)
-              .font(.system(size: 11.5))
-              .foregroundStyle(palette.ink3)
-              .fixedSize(horizontal: false, vertical: true)
-          }
-        }
-        Spacer(minLength: 8)
-        OwlPillToggle(isOn: isOn, palette: palette)
-      }
-      .padding(.vertical, 8)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.owlPlain)
-    .disabled(!isEnabled)
-    .opacity(isEnabled ? 1 : 0.55)
-    .accessibilityElement(children: .combine)
-    .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
-    .accessibilityLabel(title)
-    .accessibilityValue(isOn ? "on" : "off")
-    .owlAccessibilityIdentifier(accessibilityID)
-  }
-}
-
-/// The hit target includes the padding and empty space reserved by the label.
-struct OwlPlainButtonStyle: ButtonStyle {
-  @Environment(\.isEnabled) private var isEnabled
-
-  func makeBody(configuration: Configuration) -> some View {
-    configuration.label
-      .contentShape(.interaction, Rectangle())
-      .opacity(!isEnabled ? 0.5 : configuration.isPressed ? 0.7 : 1)
-  }
-}
-
-extension ButtonStyle where Self == OwlPlainButtonStyle {
-  static var owlPlain: Self { Self() }
-}
-
-extension View {
-  @ViewBuilder
-  func owlAccessibilityIdentifier(_ id: String?) -> some View {
-    if let id {
-      accessibilityIdentifier(id)
+  private func refreshBackground() {
+    if let style = OwlFormStyle.current(in: window) {
+      apply(style)
     } else {
-      self
+      effectiveAppearance.performAsCurrentDrawingAppearance {
+        layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+      }
     }
+  }
+
+  func apply(_ style: OwlFormStyle) {
+    layer?.cornerRadius = style.theme.cornerRadius
+    layer?.backgroundColor = style.palette.card.withAlphaComponent(style.reduceTransparency ? 1 : 0.92).cgColor
+    layer?.borderWidth = 1
+    layer?.borderColor = style.palette.ink.withAlphaComponent(0.07).cgColor
+  }
+}
+
+final class OwlFormLabel: OwlPanelLabel {
+  var ink: KeyPath<OwlNativePalette, NSColor> = \.ink
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let style = OwlFormStyle.current(in: window) { apply(style.palette) }
+  }
+
+  func apply(_ palette: OwlNativePalette) {
+    guard textColor != .systemRed, textColor != .systemOrange else { return }
+    textColor = palette[keyPath: ink]
+    if drawsBackground { backgroundColor = palette.accent.withAlphaComponent(0.14) }
+  }
+}
+
+/// A native button owns the entire row. The switch is a visual indicator only:
+/// one hit target, one keyboard stop, one semantic AX value.
+final class OwlFormButton: NSButton {
+  var invoke: () -> Void = {}
+  var accentIcons: [NSImageView] = []
+  var sidebarItem = false
+  private var selected = false
+  private var observation: OwlSettingsObservation?
+  var syncToggle: (() -> Void)?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let style = OwlFormStyle.current(in: window) { apply(style.palette) }
+    observation = nil
+    if window != nil, let syncToggle {
+      observation = OwlSettingsObservation()
+      observation?.start(syncToggle)
+    }
+  }
+
+  var value: String? {
+    didSet {
+      setAccessibilitySelected(isAccessibilitySelected())
+      NSAccessibility.post(element: self, notification: .valueChanged)
+    }
+  }
+
+  init(_ text: String, _ id: String?, action: @escaping () -> Void) {
+    super.init(frame: .zero)
+    title = text
+    bezelStyle = .rounded
+    target = self
+    self.action = #selector(press)
+    invoke = action
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(text)
+    if let id { setAccessibilityIdentifier(id) }
+    setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    cell?.lineBreakMode = .byTruncatingTail
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  @objc private func press() { invoke() }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func accessibilityValue() -> Any? { value ?? super.accessibilityValue() }
+  override func isAccessibilitySelected() -> Bool { value == "on" || selected }
+  override func accessibilityPerformPress() -> Bool {
+    syncToggle?()
+    guard isEnabled else { return false }
+    invoke()
+    return true
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    super.hitTest(point) == nil ? nil : self
+  }
+
+  override func accessibilityFrame() -> NSRect {
+    guard let window else { return super.accessibilityFrame() }
+    return window.convertToScreen(convert(bounds, to: nil))
+  }
+
+  func select(_ selected: Bool) {
+    self.selected = selected
+    value = selected ? "selected" : "unselected"
+    wantsLayer = true
+    layer?.cornerRadius = 7
+    layer?.borderWidth = selected ? 1.5 : 0
+    font = .systemFont(ofSize: 13, weight: selected ? .semibold : .regular)
+    apply(OwlFormStyle.current(in: window)?.palette)
+  }
+
+  func apply(_ palette: OwlNativePalette?) {
+    let accent = palette?.accent ?? .controlAccentColor
+    if !isBordered { contentTintColor = sidebarItem && selected ? palette?.onAccent : palette?.ink }
+    guard value == "selected" || value == "unselected" else { return }
+    layer?.borderColor = accent.cgColor
+    layer?.backgroundColor = selected ? accent.withAlphaComponent(sidebarItem ? 1 : 0.15).cgColor : nil
+    for icon in accentIcons { icon.contentTintColor = accent }
+  }
+
+  func showToggle(_ enabled: Bool) {
+    let next = enabled ? "on" : "off"
+    if value != next { value = next }
+    let indicator = subviews.first { $0 is NSSwitch } as? NSSwitch
+    indicator?.state = enabled ? .on : .off
+    indicator?.isEnabled = isEnabled
+  }
+}
+
+final class OwlFormPopup: NSPopUpButton {
+  var changed: (Int) -> Void = { _ in }
+  var semanticValue: String?
+  override func accessibilityValue() -> Any? { semanticValue ?? titleOfSelectedItem }
+  @objc func choose() { changed(indexOfSelectedItem) }
+}
+
+private final class OwlFieldObserver: NSObject, NSTextFieldDelegate {
+  let edit: (String) -> Void
+  let submit: (() -> Void)?
+
+  init(_ edit: @escaping (String) -> Void, submit: (() -> Void)?) {
+    self.edit = edit
+    self.submit = submit
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+    guard commandSelector == #selector(NSResponder.insertNewline(_:)), let submit else { return false }
+    submit()
+    return true
+  }
+
+  func controlTextDidChange(_ notification: Notification) {
+    if let field = notification.object as? NSTextField { edit(field.stringValue) }
+  }
+}
+
+private final class OwlTextField: NSTextField { var observer: NSObject? }
+private final class OwlSecretField: NSSecureTextField { var observer: NSObject? }
+
+@MainActor
+enum OwlForm {
+  static func column(_ views: [NSView], spacing: CGFloat = 10, inset: CGFloat = 0) -> NSStackView {
+    column(views, spacing: spacing, inset: inset, in: NSStackView())
+  }
+
+  private static func column(_ views: [NSView], spacing: CGFloat, inset: CGFloat, in stack: NSStackView) -> NSStackView {
+    stack.orientation = .vertical
+    stack.alignment = .leading
+    stack.spacing = spacing
+    stack.edgeInsets = NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
+    stack.detachesHiddenViews = false
+    for view in views {
+      stack.addArrangedSubview(view)
+      view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -2 * inset).isActive = true
+    }
+    return stack
+  }
+
+  static func row(_ views: [NSView], equal: Bool = false) -> NSStackView {
+    let stack = NSStackView(views: views)
+    stack.orientation = .horizontal
+    stack.alignment = .centerY
+    stack.spacing = 8
+    if equal {
+      stack.distribution = .fillEqually
+      stack.setHuggingPriority(.defaultLow, for: .horizontal)
+    }
+    return stack
+  }
+
+  static func card(_ title: String, _ views: [NSView]) -> NSStackView {
+    let header = label(title)
+    header.font = .systemFont(ofSize: 15, weight: .semibold)
+    header.ink = \.ink2
+    let stack = column(title.isEmpty ? views : [header] + views, spacing: 10, inset: 14, in: OwlFormCard())
+    stack.wantsLayer = true
+    stack.layer?.cornerRadius = OwlCandidateTheme.shenda.cornerRadius
+    return stack
+  }
+
+  static func label(_ text: String, _ id: String? = nil, value: String? = nil) -> OwlFormLabel {
+    let field = OwlFormLabel(wrappingLabelWithString: text)
+    field.font = .systemFont(ofSize: 13)
+    field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    field.setContentCompressionResistancePriority(.required, for: .vertical)
+    if let id { field.setAccessibilityIdentifier(id) }
+    field.setAccessibilityElement(true)
+    field.setAccessibilityRole(.staticText)
+    field.semanticValue = value
+    return field
+  }
+
+  static func note(_ text: String, _ id: String? = nil, value: String? = nil) -> OwlFormLabel {
+    let field = label(text, id, value: value)
+    field.font = .systemFont(ofSize: 12)
+    field.ink = \.ink3
+    field.textColor = .secondaryLabelColor
+    return field
+  }
+
+  static func button(_ title: String, _ id: String? = nil, enabled: Bool = true,
+                     action: @escaping () -> Void) -> OwlFormButton {
+    let button = OwlFormButton(title, id, action: action)
+    button.isEnabled = enabled
+    return button
+  }
+
+  private static func switchButton(_ title: String, _ id: String?, enabled: Bool) -> OwlFormButton {
+    let button = self.button(title, id, enabled: enabled) {}
+    button.alignment = .left
+    button.isBordered = false
+    button.font = .systemFont(ofSize: 13)
+    let indicator = NSSwitch()
+    indicator.controlSize = .small
+    indicator.isEnabled = enabled
+    indicator.setAccessibilityElement(false)
+    indicator.refusesFirstResponder = true
+    button.addSubview(indicator)
+    indicator.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      button.heightAnchor.constraint(equalToConstant: 29),
+      indicator.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -3),
+      indicator.centerYAnchor.constraint(equalTo: button.centerYAnchor)
+    ])
+    return button
+  }
+
+  static func toggle(_ title: String, _ isOn: Bool, _ id: String? = nil, enabled: Bool = true,
+                     action: @escaping (Bool) -> Void) -> OwlFormButton {
+    let button = switchButton(title, id, enabled: enabled)
+    button.showToggle(isOn)
+    button.invoke = { [weak button] in
+      let next = button?.value != "on"
+      button?.showToggle(next)
+      action(next)
+    }
+    return button
+  }
+
+  /// Bound switches also read at press time, before a queued Observation refresh can run.
+  static func toggle(_ title: String, read: @escaping () -> Bool, _ id: String,
+                     enabled: @escaping () -> Bool = { true }, action: @escaping (Bool) -> Void) -> OwlFormButton {
+    let button = switchButton(title, id, enabled: enabled())
+    button.showToggle(read())
+    button.syncToggle = { [weak button] in
+      button?.isEnabled = enabled()
+      button?.showToggle(read())
+    }
+    button.invoke = { [weak button] in
+      guard enabled() else { return }
+      action(!read())
+      button?.syncToggle?()
+    }
+    return button
+  }
+
+  static func toggle<Store: AnyObject>(_ title: String, _ store: Store, _ key: ReferenceWritableKeyPath<Store, Bool>,
+                                       _ id: String, enabled: @escaping () -> Bool = { true }) -> OwlFormButton {
+    toggle(title, read: { store[keyPath: key] }, id, enabled: enabled, action: { store[keyPath: key] = $0 })
+  }
+
+  static func choice(_ title: String, _ selected: Bool, _ id: String?, action: @escaping () -> Void) -> OwlFormButton {
+    let button = self.button(title, id) {}
+    button.select(selected)
+    button.invoke = { [weak button] in
+      button?.select(true)
+      action()
+    }
+    return button
+  }
+
+  static func segments<Value: Equatable>(_ selected: Value, options: [(String, Value)], id: String?,
+                                         optionID: (Value) -> String?, action: @escaping (Value) -> Void) -> NSStackView {
+    let group = row([], equal: true)
+    group.spacing = 3
+    if let id {
+      group.setAccessibilityElement(true)
+      group.setAccessibilityRole(.group)
+      group.setAccessibilityIdentifier(id)
+    }
+    for (index, option) in options.enumerated() {
+      let button = choice(option.0, selected == option.1, optionID(option.1)) { [weak group] in
+        for (offset, view) in (group?.arrangedSubviews ?? []).enumerated() {
+          (view as? OwlFormButton)?.select(offset == index)
+        }
+        action(option.1)
+      }
+      group.addArrangedSubview(button)
+    }
+    return group
+  }
+
+  static func popup<Value: Equatable>(_ title: String, _ value: Value, _ items: [(String, Value)],
+                                      _ id: String? = nil, action: @escaping (Value) -> Void) -> OwlFormPopup {
+    let popup = OwlFormPopup(frame: .zero, pullsDown: false)
+    popup.setAccessibilityElement(true)
+    popup.setAccessibilityRole(.popUpButton)
+    popup.setAccessibilityLabel(title)
+    if let id { popup.setAccessibilityIdentifier(id) }
+    for item in items { popup.menu?.addItem(withTitle: item.0, action: nil, keyEquivalent: "") }
+    popup.selectItem(at: items.firstIndex { $0.1 == value } ?? -1)
+    popup.changed = { if items.indices.contains($0) { action(items[$0].1) } }
+    popup.target = popup
+    popup.action = #selector(OwlFormPopup.choose)
+    popup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    return popup
+  }
+
+  static func field(_ title: String, _ text: String, _ id: String? = nil, secure: Bool = false,
+                    onSubmit: (() -> Void)? = nil, edit: @escaping (String) -> Void) -> NSTextField {
+    let field: NSTextField = secure ? OwlSecretField() : OwlTextField()
+    let observer = OwlFieldObserver(edit, submit: onSubmit)
+    (field as? OwlSecretField)?.observer = observer
+    (field as? OwlTextField)?.observer = observer
+    field.delegate = observer
+    field.stringValue = text
+    field.setAccessibilityElement(true)
+    if !secure { field.setAccessibilityRole(.textField) }
+    field.placeholderString = title
+    field.setAccessibilityLabel(title)
+    if let id { field.setAccessibilityIdentifier(id) }
+    field.usesSingleLineMode = true
+    field.lineBreakMode = .byTruncatingTail
+    field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    return field
+  }
+
+  static func sheetActions(cancel: OwlFormButton, confirm: OwlFormButton) -> NSStackView {
+    cancel.keyEquivalent = "\u{1b}"
+    confirm.keyEquivalent = "\r"
+    confirm.bezelColor = .controlAccentColor
+    return row([cancel, confirm])
+  }
+
+  static func sheet(_ content: NSView, in parent: NSWindow?, size: NSSize = NSSize(width: 500, height: 460)) {
+    guard let parent else { return }
+    let sheet = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+    sheet.contentView = content
+    sheet.isReleasedWhenClosed = false
+    parent.beginSheet(sheet)
+    // AppKit can clear Return when attaching a sheet to a non-key settings window.
+    sheet.defaultButtonCell?.keyEquivalent = "\r"
+    OwlFormStyle.current(in: parent)?.apply(to: content)
+  }
+}
+
+private final class OwlFlippedView: NSView {
+  override var isFlipped: Bool { true }
+}
+
+class OwlSettingsPageView: NSScrollView {
+  private let observation = OwlSettingsObservation()
+  private var defaultsObserver: OwlDefaultsObserver?
+  private var observedDefaults: UserDefaults?
+  private var refreshSettings: (() -> Void)?
+
+  func observeSettings(defaults: UserDefaults? = nil, refresh: @escaping () -> Void) {
+    observedDefaults = defaults
+    refreshSettings = refresh
+    refresh()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    observation.cancel()
+    defaultsObserver = nil
+    guard window != nil, let refreshSettings else { return }
+    if let observedDefaults {
+      defaultsObserver = OwlDefaultsObserver(observedDefaults) { [weak self] in
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.window != nil else { return }
+          self.refreshSettings?()
+        }
+      }
+      refreshSettings()
+    } else {
+      observation.start(refreshSettings)
+    }
+  }
+
+  private let canvas = OwlFlippedView()
+  private var content: NSStackView?
+  override var fittingSize: NSSize { NSSize(width: 560, height: 500) }
+
+  init() {
+    super.init(frame: NSRect(x: 0, y: 0, width: 640, height: 580))
+    hasVerticalScroller = true
+    autohidesScrollers = true
+    drawsBackground = false
+    canvas.translatesAutoresizingMaskIntoConstraints = false
+    documentView = canvas
+    NSLayoutConstraint.activate([
+      canvas.topAnchor.constraint(equalTo: contentView.topAnchor),
+      canvas.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+      canvas.widthAnchor.constraint(equalTo: contentView.widthAnchor)
+    ])
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  func displayCards(_ cards: [NSView], inset: CGFloat = 16) {
+    content?.removeFromSuperview()
+    let stack = OwlForm.column(cards, spacing: 14, inset: inset)
+    content = stack
+    canvas.addSubview(stack)
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      stack.topAnchor.constraint(equalTo: canvas.topAnchor),
+      stack.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),
+      stack.leadingAnchor.constraint(equalTo: canvas.leadingAnchor),
+      stack.trailingAnchor.constraint(equalTo: canvas.trailingAnchor)
+    ])
+  }
+
+  func dismissSheet() {
+    if let window { window.sheetParent?.endSheet(window) }
   }
 }

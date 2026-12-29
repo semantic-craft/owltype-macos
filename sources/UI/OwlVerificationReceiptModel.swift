@@ -13,7 +13,7 @@
 //
 
 import AppKit
-import SwiftUI
+import Combine
 
 /// 单锚点核验进度（回执卡行状态）。
 enum OwlAnchorVerifyState: Equatable {
@@ -135,8 +135,7 @@ final class OwlVerificationReceiptModel: ObservableObject {
     tasks[anchor.id] = Task { [weak self] in
       guard let self else { return }
       let result: Result<OwlSourceVerificationOutcome, Error>
-      do { result = .success(try await self.verifier(anchor.query)) }
-      catch { result = .failure(error) }
+      do { result = .success(try await self.verifier(anchor.query)) } catch { result = .failure(error) }
       guard !Task.isCancelled else { return }
       var args = Self.resultFacts(result, at: self.now())
       args["id"] = anchor.id
@@ -144,8 +143,7 @@ final class OwlVerificationReceiptModel: ObservableObject {
       self.transition("complete", args)
       guard self.projection.accepted else { return }
       let state = self.state(for: anchor)
-      if case .success = state { self.expanded[anchor.id] = true }
-      else if state == .notFound { self.expanded[anchor.id] = false }
+      if case .success = state { self.expanded[anchor.id] = true } else if state == .notFound { self.expanded[anchor.id] = false }
       self.tasks[anchor.id] = nil
     }
   }
@@ -269,7 +267,7 @@ final class OwlVerificationReceiptModel: ObservableObject {
     core.call("receipt", ["timestamp": Self.timestamp(completedAt ?? now())])
   }
 
-  private struct Row: Decodable {
+  private struct ReceiptRow: Decodable {
     let kind: String
     let source: OwlVerifiedAnchorSource?
     let message: String?
@@ -287,7 +285,7 @@ final class OwlVerificationReceiptModel: ObservableObject {
   private struct Projection: Decodable {
     let accepted: Bool
     let generation: UInt64
-    let states: [String: Row]
+    let states: [String: ReceiptRow]
     let busy: Bool
     let hasOutcome: Bool
     let verifiedCount: Int
@@ -307,8 +305,7 @@ final class OwlVerificationReceiptModel: ObservableObject {
       facts["sources"] = outcome.sources
       facts["content"] = outcome.content
     case let .failure(error):
-      if case OwlSourceVerificationError.emptyResponse = error { facts["error"] = "empty" }
-      else { facts["error"] = "failure"; facts["message"] = OwlSourceVerificationService.message(for: error) }
+      if case OwlSourceVerificationError.emptyResponse = error { facts["error"] = "empty" } else { facts["error"] = "failure"; facts["message"] = OwlSourceVerificationService.message(for: error) }
     }
     return facts
   }

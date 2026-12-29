@@ -8,7 +8,7 @@
 //
 
 import AppKit
-import SwiftUI
+import Combine
 
 enum OwlAgentSettings {
   static func helperPath(bundle: Bundle = .main) -> String {
@@ -21,14 +21,6 @@ enum OwlAgentSettings {
     let grokConfig: String
     let cliInstallUserCommand: String
     let cliInstallSystemCommand: String
-
-    enum CodingKeys: String, CodingKey {
-      case agyCommand = "agy_command"
-      case grokCommand = "grok_command"
-      case grokConfig = "grok_config"
-      case cliInstallUserCommand = "cli_install_user_command"
-      case cliInstallSystemCommand = "cli_install_system_command"
-    }
   }
 
   enum CLIInstallError: LocalizedError, Equatable {
@@ -182,11 +174,11 @@ enum OwlAgentSettings {
   }
 }
 
-struct OwlAgentPage: View {
-  let palette: OwlCandidatePalette
-  let theme: OwlCandidateTheme
-  let reduceTransparency: Bool
-
+final class OwlAgentPage: OwlSettingsPageView {
+  private let defaults: UserDefaults
+  private var subscriptions = Set<AnyCancellable>()
+  private var enabled: Bool { OwlAgentAccessPreferences.isEnabled(defaults) }
+  private var allowConfigWrite: Bool { OwlAgentAccessPreferences.isConfigWriteAllowed(defaults) }
   private struct CLIStatus {
     let kind: String
     let message: String
@@ -198,51 +190,18 @@ struct OwlAgentPage: View {
     }
   }
 
-  @AppStorage(OwlAgentAccessPreferences.enabledKey) private var enabled = false
-  @AppStorage(OwlAgentAccessPreferences.allowConfigWriteKey) private var allowConfigWrite = false
-  @State private var isLiveBridgeRunning = !OwlTestStorage.isEnabled && OwlAgentAccess.shared.bridge != nil
-  @State private var cliStatus = CLIStatus.initial()
-  @State private var library: OwlTemplateLibrary?
-  @State private var entries: [OwlTemplateEntry] = []
-  @State private var libraryNote = ""
-  @State private var libraryRevision = UUID()
-  @State private var records: [OwlAgentCallRecord] = []
-  @State private var logRevision = UUID()
-  @State private var status = ""
-  @State private var copied = ""
+  private var isLiveBridgeRunning = !OwlTestStorage.isEnabled && OwlAgentAccess.shared.bridge != nil
+  private var cliStatus = CLIStatus.initial()
+  private var library: OwlTemplateLibrary?
+  private var entries: [OwlTemplateEntry] = []
+  private var libraryNote = ""
+  private var libraryRevision = UUID()
+  private var records: [OwlAgentCallRecord] = []
+  private var logRevision = UUID()
+  private var status = ""
+  private var copied = ""
 
   private static let cliConfig = OwlAgentSettings.cliConfig(helperPath: OwlAgentSettings.helperPath())
-
-  var body: some View {
-    ScrollView {
-      VStack(spacing: 20) {
-        switchCard
-        templatesCard
-        configCard
-        logCard
-      }
-      .padding(20)
-    }
-    .onAppear { refreshBridgeStatus() }
-    .task(id: libraryRevision) { await reloadLibrary() }
-    .task(id: logRevision) {
-      let revision = logRevision
-      let snapshot = await Task.detached(priority: .utility) { OwlAgentCallLog.shared.records }.value
-      guard !Task.isCancelled, revision == logRevision else { return }
-      records = snapshot
-    }
-    .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-      .receive(on: DispatchQueue.main)) { _ in
-      refreshBridgeStatus()
-    }
-    .onReceive(NotificationCenter.default.publisher(for: OwlAgentCallLog.didChange)) { _ in
-      logRevision = UUID()
-    }
-    .onReceive(NotificationCenter.default.publisher(for: OwlTemplateStore.libraryDidCommit)
-      .receive(on: DispatchQueue.main)) { _ in
-      libraryRevision = UUID()
-    }
-  }
 
   private var bridgeStatusValue: String {
     OwlAgentSettings.bridgeStatusValue(
@@ -252,158 +211,120 @@ struct OwlAgentPage: View {
     )
   }
 
-  private var switchCard: some View {
-    SettingsCard(title: "Agent 接入", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      VStack(alignment: .leading, spacing: 12) {
-        SettingsToggleRow(
-          title: "允许本机 Agent 连接",
-          isOn: enabled,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.Agent.enabledToggle
-        ) {
-          enabled.toggle()
-          refreshBridgeStatus()
-        }
-        HStack(spacing: 8) {
-          Circle()
-            .fill(bridgeStatusValue == "listening" ? Color.green : palette.ink3.opacity(0.4))
-            .frame(width: 8, height: 8)
-            .accessibilityHidden(true)
-          Text(bridgeStatusValue == "listening" ? "本地桥接状态：监听中" : "本地桥接状态：未启动")
-            .font(.system(size: 12))
-            .foregroundStyle(palette.ink2)
-            .accessibilityIdentifier(OwlAccessibilityID.Agent.bridgeStatus)
-            .accessibilityValue(bridgeStatusValue)
-          Spacer()
-        }
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "允许 Agent 修改本机配置",
-          subtitle: "仅允许可逆的键盘、输入模式与置顶词配置改动，不涉及破坏性操作或密钥读取。",
-          isOn: allowConfigWrite,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.Agent.allowConfigWriteToggle
-        ) {
-          allowConfigWrite.toggle()
-        }
-        SettingsCardDivider(palette: palette)
-        note("只接受本机同一用户、由法墨自带的 owltype-mcp 发起的连接。Agent 看不到你正在输入的内容，"
-          + "只能读取下面开放的模板；它请求写入文字时，会先弹出预览，由你确认后写入一次，不会按回车。")
-      }
+  init(defaults: UserDefaults) {
+    self.defaults = defaults
+    super.init()
+    let center = NotificationCenter.default
+    observeSettings(defaults: defaults) { [weak self] in self?.refreshBridgeStatus() }
+    center.publisher(for: OwlTemplateStore.libraryDidCommit).receive(on: DispatchQueue.main)
+      .sink { [weak self] _ in self?.loadTemplates() }.store(in: &subscriptions)
+    center.publisher(for: OwlAgentCallLog.didChange).receive(on: DispatchQueue.main)
+      .sink { [weak self] _ in self?.loadLog() }.store(in: &subscriptions)
+    reload()
+    loadTemplates()
+    loadLog()
+  }
+
+  private func loadTemplates() {
+    libraryRevision = UUID()
+    Task { [weak self] in
+      await self?.reloadLibrary()
+      self?.reload()
     }
   }
 
-  private var templatesCard: some View {
-    SettingsCard(title: "开放给 Agent 的模板", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      VStack(alignment: .leading, spacing: 10) {
-        if library != nil {
-          if entries.isEmpty { note("还没有模板。可在「快捷片段」页新建。") }
-          ForEach(entries) { entry in
-            SettingsToggleRow(
-              title: entry.title,
-              isOn: entry.isExposedToAgents,
-              palette: palette,
-              accessibilityID: OwlAccessibilityID.Agent.templateExposure(entry.id.uuidString)
-            ) { setExposed(!entry.isExposedToAgents, entry.id) }
-          }
-        } else if libraryNote.isEmpty {
-          ProgressView("正在读取模板…").controlSize(.small)
-        } else {
-          note(libraryNote)
-        }
-        if !status.isEmpty {
-          note(status)
-            .accessibilityIdentifier(OwlAccessibilityID.Agent.status)
-            .accessibilityValue(status)
-        }
-      }
+  private func loadLog() {
+    logRevision = UUID()
+    Task { [weak self, logRevision] in
+      let snapshot = await Task.detached(priority: .utility) { OwlAgentCallLog.shared.records }.value
+      guard let self, logRevision == self.logRevision else { return }
+      records = snapshot
+      reload()
     }
   }
 
-  private var configCard: some View {
-    SettingsCard(title: "接入本机 Agent", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      VStack(alignment: .leading, spacing: 10) {
-        note("Antigravity CLI：在终端运行。")
-        snippet(Self.cliConfig.agyCommand, id: "agy")
-        note("Grok Build：运行这条命令，或把下面的配置加入 ~/.grok/config.toml（可等待写入确认）。")
-        snippet(Self.cliConfig.grokCommand, id: "command")
-        snippet(Self.cliConfig.grokConfig, id: "config")
-        SettingsCardDivider(palette: palette)
-        note("命令行工具（owltype CLI）：一键安装软链接到 ~/.local/bin，或在终端手动安装。")
-        HStack(spacing: 10) {
-          Button("安装 owltype CLI 到 ~/.local/bin") { installUserCLI() }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier(OwlAccessibilityID.Agent.installCLIButton)
-          Text(cliStatus.message)
-            .font(.system(size: 12))
-            .foregroundStyle(cliStatus.kind == "error" ? Color.red : palette.ink3)
-            .accessibilityIdentifier(OwlAccessibilityID.Agent.cliInstallStatus)
-            .accessibilityValue(cliStatus.kind)
-          Spacer(minLength: 0)
-        }
-        snippet(Self.cliConfig.cliInstallUserCommand, id: "cli-user")
-        snippet(Self.cliConfig.cliInstallSystemCommand, id: "cli-system")
-      }
-    }
-  }
-
-  private var logCard: some View {
-    SettingsCard(title: "调用记录", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      VStack(alignment: .leading, spacing: 8) {
-        note("只记录时间、客户端、工具和结果，不记录参数、模板正文或写入的文字。")
-        if records.isEmpty {
-          note("还没有调用。")
-        } else {
-          ForEach(Array(records.prefix(50).enumerated()), id: \.offset) { _, record in
-            HStack(spacing: 10) {
-              Text(Self.dateFormatter.string(from: record.at)).foregroundStyle(palette.ink3)
-              Text(record.client)
-              Text(record.method).font(.system(size: 12, design: .monospaced))
-              Spacer()
-              Text(OwlAgentSettings.outcomeTitle(record.outcome)).foregroundStyle(palette.ink3)
-            }
-            .font(.system(size: 12))
-          }
-          Button("清空记录") { OwlAgentCallLog.shared.clear(); records = [] }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier(OwlAccessibilityID.Agent.clearLog)
-        }
-      }
-    }
-  }
-
-  private func snippet(_ text: String, id: String) -> some View {
-    HStack(alignment: .top, spacing: 8) {
-      Text(text)
-        .font(.system(size: 12, design: .monospaced))
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 6).fill(palette.ink.opacity(0.05)))
-      Button(copied == id ? "已复制" : "复制") {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        copied = id
-      }
-      .buttonStyle(.bordered)
-      .accessibilityIdentifier(OwlAccessibilityID.Agent.copySnippet(id))
-      .accessibilityValue(copied == id ? "copied" : "ready")
-    }
-  }
-
-  private func note(_ text: String) -> some View {
-    Text(text)
-      .font(.system(size: 12))
-      .foregroundStyle(palette.ink3)
-      .frame(maxWidth: .infinity, alignment: .leading)
-  }
+  private weak var bridge: OwlPanelLabel?
+  private weak var access: OwlFormButton?
+  private weak var write: OwlFormButton?
 
   private func refreshBridgeStatus() {
-    guard !OwlTestStorage.isEnabled else { return }
-    isLiveBridgeRunning = OwlAgentAccess.shared.bridge != nil
-    DispatchQueue.main.async {
-      isLiveBridgeRunning = OwlAgentAccess.shared.bridge != nil
+    isLiveBridgeRunning = !OwlTestStorage.isEnabled && OwlAgentAccess.shared.bridge != nil
+    access?.showToggle(enabled)
+    write?.showToggle(allowConfigWrite)
+    bridge?.stringValue = bridgeStatusValue == "listening" ? "本地桥接状态：监听中" : "本地桥接状态：未启动"
+    bridge?.semanticValue = bridgeStatusValue
+  }
+
+  private func reload() {
+    let toggle = OwlForm.toggle("允许本机 Agent 连接", read: { [weak self] in self?.enabled == true }, OwlAccessibilityID.Agent.enabledToggle, action: { [weak self, defaults] in
+      OwlAgentAccessPreferences.setEnabled($0, defaults)
+      self?.refreshBridgeStatus()
+    })
+    let permission = OwlForm.toggle("允许 Agent 修改本机配置", read: { [weak self] in self?.allowConfigWrite == true }, OwlAccessibilityID.Agent.allowConfigWriteToggle, action: { [defaults] in
+      OwlAgentAccessPreferences.setConfigWriteAllowed($0, defaults)
+    })
+    let label = OwlForm.note("", OwlAccessibilityID.Agent.bridgeStatus)
+    access = toggle
+    write = permission
+    bridge = label
+    refreshBridgeStatus()
+    let switches = OwlForm.card("Agent 接入", [
+      toggle, label, permission,
+      OwlForm.note("仅允许可逆的键盘、输入模式与置顶词配置改动，不涉及破坏性操作或密钥读取。"),
+      OwlForm.note("只接受本机同一用户由法墨自带的 owltype-mcp 发起的连接。Agent 只能读取下面开放的模板。写入文字前会弹出预览，由你确认后写入一次，不会按回车。")
+    ])
+    var rows: [NSView] = []
+    if library == nil {
+      rows.append(OwlForm.note(libraryNote.isEmpty ? "正在读取模板…" : libraryNote))
+    } else if entries.isEmpty {
+      rows.append(OwlForm.note("还没有模板。可在「快捷片段」页新建。"))
+    } else {
+      for entry in entries {
+        rows.append(OwlForm.toggle(entry.title, entry.isExposedToAgents, OwlAccessibilityID.Agent.templateExposure(entry.id.uuidString)) { [weak self] in
+          self?.setExposed($0, entry.id)
+          self?.reload()
+        })
+      }
     }
+    if !status.isEmpty { rows.append(OwlForm.note(status, OwlAccessibilityID.Agent.status)) }
+    let config = OwlForm.card("接入本机 Agent", [
+      OwlForm.note("Antigravity CLI · 在终端运行"), snippet(Self.cliConfig.agyCommand, id: "agy"),
+      OwlForm.note("Grok Build · 运行命令，或把配置加入 ~/.grok/config.toml"),
+      snippet(Self.cliConfig.grokCommand, id: "command"), snippet(Self.cliConfig.grokConfig, id: "config"),
+      OwlForm.button("安装 owltype CLI 到 ~/.local/bin", OwlAccessibilityID.Agent.installCLIButton) { [weak self] in
+        self?.installUserCLI()
+        self?.reload()
+      },
+      OwlForm.note(cliStatus.message, OwlAccessibilityID.Agent.cliInstallStatus, value: cliStatus.kind),
+      snippet(Self.cliConfig.cliInstallUserCommand, id: "cli-user"), snippet(Self.cliConfig.cliInstallSystemCommand, id: "cli-system")
+    ])
+    var log: [NSView] = [OwlForm.note("只记录时间、客户端、工具和结果，不记录参数、模板正文或写入的文字。")]
+    for record in records.prefix(50) {
+      log.append(OwlForm.note("\(Self.dateFormatter.string(from: record.at))　\(record.client)　\(record.method)　\(OwlAgentSettings.outcomeTitle(record.outcome))"))
+    }
+    if records.isEmpty {
+      log.append(OwlForm.note("还没有调用。"))
+    } else {
+      log.append(OwlForm.button("清空记录", OwlAccessibilityID.Agent.clearLog) { [weak self] in
+        OwlAgentCallLog.shared.clear()
+        self?.records = []
+        self?.reload()
+      })
+    }
+    displayCards([switches, OwlForm.card("开放给 Agent 的模板", rows), config, OwlForm.card("调用记录", log)])
+  }
+
+  private func snippet(_ text: String, id: String) -> NSView {
+    let field = OwlForm.note(text)
+    field.isSelectable = true
+    let button = OwlForm.button(copied == id ? "已复制" : "复制", OwlAccessibilityID.Agent.copySnippet(id)) { [weak self] in
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(text, forType: .string)
+      self?.copied = id
+      self?.reload()
+    }
+    button.value = copied == id ? "copied" : "ready"
+    return OwlForm.row([field, button])
   }
 
   private func installUserCLI() {
@@ -452,7 +373,7 @@ struct OwlAgentPage: View {
       status = ""
     } catch {
       status = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
-      libraryRevision = UUID()
+      loadTemplates()
     }
   }
 
@@ -462,4 +383,14 @@ struct OwlAgentPage: View {
     formatter.timeStyle = .medium
     return formatter
   }()
+}
+
+extension OwlAgentSettings.CliConfig {
+  enum CodingKeys: String, CodingKey {
+    case agyCommand = "agy_command"
+    case grokCommand = "grok_command"
+    case grokConfig = "grok_config"
+    case cliInstallUserCommand = "cli_install_user_command"
+    case cliInstallSystemCommand = "cli_install_system_command"
+  }
 }
