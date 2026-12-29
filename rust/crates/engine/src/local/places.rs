@@ -86,6 +86,10 @@ impl Places {
         }
     }
 
+    pub(super) fn first_entry(&self) -> Option<(&Place, &[String; 2])> {
+        self.places.first().zip(self.spellings.first())
+    }
+
     /// 只提供完整拼写或首字母以 `code` 开头的内置地点，按原表顺序输出，每行一次。
     pub(super) fn matching_entries(
         &self,

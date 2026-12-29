@@ -314,9 +314,16 @@ final class OwlHotKeyEventTap: NSObject {
 
   private let installed = OSAllocatedUnfairLock(uncheckedState: Installed())
   private var observesInputSource = false
-  var onQuickSend: (() -> Void)?
-  var onAIWriting: (() -> Void)?
-  var onSelectionSummon: (() -> Void)?
+  private let onQuickSend: () -> Void
+  private let onAIWriting: () -> Void
+  private let onSelectionSummon: () -> Void
+
+  init(onQuickSend: @escaping () -> Void, onAIWriting: @escaping () -> Void, onSelectionSummon: @escaping () -> Void) {
+    self.onQuickSend = onQuickSend
+    self.onAIWriting = onAIWriting
+    self.onSelectionSummon = onSelectionSummon
+    super.init()
+  }
 
   /// Install the tap when possible. Safe to call repeatedly; no-op when installed or AX untrusted.
   func startIfPossible() {
@@ -418,9 +425,9 @@ final class OwlHotKeyEventTap: NSObject {
     OwlHotKeyMatcher.log.notice("tap fired: \(String(describing: matched), privacy: .public)")
     DispatchQueue.main.async { [weak self] in
       switch matched {
-      case .quickSendPanel: self?.onQuickSend?()
-      case .aiWritingPanel: self?.onAIWriting?()
-      case .selectionMenu: self?.onSelectionSummon?()
+      case .quickSendPanel: self?.onQuickSend()
+      case .aiWritingPanel: self?.onAIWriting()
+      case .selectionMenu: self?.onSelectionSummon()
       case .pinCandidate: break // excluded above; handled only by IMK with live candidates
       }
     }
@@ -552,6 +559,11 @@ final class OwlHotKeyRecorder: OwlPanelView {
       self?.handleKeyDown(event)
       return nil // consume every key press while recording
     }
+  }
+
+  func setAvailable(_ enabled: Bool) {
+    if !enabled { stopRecording() }
+    isHidden = !enabled
   }
 
   func stopRecording() {

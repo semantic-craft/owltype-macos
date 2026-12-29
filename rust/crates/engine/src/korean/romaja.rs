@@ -4,7 +4,7 @@
 //! 的 mungyeong_romaja.dict.yaml（public domain）。不移植其 Lua 处理器；
 //! 退格删除原始按键，而非拆解上一个韩文字母部件。
 
-use super::dubeolsik::{fold_jamos_with, Jamo};
+use super::dubeolsik::{Jamo, Syllable};
 
 /// 长码在前，最长匹配；所有来源位置都指向原始 ASCII 输入的字节边界。
 const CODES: &[(&[u8], Jamo)] = &[
@@ -147,7 +147,9 @@ fn unstable_start(keys: &str) -> usize {
 
 pub fn compose_into(keys: &str, output: &mut String) {
     output.clear();
-    if let Some(last) = fold_jamos_with(Tokens::new(keys), |syllable, _| syllable.render(output)) {
+    if let Some(last) =
+        Syllable::fold_jamos_with(Tokens::new(keys), |syllable, _| syllable.render(output))
+    {
         last.render(output);
     }
 }
@@ -156,7 +158,7 @@ pub fn compose_into(keys: &str, output: &mut String) {
 pub(super) fn split_finished_into<'a>(keys: &'a str, output: &mut String) -> &'a str {
     let stable_before = unstable_start(keys);
     let mut keep = keys.len();
-    let last = fold_jamos_with(Tokens::new(keys), |syllable, next_start| {
+    let last = Syllable::fold_jamos_with(Tokens::new(keys), |syllable, next_start| {
         if keep == keys.len() && next_start <= stable_before {
             syllable.render(output);
         } else {

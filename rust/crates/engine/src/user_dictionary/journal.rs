@@ -473,10 +473,18 @@ pub fn ensure_schema(connection: &Connection) -> Result<()> {
     }
     super::position_state::ensure_schema(connection)?;
     super::pin_state::ensure_schema(connection)?;
-    super::learning_floor::ensure_schema(connection)?;
+    ensure_clock_schema(connection)?;
     // 版本号仅供说明，不作为迁移开关；旧引擎改写它时仍忽略不认识的表（J:177-178）。
     connection.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
     Ok(())
+}
+
+pub(crate) fn ensure_clock_schema(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS learning_sync_clock(\
+         singleton INTEGER PRIMARY KEY CHECK(singleton=1),\
+         reset_floor INTEGER NOT NULL CHECK(reset_floor BETWEEN 0 AND 1099511627776));",
+    )
 }
 
 /// Open the journal and drop pinyin upserts with weight below 1, left by the old rebalance staircase (J:521-533).
@@ -497,7 +505,7 @@ pub(crate) fn drop_stale_pinyin_upserts(connection: &Connection) {
 /// Close every thread's cached journal connection, release the personal n-gram stores and the local-mode connections. Call before deleting or replacing a data directory.
 pub fn close_cached_journals() {
     // First, because writing the stores' queues opens the journal through this thread's cache; the slot is cleared after it.
-    super::ngram_store::release_all();
+    ngram_store::release_all();
     CACHE_GENERATION.fetch_add(1, Ordering::AcqRel);
     // Idle connections of every thread are closed when this returns, including those another close took out first; one an operation still holds closes when that operation ends, since its generation is gone.
     close_parked(|_| true);
@@ -1465,3 +1473,5 @@ mod tests {
         assert!(ensure_user_database(&journal).is_err());
     }
 }
+
+pub mod ngram_store;

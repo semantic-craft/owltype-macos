@@ -98,6 +98,15 @@ final class OwlAgentBridge {
   var helloTimeout: DispatchTimeInterval = .seconds(5)
   var idleTimeout: DispatchTimeInterval = .seconds(60)
 
+  typealias ScheduleTimeout = (DispatchQueue, DispatchTimeInterval, @escaping () -> Void) -> () -> Void
+  var scheduleTimeout: ScheduleTimeout = { queue, interval, fire in
+    let timer = DispatchSource.makeTimerSource(queue: queue)
+    timer.schedule(deadline: .now() + interval)
+    timer.setEventHandler(handler: fire)
+    timer.resume()
+    return { timer.cancel() }
+  }
+
   private let verifier: OwlAgentPeerVerifying
   private weak var service: OwlAgentBridgeService?
   private var listener: Int32 = -1
@@ -243,7 +252,7 @@ final class OwlAgentBridge {
     private var buffer = Data()
     private var client: OwlAgentBridgeClient?
     private var inFlight: [Wire.RequestID: OwlAgentBridgeCancellation] = [:]
-    private var timer: DispatchSourceTimer?
+    private var cancelTimeout: (() -> Void)?
     private var isClosed = false
 
     init(descriptor: Int32, processID: pid_t, peerProcess: String?, bridge: OwlAgentBridge) {
@@ -266,15 +275,11 @@ final class OwlAgentBridge {
 
     /// Closes the connection when nothing arrives in `interval` and no request is waiting.
     private func arm(_ interval: DispatchTimeInterval) {
-      timer?.cancel()
-      let timer = DispatchSource.makeTimerSource(queue: bridge.queue)
-      timer.schedule(deadline: .now() + interval)
-      timer.setEventHandler { [weak self] in
+      cancelTimeout?()
+      cancelTimeout = bridge.scheduleTimeout(bridge.queue, interval) { [weak self] in
         guard let self, self.inFlight.isEmpty else { return }
         self.close()
       }
-      self.timer = timer
-      timer.resume()
     }
 
     private func readAvailable() {
@@ -282,16 +287,21 @@ final class OwlAgentBridge {
       let count = read(descriptor, &chunk, chunk.count)
       if count < 0, errno == EAGAIN || errno == EINTR { return }
       guard count > 0 else { return close() }
-      buffer.append(contentsOf: chunk[0..<count])
-      while let newline = buffer.firstIndex(of: 0x0A) {
-        let line = buffer[buffer.startIndex..<newline]
-        buffer.removeSubrange(buffer.startIndex...newline)
-        // A complete line can arrive in the same read that crosses the limit; check each one.
-        guard line.count <= Wire.maxLineBytes else { return refuseLongLine() }
-        receive(Data(line))
+
+      // The buffered prefix has no newline. Rescanning it on every short read can exhaust the hello timeout.
+      var remaining = chunk[..<count]
+      while !remaining.isEmpty {
+        let end = remaining.firstIndex(of: 0x0A) ?? remaining.endIndex
+        let fragment = remaining[..<end]
+        guard buffer.count + fragment.count <= Wire.maxLineBytes else { return refuseLongLine() }
+        buffer.append(contentsOf: fragment)
+        guard end < remaining.endIndex else { return }
+
+        receive(buffer)
         if isClosed { return }
+        buffer.removeAll()
+        remaining = remaining[(end + 1)...]
       }
-      if buffer.count > Wire.maxLineBytes { refuseLongLine() }
     }
 
     private func refuseLongLine() {
@@ -390,7 +400,7 @@ final class OwlAgentBridge {
     func close() {
       guard !isClosed else { return }
       isClosed = true
-      timer?.cancel()
+      cancelTimeout?()
       readSource?.cancel()
       let pending = inFlight.values
       inFlight = [:]

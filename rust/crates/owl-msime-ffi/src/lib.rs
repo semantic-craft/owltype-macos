@@ -16,12 +16,13 @@ mod smart_punctuation;
 mod ffi_tests;
 
 pub use app_rpc::*;
-pub use key_routing::OwlMsimeKeyEvent;
 pub use input_ffi::*;
+pub use key_routing::OwlMsimeKeyEvent;
 pub use session_runtime::{CandidateDto, OwlMsimeSession, SnapshotResponseDto};
 
 impl OwlMsimeSession {
     pub(crate) fn apply_session_option(&mut self, name: &str, value: bool) -> Result<(), String> {
+        use msime_input_runtime::CandidatePreference;
         match name {
             "quick_phrase_candidates" => {
                 self.quick_phrase_candidates = value;
@@ -43,16 +44,20 @@ impl OwlMsimeSession {
                 }
             }
             "vertical" => {
-                self.runtime.set_vertical_candidates(value);
+                self.runtime
+                    .apply_candidate_preference(CandidatePreference::Vertical(value));
             }
             "linear" => {
-                self.runtime.set_vertical_candidates(!value);
+                self.runtime
+                    .apply_candidate_preference(CandidatePreference::Vertical(!value));
             }
             "wubi_auto_commit_unique" => {
-                self.runtime.set_wubi_auto_commit_unique(value);
+                self.runtime
+                    .apply_candidate_preference(CandidatePreference::WubiAutoCommitUnique(value));
             }
             "wubi_fifth_code_top_commit" => {
-                self.runtime.set_wubi_fifth_code_top_commit(value);
+                self.runtime
+                    .apply_candidate_preference(CandidatePreference::WubiFifthCodeTopCommit(value));
             }
             "wubi_code_hint" => self.wubi_code_hint = value,
             "wubi_auto_clear" => self.wubi_auto_clear = value,

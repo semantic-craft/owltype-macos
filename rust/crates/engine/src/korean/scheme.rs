@@ -140,6 +140,10 @@ impl KoreanScheme {
 
     /// The syllables the last key finished; empty when it finished none.
     pub fn take_committed(&mut self) -> String {
+        // Keep the reusable allocation on keys that produced no commit.
+        if self.committed.is_empty() {
+            return String::new();
+        }
         std::mem::take(&mut self.committed)
     }
 }

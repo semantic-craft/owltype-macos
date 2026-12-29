@@ -11,53 +11,99 @@
 // 非测试代码的日志一律走 `logging::warn`，嵌入方才换得掉出口（`set_log_sink`）；测试和基准测量照旧可以直接打印。
 #![cfg_attr(not(test), deny(clippy::print_stderr))]
 
+#[path = "support/access.rs"]
 pub mod access;
+#[path = "support/assets.rs"]
 pub mod assets;
 #[doc(hidden)]
+#[path = "api/backend/mod.rs"]
 pub mod backend;
+#[path = "support/cache.rs"]
 mod cache;
+#[path = "languages/cantonese/mod.rs"]
 pub mod cantonese;
+#[path = "support/diagnostics.rs"]
 pub mod diagnostics;
 mod dictionary;
+#[path = "ranking/english_placement.rs"]
+mod english_placement;
+#[path = "support/error.rs"]
 mod error;
+#[path = "support/format.rs"]
 pub mod format;
 mod handwriting;
+#[path = "schemes/helpcode.rs"]
 mod helpcode;
 #[doc(hidden)]
+#[path = "api/host/mod.rs"]
 pub mod host;
+#[path = "schemes/ime/mod.rs"]
 mod ime;
+#[path = "languages/japanese/mod.rs"]
 mod japanese;
+#[path = "schemes/keypad.rs"]
+mod keypad;
 mod korean;
+#[path = "ranking/online_batch.rs"]
+mod online_batch;
+#[path = "ranking/scoring.rs"]
+mod scoring;
+#[path = "api/session_api/mod.rs"]
+mod session_api;
+#[path = "schemes/spelling/mod.rs"]
+mod spelling;
 pub use korean::KoreanLayout;
+#[path = "support/language_dictionary.rs"]
 pub mod language_dictionary;
 mod lattice;
 mod local;
+#[path = "support/logging.rs"]
 pub mod logging;
+#[path = "languages/multilingual/mod.rs"]
 pub mod multilingual;
 mod nine_key;
+#[path = "schemes/nine_key_shuangpin.rs"]
 mod nine_key_shuangpin;
+#[path = "ranking/offensive_placement.rs"]
 mod offensive_placement;
 #[doc(hidden)]
+#[path = "ranking/ordering/mod.rs"]
 pub mod ordering;
+#[path = "support/paths.rs"]
 mod paths;
+#[path = "schemes/pinyin/mod.rs"]
 mod pinyin;
+#[path = "support/punctuation.rs"]
 mod punctuation;
+#[path = "schemes/quanpin/mod.rs"]
 mod quanpin;
 mod session;
+#[path = "support/shared_string.rs"]
 mod shared_string;
+#[path = "schemes/shuangpin/mod.rs"]
 mod shuangpin;
+#[path = "schemes/stroke/mod.rs"]
 pub mod stroke;
+#[path = "support/text.rs"]
 mod text;
+#[path = "languages/tibetan/mod.rs"]
 mod tibetan;
+#[path = "support/time.rs"]
 pub mod time;
+#[path = "api/touch/mod.rs"]
 pub mod touch;
+#[path = "api/types/mod.rs"]
 mod types;
 mod user_dictionary;
+#[path = "languages/vietnamese/mod.rs"]
 pub mod vietnamese;
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 #[doc(hidden)]
+#[path = "api/web.rs"]
 pub mod web;
+#[path = "schemes/wubi/mod.rs"]
 mod wubi;
+#[path = "languages/zhuyin/mod.rs"]
 pub mod zhuyin;
 
 pub use access::DictionaryAccess;

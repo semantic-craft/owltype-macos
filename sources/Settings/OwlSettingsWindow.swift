@@ -1,5 +1,9 @@
 import AppKit
 
+@objc protocol OwlSettingsMenuTarget {
+  func openSettingsFromApplicationMenu(_ sender: Any?)
+}
+
 enum OwlTestWindowPlacement {
   static let defaultDisplayName = "Kumiki Virtual Stage"
 
@@ -141,7 +145,7 @@ final class OwlSettingsWindow: NSWindowController, NSWindowDelegate {
     )
     let settings = appMenu.addItem(
       withTitle: OwlInputMenuTitles.settings,
-      action: #selector(OwlApplicationDelegate.openSettingsFromApplicationMenu(_:)),
+      action: #selector(OwlSettingsMenuTarget.openSettingsFromApplicationMenu(_:)),
       keyEquivalent: ","
     )
     settings.target = NSApp.delegate

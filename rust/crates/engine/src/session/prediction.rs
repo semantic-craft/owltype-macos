@@ -19,7 +19,7 @@ pub(super) struct Prediction {
     allowed: bool,
     /// 宿主挂了候选打分器：词库续写多取到 [`POOL`] 条，等 [`Self::order`] 按模型排过再截到 [`LIMIT`]。
     pool: bool,
-    pub rows: Vec<WordItem>,
+    rows: Vec<WordItem>,
     seeds: Vec<(String, String)>,
     /// `rows` 开头有几行是个人习惯（`PersonalNgramStore::next_words`），其余是词库续写。
     personal: usize,
@@ -34,6 +34,20 @@ pub(super) struct Prediction {
 }
 
 impl Prediction {
+    pub fn is_visible(&self) -> bool {
+        !self.rows.is_empty()
+    }
+
+    pub fn snapshot(&self) -> super::SessionSnapshot {
+        super::SessionSnapshot {
+            candidates: self.rows.clone(),
+            candidate_sources: self.rows.iter().map(|row| row.source).collect(),
+            candidate_annotations: vec![String::new(); self.rows.len()],
+            candidate_answers_key: vec![false; self.rows.len()],
+            ..super::SessionSnapshot::default()
+        }
+    }
+
     pub fn new(enabled: bool, path: PathBuf) -> Self {
         Self {
             enabled,

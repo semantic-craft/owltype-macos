@@ -165,10 +165,57 @@ final class OwlTemplateEditorModel: ObservableObject {
       if draft.id == entry.id { newDraft(category: entry.category) }; status = "已删除。"; return true
     } catch { status = OwlTemplateStore.message(error); return false }
   }
+  var savedDraft: OwlTemplateEntry? { library.entries.first { $0.id == draft.id } }
+
+  func takePendingCaret() -> Int? {
+    guard let pendingCaretLocation else { return nil }
+    self.pendingCaretLocation = nil
+    return pendingCaretLocation
+  }
+
+  func updateSelection(_ range: NSRange) {
+    if bodySelection != range { bodySelection = range }
+  }
+
+  subscript(preview key: String) -> String? {
+    get { previewValues[key] }
+    set { previewValues[key] = newValue }
+  }
+
+  func exportBackup(to url: URL) {
+    do {
+      var bytes = try OwlTemplateStore.encoded(library)
+      bytes.append(0x0A)
+      try bytes.write(to: url, options: .atomic)
+      status = "模板库 JSON 已导出。"
+    } catch { status = error.localizedDescription }
+  }
+
+  func disableExpansion(for url: URL) {
+    guard let id = Bundle(url: url)?.bundleIdentifier else {
+      status = "无法读取该应用的 bundle ID。"
+      return
+    }
+    _ = addDisabledBundleID(id)
+  }
+
+  func previewImport(from url: URL) -> OwlRaycastImport.Preview? {
+    do {
+      return try OwlRaycastImport(dataDir: dataDir).preview(data: Data(contentsOf: url))
+    } catch {
+      status = error.localizedDescription
+      return nil
+    }
+  }
+
+  func filePanelUnavailable() {
+    status = "请先返回设置窗口，再打开文件选择。"
+  }
+
   func importRaycast(_ preview: OwlRaycastImport.Preview) throws {
     library = try performingLocalWrite { try OwlRaycastImport(dataDir: dataDir).commit(preview) }
     let review = preview.assessment
-    if let first = review.selectedIndices.first, let entry = preview.rows[first].entry { select(entry) }
+    if let entry = preview.firstSelectedEntry { select(entry) }
     status = review.status
   }
   @discardableResult func enableReviewedDraft() -> Bool { edit("enable") }

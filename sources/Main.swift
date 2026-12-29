@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import UserNotifications
 import InputMethodKit
 import os
 
@@ -24,9 +25,7 @@ enum OwlPrivateStorage {
   }
 }
 
-@main
-struct OwlApp {
-  private static var inputMethodServer: IMKServer?
+enum OwlApp {
 
   // Robust ~/Library detection (getpwuid first, FileManager fallback).
   private static let libraryDir: URL = if let pwuid = getpwuid(getuid()) {
@@ -74,6 +73,33 @@ struct OwlApp {
     }
     return roots.contains(parent)
   }
+
+  static let helpDoc = """
+  Supported arguments:
+  Perform actions:
+    --quit                     quit all Owltype processes
+    --reload                   deploy
+    --ascii                    turn on ASCII mode
+    --nascii                   turn off ASCII mode
+    --getascii                 get current ASCII mode status
+  Install Owltype:
+    --install, --register-input-source    register input source
+    --enable-input-source [source id...]  input source list optional
+    --activate-once                       repair install-time menu activation, then exit
+    --disable-input-source [source id...] input source list optional
+    --select-input-source [source id]     input source optional; also accepts any system
+                                          input source id (e.g. com.apple.keylayout.ABC)
+    --current-input-source                print the current system input source id
+    --detect-activation                   diagnose selected-but-not-enabled dead half-state
+    --diagnose-tis                        print read-only six-layer TIS activation diagnosis (JSON)
+    --macos-perm-probe <path> [--prompt]  write non-activating TCC 4-state probe JSON and exit
+    --ui-test-show-settings               open settings without IMK/Rime startup
+  """
+}
+
+@main
+enum OwlBootstrap {
+  private static var inputMethodServer: IMKServer?
 
   // swiftlint:disable:next cyclomatic_complexity
   static func main() {
@@ -237,7 +263,7 @@ struct OwlApp {
           }
           return true
         case "--help":
-          print(helpDoc)
+          print(OwlApp.helpDoc)
           return true
         default:
           break
@@ -252,11 +278,11 @@ struct OwlApp {
     autoreleasepool {
       // ponytail: dev perf埋点 — cold-start baseline. Read via `log stream` (see OwlPerf).
       let perfColdStart = OwlPerf.mark()
-      let runningUnitTests = isRunningUnitTests
-      let uiTestSettings = isShowingSettingsForUITests
+      let runningUnitTests = OwlApp.isRunningUnitTests
+      let uiTestSettings = OwlApp.isShowingSettingsForUITests
       // find the bundle identifier and then initialize the input method server
       let main = Bundle.main
-      if !runningUnitTests && !uiTestSettings && !isInstalledInputMethodBundle(main.bundleURL) {
+      if !runningUnitTests && !uiTestSettings && !OwlApp.isInstalledInputMethodBundle(main.bundleURL) {
         let message = "Owltype: refusing to run as an input method from \(main.bundlePath) — only copies in "
           + "/Library/Input Methods or ~/Library/Input Methods may claim the IMK connection. Install with "
           + "scripts/install-dev.sh; use --ui-test-show-settings for the settings UI."
@@ -292,7 +318,7 @@ struct OwlApp {
       app.run()
       print("Owltype is quitting...")
       if !runningUnitTests {
-        _ = delegate.runtime.engine.finalize()
+        delegate.stopEngine()
       }
     }
     return
@@ -300,12 +326,7 @@ struct OwlApp {
 
   private static func startLiveServices(delegate: OwlApplicationDelegate, perfColdStart: UInt64) {
     let perfEngine = OwlPerf.mark()
-    delegate.setupEngine()
-    delegate.runtime.start(fullCheck: false)  // maintenance, then the config cache
-    OwlPerf.since(perfEngine, "coldstart.rime")  // heavy: start_maintenance — dict + octagram load
-    OwlTemplateCloudSync.shared.start {
-      Task { @MainActor in _ = delegate.runtime.refreshTemplateHostPhrases() }
-    }
+    delegate.startEngineServices(perfEngine: perfEngine)
     // Agent access (#208): listens only while its switch is on; off by default.
     OwlAgentAccess.shared.start()
     OwlPerf.since(perfColdStart, "coldstart.total")
@@ -316,28 +337,6 @@ struct OwlApp {
     }
     print("Owltype reporting!")
   }
-
-  static let helpDoc = """
-  Supported arguments:
-  Perform actions:
-    --quit                     quit all Owltype processes
-    --reload                   deploy
-    --ascii                    turn on ASCII mode
-    --nascii                   turn off ASCII mode
-    --getascii                 get current ASCII mode status
-  Install Owltype:
-    --install, --register-input-source    register input source
-    --enable-input-source [source id...]  input source list optional
-    --activate-once                       repair install-time menu activation, then exit
-    --disable-input-source [source id...] input source list optional
-    --select-input-source [source id]     input source optional; also accepts any system
-                                          input source id (e.g. com.apple.keylayout.ABC)
-    --current-input-source                print the current system input source id
-    --detect-activation                   diagnose selected-but-not-enabled dead half-state
-    --diagnose-tis                        print read-only six-layer TIS activation diagnosis (JSON)
-    --macos-perm-probe <path> [--prompt]  write non-activating TCC 4-state probe JSON and exit
-    --ui-test-show-settings               open settings without IMK/Rime startup
-  """
 }
 
 /// Test data never falls back to the daily input method's files. Explicit roots belong to
@@ -417,5 +416,35 @@ enum OwlPerf {
   static func since(_ startMark: UInt64, _ label: String) {
     let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- startMark) / 1_000_000
     log.info("\(label, privacy: .public): \(elapsedMs, format: .fixed(precision: 2), privacy: .public) ms")
+  }
+}
+
+enum OwlNotifications {
+  private static let notificationIdentifier = "OwlNotification"
+
+  static func showMessage(msgText: String?) {
+    guard !OwlTestStorage.isEnabled else { return }
+    let center = UNUserNotificationCenter.current()
+    center.requestAuthorization(options: [.alert, .provisional]) { _, error in
+      if let error = error {
+        print("User notification authorization error: \(error.localizedDescription)")
+      }
+    }
+    center.getNotificationSettings { settings in
+      if (settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional) && settings.alertSetting == .enabled {
+        let content = UNMutableNotificationContent()
+        content.title = "法墨输入法"
+        if let msgText = msgText {
+          content.subtitle = msgText
+        }
+        content.interruptionLevel = .active
+        let request = UNNotificationRequest(identifier: Self.notificationIdentifier, content: content, trigger: nil)
+        center.add(request) { error in
+          if let error = error {
+            print("User notification request error: \(error.localizedDescription)")
+          }
+        }
+      }
+    }
   }
 }

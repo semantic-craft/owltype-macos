@@ -95,3 +95,9 @@ enum SchemaSwitchResult: Equatable {
   /// failed so the caller can name it in user-facing feedback.
   case selectFailed(schemaID: String)
 }
+
+/// One installed input schema shown in the settings UI.
+struct SchemaItem: Identifiable, Sendable, Equatable {
+  let id: String
+  let name: String
+}

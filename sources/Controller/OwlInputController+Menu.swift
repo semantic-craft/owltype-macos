@@ -24,7 +24,7 @@ extension OwlInputController {
     let fullShape = NSMenuItem(title: OwlInputMenuTitles.fullShape(fullShape: flags.fullShape), action: #selector(toggleFullShapeFromMenu), keyEquivalent: "h")
     fullShape.target = self
     fullShape.keyEquivalentModifierMask = [.option, .shift]
-    // v0.2: open the SwiftUI settings window (additive UI; not on the key-event hot path).
+    // v0.2: open the AppKit settings window (additive UI; not on the key-event hot path).
     let owlSettings = NSMenuItem(title: OwlInputMenuTitles.settings, action: #selector(showOwltypeSettings), keyEquivalent: "")
     owlSettings.target = self
     // 快捷短语… / 剪贴板… — open the matching settings sub-page. Handlers + titles already
@@ -118,7 +118,7 @@ extension OwlInputController {
     engineUpdate()
   }
 
-  // v0.2: forward to the delegate's SwiftUI settings window. Additive UI only;
+  // v0.2: forward to the delegate's AppKit settings window. Additive UI only;
   // this is the status-menu builder, not the key-event hot path.
   @objc func showOwltypeSettings() {
     OwlLatencyTrace.event("button.open.settings")
@@ -193,7 +193,7 @@ extension OwlInputController {
     )
   }
 
-  // v0.3.3: forward to the delegate's SwiftUI onboarding window. Additive UI only;
+  // v0.3.3: forward to the delegate's AppKit onboarding window. Additive UI only;
   // this is the status-menu builder, not the key-event hot path.
   @objc func showOwltypeOnboarding() {
     OwlLatencyTrace.event("button.open.onboarding")

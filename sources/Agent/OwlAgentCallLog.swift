@@ -88,6 +88,11 @@ final class OwlAgentCallLog: @unchecked Sendable {
     return records
   }
 
+  /// Wait until all snapshots queued by earlier mutations have reached disk.
+  func flush() {
+    writer.sync {}
+  }
+
   /// Called with `lock` held; the serial writer keeps that order.
   private func persist(_ records: [OwlAgentCallRecord]) {
     writer.async { [fileURL] in

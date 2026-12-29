@@ -197,7 +197,7 @@ fn reorder_paths(paths: &mut [SentencePath], order: &[usize]) {
 }
 
 #[cfg(test)]
-#[path = "neural_score_buffer_tests.rs"]
+#[path = "tests/merge/neural_score_buffer_tests.rs"]
 mod score_buffer_tests;
 
 #[cfg(test)]

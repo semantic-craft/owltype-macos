@@ -16,7 +16,7 @@ enum OwlAIInvocationContext: Equatable, @unchecked Sendable {
     preedit: String,
     frontmostApp: NSRunningApplication? = nil,
     bundleID: String? = nil,
-    capturedField: OwlTemplateHostDelivery.Field? = nil
+    capturedField: OwlFocusedField? = nil
   )
 
   /// Invoked on selected text in host application.
@@ -53,4 +53,32 @@ enum OwlAIInvocationContext: Equatable, @unchecked Sendable {
       return "复制 (↩)"
     }
   }
+}
+
+struct OwlFocusedField {
+  let element: AXUIElement
+  let isSecure: Bool
+}
+
+struct OwlSelectionMenuSnapshot: Equatable {
+  let text: String
+  let bounds: NSRect?
+  let replacementTarget: OwlSelectionReplacementTarget?
+  /// 目标 App 的 bundleID（回填插入的 Vulcan 缓存键），`readCurrentSelection` 从前台 App 捕获。
+  var bundleID: String?
+  var targetPID: pid_t?
+  var capturedField: OwlFocusedField?
+
+  static func == (lhs: OwlSelectionMenuSnapshot, rhs: OwlSelectionMenuSnapshot) -> Bool {
+    lhs.text == rhs.text && lhs.bounds == rhs.bounds
+  }
+}
+
+enum OwlSelectionReplacementResult: Equatable {
+  case success
+  case failed(String)
+}
+
+struct OwlSelectionReplacementTarget {
+  let replace: @MainActor (String) -> OwlSelectionReplacementResult
 }

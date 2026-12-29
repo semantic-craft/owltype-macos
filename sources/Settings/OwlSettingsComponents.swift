@@ -32,6 +32,11 @@ final class OwlSettingsObservation {
 }
 
 @MainActor
+protocol OwlFormStyleProviding {
+  var formStyle: OwlFormStyle? { get }
+}
+
+@MainActor
 struct OwlFormStyle: Equatable {
   let theme: OwlCandidateTheme
   let palette: OwlNativePalette
@@ -39,7 +44,7 @@ struct OwlFormStyle: Equatable {
 
   static func current(in window: NSWindow?) -> Self? {
     let parent = window?.sheetParent ?? window
-    return (parent?.contentView as? OwlSettingsView)?.formStyle
+    return (parent?.contentView as? OwlFormStyleProviding)?.formStyle
   }
 
   func apply(to view: NSView) {
@@ -103,12 +108,12 @@ final class OwlFormLabel: OwlPanelLabel {
 /// A native button owns the entire row. The switch is a visual indicator only:
 /// one hit target, one keyboard stop, one semantic AX value.
 final class OwlFormButton: NSButton {
-  var invoke: () -> Void = {}
-  var accentIcons: [NSImageView] = []
+  private var invoke: () -> Void = {}
+  private var accentIcons: [NSImageView] = []
   var sidebarItem = false
   private var selected = false
   private var observation: OwlSettingsObservation?
-  var syncToggle: (() -> Void)?
+  private var syncToggle: (() -> Void)?
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -182,6 +187,56 @@ final class OwlFormButton: NSButton {
     layer?.borderColor = accent.cgColor
     layer?.backgroundColor = selected ? accent.withAlphaComponent(sidebarItem ? 1 : 0.15).cgColor : nil
     for icon in accentIcons { icon.contentTintColor = accent }
+  }
+
+  fileprivate func configureToggle(_ isOn: Bool, action: @escaping (Bool) -> Void) {
+    showToggle(isOn)
+    invoke = { [weak self] in
+      let next = self?.value != "on"
+      self?.showToggle(next)
+      action(next)
+    }
+  }
+
+  fileprivate func bindToggle(read: @escaping () -> Bool, enabled: @escaping () -> Bool, action: @escaping (Bool) -> Void) {
+    showToggle(read())
+    syncToggle = { [weak self] in
+      self?.isEnabled = enabled()
+      self?.showToggle(read())
+    }
+    invoke = { [weak self] in
+      guard enabled() else { return }
+      action(!read())
+      self?.refreshToggle()
+    }
+  }
+
+  fileprivate func configureChoice(_ selected: Bool, action: @escaping () -> Void) {
+    select(selected)
+    invoke = { [weak self] in
+      self?.select(true)
+      action()
+    }
+  }
+
+  func refreshToggle() {
+    guard let syncToggle else { return }
+    syncToggle()
+  }
+
+  func configureDisclosure(_ title: String, expanded: Bool) {
+    setAccessibilityLabel(title)
+    value = expanded ? "1" : "0"
+    setAccessibilityExpanded(expanded)
+  }
+
+  func accentIcon(_ name: String) -> NSImageView {
+    let symbol = NSImageView()
+    symbol.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+    symbol.setAccessibilityElement(false)
+    symbol.setContentCompressionResistancePriority(.required, for: .horizontal)
+    accentIcons.append(symbol)
+    return symbol
   }
 
   func showToggle(_ enabled: Bool) {
@@ -314,12 +369,7 @@ enum OwlForm {
   static func toggle(_ title: String, _ isOn: Bool, _ id: String? = nil, enabled: Bool = true,
                      action: @escaping (Bool) -> Void) -> OwlFormButton {
     let button = switchButton(title, id, enabled: enabled)
-    button.showToggle(isOn)
-    button.invoke = { [weak button] in
-      let next = button?.value != "on"
-      button?.showToggle(next)
-      action(next)
-    }
+    button.configureToggle(isOn, action: action)
     return button
   }
 
@@ -327,16 +377,7 @@ enum OwlForm {
   static func toggle(_ title: String, read: @escaping () -> Bool, _ id: String,
                      enabled: @escaping () -> Bool = { true }, action: @escaping (Bool) -> Void) -> OwlFormButton {
     let button = switchButton(title, id, enabled: enabled())
-    button.showToggle(read())
-    button.syncToggle = { [weak button] in
-      button?.isEnabled = enabled()
-      button?.showToggle(read())
-    }
-    button.invoke = { [weak button] in
-      guard enabled() else { return }
-      action(!read())
-      button?.syncToggle?()
-    }
+    button.bindToggle(read: read, enabled: enabled, action: action)
     return button
   }
 
@@ -347,11 +388,7 @@ enum OwlForm {
 
   static func choice(_ title: String, _ selected: Bool, _ id: String?, action: @escaping () -> Void) -> OwlFormButton {
     let button = self.button(title, id) {}
-    button.select(selected)
-    button.invoke = { [weak button] in
-      button?.select(true)
-      action()
-    }
+    button.configureChoice(selected, action: action)
     return button
   }
 
@@ -443,11 +480,15 @@ class OwlSettingsPageView: NSScrollView {
   func observeSettings(defaults: UserDefaults? = nil, refresh: @escaping () -> Void) {
     observedDefaults = defaults
     refreshSettings = refresh
-    refresh()
+    if window == nil { refresh() } else { attachSettingsObserver() }
   }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    attachSettingsObserver()
+  }
+
+  private func attachSettingsObserver() {
     observation.cancel()
     defaultsObserver = nil
     guard window != nil, let refreshSettings else { return }

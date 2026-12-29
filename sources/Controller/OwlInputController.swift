@@ -15,6 +15,7 @@
 //
 
 import InputMethodKit
+import Carbon
 
 final class OwlInputController: IMKInputController {
   // seam: was private; internal so OwlInputController+Session.swift can reach it across files.
@@ -24,7 +25,7 @@ final class OwlInputController: IMKInputController {
   weak var client: IMKTextInput? {
     didSet {
       if oldValue !== client {
-        engineSession?.dollarFragment.reset()
+        engineSession?.interruptDollarFragment()
         enrichment.onCompositionCleared()
         punctuation.onFocusLost()
       }
@@ -83,6 +84,7 @@ final class OwlInputController: IMKInputController {
   private static var loggedFirstKey = false
   private static var recordedFirstHostKeyEvent = false
 
+  var secureEventInputEnabled: () -> Bool = { IsSecureEventInputEnabled() }
   var privacyStateProvider: () -> OwlClientPrivacyState = { OwlClientPrivacyState.current() }
   private(set) lazy var enrichment = OwlCandidateEnrichmentCoordinator(
     session: { [weak self] in self?.engineSession },
@@ -160,7 +162,7 @@ final class OwlInputController: IMKInputController {
     }
     self.client ?= sender as? IMKTextInput
     if let app = client?.bundleIdentifier(), currentApp != app {
-      engineSession?.dollarFragment.reset()
+      engineSession?.interruptDollarFragment()
       currentApp = app
       updateAppOptions()
     }
@@ -174,13 +176,13 @@ final class OwlInputController: IMKInputController {
   private func handleBeforeClassification(_ event: NSEvent) -> Bool? {
     if event.type == .keyDown {
       if !event.modifierFlags.isDisjoint(with: [.control, .option, .command]) {
-        engineSession?.dollarFragment.reset()
+        engineSession?.interruptDollarFragment()
         engineSession?.disarmShiftTap()
-      } else if engineSession?.dollarFragment.isActive == true || event.characters == "$" {
+      } else if engineSession?.isInDollarFragment == true || event.characters == "$" {
         let privacy = privacyStateProvider()
         if privacy.isSecureInputEnabled || privacy.isPasswordLike || privacy.isPrivacyModeRequested {
           if automaticRecognizer.isRecognizing { discardAutomaticExpansion() }
-          engineSession?.dollarFragment.reset()
+          engineSession?.interruptDollarFragment()
           engineSession?.disarmShiftTap()
           return false
         }
@@ -188,7 +190,7 @@ final class OwlInputController: IMKInputController {
       if handleCandidateDeletionHotKey(event) || handlePinHotKey(event) { return true }
     }
 
-    if engineSession?.dollarFragment.isActive != true {
+    if engineSession?.isInDollarFragment != true {
       if let handled = handleNativePairedClosing(event) { return handled }
       if handleAutomaticExpansion(event) {
         engineSession?.disarmShiftTap()
@@ -196,7 +198,7 @@ final class OwlInputController: IMKInputController {
       }
     }
     if handleInterceptedKeyDown(event) {
-      engineSession?.dollarFragment.reset()
+      engineSession?.interruptDollarFragment()
       return true
     }
     return nil
@@ -242,12 +244,12 @@ final class OwlInputController: IMKInputController {
       return false
     case .keyDown:
       guard let (engineKeycode, engineModifiers) = event.hostKey else {
-        engineSession?.dollarFragment.reset()
+        engineSession?.interruptDollarFragment()
         return false
       }
       if handlePanelSelection(engineKeycode, modifiers: engineModifiers) { return true }
       enrichment.onKeyAction(editing: true)
-      let deleteInsidePair = punctuation.deletesInsidePair(engineKeycode, inFragment: engineSession?.dollarFragment.isActive == true)
+      let deleteInsidePair = punctuation.deletesInsidePair(engineKeycode, inFragment: engineSession?.isInDollarFragment == true)
       let handled = processKey(engineKeycode, modifiers: engineModifiers, event: event)
       if deleteInsidePair && !handled {
         // Let the host delete the preceding literal, not the marked closing.
@@ -262,7 +264,7 @@ final class OwlInputController: IMKInputController {
       return handled
 
     case .other:
-      engineSession?.dollarFragment.reset()
+      engineSession?.interruptDollarFragment()
       return false
     }
   }
@@ -400,7 +402,7 @@ final class OwlInputController: IMKInputController {
 
   func processKey(_ engineKeycode: UInt32, modifiers engineModifiers: UInt32, event: OwlKeyEvent? = nil) -> Bool {
     guard let engineSession else { return false }
-    let fragment = (engineSession.dollarFragment.isActive || engineKeycode == UInt32(XK_dollar))
+    let fragment = (engineSession.isInDollarFragment || engineKeycode == UInt32(XK_dollar))
       && engineSession.acceptsDollarFragment(modifiers: engineModifiers)
     if fragment {
       punctuation.resetSmart()

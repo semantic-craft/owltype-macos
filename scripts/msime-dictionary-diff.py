@@ -8,7 +8,7 @@ Read-only; the databases are opened immutable.
   python3 scripts/msime-dictionary-diff.py OLD_DIR NEW_DIR --json report.json --markdown report.md
 
 "Lost unique four-code" follows the engine rule for pure Wubi
-(`rust/crates/engine/src/session/composition.rs`, `wubi_unique_four_code`): four letters without
+(`rust/crates/engine/src/session/input/candidates/editing/composition/mod.rs`, `wubi_unique_four_code`): four letters without
 `z` whose whole native list is one row. Database quick phrases are excluded from that list by the
 engine, so counting one profile table's rows per code gives the same answer.
 """

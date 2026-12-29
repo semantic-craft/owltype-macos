@@ -340,3 +340,102 @@ extension EngineRuntime {
     return formatter.string(from: Date())
   }
 }
+
+extension EngineRuntime {
+  func installedSchemas() -> [SchemaItem] {
+    engine.schemaList().map { SchemaItem(id: $0.id, name: $0.name) }
+  }
+
+  func switchSchema(_ id: String) -> String? {
+    let engineSelected = engine.selectSchema(id) // remembered for future sessions
+    let active = activeLiveController
+    let live = liveControllers.allObjects
+    var aggregatedResult: SchemaSwitchResult = .noLiveSession
+    func merge(_ outcome: SchemaSwitchResult) {
+      switch outcome {
+      case .selectFailed:
+        if case .selectFailed = aggregatedResult { return }
+        aggregatedResult = outcome
+      case .ok:
+        if case .noLiveSession = aggregatedResult {
+          aggregatedResult = .ok
+        }
+      case .noLiveSession:
+        break
+      }
+    }
+    for controller in live where controller !== active {
+      merge(controller.switchLiveSessionSchema(to: id))
+    }
+    if let active {
+      merge(active.switchLiveSessionSchema(to: id))
+    }
+    return OwlSchemaSelectionGate.failedSchemaID(
+      requested: id, engineSelected: engineSelected, liveResult: aggregatedResult
+    )
+  }
+
+  var activeLiveController: OwlInputController? {
+    activatedInputController.flatMap { $0.client != nil ? $0 : nil }
+  }
+
+  func configureEngine(display: @escaping (String?, String?) -> Void) {
+    engine.configure(
+      OwlEngineTraits(
+        sharedDataDir: URL(
+          fileURLWithPath: Bundle.main.sharedSupportPath!,
+          isDirectory: true
+        ),
+        userDataDir: OwlApp.userDir
+      )
+    ) { [weak self] sessionID, messageType, messageValue in
+      self?.notificationHandler(display: display, sessionId: sessionID, messageType: messageType, messageValue: messageValue)
+    }
+  }
+
+  private func notificationHandler(
+    display: (String?, String?) -> Void,
+    sessionId: UInt64,
+    messageType: String,
+    messageValue: String?
+  ) {
+    if messageType == "option" {
+      let state = messageValue?.first != "!"
+      let optionName: String?
+      if state {
+        optionName = messageValue
+      } else if let value = messageValue {
+        optionName = String(value[value.index(after: value.startIndex)...])
+      } else {
+        optionName = nil
+      }
+      if let optionName = optionName {
+        // The reported option `name` is an open namespace owned by Rime/the schema, so it
+        // stays a String (not a EngineOption). Read its label through the Engine's session
+        // wrapper for the engine-supplied session id.
+        let session = engine.session(for: sessionId)
+        func shortLabel() -> String? {
+          session.stateLabel(option: optionName, state: state, abbreviated: true)
+        }
+        func longLabel() -> String? {
+          session.stateLabel(option: optionName, state: state, abbreviated: false)
+        }
+        // Feature 5: option toggles (中英 / 全半角 / 简繁 …) only toast on 始终 (`.always`);
+        // 智能 (`.appropriate`) keeps them quiet, 从不 (`.never`) suppresses everything.
+        if OwlCandidatePanelSettings.live.shouldShowNotification(for: .option) {
+          display(longLabel(), shortLabel())
+        }
+      }
+      return
+    }
+
+    // Feature 5: schema switches toast on 始终 + 智能 (i.e. anything but 从不).
+    if messageType == "schema",
+       OwlCandidatePanelSettings.live.shouldShowNotification(for: .schema),
+       let messageValue,
+       let schemaName = try? /^[^\/]*\/(.*)$/.firstMatch(in: messageValue)?.output.1 {
+        display(String(schemaName), String(schemaName))
+        return
+    }
+  }
+}

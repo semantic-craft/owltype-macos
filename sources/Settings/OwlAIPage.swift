@@ -44,8 +44,7 @@ final class OwlAIPage: OwlSettingsPageView {
     super.init()
     observeSettings { [weak self, host] in
       let enabled = host.ai.aiWritingPanelEnabled
-      if !enabled { self?.writingRecorder?.stopRecording() }
-      self?.writingRecorder?.isHidden = !enabled
+      self?.writingRecorder?.setAvailable(enabled)
     }
     displayCards([OwlForm.note("正在读取供应商…")])
     Task { [weak self] in
@@ -229,7 +228,7 @@ final class OwlAIPage: OwlSettingsPageView {
   private var capabilities: NSView {
     let recorder = OwlHotKeyRecorder(slot: .aiWritingPanel, palette: host.panel.skin.theme.palette(for: effectiveAppearance))
     writingRecorder = recorder
-    recorder.isHidden = !host.ai.aiWritingPanelEnabled
+    recorder.setAvailable(host.ai.aiWritingPanelEnabled)
     return OwlForm.card("AI 能力与搜索", [
       OwlForm.toggle("AI 联想", host.ai, \.aiAssociationEnabled, OwlAccessibilityID.AI.aiAssociation),
       OwlForm.note("打字停顿 120ms 后触发云端生成式「AI 联想」，首条 AI 候选固定在候选窗首页末位展示且带 AI 徽标，前排本地候选不跳变。"),
