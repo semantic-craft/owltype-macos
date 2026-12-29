@@ -695,15 +695,23 @@ extension OwlTemplateHostDeliveryTests {
     client.appID = "com.tab-browser.Tabbit"
     controller.client = client
     controller.isHandlingKeyEvent = true
+    var scheduledAXReads = 0
     let delivery = OwlTemplateHostDelivery(controller: controller, client: client, boundApplication: app,
       environment: .init(hostApp: .init(bundleIdentifier: client.appID), preeditAutomaticValidity: { true },
         focusedField: { _ in XCTFail("Tabbit preedit must not read AX"); return nil },
+        scheduleFieldCapture: { read in
+          scheduledAXReads += 1
+          DispatchQueue.main.async { read() }
+        },
         privacy: { OwlClientPrivacyState() }))
     delivery.deliver(.init(text: "snippet")) { XCTAssertEqual($0, .confirmed) }
     let settled = expectation(description: "field capture finished")
     delivery.endImmediateDelivery { settled.fulfill() }
     controller.isHandlingKeyEvent = false
-    wait(for: [settled], timeout: 2)
+    withExtendedLifetime(delivery) {
+      wait(for: [settled], timeout: 2)
+    }
+    XCTAssertEqual(scheduledAXReads, 0)
     XCTAssertEqual(client.text.string, "snippet")
   }
 

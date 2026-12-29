@@ -49,6 +49,9 @@ final class OwlTemplateHostDelivery: OwlTemplateDelivering {
     var hostApp: HostApp?
     var preeditAutomaticValidity: (() -> Bool)?
     var focusedField: ((NSRunningApplication) -> Field?)?
+    var scheduleFieldCapture: (@escaping () -> Void) -> Void = {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.025, execute: $0)
+    }
     var privacy: (() -> OwlClientPrivacyState)?
     var paste: ((String) -> Bool)?
     var pasteSettle: ((@escaping () -> Void) -> Void)?
@@ -66,6 +69,7 @@ final class OwlTemplateHostDelivery: OwlTemplateDelivering {
   private let strictVerifiedDelivery: Bool
   private let preeditAutomaticValidity: (() -> Bool)?
   private let focusedFieldReader: (NSRunningApplication) -> Field?
+  private let scheduleFieldCapture: (@escaping () -> Void) -> Void
   private let cursorMove: ((Field, NSRange, NSRange, String) -> Bool)?
   private let privacyProvider: () -> OwlClientPrivacyState
   private let pasteAction: ((String) -> Bool)?
@@ -81,6 +85,7 @@ final class OwlTemplateHostDelivery: OwlTemplateDelivering {
     strictVerifiedDelivery = environment.strictVerifiedDelivery
     preeditAutomaticValidity = environment.preeditAutomaticValidity
     focusedFieldReader = environment.focusedField ?? { Self.focusedField($0) }
+    scheduleFieldCapture = environment.scheduleFieldCapture
     cursorMove = environment.cursorMove
     privacyProvider = environment.privacy ?? { [weak controller] in controller?.privacyStateProvider() ?? OwlClientPrivacyState.current() }
     pasteAction = environment.paste
@@ -356,7 +361,7 @@ final class OwlTemplateHostDelivery: OwlTemplateDelivering {
       guard let self, let controller, field == nil, !invalid, !controller.isHandlingKeyEvent else { return nil }
       guard isCurrent() else { invalidate(); return nil }
       return focusedFieldReader(application)
-    }, deferRead: controller.isHandlingKeyEvent, completion: completion, store: { [weak self] captured in
+    }, deferRead: controller.isHandlingKeyEvent, schedule: scheduleFieldCapture, completion: completion, store: { [weak self] captured in
       guard let self, field == nil, !invalid,
             preeditAutomaticValidity != nil || !resultReserved else { return }
       guard isCurrent() else { invalidate(); return }
@@ -419,7 +424,7 @@ final class OwlTemplateHostDelivery: OwlTemplateDelivering {
   /// again once the key event has returned, before any window can move focus in the host.
   static func captureOutsideKeyEvent<Value>(_ read: @escaping () -> Value?,
                                             deferRead: Bool = false,
-                                            schedule: (@escaping () -> Void) -> Void = { DispatchQueue.main.asyncAfter(deadline: .now() + 0.025, execute: $0) },
+                                            schedule: (@escaping () -> Void) -> Void,
                                             completion: (() -> Void)? = nil,
                                             store: @escaping (Value) -> Void) {
     if !deferRead, let value = read() { store(value); completion?(); return }
