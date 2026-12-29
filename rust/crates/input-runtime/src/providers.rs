@@ -186,7 +186,8 @@ fn read_voice_provider_line(
 ) -> Option<String> {
     read_voice_provider_line_with(
         pending,
-        || deadline.checked_duration_since(std::time::Instant::now()),
+        deadline,
+        std::time::Instant::now,
         cancelled,
         |timeout, chunk| {
             if stream.set_read_timeout(Some(timeout)).is_ok() {
@@ -207,7 +208,8 @@ fn read_voice_provider_line(
 #[cfg(unix)]
 fn read_voice_provider_line_with(
     pending: &mut Vec<u8>,
-    mut remaining: impl FnMut() -> Option<std::time::Duration>,
+    deadline: std::time::Instant,
+    mut now: impl FnMut() -> std::time::Instant,
     mut cancelled: Option<&mut VoiceCancellation<'_>>,
     mut read: impl FnMut(std::time::Duration, &mut [u8]) -> Option<std::io::Result<usize>>,
 ) -> Option<String> {
@@ -215,10 +217,11 @@ fn read_voice_provider_line_with(
         if cancelled.as_mut().is_some_and(|value| value.is_cancelled()) {
             return None;
         }
-        let remaining = remaining()?;
-        if remaining.is_zero() {
+        let now = now();
+        if now >= deadline {
             return None;
         }
+        let remaining = deadline - now;
         if let Some(end) = pending.iter().position(|byte| *byte == b'\n') {
             if end >= 16_384 {
                 return None;
