@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import SwiftUI
 import XCTest
 @testable import Owltype
 
@@ -864,16 +863,6 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
   }
 
   @MainActor
-  private func withHostedAXWindow<Content: View>(
-    _ view: Content,
-    size: NSSize? = nil,
-    waitUntil predicate: (([String: AXSnapshot]) -> Bool)? = nil,
-    body: (NSHostingView<Content>) throws -> Void
-  ) rethrows {
-    try withHostedAXWindow(NSHostingView(rootView: view), size: size, waitUntil: predicate, body: body)
-  }
-
-  @MainActor
   private func renderAXByID(_ view: NSView, waitUntil predicate: (([String: AXSnapshot]) -> Bool)? = nil) -> [String: AXSnapshot] {
     var result: [String: AXSnapshot] = [:]
     withHostedAXWindow(view, waitUntil: predicate) { result = collectAXByID(from: $0) }
@@ -907,18 +896,6 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
       }
     }
     try body(host)
-  }
-
-  @MainActor
-  private func renderAXByID<Content: View>(
-    _ view: Content,
-    waitUntil predicate: (([String: AXSnapshot]) -> Bool)? = nil
-  ) -> [String: AXSnapshot] {
-    var result: [String: AXSnapshot] = [:]
-    withHostedAXWindow(view, waitUntil: predicate) { host in
-      result = collectAXByID(from: host)
-    }
-    return result
   }
 
   @MainActor

@@ -2,7 +2,6 @@ import AppKit
 import Darwin
 import Foundation
 import os
-import SwiftUI
 import XCTest
 @testable import Owltype
 
@@ -662,7 +661,7 @@ final class OwlTemplateCloudSyncTests: XCTestCase {
     XCTAssertTrue(merged, "Directory watcher must trigger debounced background reconcile when a remote replica arrives")
   }
 
-  // MARK: - Live SwiftUI & AX rendering check for OwlTemplateCloudSyncSection
+  // MARK: - AppKit & AX rendering check for OwlTemplateCloudSyncSection
 
   func testTemplatePageRendersCloudSyncToggleDefaultsOffAndToggles() throws {
     let clock = FakeClock(1_735_000_000_000)
@@ -675,14 +674,13 @@ final class OwlTemplateCloudSyncTests: XCTestCase {
       defaults: makeIsolatedDefaults(prefix: "CloudSyncPageUI"),
       automaticRuntime: OwlAutomaticExpansionRuntime()
     )
-    let page = OwlTemplatePage(
+    let host = OwlTemplatePage(
       model: model,
       hasLoadedLibrary: true,
       cloudSync: sync
     )
 
     NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
-    let host = page
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 900, height: 760),
       styleMask: [.borderless], backing: .buffered, defer: false
@@ -693,51 +691,33 @@ final class OwlTemplateCloudSyncTests: XCTestCase {
     host.layoutSubtreeIfNeeded()
     pumpMainRunLoop(seconds: 0.1)
 
-    func findAXElement(withID target: String, in root: Any?) -> NSObject? {
-      var queue: [Any] = root.map { [$0] } ?? []
-      var visited: Set<ObjectIdentifier> = []
-      let idSelector = #selector(NSAccessibilityProtocol.accessibilityIdentifier)
-      let childrenSelector = #selector(NSAccessibilityProtocol.accessibilityChildren)
-      while !queue.isEmpty {
-        let current = queue.removeFirst()
-        guard visited.insert(ObjectIdentifier(current as AnyObject)).inserted else { continue }
-        if let obj = current as? NSObject {
-          if let elem = current as? NSAccessibilityElementProtocol, elem.accessibilityIdentifier?() == target {
-            return obj
-          }
-          if obj.responds(to: idSelector),
-             (obj.perform(idSelector)?.takeUnretainedValue() as? String) == target {
-            return obj
-          }
-          if obj.responds(to: childrenSelector),
-             let children = obj.perform(childrenSelector)?.takeUnretainedValue() as? [Any] {
-            queue.append(contentsOf: children)
-          }
-          if let view = current as? NSView {
-            queue.append(contentsOf: view.subviews)
-          }
+    func button(_ identifier: String) -> NSButton? {
+      var views: [NSView] = [host]
+      while let view = views.popLast() {
+        if let button = view as? NSButton, button.accessibilityIdentifier() == identifier {
+          return button
         }
+        views.append(contentsOf: view.subviews)
       }
       return nil
     }
 
-    let toggle = try XCTUnwrap(findAXElement(withID: OwlAccessibilityID.Templates.iCloudSyncToggle, in: host))
-    let valueSelector = #selector(NSAccessibilityProtocol.accessibilityValue)
-    let pressSelector = #selector(NSAccessibilityProtocol.accessibilityPerformPress)
-    XCTAssertEqual(toggle.perform(valueSelector)?.takeUnretainedValue() as? String, "off")
-
-    _ = toggle.perform(pressSelector)
+    // Each sync state change rebuilds the section, so read the current control after every press.
+    let toggleID = OwlAccessibilityID.Templates.iCloudSyncToggle
+    let toggle = try XCTUnwrap(button(toggleID))
+    XCTAssertEqual(toggle.accessibilityValue() as? String, "off")
+    XCTAssertTrue(toggle.accessibilityPerformPress())
     pumpMainRunLoop(seconds: 0.15)
     XCTAssertTrue(sync.isEnabled)
-    let toggleOn = try XCTUnwrap(findAXElement(withID: OwlAccessibilityID.Templates.iCloudSyncToggle, in: host))
-    XCTAssertEqual(toggleOn.perform(valueSelector)?.takeUnretainedValue() as? String, "on")
-    XCTAssertNotNil(findAXElement(withID: OwlAccessibilityID.Templates.iCloudSyncNow, in: host))
+    let toggleOn = try XCTUnwrap(button(toggleID))
+    XCTAssertEqual(toggleOn.accessibilityValue() as? String, "on")
+    XCTAssertNotNil(button(OwlAccessibilityID.Templates.iCloudSyncNow))
 
-    _ = toggleOn.perform(pressSelector)
+    XCTAssertTrue(toggleOn.accessibilityPerformPress())
     pumpMainRunLoop(seconds: 0.15)
     XCTAssertFalse(sync.isEnabled)
-    let toggleOff = try XCTUnwrap(findAXElement(withID: OwlAccessibilityID.Templates.iCloudSyncToggle, in: host))
-    XCTAssertEqual(toggleOff.perform(valueSelector)?.takeUnretainedValue() as? String, "off")
+    let toggleOff = try XCTUnwrap(button(toggleID))
+    XCTAssertEqual(toggleOff.accessibilityValue() as? String, "off")
   }
 
   // MARK: - Review Regression Tests

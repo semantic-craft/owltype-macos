@@ -104,6 +104,15 @@ submodules() {
 source_boundary() {
   stage "public source and privacy boundaries"
   bash scripts/check-public-source.sh
+
+  stage "AppKit-only app, installer and tests"
+  if git grep --untracked -nE 'import[[:space:]]+SwiftUI|NSHostingView|NSHostingController' -- sources/ installer/Sources/ tests/; then
+    echo "SwiftUI imports and hosting types are forbidden. Use AppKit directly." >&2
+    return 1
+  else
+    # Only exit 1 means no matches. A failed scan must fail the gate.
+    [[ $? == 1 ]]
+  fi
 }
 
 portable_scripts() {

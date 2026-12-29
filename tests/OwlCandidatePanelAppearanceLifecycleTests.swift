@@ -48,7 +48,7 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
   }
 
   func testHostFacingPanelsCannotBecomeKeyOrMain() {
-    let candidate = OwlSwiftUICandidatePanel()
+    let candidate = OwlCandidatePanel()
     let status = OwlInputStatusPanel.shared
     let delivery = OwlAgentDeliveryPanel()
     let emoji = OwlEmojiPanel()
@@ -209,7 +209,7 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
     XCTAssertFalse(state.hasNextPage)
     XCTAssertFalse(state.isExpanded)
 
-    let panel = OwlSwiftUICandidatePanel()
+    let panel = OwlCandidatePanel()
     XCTAssertFalse(panel.hasRenderedComposition)
 
     let snapshot = OwlCandidatePanelSettings(
@@ -250,7 +250,7 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
   }
 
   func testCandidatePanelFitsImmediatelyAndRemainsStableAcrossRunLoop() throws {
-    let panel = OwlSwiftUICandidatePanel()
+    let panel = OwlCandidatePanel()
     defer { panel.hidePanel() }
 
     let snapshot = OwlCandidatePanelSettings(
@@ -349,7 +349,7 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
     let previousEmitter = delegate.snapshotEmitter
     let previousActivated = delegate.runtime.activatedInputController
 
-    let panel = OwlSwiftUICandidatePanel()
+    let panel = OwlCandidatePanel()
     delegate.runtime.engine = FakeInputEngine()
     delegate.snapshotEmitter = FakeSnapshotEmitter()
     delegate.owlPanel = panel
@@ -412,9 +412,9 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
       onFinish: {},
       isOwltypeEnabled: { true }
     )
-    XCTAssertNotNil(onboarding.window?.contentView)
+    XCTAssertNotNil(onboarding.window?.contentView as? OwlOnboardingView)
     onboarding.close()
-    XCTAssertNil(onboarding.window?.contentView, "closing onboarding must detach its SwiftUI hosting view")
+    XCTAssertNil(onboarding.window?.contentView, "closing onboarding must detach its content view")
 
     onboarding.show(
       onOpenSystemSettings: {},
@@ -423,25 +423,25 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
       onFinish: {},
       isOwltypeEnabled: { true }
     )
-    XCTAssertNotNil(onboarding.window?.contentView, "reopening onboarding must reattach its content view")
+    XCTAssertNotNil(onboarding.window?.contentView as? OwlOnboardingView, "reopening onboarding must reattach its content view")
     onboarding.close()
 
     let settings = OwlSettingsWindow()
     let firstState = OwlSettingsSession()
     firstState.schemas = [SchemaItem(id: "rime_ice", name: "雾凇拼音")]
     settings.show(session: firstState, host: .stub())
-    XCTAssertNotNil(settings.window?.contentView)
+    XCTAssertNotNil(settings.window?.contentView as? OwlSettingsView)
     XCTAssertTrue(settings.restoreIfOpen(selectedPage: .ai))
     XCTAssertEqual(firstState.selectedPage, .ai)
 
     settings.close()
-    XCTAssertNil(settings.window?.contentView, "closing settings must detach its SwiftUI hosting view")
+    XCTAssertNil(settings.window?.contentView, "closing settings must detach its content view")
     XCTAssertFalse(settings.restoreIfOpen(), "closed settings window must not report as open")
 
     let secondState = OwlSettingsSession()
     secondState.schemas = [SchemaItem(id: "rime_ice", name: "雾凇拼音")]
     settings.show(session: secondState, host: .stub())
-    XCTAssertNotNil(settings.window?.contentView, "reopening settings must reattach its content view")
+    XCTAssertNotNil(settings.window?.contentView as? OwlSettingsView, "reopening settings must reattach its content view")
     XCTAssertTrue(settings.restoreIfOpen(selectedPage: .keyboard))
     XCTAssertEqual(secondState.selectedPage, .keyboard)
     settings.close()

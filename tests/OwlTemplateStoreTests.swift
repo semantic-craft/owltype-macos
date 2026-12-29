@@ -1,5 +1,5 @@
+import AppKit
 import XCTest
-import SwiftUI
 @testable import Owltype
 
 @MainActor
@@ -528,8 +528,7 @@ final class OwlTemplateStoreTests: XCTestCase {
 
     func renderSnapshot(_ name: String, scheme: OwlPanelAppearance, model: OwlTemplateEditorModel, height: CGFloat = 660) throws {
       let palette = scheme == .dark ? theme.dark : theme.light
-      let view = OwlTemplatePage(model: model, hasLoadedLibrary: true)
-      let host = view
+      let host = OwlTemplatePage(model: model, hasLoadedLibrary: true)
       let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 720, height: height),
         styleMask: [.borderless], backing: .buffered, defer: false

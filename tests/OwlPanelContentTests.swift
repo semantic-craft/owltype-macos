@@ -2,8 +2,8 @@
 //  OwlPanelContentTests.swift
 //  OwltypeTests — candidate-panel content-value dedup (B5)
 //
-//  Locks the pure `OwlPanelContent` that lets the candidate panel skip its two SwiftUI
-//  layout passes when an `update(...)` is byte-identical to the one already on screen. The
+//  Locks the pure `OwlPanelContent` that lets the candidate panel skip layout
+//  and rendering when an `update(...)` is byte-identical to the one already on screen. The
 //  correctness contract: identical inputs → equal signature (→ early-out); flipping ANY single
 //  field — preedit, EACH `CandidateViewModel` rendering field (id/label/text/comment/provenance),
 //  highlightedIndex, page, hasPrevPage, hasNextPage, isVertical, schemaID,
@@ -18,7 +18,6 @@
 //
 
 import AppKit
-import SwiftUI
 import XCTest
 @testable import Owltype
 
@@ -370,8 +369,7 @@ final class OwlScrollRowsPlanTests: XCTestCase {
     XCTAssertEqual(rows.map { $0.candidates.map(\.text) }, [["一", "二", "三"], ["四", "五", "六"]])
   }
 
-  /// 行 id = 引擎页号。这是多行动画的身份来源：翻页后同一页号的行必须仍是同一行，
-  /// SwiftUI 才会把它动画成「上滚一格」而不是整块重建。
+  /// 行 id = 引擎页号。翻页后同一页号的行必须保持相同的 id。
   func testRowIDIsThePageNumber() {
     let rows = OwlScrollRowsPlan.rows(
       from: ["一", "二", "三", "四"].map(cand), pageSize: 2, startPage: 3)
