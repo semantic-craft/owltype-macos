@@ -1,7 +1,27 @@
 use super::{read_voice_provider_line_with, VoiceCancellation};
 use std::cell::Cell;
 use std::io::{self, ErrorKind};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use test_clock::ManualClock;
+
+fn read_with_clock(
+    budget: Duration,
+    cancelled: Option<&mut VoiceCancellation<'_>>,
+    read: impl FnMut(Duration, &mut [u8]) -> Option<io::Result<usize>>,
+) -> Option<String> {
+    let clock = ManualClock::default();
+    read_voice_provider_line_with(
+        &mut Vec::new(),
+        clock.now() + budget,
+        || {
+            let now = clock.now();
+            clock.advance(Duration::from_millis(100));
+            now
+        },
+        cancelled,
+        read,
+    )
+}
 
 fn scripted_read(
     steps: Vec<Result<Vec<u8>, ErrorKind>>,
@@ -27,12 +47,7 @@ fn interrupted_voice_read_retries_before_the_first_bytes() {
         Ok(line.as_bytes().to_vec()),
     ]);
     assert_eq!(
-        read_voice_provider_line_with(
-            &mut Vec::new(),
-            Instant::now() + Duration::from_secs(1),
-            None,
-            read
-        ),
+        read_with_clock(Duration::from_secs(1), None, read),
         Some(line.into())
     );
 }
@@ -47,12 +62,7 @@ fn interrupted_voice_read_preserves_a_partial_utf8_character() {
         Ok(line.as_bytes()[split..].to_vec()),
     ]);
     assert_eq!(
-        read_voice_provider_line_with(
-            &mut Vec::new(),
-            Instant::now() + Duration::from_secs(1),
-            None,
-            read
-        ),
+        read_with_clock(Duration::from_secs(1), None, read),
         Some(line.into())
     );
 }
@@ -67,12 +77,7 @@ fn interrupted_voice_read_rechecks_cancellation() {
     let mut cancellation = VoiceCancellation::Callback(&mut cancel);
     let read = scripted_read(vec![Err(ErrorKind::Interrupted)]);
     assert_eq!(
-        read_voice_provider_line_with(
-            &mut Vec::new(),
-            Instant::now() + Duration::from_secs(1),
-            Some(&mut cancellation),
-            read
-        ),
+        read_with_clock(Duration::from_secs(1), Some(&mut cancellation), read),
         None
     );
     assert_eq!(polls.get(), 2);
@@ -81,43 +86,35 @@ fn interrupted_voice_read_rechecks_cancellation() {
 #[test]
 fn voice_read_still_rejects_a_connection_reset() {
     let read = scripted_read(vec![Err(ErrorKind::ConnectionReset)]);
-    assert_eq!(
-        read_voice_provider_line_with(
-            &mut Vec::new(),
-            Instant::now() + Duration::from_secs(1),
-            None,
-            read
-        ),
-        None
-    );
+    assert_eq!(read_with_clock(Duration::from_secs(1), None, read), None);
 }
 
 #[test]
-fn voice_read_does_not_start_after_its_deadline() {
-    assert_eq!(
-        read_voice_provider_line_with(&mut Vec::new(), Instant::now(), None, |_, _| panic!(
-            "截止后不应读取"
-        )),
-        None
-    );
+fn voice_read_stops_retrying_at_its_deadline() {
+    for (budget, last_timeout) in [(250, 50), (300, 100)] {
+        let mut timeouts = Vec::new();
+        let line = read_with_clock(Duration::from_millis(budget), None, |timeout, _| {
+            assert!(timeouts.len() < 3, "截止后不应读取");
+            timeouts.push(timeout);
+            Some(Err(ErrorKind::TimedOut.into()))
+        });
+        assert_eq!(line, None);
+        assert_eq!(
+            timeouts,
+            [100, 100, last_timeout].map(Duration::from_millis)
+        );
+    }
 }
 
 #[test]
 fn voice_read_stops_when_timeout_configuration_fails() {
-    let calls = Cell::new(0);
-    assert_eq!(
-        read_voice_provider_line_with(
-            &mut Vec::new(),
-            Instant::now() + Duration::from_secs(1),
-            None,
-            |_, _| {
-                calls.set(calls.get() + 1);
-                None
-            },
-        ),
+    let mut calls = 0;
+    let line = read_with_clock(Duration::from_millis(300), None, |_, _| {
+        calls += 1;
         None
-    );
-    assert_eq!(calls.get(), 1);
+    });
+    assert_eq!(line, None);
+    assert_eq!(calls, 1);
 }
 
 #[test]
@@ -133,7 +130,7 @@ fn voice_read_keeps_the_final_line_after_the_peer_closes() {
         super::read_voice_provider_line(
             &mut reader,
             &mut Vec::new(),
-            Instant::now() + Duration::from_secs(1),
+            test_clock::benchmark().deadline(Duration::from_secs(1)),
             None,
         ),
         Some(line)
@@ -154,7 +151,7 @@ fn voice_read_rejects_an_incomplete_line_after_the_peer_closes() {
             super::read_voice_provider_line(
                 &mut reader,
                 &mut pending,
-                Instant::now() + Duration::from_secs(1),
+                test_clock::benchmark().deadline(Duration::from_secs(1)),
                 None,
             ),
             None

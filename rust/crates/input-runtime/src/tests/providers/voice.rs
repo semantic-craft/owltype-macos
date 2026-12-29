@@ -65,15 +65,19 @@ fn voice_provider_callback_cancellation_interrupts_a_waiting_read() {
     let directory = private_tempdir();
     let socket = directory.path().join("voice.sock");
     let listener = UnixListener::bind(&socket).unwrap();
+    let (release, released) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
         let mut request = String::new();
         std::io::BufRead::read_line(
             &mut std::io::BufReader::new(stream.try_clone().unwrap()),
             &mut request,
         )
         .unwrap();
-        std::thread::sleep(Duration::from_millis(200));
+        let _ = released.recv_timeout(Duration::from_millis(200));
         let _ = std::io::Write::write_all(&mut stream, b"\n");
     });
     let provider = UnixSocketProvider::new(socket);
@@ -93,7 +97,8 @@ fn voice_provider_callback_cancellation_interrupts_a_waiting_read() {
         Err(None)
     );
     assert!(calls.load(Ordering::Relaxed) >= 2);
-    server.join().unwrap();
+    let _ = release.send(());
+    test_clock::within(Duration::from_secs(2), move || server.join().unwrap());
 }
 
 #[cfg(unix)]

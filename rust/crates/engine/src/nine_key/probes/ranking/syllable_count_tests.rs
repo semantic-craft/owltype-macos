@@ -1,6 +1,5 @@
 use super::*;
 use std::hint::black_box;
-use std::time::Instant;
 
 fn grids() -> [KeyGrid; 3] {
     let table =
@@ -253,7 +252,7 @@ fn elapsed(
     filtering: bool,
     repeats: usize,
 ) -> f64 {
-    let start = Instant::now();
+    let start = test_clock::benchmark();
     for _ in 0..repeats {
         // 整个入列与排名：输入复制、map/工作区申请、后处理及全部析构均在区间内。
         black_box(pipeline(

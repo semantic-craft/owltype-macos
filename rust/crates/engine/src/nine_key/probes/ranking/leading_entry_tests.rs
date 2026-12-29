@@ -352,7 +352,7 @@ fn entry_matches_frozen_complete_refresh() {
 #[ignore = "手动运行普通分配器下的完整入列配对计时"]
 fn entry_paired_latency() {
     use std::hint::black_box;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
     fn batch(old: bool, width: usize, mode: &str, iterations: usize) -> Duration {
         let input = rows(width, mode);
         let mut batches: Vec<_> = (0..iterations)
@@ -376,7 +376,7 @@ fn entry_paired_latency() {
                 (input.clone(), candidates, leading)
             })
             .collect();
-        let start = Instant::now();
+        let start = test_clock::benchmark();
         for (rows, candidates, leading) in &mut batches {
             for row in rows.drain(..) {
                 if old {

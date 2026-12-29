@@ -157,7 +157,7 @@ fn paired_batch(
     iterations: usize,
 ) -> std::time::Duration {
     use std::hint::black_box;
-    let start = std::time::Instant::now();
+    let start = test_clock::benchmark();
     for _ in 0..iterations {
         drop(black_box(if bounded {
             search_converted(

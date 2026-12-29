@@ -95,6 +95,15 @@ pub(crate) fn fuzzy_initial_spellings(
     paths
 }
 
+fn next_boundary(bytes: &[u8], position: usize, profile: &ShuangpinProfile) -> usize {
+    position
+        + if takes_two_keys(bytes, position, profile) {
+            2
+        } else {
+            1
+        }
+}
+
 pub fn segment_input(raw: &str, profile: &ShuangpinProfile) -> String {
     // Empty chunks from `''` or a leading or trailing `'` contribute nothing (:20-54).
     let mut output_len = 0usize;
@@ -106,11 +115,7 @@ pub fn segment_input(raw: &str, profile: &ShuangpinProfile) -> String {
         let bytes = chunk.as_bytes();
         let mut position = 0;
         while position < bytes.len() {
-            position += if takes_two_keys(bytes, position, profile) {
-                2
-            } else {
-                1
-            };
+            position = next_boundary(bytes, position, profile);
             piece_count += 1;
         }
     }
@@ -145,11 +150,7 @@ pub fn segment_raw_boundaries(raw: &str, profile: &ShuangpinProfile) -> Vec<usiz
         let mut position = chunk_start;
         while position < chunk_end {
             // The same forward-greedy rule as `pinyin_segmentation`, bounded by the chunk.
-            position += if takes_two_keys(&bytes[..chunk_end], position, profile) {
-                2
-            } else {
-                1
-            };
+            position = next_boundary(&bytes[..chunk_end], position, profile);
             boundaries.push(position);
         }
         let Some(separator) = separator else {
@@ -271,20 +272,19 @@ pub fn is_complete_input(raw: &str, profile: &ShuangpinProfile) -> bool {
     if raw.is_empty() || raw.starts_with('\'') || raw.ends_with('\'') || raw.contains("''") {
         return false;
     }
-    raw.split('\'').all(|chunk| {
-        if chunk.is_empty() {
-            return false;
-        }
-        if !chunk.is_ascii() {
-            return is_all_complete_pinyin(chunk, &pinyin_segmentation(chunk, profile));
-        }
-        let bytes = chunk.as_bytes();
-        bytes.len().is_multiple_of(2)
-            && bytes
-                .chunks_exact(2)
-                .enumerate()
-                .all(|(index, _)| takes_two_keys(bytes, index * 2, profile))
-    })
+    raw.split('\'').all(|chunk| complete_chunk(chunk, profile))
+}
+
+fn complete_chunk(chunk: &str, profile: &ShuangpinProfile) -> bool {
+    if !chunk.is_ascii() {
+        return is_all_complete_pinyin(chunk, &pinyin_segmentation(chunk, profile));
+    }
+    let bytes = chunk.as_bytes();
+    bytes.len().is_multiple_of(2)
+        && bytes
+            .chunks_exact(2)
+            .enumerate()
+            .all(|(index, _)| takes_two_keys(bytes, index * 2, profile))
 }
 
 /// 按原始输入还原大小写，两侧均跳过 `'`；编码不匹配时保留原切分（:221-282）。

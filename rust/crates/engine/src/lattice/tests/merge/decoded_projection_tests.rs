@@ -3,7 +3,7 @@ use crate::ime::personal_rerank::allocations::count;
 use crate::lattice::merge::block_buffer_tests::favouring_model;
 use std::hint::black_box;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[path = "decoded_projection_frozen.rs"]
 mod frozen;
@@ -209,7 +209,7 @@ fn timed(
     models: &mut [NeuralReranker],
 ) -> Duration {
     let syllables: Vec<String> = ["a", "ba", "ca"].map(str::to_owned).into();
-    let start = Instant::now();
+    let start = test_clock::benchmark();
     for _ in 0..repetitions {
         let mut candidates = black_box(input).to_vec();
         let typo = if frozen {

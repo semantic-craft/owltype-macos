@@ -85,13 +85,12 @@ fn prefix_views_outlive_input_and_share_storage_across_threads() {
 #[ignore = "本地 release 计时，独立进程测冷初始化；不设置 CI 时间阈值"]
 fn benchmark_fixed_kana_prefix_index() {
     use std::hint::black_box;
-    use std::time::Instant;
 
     assert!(
         LazyLock::get(&ROMAJI_PREFIX_KANA).is_none(),
         "只单独运行本测试以测量冷初始化"
     );
-    let start = Instant::now();
+    let start = test_clock::benchmark();
     let (view, cold_allocations) =
         crate::ime::personal_rerank::allocations::count(|| kana_for_romaji_prefix_view("k"));
     let cold_elapsed = start.elapsed();
@@ -118,14 +117,14 @@ fn benchmark_fixed_kana_prefix_index() {
         let mut new_batches = Vec::new();
         for batch in 0..10 {
             let mut run_old = || {
-                let start = Instant::now();
+                let start = test_clock::benchmark();
                 for _ in 0..100_000 {
                     black_box(kana_for_romaji_prefix(black_box(input)));
                 }
                 old_batches.push(start.elapsed());
             };
             let mut run_new = || {
-                let start = Instant::now();
+                let start = test_clock::benchmark();
                 for _ in 0..100_000 {
                     black_box(kana_for_romaji_prefix_view(black_box(input)));
                 }

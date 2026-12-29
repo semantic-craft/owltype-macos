@@ -140,6 +140,15 @@ pub struct MixedJapaneseConversion {
     pub pinyin_incomplete: bool,
 }
 
+impl Decoded {
+    fn from_provider(candidates: Vec<WordItem>) -> Self {
+        Self {
+            candidates,
+            wubi_table_answered: false,
+        }
+    }
+}
+
 impl ImeSession {
     /// 当前方案用的词库的粗俗词表，候选排位（`offensive_placement`）读它，和拼整句用同一张。
     pub(crate) fn offensive_words(&self) -> crate::lattice::offensive::OffensiveWords {
@@ -989,12 +998,16 @@ impl ImeSession {
         self.handle_key(key)
     }
 
-    pub fn set_fuzzy_pinyin_options(&mut self, options: FuzzyPinyinOptions) {
-        self.fuzzy = options;
-    }
-
-    pub fn set_sentence_alternatives(&mut self, enabled: bool) {
-        self.sentence_alternatives = enabled;
+    /// Matching and sentence options are fixed together when the session opens.
+    pub(crate) fn configure_decoding(
+        &mut self,
+        fuzzy: FuzzyPinyinOptions,
+        alternatives: bool,
+        association: SentenceAssociationOptions,
+    ) {
+        self.fuzzy = fuzzy;
+        self.sentence_alternatives = alternatives;
+        self.sentence_association = association;
     }
 
     pub fn set_sentence_pool(&mut self, paths: usize) {
@@ -1006,11 +1019,6 @@ impl ImeSession {
         scorer: Option<std::sync::Arc<dyn crate::ordering::SentenceScorer>>,
     ) {
         self.sentence_scorer = crate::ordering::SentenceScorerHandle(scorer);
-    }
-
-    /// Carried on every request; the engines reset their caches when it changes (overlays.md §1.6.1).
-    pub fn set_sentence_association(&mut self, options: SentenceAssociationOptions) {
-        self.sentence_association = options;
     }
 
     pub fn set_rescoring_context(&mut self, context: &str) {
@@ -1081,15 +1089,30 @@ impl ImeSession {
             return;
         }
 
+        let decoded = self.decode_composition(&request);
+        let extended = self.allow_wubi_extension(&request, decoded.wubi_table_answered);
+        if request.wubi_grid {
+            grid_display_code(
+                &decoded.candidates,
+                &request.normalized_input,
+                &mut self.state.preedit,
+            );
+        }
+        if let Some(wubi) = self.scheme.as_wubi_mut() {
+            wubi.set_extended_length_allowed(extended);
+        }
+        self.state.request = request;
+        self.state.candidates = decoded.candidates;
+        self.refresh_wubi_codes();
+    }
+
+    fn decode_composition(&mut self, request: &QueryRequest) -> Decoded {
         // The Zhuyin list is the editor's own: its rows exist only while the user has it open.
-        let decoded = match self.scheme.as_zhuyin() {
+        match self.scheme.as_zhuyin() {
             Some(zhuyin) => {
                 let mut candidates = std::mem::take(&mut self.state.candidates);
                 zhuyin.write_session_rows(&mut candidates);
-                Decoded {
-                    candidates,
-                    wubi_table_answered: false,
-                }
+                Decoded::from_provider(candidates)
             }
             None if request.scheme == SchemeType::Cantonese => {
                 let mut candidates = std::mem::take(&mut self.state.candidates);
@@ -1097,41 +1120,31 @@ impl ImeSession {
                     self.registry
                         .query_cantonese_scheme_into(scheme, &mut candidates);
                 } else {
-                    self.registry
-                        .query_cantonese_into(&request, &mut candidates);
+                    self.registry.query_cantonese_into(request, &mut candidates);
                 }
-                Decoded {
-                    candidates,
-                    wubi_table_answered: false,
-                }
+                Decoded::from_provider(candidates)
             }
             None if request.scheme == SchemeType::JapaneseRomaji => {
                 let mut candidates = std::mem::take(&mut self.state.candidates);
-                self.registry.query_japanese_into(&request, &mut candidates);
-                Decoded {
-                    candidates,
-                    wubi_table_answered: false,
-                }
+                self.registry.query_japanese_into(request, &mut candidates);
+                Decoded::from_provider(candidates)
             }
             None if request.scheme == SchemeType::Korean && request.korean_hanja => {
                 let mut candidates = std::mem::take(&mut self.state.candidates);
                 self.registry
-                    .query_korean_hanja_into(&request, &mut candidates);
-                Decoded {
-                    candidates,
-                    wubi_table_answered: false,
-                }
+                    .query_korean_hanja_into(request, &mut candidates);
+                Decoded::from_provider(candidates)
             }
             None if request.scheme == SchemeType::Stroke => {
                 let mut candidates = std::mem::take(&mut self.state.candidates);
-                self.registry.query_stroke_into(&request, &mut candidates);
-                Decoded {
-                    candidates,
-                    wubi_table_answered: false,
-                }
+                self.registry.query_stroke_into(request, &mut candidates);
+                Decoded::from_provider(candidates)
             }
-            None => self.decode(&request),
-        };
+            None => self.decode(request),
+        }
+    }
+
+    fn allow_wubi_extension(&self, request: &QueryRequest, table_answered: bool) -> bool {
         // 未命中五笔码时允许延长；四码碰撞但能续输拼音时，由上一键的拼音候选保留延长状态。
         // 不能只看当前四码的拼音列表：`hang`、`cang` 这类输入会被切成一个完整音节，
         // 更长的 `han'guo`、`can'guan` 候选要到下一次切分后才会出现。
@@ -1149,22 +1162,9 @@ impl ImeSession {
             && self.wubi_options.mixed_pinyin
             && ((request.raw_input.len() == 4 && previous_pinyin_candidates)
                 || (request.raw_input.len() > 4 && was_extended));
-        let extended = self.wubi_options.mixed_pinyin
+        self.wubi_options.mixed_pinyin
             && !request.wubi_grid
-            && (!decoded.wubi_table_answered || inherited_pinyin_continuation);
-        if request.wubi_grid {
-            grid_display_code(
-                &decoded.candidates,
-                &request.normalized_input,
-                &mut self.state.preedit,
-            );
-        }
-        if let Some(wubi) = self.scheme.as_wubi_mut() {
-            wubi.set_extended_length_allowed(extended);
-        }
-        self.state.request = request;
-        self.state.candidates = decoded.candidates;
-        self.refresh_wubi_codes();
+            && (!table_answered || inherited_pinyin_continuation)
     }
 
     /// 宿主只在五笔方案里显示反查编码（含混输拼音的候选），其他方案的每次刷新都不必逐个候选去查五笔表。

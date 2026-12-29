@@ -668,7 +668,8 @@ fn only_stages_untouched_for_an_hour_are_swept() {
     untouched.sort();
 
     // 刚写过的暂存目录可能还有人在写，留着；认领过的不会再被发布，直接删。
-    sweep_abandoned_stages(&parent, SystemTime::now());
+    let fresh_stamp = fs::metadata(&parent).unwrap().modified().unwrap();
+    sweep_abandoned_stages(&parent, fresh_stamp);
     let mut fresh = untouched.clone();
     fresh.extend(["v1.incoming".into(), "v1.k3Xq9z.incoming".into()]);
     fresh.sort();
@@ -676,7 +677,7 @@ fn only_stages_untouched_for_an_hour_are_swept() {
 
     sweep_abandoned_stages(
         &parent,
-        SystemTime::now() + ABANDONED_STAGE_AGE + Duration::from_secs(60),
+        fresh_stamp + ABANDONED_STAGE_AGE + Duration::from_secs(60),
     );
     assert_eq!(names(), untouched);
     assert_eq!(fs::read(outside.path().join("keep")).unwrap(), b"keep");
@@ -696,7 +697,8 @@ fn preparation_sweeps_stages_and_table_copies_abandoned_an_hour_ago() {
     fs::create_dir_all(&abandoned).unwrap();
     let partial = abandoned.join(assets::MAIN_DICTIONARY);
     fs::write(&partial, b"partial").unwrap();
-    let long_ago = SystemTime::now() - ABANDONED_STAGE_AGE - Duration::from_secs(60);
+    let written = fs::metadata(&partial).unwrap().modified().unwrap();
+    let long_ago = written - ABANDONED_STAGE_AGE - Duration::from_secs(60);
     let backdate = |path: &Path| {
         fs::File::open(path)
             .unwrap()
@@ -909,9 +911,10 @@ fn table_copies_left_by_a_killed_preparation_do_not_block_and_are_swept_later() 
         assert_eq!(fs::read(generation.join(leftover)).unwrap(), b"partial");
     }
 
+    let fresh_stamp = fs::metadata(&generation).unwrap().modified().unwrap();
     sweep_abandoned_copies(
         &generation,
-        SystemTime::now() + ABANDONED_STAGE_AGE + Duration::from_secs(60),
+        fresh_stamp + ABANDONED_STAGE_AGE + Duration::from_secs(60),
     );
     for leftover in leftovers {
         assert!(!generation.join(leftover).exists(), "{leftover}");

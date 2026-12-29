@@ -104,7 +104,7 @@ fn small_bigram_row_index_preserves_wide_fallback_and_scores() {
 #[ignore = "同机 release 配对计时，普通 CI 不依赖共享机器速度"]
 fn small_bigram_row_index_release_comparison() {
     use std::hint::black_box;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     let directory = tempfile::tempdir().unwrap();
     let table = Arc::new(pair_table(
@@ -135,7 +135,7 @@ fn small_bigram_row_index_release_comparison() {
             for with_extra in [false, true] {
                 let extra = with_extra.then_some(&extra_graph);
                 let repeats_for = |old: bool, repeats: usize| {
-                    let start = Instant::now();
+                    let start = test_clock::benchmark();
                     for _ in 0..repeats {
                         let memo = RefCell::new(BigramMemo::default());
                         let options = LatticeOptions {

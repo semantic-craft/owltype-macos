@@ -204,7 +204,6 @@ fn in_place_order_matches_every_small_permutation() {
 #[ignore = "长循环的配对计时，需在空闲主机上显式运行"]
 fn long_candidate_permutations_have_linear_scaling() {
     use std::hint::black_box;
-    use std::time::Instant;
 
     fn elapsed(count: usize) -> u128 {
         let order: Vec<usize> = std::iter::once(0)
@@ -214,7 +213,7 @@ fn long_candidate_permutations_have_linear_scaling() {
         let mut values: Vec<usize> = (0..count).collect();
         apply_order(&mut values, &order);
         assert_eq!(values, order);
-        let begin = Instant::now();
+        let begin = test_clock::benchmark();
         for _ in 0..32768 / count {
             apply_order(black_box(&mut values), black_box(&order));
         }

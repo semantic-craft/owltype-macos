@@ -242,7 +242,7 @@ fn paired_hot_and_miss_timing() {
             let mut wall_elapsed = [0u128; 2];
             for side in if pair % 2 == 0 { [0, 1] } else { [1, 0] } {
                 let dictionary = if side == 0 { &mut before } else { &mut after };
-                let started = std::time::Instant::now();
+                let started = test_clock::benchmark();
                 let started_cpu = thread_cpu_ns();
                 for _ in 0..10_000 {
                     if series_miss {

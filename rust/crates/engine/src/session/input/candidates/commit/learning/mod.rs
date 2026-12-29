@@ -12,11 +12,12 @@ use crate::ime::queries::counts_toward_quick_phrase_slot;
 use crate::lattice::personal::PersonalTransition;
 use crate::local::jianpin::jianpin_ranking_context;
 use crate::pinyin::autocorrect::autocorrect_suppression_key;
-use crate::pinyin::segment::split_segments;
-use crate::pinyin::syllables::normalize_umlaut_aliases;
 use crate::pinyin::typos::syllable_typo_kind;
-use crate::session::composition::{
+use crate::session::input::reading::{
     append_canonical_pinyin, fold_autocorrect_letters, normalize_canonical_pinyin_for_word,
+};
+use crate::session::input::rows::{
+    clone_matching_rows, english_position_context, join_words, normalized_syllables, segment_count,
 };
 use crate::session::input::InputSession;
 use crate::shuangpin::typo_edges::{touch_correction_pairs, CorrectionPair, LearnedTypos};
@@ -51,52 +52,6 @@ pub const WUBI_RUN_SENTINEL: &str = "wubi-run";
 
 /// An explicit pick among alternatives says more than accepting a decoded sentence, so it counts twice (IS:1181).
 pub(in crate::session) const DICTIONARY_PICK_TIMES: u32 = 2;
-
-/// Split and umlaut-normalised syllables of a reading.
-fn normalized_syllables(pinyin: &str) -> Vec<String> {
-    let mut segments = split_segments(pinyin);
-    normalize_umlaut_aliases(&mut segments);
-    segments
-}
-
-/// 只需判断句子长度时统计分隔符，避免为每个音节复制字符串。
-fn segment_count(pinyin: &str) -> usize {
-    if pinyin.is_empty() {
-        0
-    } else {
-        pinyin.bytes().filter(|&byte| byte == b'\'').count() + 1
-    }
-}
-
-fn join_words(first: &str, second: &str) -> String {
-    let mut word = String::with_capacity(first.len() + second.len());
-    word.push_str(first);
-    word.push_str(second);
-    word
-}
-
-fn english_context_key(context: &str) -> String {
-    let mut key = String::with_capacity("english:".len() + context.len());
-    key.push_str("english:");
-    key.extend(
-        context
-            .chars()
-            .map(|character| character.to_ascii_lowercase()),
-    );
-    key
-}
-
-/// 只复制实际参与排名的行，避免先复制完整排序列表再筛选一遍。
-fn clone_matching_rows(
-    ordered: &[WordItem],
-    mut matches: impl FnMut(&WordItem) -> bool,
-) -> Vec<WordItem> {
-    ordered
-        .iter()
-        .filter(|item| matches(item))
-        .cloned()
-        .collect()
-}
 
 impl InputSession {
     /// input_session.cpp:1274-1319; `index` is in ranking order.
@@ -249,7 +204,7 @@ impl InputSession {
             } else {
                 self.engine.request().raw_input.clone()
             };
-            let context_key = english_context_key(&context);
+            let context_key = english_position_context(&context);
             let english_db = self.paths.dictionary(assets::ENGLISH_DICTIONARY);
             let adjusted = adjust_english_candidate_ranking(&RankingRequest {
                 main_db: &english_db,

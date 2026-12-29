@@ -184,25 +184,32 @@ fn read_voice_provider_line(
     deadline: std::time::Instant,
     cancelled: Option<&mut VoiceCancellation<'_>>,
 ) -> Option<String> {
-    read_voice_provider_line_with(pending, deadline, cancelled, |timeout, chunk| {
-        if stream.set_read_timeout(Some(timeout)).is_ok() {
-            return Some(stream.read(chunk));
-        }
-        // 对端关闭后设置超时可能失败；只读取已到达的字节，不再阻塞等待。
-        stream.set_nonblocking(true).ok()?;
-        let result = stream.read(chunk);
-        stream.set_nonblocking(false).ok()?;
-        match result {
-            Err(error) if error.kind() != std::io::ErrorKind::Interrupted => None,
-            result => Some(result),
-        }
-    })
+    read_voice_provider_line_with(
+        pending,
+        deadline,
+        std::time::Instant::now,
+        cancelled,
+        |timeout, chunk| {
+            if stream.set_read_timeout(Some(timeout)).is_ok() {
+                return Some(stream.read(chunk));
+            }
+            // 对端关闭后设置超时可能失败；只读取已到达的字节，不再阻塞等待。
+            stream.set_nonblocking(true).ok()?;
+            let result = stream.read(chunk);
+            stream.set_nonblocking(false).ok()?;
+            match result {
+                Err(error) if error.kind() != std::io::ErrorKind::Interrupted => None,
+                result => Some(result),
+            }
+        },
+    )
 }
 
 #[cfg(unix)]
 fn read_voice_provider_line_with(
     pending: &mut Vec<u8>,
     deadline: std::time::Instant,
+    mut now: impl FnMut() -> std::time::Instant,
     mut cancelled: Option<&mut VoiceCancellation<'_>>,
     mut read: impl FnMut(std::time::Duration, &mut [u8]) -> Option<std::io::Result<usize>>,
 ) -> Option<String> {
@@ -210,10 +217,11 @@ fn read_voice_provider_line_with(
         if cancelled.as_mut().is_some_and(|value| value.is_cancelled()) {
             return None;
         }
-        let remaining = deadline.checked_duration_since(std::time::Instant::now())?;
-        if remaining.is_zero() {
+        let now = now();
+        if now >= deadline {
             return None;
         }
+        let remaining = deadline - now;
         if let Some(end) = pending.iter().position(|byte| *byte == b'\n') {
             if end >= 16_384 {
                 return None;
@@ -1094,6 +1102,8 @@ pub struct OnlineProviderWorker {
     /// memory once for every completed query, even though only the newest
     /// generation can ever be applied.
     results: Arc<Mutex<Option<OnlineCandidate>>>,
+    #[cfg(test)]
+    published: mpsc::Receiver<()>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -1122,6 +1132,8 @@ impl OnlineProviderWorker {
         let slot = Arc::clone(&pending);
         let results = Arc::new(Mutex::new(None::<OnlineCandidate>));
         let result_slot = Arc::clone(&results);
+        #[cfg(test)]
+        let (publish, published) = mpsc::channel();
         // A wake-up signal only; the query itself lives in the slot. A full
         // signal channel already promises the worker will look again.
         let (wake, incoming) = mpsc::sync_channel::<()>(1);
@@ -1170,6 +1182,8 @@ impl OnlineProviderWorker {
                             Ok(mut result) => *result = Some(candidate),
                             Err(poisoned) => *poisoned.into_inner() = Some(candidate),
                         }
+                        #[cfg(test)]
+                        let _ = publish.send(());
                     }
                 }
             })
@@ -1178,6 +1192,8 @@ impl OnlineProviderWorker {
             pending,
             wake: Some(wake),
             results,
+            #[cfg(test)]
+            published,
             join: Some(join),
         })
     }
@@ -1193,6 +1209,13 @@ impl OnlineProviderWorker {
             Err(_) => return false,
         }
         !matches!(wake.try_send(()), Err(mpsc::TrySendError::Disconnected(_)))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wait_for_publication(&self) {
+        self.published
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .expect("provider did not publish a result within 100 ms");
     }
 
     pub fn try_recv(&self) -> Option<OnlineCandidate> {

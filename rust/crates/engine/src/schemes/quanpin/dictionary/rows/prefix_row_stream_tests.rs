@@ -174,7 +174,6 @@ fn complete_rows_preserve_database_weight_order_when_merging() {
 #[ignore = "手动配对计时，需在没有并行构建时运行"]
 fn complete_rows_skip_redundant_sort_paired_timing() {
     use std::hint::black_box;
-    use std::time::Instant;
 
     let fixture = Fixture::new();
     for index in 0..4 {
@@ -195,7 +194,7 @@ fn complete_rows_skip_redundant_sort_paired_timing() {
     for round in 0..7 {
         let mut elapsed = [0u128; 2];
         for side in if round % 2 == 0 { [0, 1] } else { [1, 0] } {
-            let started = Instant::now();
+            let started = test_clock::benchmark();
             for _ in 0..20_000 {
                 let rows = if side == 0 {
                     before.legacy_stream_query_series("nihao", "ni'hao", &cuts)

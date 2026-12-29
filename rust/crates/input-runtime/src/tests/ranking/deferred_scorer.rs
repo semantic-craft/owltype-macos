@@ -16,15 +16,16 @@ INSERT INTO tbl_1_s VALUES('shuo','s','朔',50);";
 
 const NINTH: &str = "它朔";
 
-/// 束搜索里的模型：只给 `NINTH` 和它的前缀高分；记下每一次被要求打分的文字，每次调用先睡 `delay`，好让一片的时限在测试里也会用完。
+/// 束搜索里的模型：只给 `NINTH` 和它的前缀高分；记下每一次被要求打分的文字，每次调用推进测试时钟 `delay`，好让一片的时限在测试里也会用完。
 struct Recording {
+    clock: test_clock::ManualClock,
     delay: Duration,
     scored: Mutex<Vec<String>>,
 }
 
 impl msime_engine::ordering::SentenceScorer for Recording {
     fn log_probabilities(&self, _context: &str, candidates: &[&str]) -> Vec<f32> {
-        std::thread::sleep(self.delay);
+        self.clock.advance(self.delay);
         self.scored
             .lock()
             .unwrap()
@@ -63,11 +64,14 @@ fn runtime(delay: Duration) -> (tempfile::TempDir, Runtime, Arc<Recording>) {
         .unwrap();
     let mut runtime = Runtime::new(msime_engine::host::Session::new(&options).unwrap(), 9).unwrap();
     runtime.focus(true).unwrap();
+    let clock = test_clock::ManualClock::default();
     let model = Arc::new(Recording {
+        clock: clock.clone(),
         delay,
         scored: Mutex::default(),
     });
-    runtime.set_deferred_scorer(Some(Box::new(Lends(model.clone()))));
+    runtime
+        .set_deferred_scorer_with_clock(Some(Box::new(Lends(model.clone()))), move || clock.now());
     (directory, runtime, model)
 }
 

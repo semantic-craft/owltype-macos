@@ -266,7 +266,7 @@ fn empty_projection_reads_keep_fifo_age_and_database_invalidation() {
 #[ignore = "完整入口配对计时，需使用普通分配器且没有并行构建"]
 fn empty_projection_paired_latency() {
     use std::hint::black_box;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     fn run(
         dictionary: &mut QuanpinDictionary,
@@ -323,7 +323,7 @@ fn empty_projection_paired_latency() {
                     run(&mut after, false, key, mode, total, cold, 4);
                     let mut batch = 1;
                     loop {
-                        let started = Instant::now();
+                        let started = test_clock::benchmark();
                         run(&mut before, true, key, mode, total, cold, batch);
                         if started.elapsed() >= Duration::from_millis(10) {
                             break;
@@ -334,7 +334,7 @@ fn empty_projection_paired_latency() {
                     for pair in 0..40 {
                         let mut elapsed = [Duration::ZERO; 2];
                         for arm in if pair % 2 == 0 { [0, 1] } else { [1, 0] } {
-                            let started = Instant::now();
+                            let started = test_clock::benchmark();
                             if arm == 0 {
                                 run(&mut before, true, key, mode, total, cold, batch);
                             } else {

@@ -96,7 +96,7 @@ fn finalize_large_beams_with_small_output_needs_no_temporary_allocations() {
 #[ignore = "手动运行 release 性能对照；不以机器相关耗时作为单测门禁"]
 fn benchmark_bounded_finalize_against_full_dedup() {
     use std::hint::black_box;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     fn measure(rows: &[Hypothesis], k: usize, optimized: bool) -> Duration {
         let mut search = Search::new(1, k);
@@ -105,7 +105,7 @@ fn benchmark_bounded_finalize_against_full_dedup() {
         for _ in 0..20_000 {
             search.best[1].clear();
             search.best[1].extend_from_slice(rows);
-            let start = Instant::now();
+            let start = test_clock::benchmark();
             if optimized {
                 search.finalize(1);
             } else {

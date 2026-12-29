@@ -426,7 +426,12 @@ mod tests {
     fn the_entries_source_is_withheld_until_the_journal_settles() {
         let directory = tempfile::tempdir().unwrap();
         let journal = directory.path().join("user.db");
-        let later = || SystemTime::now() + crate::user_dictionary::state::REVISION_SETTLE * 30;
+        let modified =
+            |path: &std::path::Path| std::fs::metadata(path).unwrap().modified().unwrap();
+        let settled_after = |path: &std::path::Path| {
+            modified(path) + crate::user_dictionary::state::REVISION_SETTLE * 30
+        };
+        let later = || settled_after(&journal);
 
         // 没有日志：没什么要落定的，戳是确定的。
         assert_eq!(
@@ -438,7 +443,7 @@ mod tests {
         );
 
         std::fs::write(&journal, b"first").unwrap();
-        assert_eq!(entries_source(&journal, true, SystemTime::now), None);
+        assert_eq!(entries_source(&journal, true, || modified(&journal)), None);
         let settled = entries_source(&journal, true, later).unwrap();
         assert_eq!(
             entries_source(&journal, true, later).as_deref(),
@@ -453,8 +458,10 @@ mod tests {
             Some(settled.as_str())
         );
 
-        std::fs::write(&wal, b"frame").unwrap();
-        assert_eq!(entries_source(&journal, true, SystemTime::now), None);
+        let wal = std::path::Path::new(&wal);
+        std::fs::write(wal, b"frame").unwrap();
+        let later = || settled_after(wal);
+        assert_eq!(entries_source(&journal, true, || modified(wal)), None);
         let written = entries_source(&journal, true, later).unwrap();
         assert_ne!(written, settled);
     }

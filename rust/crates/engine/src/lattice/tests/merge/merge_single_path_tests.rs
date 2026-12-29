@@ -293,7 +293,6 @@ fn complete_merge_matches_frozen_fields_capacity_and_allocation_delta() {
 #[ignore = "手动普通分配器 release 完整合并45形状配对"]
 fn complete_merge_paired_budget() {
     use std::hint::black_box;
-    use std::time::Instant;
     let rows = paths_dictionary(6);
     let keys = syllables("a'ba");
     let decode_options = LatticeOptions {
@@ -320,7 +319,7 @@ fn complete_merge_paired_budget() {
                     run(false, &candidates, &rows, &options)
                 );
                 let elapsed = |baseline, repeats| {
-                    let start = Instant::now();
+                    let start = test_clock::benchmark();
                     for _ in 0..repeats {
                         black_box(run(
                             baseline,

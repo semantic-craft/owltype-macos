@@ -251,7 +251,6 @@ fn concatenated_reference_matches_original_lower_bound() {
 #[ignore = "本地比较逐后缀拼接与查询内单缓冲的耗时"]
 fn continuing_query_timing_against_concatenated_reference() {
     use std::hint::black_box;
-    use std::time::Instant;
     for count in [16, 1024] {
         let readings: Vec<_> = (0..count)
             .map(|index| format!("かな{:04}", index % 64))
@@ -280,7 +279,7 @@ fn continuing_query_timing_against_concatenated_reference() {
             let mut borrowed = Vec::new();
             for round in 0..10 {
                 let mut measure = |reference: bool| {
-                    let start = Instant::now();
+                    let start = test_clock::benchmark();
                     for _ in 0..1000 {
                         if reference {
                             black_box(reference_query(

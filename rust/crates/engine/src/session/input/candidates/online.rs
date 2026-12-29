@@ -1,6 +1,9 @@
 //! Online (cloud and AI) queries and their answers (core-session.md §7.2, overlays.md §7.4-§7.5).
 
-pub(in crate::session) use super::request::OnlineRequestGuard;
+pub(in crate::session) use crate::session::input::request::OnlineRequestGuard;
+use crate::session::input::request::{
+    online_identity, online_identity_matches, raw_quanpin_ai_eligible, segments_match,
+};
 use std::borrow::Cow;
 
 use crate::local::command::TEXT_UTF16_LIMIT;
@@ -8,7 +11,7 @@ use crate::online_batch::{replace_online_candidate_batch, validate_online_candid
 use crate::pinyin::active_helpcode::detect_active_helpcode_length;
 use crate::pinyin::segment::{is_complete_pinyin_input, split_segments};
 use crate::pinyin::syllables::to_google_spelling;
-use crate::session::composition::resolve_shuangpin_composition_base;
+use crate::session::input::reading::resolve_shuangpin_composition_base;
 use crate::session::input::InputSession;
 use crate::shuangpin::query::{
     is_complete_input, normalize_input_with_delimiters, raw_length_for_effective_prefix,
@@ -32,28 +35,6 @@ struct OnlineAnswerState {
     ai_eligible: bool,
 }
 
-fn online_identity_matches(identity: &str, scheme: SchemeType, input: &str) -> bool {
-    let bytes = identity.as_bytes();
-    bytes.len() == input.len() + 2
-        && bytes[0] == b'0' + scheme as u8
-        && bytes[1] == b':'
-        && &bytes[2..] == input.as_bytes()
-}
-
-/// 不构造另一个 `Vec<String>`，直接比较提供者持有的分段和当前组字。返回值表示所有分段是否都是完整拼音。
-fn segments_match(segments: &[String], segmentation: &str) -> Option<bool> {
-    let mut complete = true;
-    let mut count = 0;
-    for (expected, actual) in segments.iter().zip(segmentation.split('\'')) {
-        if expected != actual {
-            return None;
-        }
-        complete &= is_complete_pinyin_input(actual);
-        count += 1;
-    }
-    (count == segments.len() && count == segmentation.split('\'').count()).then_some(complete)
-}
-
 impl<'a> Default for CloudQueryState<'a> {
     fn default() -> Self {
         Self {
@@ -62,25 +43,6 @@ impl<'a> Default for CloudQueryState<'a> {
             cache_key: Cow::Borrowed(""),
         }
     }
-}
-
-fn online_identity(scheme: SchemeType, input: &str) -> String {
-    let mut identity = String::with_capacity(2 + input.len());
-    identity.push(char::from(b'0' + scheme as u8));
-    identity.push(':');
-    identity.push_str(input);
-    identity
-}
-
-/// 全拼的本地切分不是 AI 的唯一合法路径；英文区间也可能落在不完整音节里。
-fn raw_quanpin_ai_eligible(scheme: SchemeType, input: &str) -> bool {
-    scheme == SchemeType::Quanpin
-        && !input.is_empty()
-        && input.len() <= 256
-        && input.bytes().any(|byte| byte.is_ascii_alphabetic())
-        && input
-            .bytes()
-            .all(|byte| byte.is_ascii_alphabetic() || byte == b'\'')
 }
 
 impl InputSession {

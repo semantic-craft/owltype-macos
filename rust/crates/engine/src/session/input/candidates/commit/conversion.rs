@@ -5,7 +5,7 @@
 use crate::diagnostics;
 use crate::lattice::decode::PinnedSpan;
 use crate::pinyin::segment::split_segments;
-use crate::session::composition::normalize_canonical_pinyin_for_word;
+use crate::session::input::reading::normalize_canonical_pinyin_for_word;
 use crate::session::input::InputSession;
 use crate::session::learning::MAX_LEARNED_SENTENCE_SYLLABLES;
 use crate::text::{count_han_chars, is_all_han};

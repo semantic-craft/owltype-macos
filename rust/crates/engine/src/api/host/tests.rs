@@ -386,7 +386,7 @@ fn a_replaced_clock_is_what_the_date_time_mode_reads() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = Session::new(&options(dir.path())).unwrap();
     session.set_clock(crate::Clock {
-        steady: Box::new(std::time::Instant::now),
+        steady: crate::Clock::default().steady,
         local: std::sync::Arc::new(|| crate::LocalDateTime {
             year: 2026,
             month: 1,

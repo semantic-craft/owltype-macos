@@ -1,6 +1,5 @@
 use super::*;
 use std::hint::black_box;
-use std::time::Instant;
 
 // 固定 8ef7f5a4d4 的完整切分与种子追加正文，仅改名、接收者和内部调用，移除注释。
 fn reference_split_paths(
@@ -242,7 +241,7 @@ fn elapsed(
     prior: &SyllablePrior,
     repeats: usize,
 ) -> f64 {
-    let start = Instant::now();
+    let start = test_clock::benchmark();
     for _ in 0..repeats {
         let mut paths = Vec::new();
         append(

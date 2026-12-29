@@ -333,7 +333,7 @@ fn time_batch(
     strategy: Strategy,
     iterations: usize,
 ) -> std::time::Duration {
-    let start = std::time::Instant::now();
+    let start = test_clock::benchmark();
     for _ in 0..iterations {
         drop(black_box(run_search(
             black_box(dictionary),
@@ -348,12 +348,12 @@ fn time_batch(
 #[test]
 #[ignore = "本地 release 生命周期与滚动生产的组合配对计时；不设置 CI 时间阈值"]
 fn benchmark_row_lifetime_paired_timings() {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     // 空计时区间仅量化读取开销；不把它从搜索耗时中扣除。
     let mut timer_samples = Vec::with_capacity(256);
     for _ in 0..256 {
-        let start = Instant::now();
+        let start = test_clock::benchmark();
         let elapsed = black_box(start.elapsed());
         timer_samples.push(elapsed.as_nanos() as f64);
     }

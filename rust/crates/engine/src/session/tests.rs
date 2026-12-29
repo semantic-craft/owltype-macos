@@ -17,7 +17,7 @@ mod shuangpin_mixed_initials;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rusqlite::Connection;
 
@@ -272,17 +272,17 @@ fn count(database: &Path, sql: &str) -> i64 {
 /// A steady clock tests move by hand, and a pinned wall clock.
 #[derive(Clone)]
 struct TestClock {
-    now: Arc<Mutex<Instant>>,
+    now: test_clock::ManualClock,
 }
 
 impl TestClock {
     fn install(session: &mut Session) -> Self {
         let clock = Self {
-            now: Arc::new(Mutex::new(Instant::now())),
+            now: test_clock::ManualClock::default(),
         };
         let steady = clock.now.clone();
         session.set_clock(Clock {
-            steady: Box::new(move || *steady.lock().expect("clock")),
+            steady: Box::new(move || steady.now()),
             local: Arc::new(|| LocalDateTime {
                 year: 2026,
                 month: 8,
@@ -297,7 +297,7 @@ impl TestClock {
     }
 
     fn advance(&self, by: Duration) {
-        *self.now.lock().expect("clock") += by;
+        self.now.advance(by);
     }
 }
 

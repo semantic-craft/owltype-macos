@@ -500,7 +500,7 @@ fn background_japanese_loading_never_blocks_multilingual_keystrokes() {
     let pause = JapaneseDictionary::pause_next_load(&model);
     let mut composer = DictionaryComposer::new(&fixture.paths, ALL);
     composer.warm_up_in_background();
-    pause.wait();
+    pause.wait_for_load();
     let (sender, receiver) = mpsc::channel();
     let worker = std::thread::spawn(move || {
         let chinese_english = composer.convert("hellonihao");
@@ -510,8 +510,8 @@ fn background_japanese_loading_never_blocks_multilingual_keystrokes() {
     });
     // 加载线程被屏障挂起；接收限时只负责发现阻塞，放行后总会归还工作线程。
     let early = receiver.recv_timeout(Duration::from_secs(1));
-    pause.wait();
-    let mut composer = worker.join().unwrap();
+    pause.resume();
+    let mut composer = test_clock::within(Duration::from_secs(5), move || worker.join().unwrap());
     let (chinese_english, pending_japanese) = early.expect("按键不得等待日文模型加载");
     assert_eq!(text(&chinese_english.unwrap()), "hello你好");
     assert!(pending_japanese.is_none_or(|conversion| conversion
@@ -546,18 +546,18 @@ fn simultaneous_japanese_mixing_never_waits_for_the_background_model() {
     let worker = std::thread::spawn(move || {
         let mut session = crate::Session::new(options).unwrap();
         ready_sender.send(()).unwrap();
-        go_receiver.recv().unwrap();
+        go_receiver.recv_timeout(Duration::from_secs(5)).unwrap();
         type_input(&mut session, "nihao");
         done_sender
             .send(session.snapshot().candidates[0].word.clone())
             .unwrap();
     });
-    ready_receiver.recv().unwrap();
-    pause.wait();
+    ready_receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+    pause.wait_for_load();
     go_sender.send(()).unwrap();
     let early = done_receiver.recv_timeout(Duration::from_secs(1));
-    pause.wait();
-    worker.join().unwrap();
+    pause.resume();
+    test_clock::within(Duration::from_secs(5), move || worker.join().unwrap());
     assert_eq!(
         early.expect("连续输入与日文混输并用不得等待模型加载"),
         "你好"

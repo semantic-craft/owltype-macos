@@ -635,7 +635,7 @@ fn two_hundred_warm_fuzzy_queries_stay_under_budget() {
         &dictionary.query("zongguo", "zong'guo", NONE, all),
         "中国"
     ));
-    let started = std::time::Instant::now();
+    let started = test_clock::benchmark();
     for _ in 0..200 {
         assert!(contains(
             &dictionary.query("zongguo", "zong'guo", NONE, all),

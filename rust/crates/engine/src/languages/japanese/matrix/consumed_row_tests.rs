@@ -267,7 +267,6 @@ fn unknown_unicode_peak_is_linear_after_consumed_rows_are_released() {
 #[ignore = "本地 release 组合查询含行释放、滚动行与边界、空读音前缀流式；不设置 CI 时间阈值"]
 fn benchmark_consumed_row_release() {
     use std::hint::black_box;
-    use std::time::Instant;
     for (dense, input, iterations) in [
         (false, "ka".to_owned(), 20_000),
         (false, "kiki".to_owned(), 20_000),
@@ -314,7 +313,7 @@ fn benchmark_consumed_row_release() {
             let mut timings = [Vec::new(), Vec::new()];
             for batch in 0..10 {
                 for index in if batch % 2 == 0 { [0, 1] } else { [1, 0] } {
-                    let start = Instant::now();
+                    let start = test_clock::benchmark();
                     for _ in 0..iterations {
                         black_box(if index == 0 {
                             retained_reference_search(

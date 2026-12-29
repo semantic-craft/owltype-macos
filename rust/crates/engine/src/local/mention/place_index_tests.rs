@@ -1,6 +1,6 @@
 use super::*;
 use std::hint::black_box;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 type Lookup =
     fn(&Places, &str, &[&str], usize) -> ([(&'static str, &'static str); RESULT_LIMIT], usize);
@@ -14,7 +14,7 @@ fn indexed_place_lookup_reduces_scan_cpu() {
     let mut old_samples = [Duration::ZERO; 7];
     let mut new_samples = [Duration::ZERO; 7];
     let measure = |lookup: Lookup| {
-        let start = Instant::now();
+        let start = test_clock::benchmark();
         for _ in 0..200 {
             for code in BENCH_CODES {
                 black_box(lookup(black_box(table), black_box(code), &[], RESULT_LIMIT));
@@ -76,7 +76,7 @@ fn indexed_lookup_reports_dense_and_early_exact_queries() {
         .chain([("bjs".to_owned(), 1), ("beijingshi".to_owned(), 1)])
     {
         let measure = |lookup: Lookup| {
-            let start = Instant::now();
+            let start = test_clock::benchmark();
             for _ in 0..2000 {
                 black_box(lookup(
                     black_box(table),

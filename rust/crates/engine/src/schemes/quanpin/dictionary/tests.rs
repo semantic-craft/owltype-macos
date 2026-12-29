@@ -1340,22 +1340,30 @@ fn long_row_cache_batch_lets_a_waiting_writer_commit() {
     let mut batch = dictionary.row_cache_batch();
 
     let database = fixture.database();
+    let (done, result) = std::sync::mpsc::channel();
     let writer = std::thread::spawn(move || {
         let connection = rusqlite::Connection::open(database).unwrap();
         // 和词典连接一样的忙等待上限。
         connection
             .busy_timeout(crate::dictionary::pinyin::BUSY_TIMEOUT)
             .unwrap();
-        connection.execute_batch("CREATE TABLE waiting_writer (x)")
+        let written = connection.execute_batch("CREATE TABLE waiting_writer (x)");
+        let _ = done.send(());
+        written
     });
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while !writer.is_finished() && Instant::now() < deadline {
-        std::thread::sleep(ROW_CACHE_BATCH_SPAN / 2);
-        // 每次真正计算查询前都会走这里。
-        batch.validate_row_caches();
+    let timer = test_clock::benchmark();
+    loop {
+        let remaining = timer.remaining(Duration::from_secs(2));
+        assert!(!remaining.is_zero(), "the batch held the read lock for 2 s");
+        match result.recv_timeout(remaining.min(ROW_CACHE_BATCH_SPAN / 2)) {
+            Ok(()) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => batch.validate_row_caches(),
+            Err(_) => panic!("writer failed before committing"),
+        }
     }
-    assert!(writer.is_finished(), "the batch held the read lock for 2 s");
-    assert!(writer.join().unwrap().is_ok());
+    test_clock::within(timer.remaining(Duration::from_secs(2)), move || {
+        assert!(writer.join().unwrap().is_ok());
+    });
     drop(batch);
 }
 

@@ -106,6 +106,7 @@ struct DeferredScorer {
 
 /// 一片停顿重解（[`Runtime::settle_deferred_scorer`]）里给束搜索打分的模型：到了这一片的时限就不再算，回一个空表。束搜索见分数个数不对就不给这一列加模型分、也不记备忘（`lattice::decode` 的 `BeamModel`），所以超时只让这一片的结果作废，打过的分都留着。
 struct BudgetedSentenceScorer {
+    now: Arc<dyn Fn() -> std::time::Instant + Send + Sync>,
     inner: Arc<dyn SentenceScorer>,
     deadline: std::sync::Mutex<Option<std::time::Instant>>,
     exhausted: std::sync::atomic::AtomicBool,

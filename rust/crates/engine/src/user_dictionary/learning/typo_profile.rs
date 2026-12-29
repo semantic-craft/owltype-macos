@@ -765,6 +765,13 @@ impl PersonalTypoProfile {
 
 #[cfg(test)]
 mod tests {
+    fn advance_modified(journal: &std::path::Path, seconds: u64) {
+        let file = std::fs::File::options().write(true).open(journal).unwrap();
+        let previous = file.metadata().unwrap().modified().unwrap();
+        file.set_modified(previous + std::time::Duration::from_secs(seconds))
+            .unwrap();
+    }
+
     use super::super::journal::test_support::{count, Dir};
     use super::*;
 
@@ -958,12 +965,7 @@ mod tests {
         let generation = profile.generation();
         record_autocorrect_suppression(&journal, "sahng").unwrap();
         // A one-row write may leave the size alone and land within the file system's time granularity, so the stamp is moved on purpose.
-        std::fs::File::options()
-            .write(true)
-            .open(&journal)
-            .unwrap()
-            .set_modified(SystemTime::now() + std::time::Duration::from_secs(2))
-            .unwrap();
+        advance_modified(&journal, 2);
         profile.refresh_if_changed();
         assert!(profile.suppressed("sahng"));
         assert!(profile.generation() > generation);
@@ -1235,12 +1237,7 @@ mod tests {
             .record_shuangpin_suppression(XIAOHE, "mwgfxi")
             .unwrap();
         let bump = || {
-            std::fs::File::options()
-                .write(true)
-                .open(&journal)
-                .unwrap()
-                .set_modified(SystemTime::now() + std::time::Duration::from_secs(2))
-                .unwrap();
+            advance_modified(&journal, 2);
         };
 
         Connection::open(&journal)
@@ -1386,12 +1383,7 @@ mod tests {
             ShuangpinTypoOutcome::Accepted,
         )
         .unwrap();
-        std::fs::File::options()
-            .write(true)
-            .open(&journal)
-            .unwrap()
-            .set_modified(SystemTime::now() + std::time::Duration::from_secs(4))
-            .unwrap();
+        advance_modified(&journal, 4);
         profile.refresh_if_changed();
         assert_eq!(profile.shuangpin_counts(XIAOHE, *b"hc", *b"hv").accepted, 1);
         assert!(profile.generation() > generation);

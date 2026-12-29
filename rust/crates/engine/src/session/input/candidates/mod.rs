@@ -6,7 +6,6 @@ pub(in crate::session) mod editing;
 pub(in crate::session) mod jianpin_slash;
 mod modes;
 pub(in crate::session) mod online;
-mod request;
 
 use std::borrow::Cow;
 
@@ -37,49 +36,8 @@ use crate::user_dictionary::positions::{
 use crate::user_dictionary::ranking::candidate_dictionary_key;
 use crate::user_dictionary::removal::delete_dictionary_candidate;
 
-fn english_position_context(input: &str) -> String {
-    let mut context = String::with_capacity("english:".len() + input.len());
-    context.push_str("english:");
-    context.extend(
-        input
-            .chars()
-            .map(|character| character.to_ascii_lowercase()),
-    );
-    context
-}
-
-fn plain_position_context(context: &str) -> String {
-    let mut plain = String::with_capacity(context.len());
-    plain.extend(context.chars().filter(|character| *character != '\''));
-    plain
-}
-
-pub(in crate::session) fn clone_candidate_rows(
-    source: &[WordItem],
-    destination: &mut Vec<WordItem>,
-) {
-    let common = source.len().min(destination.len());
-    for (target, item) in destination.iter_mut().take(common).zip(source.iter()) {
-        target.pinyin.clone_from(&item.pinyin);
-        target.canonical_pinyin.clone_from(&item.canonical_pinyin);
-        target.word.clone_from(&item.word);
-        target.weight = item.weight;
-        target.source = item.source;
-        target.scheme = item.scheme;
-        target.fixed_position = item.fixed_position;
-        target.fuzzy = item.fuzzy;
-        target.corrected_from.clone_from(&item.corrected_from);
-        target.sentence_association = item.sentence_association;
-        target.sentence_words.clone_from(&item.sentence_words);
-        target.touch_supported = item.touch_supported;
-        target.confident_correction = item.confident_correction;
-    }
-    if destination.len() > source.len() {
-        destination.truncate(source.len());
-    } else {
-        destination.extend(source[common..].iter().cloned());
-    }
-}
+pub(in crate::session) use super::rows::clone_candidate_rows;
+use super::rows::{english_position_context, plain_position_context, split_wubi_candidates};
 
 impl InputSession {
     /// The `R` preedit and rows follow the Japanese engine after every edit.
@@ -1098,19 +1056,6 @@ impl InputSession {
         let menu = self.local_mode_options.date_time_menu.then_some(keyword);
         insert_inline_date_time(items, anchor, kind, raw, || self.local_now(), menu);
     }
-}
-
-fn split_wubi_candidates(items: &mut Vec<WordItem>) -> Vec<WordItem> {
-    let mut wubi_count = 0;
-    for index in 0..items.len() {
-        if WordItem::is_wubi_native_candidate(&items[index]) {
-            if index != wubi_count {
-                items[wubi_count..=index].rotate_right(1);
-            }
-            wubi_count += 1;
-        }
-    }
-    items.split_off(wubi_count)
 }
 
 #[cfg(test)]

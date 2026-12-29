@@ -1,6 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
 use rusqlite::Connection;
 
@@ -171,7 +169,7 @@ fn joined_words_allocates_only_result_bytes() {
 
 #[test]
 fn english_context_key_allocates_only_result_bytes() {
-    let key = english_context_key("HeLLo");
+    let key = english_position_context("HeLLo");
     assert_eq!(key, "english:hello");
     assert_eq!(key.capacity(), key.len());
 }
@@ -583,11 +581,11 @@ const PC: [(&str, &str, i64); 6] = [
 #[test]
 fn picks_record_their_context_and_breaks_reset_it() {
     let fixture = Fixture::new(&PC, &[]);
-    let now = Arc::new(Mutex::new(Instant::now()));
-    let clock_now = Arc::clone(&now);
+    let now = test_clock::ManualClock::default();
+    let clock_now = now.clone();
     let mut session = fixture.session(|_| {});
     session.set_clock(Clock {
-        steady: Box::new(move || *clock_now.lock().unwrap()),
+        steady: Box::new(move || clock_now.now()),
         ..Clock::default()
     });
     type_text(&mut session, "ni");
@@ -619,7 +617,7 @@ fn picks_record_their_context_and_breaks_reset_it() {
     );
 
     // A pause longer than the chain window starts one too.
-    *now.lock().unwrap() += Duration::from_secs(30);
+    now.advance(Duration::from_secs(30));
     type_text(&mut session, "ni");
     select_word(&mut session, "乙");
     assert_eq!(
@@ -700,16 +698,16 @@ fn a_pair_picked_three_times_becomes_a_word() {
 #[test]
 fn picks_after_a_long_pause_are_not_a_pair() {
     let fixture = Fixture::new(&PP, &[]);
-    let now = Arc::new(Mutex::new(Instant::now()));
-    let clock_now = Arc::clone(&now);
+    let now = test_clock::ManualClock::default();
+    let clock_now = now.clone();
     let mut session = fixture.session(|_| {});
     session.set_clock(Clock {
-        steady: Box::new(move || *clock_now.lock().unwrap()),
+        steady: Box::new(move || clock_now.now()),
         ..Clock::default()
     });
     type_text(&mut session, "shan");
     select_word(&mut session, "山");
-    *now.lock().unwrap() += Duration::from_secs(PICK_PAIR_MAX_GAP_SECONDS + 1);
+    now.advance(Duration::from_secs(PICK_PAIR_MAX_GAP_SECONDS + 1));
     type_text(&mut session, "shui");
     select_word(&mut session, "水");
     assert_eq!(

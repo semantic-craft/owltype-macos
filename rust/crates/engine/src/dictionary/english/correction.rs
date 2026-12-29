@@ -1186,13 +1186,13 @@ mod tests {
             for _ in 0..ROUNDS {
                 // 冷启动：新词库对象，没有任何缓存。
                 let dictionary = EnglishDictionary::open(path, None, None);
-                let started = std::time::Instant::now();
+                let started = test_clock::benchmark();
                 actual = dictionary.correct_mobile_english(input);
                 cold = cold.min(started.elapsed().as_secs_f64() * 1e3);
                 // 逐键输入：同一对象依次查询每个前缀，与手机每按一键查询一次相同。
                 let dictionary = EnglishDictionary::open(path, None, None);
                 for end in 1..=input.len() {
-                    let started = std::time::Instant::now();
+                    let started = test_clock::benchmark();
                     let result = dictionary.correct_mobile_english(&input[..end]);
                     typed[end - 1] = typed[end - 1].min(started.elapsed().as_secs_f64() * 1e3);
                     if end == input.len() {

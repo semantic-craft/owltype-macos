@@ -141,7 +141,6 @@ fn bounded_columns_preserve_legacy_decode() {
 #[ignore = "同机 release 配对计时，普通 CI 不依赖共享机器速度"]
 fn column_capacity_release_comparison() {
     use std::hint::black_box;
-    use std::time::Instant;
     let directory = tempfile::tempdir().unwrap();
     let table = Arc::new(pair_table(
         directory.path(),
@@ -176,7 +175,7 @@ fn column_capacity_release_comparison() {
             for pair in 0..40 {
                 let mut elapsed = [0.0; 2];
                 for arm in if pair % 2 == 0 { [0, 1] } else { [1, 0] } {
-                    let started = Instant::now();
+                    let started = test_clock::benchmark();
                     for _ in 0..repeats {
                         if arm == 0 {
                             black_box(legacy::decode_graph(

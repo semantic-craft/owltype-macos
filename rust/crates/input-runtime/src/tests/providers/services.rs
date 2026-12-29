@@ -362,30 +362,6 @@ fn translation_provider_rejects_controls_at_the_socket_boundary() {
     let request_socket = directory.path().join("translation-request.sock");
     let listener = UnixListener::bind(&request_socket).unwrap();
     listener.set_nonblocking(true).unwrap();
-    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let accepted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let server_done = done.clone();
-    let server_accepted = accepted.clone();
-    let server = std::thread::spawn(move || loop {
-        match listener.accept() {
-            Ok((mut stream, _)) => {
-                server_accepted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                std::io::Write::write_all(
-                    &mut stream,
-                    br#"{"translations":[{"text":"safe","translation":"safe"}]}"#,
-                )
-                .unwrap();
-                std::io::Write::write_all(&mut stream, b"\n").unwrap();
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                if server_done.load(std::sync::atomic::Ordering::Relaxed) {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            Err(error) => panic!("translation fixture failed: {error}"),
-        }
-    });
     let provider = UnixSocketProvider::new(&request_socket);
     for codepoint in (0..=0x1f).chain(0x7f..=0x9f) {
         let control = char::from_u32(codepoint).unwrap();
@@ -402,10 +378,12 @@ fn translation_provider_rejects_controls_at_the_socket_boundary() {
                 ai_assistant: None,
             })
             .is_none());
+        // No rejected request may even enter the listener's backlog.
+        assert!(matches!(
+            listener.accept(),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+        ));
     }
-    done.store(true, std::sync::atomic::Ordering::Relaxed);
-    server.join().unwrap();
-    assert_eq!(accepted.load(std::sync::atomic::Ordering::Relaxed), 0);
 
     let response_socket = directory.path().join("translation-response.sock");
     let listener = UnixListener::bind(&response_socket).unwrap();
@@ -454,7 +432,7 @@ fn translation_provider_rejects_controls_at_the_socket_boundary() {
             translation: "translated".into(),
         }]
     );
-    server.join().unwrap();
+    test_clock::within(Duration::from_secs(2), move || server.join().unwrap());
 }
 
 #[test]
@@ -1036,15 +1014,8 @@ fn online_provider_worker_is_bounded_and_filters_invalid_results() {
     })
     .unwrap();
     assert!(worker.submit(query.clone()));
-    let mut result = None;
-    for _ in 0..100 {
-        result = worker.try_recv();
-        if result.is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    let result = result.expect("provider result");
+    worker.wait_for_publication();
+    let result = worker.try_recv().expect("provider result");
     assert_eq!(result.query, query);
     assert_eq!(result.text, "你好");
     assert_eq!(result.source, 0);
@@ -1078,20 +1049,10 @@ fn online_provider_worker_keeps_only_the_latest_completed_result() {
         ai_cache_only: false,
     };
     assert!(worker.submit(query("first")));
-    for _ in 0..100 {
-        if calls.load(Ordering::SeqCst) >= 1 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    worker.wait_for_publication();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(worker.submit(query("second")));
-    for _ in 0..100 {
-        if calls.load(Ordering::SeqCst) >= 2 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    worker.wait_for_publication();
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert_eq!(
         worker.try_recv().map(|result| result.text),
@@ -1137,7 +1098,10 @@ fn online_provider_worker_debounces_from_the_latest_submission() {
     assert!(worker.submit(query("first")));
     // Submit 700 ms into a 1000 ms window. An old fixed deadline fires about
     // 300 ms later; a quiet-period debounce waits another full 1000 ms.
-    std::thread::sleep(Duration::from_millis(700));
+    assert!(matches!(
+        called_rx.recv_timeout(Duration::from_millis(700)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    ));
     assert!(worker.submit(query("second")));
     assert!(matches!(
         called_rx.recv_timeout(Duration::from_millis(600)),

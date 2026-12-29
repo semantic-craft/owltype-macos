@@ -217,7 +217,6 @@ fn matrix_pending_key_output_and_allocation_match_current_baseline() {
 #[ignore = "本地 release 与固定历史矩阵对照；包含精确、继续补全流式及滚动行与边界，不设置 CI 时间阈值"]
 fn benchmark_matrix_pending_queries() {
     use std::hint::black_box;
-    use std::time::Instant;
     let dictionary = JapaneseDictionary::from_bytes(
         test_model::bytes(
             &[
@@ -238,7 +237,7 @@ fn benchmark_matrix_pending_queries() {
         let mut new_batches = Vec::new();
         for batch in 0..10 {
             let mut old = || {
-                let start = Instant::now();
+                let start = test_clock::benchmark();
                 for _ in 0..1000 {
                     black_box(reference_current_search(
                         &dictionary,
@@ -249,7 +248,7 @@ fn benchmark_matrix_pending_queries() {
                 old_batches.push(start.elapsed());
             };
             let mut new = || {
-                let start = Instant::now();
+                let start = test_clock::benchmark();
                 for _ in 0..1000 {
                     black_box(search_converted(&dictionary, black_box(&conversion), 12));
                 }

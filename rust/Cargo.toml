@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/test-clock",
     "crates/path-trust",
     "crates/chinese-ime-lm",
     "crates/engine",

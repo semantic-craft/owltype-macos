@@ -30,9 +30,13 @@ pub struct SettledRerankRequest {
 }
 
 impl DeferredScorer {
-    fn new(scorer: Box<dyn CandidateScorer>) -> Self {
+    fn new(
+        scorer: Box<dyn CandidateScorer>,
+        now: impl Fn() -> std::time::Instant + Send + Sync + 'static,
+    ) -> Self {
         let budgeted = scorer.sentence_scorer().map(|inner| {
             Arc::new(BudgetedSentenceScorer {
+                now: Arc::new(now),
                 inner,
                 deadline: std::sync::Mutex::new(None),
                 exhausted: std::sync::atomic::AtomicBool::new(false),
@@ -49,8 +53,7 @@ impl BudgetedSentenceScorer {
         *self
             .deadline
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            std::time::Instant::now().checked_add(slice);
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = (self.now)().checked_add(slice);
         self.exhausted
             .store(false, std::sync::atomic::Ordering::Relaxed);
         self.scored_once
@@ -89,7 +92,7 @@ impl SentenceScorer for BudgetedSentenceScorer {
         let scored_once = self
             .scored_once
             .swap(true, std::sync::atomic::Ordering::Relaxed);
-        if scored_once && deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
+        if scored_once && deadline.is_some_and(|deadline| (self.now)() >= deadline) {
             self.exhausted
                 .store(true, std::sync::atomic::Ordering::Relaxed);
             return Vec::new();
@@ -263,11 +266,19 @@ impl<E: InputEngine> Runtime<E> {
     ///
     /// 逐键打分器每按一个键都要跑，还替引擎的束搜索给整句前缀打分（[`CandidateScorer::sentence_scorer`]），所以它决定的不只是顺序，还有哪些整句进得了候选。跑不进逐键预算的设备上（2026-11-04 华为畅享 90 Plus 上 6x256 整键 p95 19.5 ms，预算 10 ms），按键上不挂它，引擎照没有模型时那样解码；宿主停顿后调 [`Self::settle_deferred_scorer`]，它才挂上去、带着它把当前组字重解一遍。只在停顿时给候选换序（落定重排）不够：typing-chat-v1 整句打，换序只有 77.4%，重解与逐键一样是 85.2%。
     pub fn set_deferred_scorer(&mut self, scorer: Option<Box<dyn CandidateScorer>>) {
+        self.set_deferred_scorer_with_clock(scorer, std::time::Instant::now);
+    }
+
+    pub(crate) fn set_deferred_scorer_with_clock(
+        &mut self,
+        scorer: Option<Box<dyn CandidateScorer>>,
+        now: impl Fn() -> std::time::Instant + Send + Sync + 'static,
+    ) {
         if self.reranker.is_some() {
             self.mount_keystroke_scorer(None);
         }
         self.deferred_mounted = None;
-        self.deferred_scorer = scorer.map(DeferredScorer::new);
+        self.deferred_scorer = scorer.map(|scorer| DeferredScorer::new(scorer, now));
         // 联想候选池跟着给联想排序的打分器走，延后的那一个也算（`orders_prediction`）。
         self.engine.set_prediction_pool(self.orders_prediction());
     }

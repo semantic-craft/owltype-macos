@@ -190,7 +190,7 @@ fn elapsed(
     cold: bool,
     repeats: usize,
 ) -> f64 {
-    let start = std::time::Instant::now();
+    let start = test_clock::benchmark();
     for _ in 0..repeats {
         if cold {
             run.terminal.take();

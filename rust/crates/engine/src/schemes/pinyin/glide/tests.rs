@@ -227,7 +227,7 @@ fn unusable_input_decodes_to_nothing() {
 fn a_very_long_stroke_is_bounded() {
     let word = "zhonghuarenmingongheguowansui";
     let points = stroke(word, 0.0, &[]);
-    let started = std::time::Instant::now();
+    let started = test_clock::benchmark();
     let hypotheses = decode_glide(&keyboard(), &points, 8);
     let elapsed = started.elapsed();
     assert!(!hypotheses.is_empty());

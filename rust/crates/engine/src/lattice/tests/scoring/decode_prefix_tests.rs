@@ -191,7 +191,7 @@ fn prefix_decode_keeps_complete_paths_and_allocation_requests() {
 // 隔离后的测试函数入口不同于最初两轮生产候选计时，结果必须另行记录。
 fn bigram_prefix_release_comparison() {
     use super::capacity_tests::graph;
-    use std::{hint::black_box, time::Instant};
+    use std::hint::black_box;
     let directory = tempfile::tempdir().unwrap();
     let table = Arc::new(pair_table(
         directory.path(),
@@ -236,7 +236,7 @@ fn bigram_prefix_release_comparison() {
                 ..options.clone()
             };
             let run = |arm, repeats| {
-                let start = Instant::now();
+                let start = test_clock::benchmark();
                 for _ in 0..repeats {
                     if arm == 0 {
                         black_box(legacy::decode_graph(

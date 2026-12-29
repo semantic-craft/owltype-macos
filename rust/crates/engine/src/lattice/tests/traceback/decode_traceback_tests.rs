@@ -125,7 +125,6 @@ fn derived_typo_counts_preserve_legacy_decode() {
 #[ignore = "否决方案的同机 release 配对计时，普通 CI 不依赖共享机器速度"]
 fn traceback_typo_count_rejected_release_comparison() {
     use std::hint::black_box;
-    use std::time::Instant;
     let directory = tempfile::tempdir().unwrap();
     let table = Arc::new(pair_table(
         directory.path(),
@@ -156,7 +155,7 @@ fn traceback_typo_count_rejected_release_comparison() {
                 &legacy::decode_graph(&graph, &old_options, None),
             );
             let run = |arm: usize, repeats: usize| {
-                let started = Instant::now();
+                let started = test_clock::benchmark();
                 for _ in 0..repeats {
                     if arm == 0 {
                         black_box(legacy::decode_graph(

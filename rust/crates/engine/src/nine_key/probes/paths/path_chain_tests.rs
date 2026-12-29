@@ -1,6 +1,5 @@
 use super::*;
 use std::hint::black_box;
-use std::time::Instant;
 
 // 固定 465204211a 的完整切分正文，只更换接收者、移除注释。
 #[inline(never)]
@@ -196,7 +195,7 @@ fn elapsed(
     prior: &SyllablePrior,
     repeats: usize,
 ) -> f64 {
-    let start = Instant::now();
+    let start = test_clock::benchmark();
     for _ in 0..repeats {
         // 两臂都包括完整路径构造、排序、逐偏移截断、最终物化和结果析构。
         black_box(rank(
@@ -298,7 +297,7 @@ fn evaluation_prefixes_complete_split_paths_paired_budget() {
             .collect();
     assert_eq!(inputs.len(), 1791);
     let elapsed_batch = |split: SplitPaths, prior: &SyllablePrior, repeats: usize| {
-        let start = Instant::now();
+        let start = test_clock::benchmark();
         for _ in 0..repeats {
             for digits in &inputs {
                 // 全部实际按键前缀均计入，包含最终结果的析构。

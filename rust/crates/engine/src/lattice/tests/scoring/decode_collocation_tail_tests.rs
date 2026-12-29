@@ -254,7 +254,7 @@ fn old_decode(graph: &Graph, options: &LatticeOptions<'_>) -> Vec<SentencePath> 
 fn collocation_tail_complete_decode_pairs() {
     use crate::lattice::octagram::{encode, GramConfig, GramDb};
     use std::hint::black_box;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     assert!(std::env::var_os("MSIME_TAIL_SYSTEM_ALLOCATOR").is_some());
     assert!(!cfg!(debug_assertions), "必须以 release 运行");
@@ -289,7 +289,7 @@ fn collocation_tail_complete_decode_pairs() {
                     &current_decode(&graph, &options),
                 );
                 let batch = |old: bool, repeats: usize| {
-                    let start = Instant::now();
+                    let start = test_clock::benchmark();
                     for _ in 0..repeats {
                         black_box(if old {
                             old_decode(black_box(&graph), black_box(&options))

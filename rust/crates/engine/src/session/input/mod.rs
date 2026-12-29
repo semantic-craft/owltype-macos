@@ -3,6 +3,9 @@
 pub(in crate::session) mod candidates;
 pub(in crate::session) mod cantonese_learning;
 pub(in crate::session) mod helpcode_entry;
+mod reading;
+mod request;
+mod rows;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -386,9 +389,6 @@ impl InputSession {
         // session.cpp:15-29.
         session.shuangpin_preedit_uses_raw = options.shuangpin_preedit_uses_raw;
         session.set_autocorrect_types(options.autocorrect_types);
-        session
-            .engine
-            .set_fuzzy_pinyin_options(options.fuzzy_pinyin);
         session.set_quanpin_helpcode_enabled(options.helpcode);
         session.set_shuangpin_helpcode_enabled(options.helpcode);
         session.set_shuangpin_helpcode_modes(options.shuangpin_helpcode_modes);
@@ -441,12 +441,11 @@ impl InputSession {
         session.punctuation.set_marks(options.punctuation_marks);
         session.punctuation_lock = options.punctuation_lock;
         session.learning_enabled = options.learning;
-        session
-            .engine
-            .set_sentence_alternatives(options.sentence_alternatives);
-        session
-            .engine
-            .set_sentence_association(options.sentence_association.clone());
+        session.engine.configure_decoding(
+            options.fuzzy_pinyin,
+            options.sentence_alternatives,
+            options.sentence_association.clone(),
+        );
         session.sync_quanpin_options();
         session
             .engine

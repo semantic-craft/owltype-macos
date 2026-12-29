@@ -1,6 +1,5 @@
 use super::*;
 use std::hint::black_box;
-use std::time::Instant;
 
 // 固定 1e12fd8466 的完整排名正文；共用未改动的键、去重、交错和个人调频函数。
 #[inline(never)]
@@ -224,7 +223,7 @@ fn short_ranking_keeps_the_existing_allocation_budget() {
 type Rank = fn(&mut Vec<WordItem>, bool, bool, Option<&InitialsBoost>, KeyGrid);
 
 fn elapsed(rank: Rank, input: &[WordItem], repeats: usize) -> f64 {
-    let start = Instant::now();
+    let start = test_clock::benchmark();
     for _ in 0..repeats {
         // 两臂均包含输入复制、完整排名与结果析构，计时不只覆盖局部排序。
         let mut rows = black_box(input).to_vec();
