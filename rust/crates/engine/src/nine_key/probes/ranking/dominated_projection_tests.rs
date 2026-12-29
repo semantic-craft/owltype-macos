@@ -24,7 +24,7 @@ impl NineKeySession {
         }
         self.lock_undo.resize_with(self.locked.len(), || None);
         let grid = self.grid;
-        let table = grid.spelling_table();
+        let table = crate::nine_key::decoding::spelling_table(grid);
         let locked_length = self.locked_length();
         let remaining = remaining_digits(&self.digits, locked_length);
         let unlocked_digit_count = remaining.len();
@@ -42,9 +42,7 @@ impl NineKeySession {
         let alternatives = if remaining.is_empty() {
             vec![Vec::new()]
         } else {
-            let prior = self
-                .prior
-                .get_or_insert_with(|| SyllablePrior::shipped(table));
+            let prior = self.prior.get_or_insert_with(|| table.shipped_prior());
             syllables =
                 table.spellings_for(remaining, locked_length, splits.first().copied(), prior);
             syllables.retain(|syllable| starts_right(syllable));

@@ -16,27 +16,42 @@ pub(super) const SEED_TAIL_LIMIT: usize = 3;
 /// 音节频度表：每个音节在词库里出现的总权重，由 `msime-dict-build syllable-frequency` 从 msime-pinyin.db 生成，见 `SyllablePrior`。
 pub(super) const SYLLABLE_FREQUENCY: &str = include_str!("syllable_frequency.tsv");
 
-impl KeyGrid {
-    /// 这种键盘的拼写表，每种键盘（九键双拼是每张表）在进程里建一次。
-    pub(super) fn spelling_table(self) -> &'static SpellingTable {
-        match self {
-            Self::NineKey => {
-                static TABLE: OnceLock<SpellingTable> = OnceLock::new();
-                TABLE.get_or_init(|| SpellingTable::build(self, intact_pinyin_list()))
-            }
-            Self::FourteenKey => {
-                static TABLE: OnceLock<SpellingTable> = OnceLock::new();
-                TABLE.get_or_init(|| SpellingTable::build(self, intact_pinyin_list()))
-            }
-            Self::EighteenKey => {
-                static TABLE: OnceLock<SpellingTable> = OnceLock::new();
-                TABLE.get_or_init(|| SpellingTable::build(self, intact_pinyin_list()))
-            }
-            Self::NineKeyShuangpin(table)
-            | Self::FourteenKeyShuangpin(table)
-            | Self::EighteenKeyShuangpin(table) => table
-                .spelling
-                .get_or_init(|| SpellingTable::build_shuangpin(self, table)),
+/// 这种键盘的拼写表，每种键盘（九键双拼是每张表）在进程里建一次。
+pub(super) fn spelling_table(grid: KeyGrid) -> &'static SpellingTable {
+    match grid {
+        KeyGrid::NineKey => {
+            static TABLE: OnceLock<SpellingTable> = OnceLock::new();
+            TABLE.get_or_init(|| SpellingTable::build(grid, intact_pinyin_list()))
+        }
+        KeyGrid::FourteenKey => {
+            static TABLE: OnceLock<SpellingTable> = OnceLock::new();
+            TABLE.get_or_init(|| SpellingTable::build(grid, intact_pinyin_list()))
+        }
+        KeyGrid::EighteenKey => {
+            static TABLE: OnceLock<SpellingTable> = OnceLock::new();
+            TABLE.get_or_init(|| SpellingTable::build(grid, intact_pinyin_list()))
+        }
+        KeyGrid::NineKeyShuangpin(table)
+        | KeyGrid::FourteenKeyShuangpin(table)
+        | KeyGrid::EighteenKeyShuangpin(table) => {
+            // Custom layouts are interned for the process lifetime. Hold the registry
+            // lock only to obtain a per-layout slot, never during table construction.
+            type Slot = &'static OnceLock<SpellingTable>;
+            static CUSTOM: std::sync::Mutex<Vec<(KeyGrid, Slot)>> =
+                std::sync::Mutex::new(Vec::new());
+            let slot = {
+                let mut slots = CUSTOM
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some((_, slot)) = slots.iter().find(|(key, _)| *key == grid) {
+                    *slot
+                } else {
+                    let slot: Slot = Box::leak(Box::new(OnceLock::new()));
+                    slots.push((grid, slot));
+                    slot
+                }
+            };
+            slot.get_or_init(|| SpellingTable::build_shuangpin(grid, table))
         }
     }
 }
@@ -264,6 +279,10 @@ impl<'a> SpellingPath<'a> {
 }
 
 impl SpellingTable {
+    pub(super) fn shipped_prior(&self) -> SyllablePrior<'_> {
+        SyllablePrior::from_weights(&self.syllables, shipped_syllable_frequency())
+    }
+
     pub(super) fn build(grid: KeyGrid, syllables: &[&str]) -> Self {
         let prefix_capacity = syllables.iter().map(|syllable| syllable.len()).sum();
         let intact: HashSet<&str> = syllables.iter().copied().collect();
@@ -605,11 +624,6 @@ pub(super) struct SyllablePrior<'a> {
 }
 
 impl<'a> SyllablePrior<'a> {
-    /// 按内嵌的音节频度表给 `table` 的音节估频度。
-    pub(super) fn shipped(table: &'a SpellingTable) -> SyllablePrior<'a> {
-        Self::from_weights(&table.syllables, shipped_syllable_frequency())
-    }
-
     pub(super) fn from_weights(
         syllables: &'a [(String, String)],
         weights: &HashMap<String, i64>,

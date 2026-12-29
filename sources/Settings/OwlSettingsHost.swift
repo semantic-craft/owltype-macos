@@ -1,12 +1,6 @@
 import Foundation
 import Observation
 
-/// One installed input schema shown in the settings UI.
-struct SchemaItem: Identifiable, Sendable, Equatable {
-  let id: String
-  let name: String
-}
-
 /// Sidebar pages of the NSSplitView settings window.
 enum OwlSettingsPage: String, CaseIterable, Identifiable, Sendable {
   case keyboard

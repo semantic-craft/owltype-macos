@@ -170,7 +170,7 @@ fn cases() -> Vec<(&'static str, Vec<String>)> {
 #[test]
 fn seeded_tail_preserves_frozen_output_and_allocation_budget() {
     for grid in grids() {
-        let table = grid.spelling_table();
+        let table = crate::nine_key::decoding::spelling_table(grid);
         for weighted in [false, true] {
             let prior = prior(table, weighted);
             for (reading, seeds) in cases() {
@@ -199,7 +199,7 @@ fn seeded_tail_preserves_frozen_output_and_allocation_budget() {
 #[test]
 fn seeded_tail_does_not_materialize_discarded_paths() {
     let grid = KeyGrid::NineKey;
-    let table = grid.spelling_table();
+    let table = crate::nine_key::decoding::spelling_table(grid);
     let prior = SyllablePrior::default();
     let digits = grid.encode("wo'jin'tian'qu'shang'ban");
     let seeds = vec!["wo'jin'tian".into()];
@@ -263,7 +263,7 @@ fn seeded_tail_paired_budget() {
     let mut failures = Vec::new();
     println!("grid weighted shape pair old_seconds new_seconds ratio");
     for grid in grids() {
-        let table = grid.spelling_table();
+        let table = crate::nine_key::decoding::spelling_table(grid);
         for weighted in [false, true] {
             let prior = prior(table, weighted);
             for (shape, (reading, seeds)) in cases().into_iter().enumerate() {
@@ -336,7 +336,7 @@ fn seeded_tail_paired_budget() {
 #[test]
 fn final_limit_keeps_full_search_order_and_independent_paths() {
     for grid in grids() {
-        let table = grid.spelling_table();
+        let table = crate::nine_key::decoding::spelling_table(grid);
         for weighted in [false, true] {
             let prior = prior(table, weighted);
             let mut inputs: Vec<_> = [

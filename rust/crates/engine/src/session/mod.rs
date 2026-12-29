@@ -3,25 +3,10 @@
 //! The setters the product only sets at construction (`switch_scheme`, `set_helpcode_schema`, `set_helpcode_enabled`, `set_wubi_mixed_pinyin`, `set_personal_context_enabled`) and `candidate_key` stay public because the golden scenarios drive them. Learning undo (`set_learning_undo_enabled`, `forget_recent_commits`) is dropped.
 
 mod candidate_answers;
-mod candidates;
-mod cantonese_learning;
-mod caret_edit;
 mod chain;
-mod clock;
-mod commit;
-mod component_filter;
-mod composition;
-mod conversion;
-mod editing;
 mod glide;
 mod grid_helpcode;
-mod helpcode_entry;
 mod input;
-mod jianpin_slash;
-mod learning;
-mod literal;
-mod online;
-pub mod options;
 mod plugin_commands;
 mod prediction;
 mod quick_phrase_entry;
@@ -48,8 +33,12 @@ use crate::user_dictionary::journal::{release_thread_journal, JournalUse};
 use crate::user_dictionary::ngram_store::{flush_journal, note_settled};
 
 use crate::types::FirstPageRows;
-pub use clock::{Clock, LocalClock};
-use input::InputSession;
+pub use clock::Clock;
+use crate::session_api::{clock, options};
+use input::candidates::commit::{self, caret_edit, conversion, learning};
+use input::candidates::editing::{self, composition};
+use input::candidates::online;
+use input::{cantonese_learning, InputSession};
 pub use options::{HelpcodeTrigger, SessionOptions, SessionSnapshot};
 
 pub struct Session {
@@ -87,34 +76,7 @@ impl Session {
         options.paths.validate()?;
         crate::user_dictionary::generation::check_read_only_layout(&options.paths)?;
         let input = InputSession::new(&options)?;
-        let mut nine_key = NineKeySession::new(
-            &options.paths,
-            options.learning,
-            options.frequency,
-            options.fuzzy_pinyin,
-            options.english,
-            options.enabled_schemes.contains(SchemeType::Quanpin),
-            options.single_character_only,
-        );
-        nine_key.set_stroke_dictionary(options.stroke_dictionary.clone());
-        nine_key.set_precise_nine_key(options.precise_nine_key);
-        nine_key.set_mixed_expressive(options.expressive);
-        nine_key.set_mixed_candidates_enabled(options.mixed_candidates);
-        nine_key.set_inline_date_time(
-            options
-                .local_modes
-                .date_time_inline
-                .then(|| Arc::clone(&input.clock.local)),
-        );
-        // 九键的整句与 26 键遵守同一组句子联想设置（#6059）。
-        nine_key.set_sentence_options(
-            options.sentence_association.clone(),
-            options.sentence_alternatives,
-        );
-        nine_key.set_first_page_rows(FirstPageRows::new(options.first_page_rows));
-        nine_key.set_rescoring_context(&options.rescoring_context);
-        // 九键选中的词记进同一个个人上下文模型，开关与 26 键相同（#6185）。
-        nine_key.set_personal_context_enabled(options.personal_context);
+        let nine_key = NineKeySession::from_options(&options, &input.clock.local);
         let journal = options.paths.user(crate::assets::USER_JOURNAL);
         Ok(Session {
             input,
@@ -159,10 +121,7 @@ impl Session {
 
     /// Replace the steady and local clocks, so tests can cross the 3 s / 8 s / 10 s personal-learning windows and the date/time mode can be pinned.
     pub fn set_clock(&mut self, clock: Clock) {
-        if self.input.local_mode_options.date_time_inline {
-            self.nine_key
-                .set_inline_date_time(Some(Arc::clone(&clock.local)));
-        }
+        self.nine_key.use_local_clock(&clock.local);
         self.input.clock = clock;
     }
 
@@ -391,7 +350,7 @@ impl Session {
     fn dispatch_command(&mut self, command: Command) -> KeyResult {
         self.candidates_may_change();
         self.input.pending_touch = None;
-        if !self.prediction.rows.is_empty() {
+        if self.prediction.is_visible() {
             self.prediction.clear();
             return if command == Command::Cancel {
                 KeyResult::handled()
@@ -510,7 +469,7 @@ impl Session {
     pub fn select(&mut self, index: usize) -> KeyResult {
         self.candidates_may_change();
         self.input.pending_touch = None;
-        if !self.prediction.rows.is_empty() {
+        if self.prediction.is_visible() {
             let Some((row, word, pinyin)) = self.prediction.selected(index) else {
                 return KeyResult::unhandled();
             };
@@ -538,7 +497,7 @@ impl Session {
     pub fn select_edge(&mut self, index: usize, edge: CandidateEdge) -> KeyResult {
         self.candidates_may_change();
         self.input.pending_touch = None;
-        if !self.prediction.rows.is_empty() {
+        if self.prediction.is_visible() {
             return KeyResult::unhandled();
         }
         if self.nine_key.active() {
@@ -551,7 +510,7 @@ impl Session {
     pub fn pin(&mut self, index: usize) -> KeyResult {
         self.candidates_may_change();
         self.input.pending_touch = None;
-        if !self.prediction.rows.is_empty() {
+        if self.prediction.is_visible() {
             return KeyResult::unhandled();
         }
         if self.nine_key.active() {
@@ -564,7 +523,7 @@ impl Session {
     pub fn remove(&mut self, index: usize) -> KeyResult {
         self.candidates_may_change();
         self.input.pending_touch = None;
-        if !self.prediction.rows.is_empty() {
+        if self.prediction.is_visible() {
             return KeyResult::unhandled();
         }
         if self.nine_key.active() {
@@ -577,7 +536,7 @@ impl Session {
     pub fn fix_position(&mut self, index: usize, position: i32) -> KeyResult {
         self.candidates_may_change();
         self.input.pending_touch = None;
-        if !self.prediction.rows.is_empty() {
+        if self.prediction.is_visible() {
             return KeyResult::unhandled();
         }
         if !(1..=5).contains(&position) {
@@ -592,7 +551,7 @@ impl Session {
     pub fn clear_position(&mut self, index: usize) -> KeyResult {
         self.candidates_may_change();
         self.input.pending_touch = None;
-        if !self.prediction.rows.is_empty() {
+        if self.prediction.is_visible() {
             return KeyResult::unhandled();
         }
         if self.nine_key.active() {
@@ -812,7 +771,8 @@ impl Session {
         self.candidates_may_change();
         self.prediction.clear();
         self.input.set_personal_context_enabled(enabled);
-        self.nine_key.set_personal_context_enabled(enabled);
+        self.nine_key
+            .update_learning(self.input.frequency, self.input.personal_context_enabled);
     }
 
     /// 当前组字是否预留云候选席位；运行时在修改前据此判断候选身份是否会变化。
@@ -855,7 +815,8 @@ impl Session {
         }
         self.candidates_may_change();
         self.input.frequency = options;
-        self.nine_key.set_frequency(options);
+        self.nine_key
+            .update_learning(self.input.frequency, self.input.personal_context_enabled);
         Ok(())
     }
 
@@ -924,18 +885,14 @@ impl Session {
         show_helpcode: bool,
         segmented_quanpin: bool,
     ) -> SessionSnapshot {
-        if !self.prediction.rows.is_empty() {
+        if self.prediction.is_visible() {
             return SessionSnapshot {
                 prediction: true,
                 scheme: self.input.scheme(),
                 local_mode: self.input.local_mode,
                 spelling_symbols: self.input.spelling_symbols(),
                 shuangpin_profile: self.input.profile.kind.name().to_owned(),
-                candidates: self.prediction.rows.clone(),
-                candidate_sources: self.prediction.rows.iter().map(|row| row.source).collect(),
-                candidate_annotations: vec![String::new(); self.prediction.rows.len()],
-                candidate_answers_key: vec![false; self.prediction.rows.len()],
-                ..SessionSnapshot::default()
+                ..self.prediction.snapshot()
             };
         }
         let hide_helpcode = !show_helpcode

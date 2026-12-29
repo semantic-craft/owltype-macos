@@ -7,11 +7,12 @@ use exmex::{ops_factory, BinOp, Express, FlatEx, MakeOperators, Operator};
 use time::{Date, Month};
 
 use super::date_time::{chinese_number, lunar_date, year_digits, LocalDateTime, WEEKDAYS};
-use super::units::query_units;
+pub mod units;
 use crate::types::{CandidateSource, WordItem};
+use units::query_units;
 
 /// Digits and the arithmetic the mode spells with; letters are not part of it. A unit's letters are taken by the session only once a digit is in the input, and never change what a host sends as a character.
-pub const SPELLING_SYMBOLS: &str = "0123456789+-*/.()%^";
+pub const SPELLING_SYMBOLS: &str = crate::types::LocalInputMode::Expression.spelling_symbols();
 /// No input produces more rows than one page of the nine-row Windows candidate window.
 pub const RESULT_LIMIT: usize = 9;
 /// Numbers from here on are not written out in Chinese numerals: past 万亿 the readings stop being something people write.

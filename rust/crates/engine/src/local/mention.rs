@@ -30,7 +30,7 @@ fn collect_place_matches(
     }
     // 仅剩一行时，源表首行的精确命中沿用立即返回，避免先构建前缀位图。
     if limit == 1 {
-        if let Some((place, spellings)) = table.places.first().zip(table.spellings.first()) {
+        if let Some((place, spellings)) = table.first_entry() {
             if spelling_match(spellings, code) == Some(true)
                 && !existing_names.contains(&place.name)
             {

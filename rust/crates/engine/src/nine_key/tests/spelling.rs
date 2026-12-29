@@ -305,8 +305,8 @@ fn seeded_paths_extend_the_fitting_prefix_with_tail_splits() {
 /// 「吃饭」之后再按 `22`，种子 chi'fan 去掉末音节接 `32622` 的三条尾段按频度是 dao'ba、dan'ba、dao'ca，fan'ba 排第四；种子的末音节 fan 整个拼得出，再接一条以它开头的尾段，「吃饭吧」的切分就不丢。
 #[test]
 fn seed_tails_keep_the_seed_last_syllable_when_it_is_spelled_in_full() {
-    let table = KeyGrid::NineKey.spelling_table();
-    let prior = SyllablePrior::shipped(table);
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
+    let prior = table.shipped_prior();
     let remaining = encode("chi'fan'ba");
     let seeds = ["chi'fan".to_owned()];
     let tail = &remaining[encode("chi").len()..];
@@ -322,7 +322,7 @@ fn seed_tails_keep_the_seed_last_syllable_when_it_is_spelled_in_full() {
 /// 种子接尾段时只取频度最高的 `SEED_TAIL_LIMIT` 条，两个音节各有一对读法（ma/na、ji/li）时四种组合留三种。只按最常用的一个字估频度时（dict-v2.0.32 的单字权重），吗 比 那 高 1.5%，尾段取 ma'ji、na'ji、ma'li，na'li 排第四；内嵌的音节频度表里 na 远比 ma 常见，na'li 留在尾段里。
 #[test]
 fn seed_tails_keep_a_reading_whose_best_character_barely_loses() {
-    let table = KeyGrid::NineKey.spelling_table();
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
     let remaining = encode("wo'men'jin'tian'qu'na'li");
     let seeds = ["wo'men'jin'tian'qu'na".to_owned()];
     let wanted = path(&["wo", "men", "jin", "tian", "qu", "na", "li"]);
@@ -343,7 +343,7 @@ fn seed_tails_keep_a_reading_whose_best_character_barely_loses() {
     .map(|(syllable, weight)| (syllable.to_owned(), weight))
     .collect();
     assert!(!tails(&SyllablePrior::from_weights(&table.syllables, &best)).contains(&wanted));
-    assert!(tails(&SyllablePrior::shipped(table)).contains(&wanted));
+    assert!(tails(&table.shipped_prior()).contains(&wanted));
 }
 
 #[test]
@@ -367,8 +367,7 @@ fn shipped_syllable_frequency_covers_every_spelling_and_names_its_source() {
         );
     // 只缺 jv、lue 这类别写：词库行记在 ju、lve 这些正写下，原先现查单字时别写同样查不到、按 1 算。
     let weights = shipped_syllable_frequency();
-    let mut missing: Vec<&str> = KeyGrid::NineKey
-        .spelling_table()
+    let mut missing: Vec<&str> = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey)
         .syllables
         .iter()
         .map(|(syllable, _)| syllable.as_str())

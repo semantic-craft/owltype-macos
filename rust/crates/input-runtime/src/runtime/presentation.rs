@@ -1,9 +1,9 @@
 //! Keep candidate rows, engine indices and online slots in the same order.
 
 use super::{
-    apply_order_with, engine_seated_correction, ensure_engine_order, opening_particle_pick,
-    rerank_pick_within, rotate_to_front, runner_up_order_pinned, scheme_type, CandidateScorer,
-    EngineSnapshot, InputEngine, ParallelOrderRows, Runtime, SchemeType,
+    engine_seated_correction, ensure_engine_order, opening_particle_pick, rerank_pick_within,
+    rotate_to_front, runner_up_order_pinned, scheme_type, CandidateScorer, EngineSnapshot,
+    InputEngine, ParallelOrderRows, Runtime, SchemeType,
 };
 
 /// Move the flagged elements to the end, keeping both groups in their existing order.
@@ -36,42 +36,6 @@ pub(super) fn order_rows(snapshot: &EngineSnapshot) -> ParallelOrderRows<'_> {
 }
 
 impl<E: InputEngine> Runtime<E> {
-    /// 一次遍历排列，同步交换候选字段和引擎座位映射，共用循环访问缓冲。
-    pub(crate) fn apply_candidate_order(&mut self, order: &[usize]) {
-        ensure_engine_order(&mut self.engine_order, order.len());
-        let snapshot = &mut self.cached;
-        debug_assert_eq!(snapshot.candidates.len(), order.len());
-        debug_assert_eq!(snapshot.candidate_codes.len(), order.len());
-        debug_assert_eq!(snapshot.candidate_annotations.len(), order.len());
-        debug_assert_eq!(snapshot.candidate_sources.len(), order.len());
-        debug_assert_eq!(snapshot.candidate_positions.len(), order.len());
-        debug_assert_eq!(snapshot.candidate_corrected.len(), order.len());
-        debug_assert_eq!(snapshot.candidate_answers_key.len(), order.len());
-        let engine_order = &mut self.engine_order;
-        apply_order_with(order, |left, right| {
-            snapshot.candidates.swap(left, right);
-            snapshot.candidate_codes.swap(left, right);
-            snapshot.candidate_annotations.swap(left, right);
-            snapshot.candidate_sources.swap(left, right);
-            snapshot.candidate_positions.swap(left, right);
-            snapshot.candidate_corrected.swap(left, right);
-            snapshot.candidate_answers_key.swap(left, right);
-            if snapshot.candidate_static_evidence.len() == order.len() {
-                snapshot.candidate_static_evidence.swap(left, right);
-            }
-            if snapshot.candidate_contest.len() == order.len() {
-                snapshot.candidate_contest.swap(left, right);
-            }
-            if snapshot.candidate_touch_supported.len() == order.len() {
-                snapshot.candidate_touch_supported.swap(left, right);
-            }
-            if snapshot.candidate_confident_correction.len() == order.len() {
-                snapshot.candidate_confident_correction.swap(left, right);
-            }
-            engine_order.swap(left, right);
-        });
-    }
-
     /// 把当前候选座位对应的引擎下标写入可复用缓冲；引擎未建立排列时按座位顺序生成。
     pub(crate) fn copy_seat_order(&self, out: &mut Vec<usize>) {
         out.clear();

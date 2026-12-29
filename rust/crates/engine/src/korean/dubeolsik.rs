@@ -224,7 +224,7 @@ impl Syllable {
 
 /// 按原状态转移逐个发出已完成音节，返回最后的开放音节；非布局按键跳过。
 fn fold_with(keys: &[u8], mut finished: impl FnMut(Syllable)) -> Option<Syllable> {
-    fold_jamos_with(
+    Syllable::fold_jamos_with(
         keys.iter()
             .enumerate()
             .filter_map(|(index, &key)| jamo_for_key(key).map(|jamo| (index, jamo))),
@@ -232,80 +232,83 @@ fn fold_with(keys: &[u8], mut finished: impl FnMut(Syllable)) -> Option<Syllable
     )
 }
 
-/// 两种布局共用的字母组合转移；来源索引用于安全地保留尚可改写的原始按键。
-pub(super) fn fold_jamos_with(
-    jamos: impl IntoIterator<Item = (usize, Jamo)>,
-    mut finished: impl FnMut(Syllable, usize),
-) -> Option<Syllable> {
-    let mut current = Syllable::starting_at(0);
-    for (index, jamo) in jamos {
-        match jamo {
-            Jamo::Consonant(consonant) => {
-                let takes_final = current.cho.is_some()
-                    && current.jung_len != 0
-                    && match current.jong() {
-                        [] => jongseong_index(consonant).is_some(),
-                        [(first, _)] => compound_final(*first, consonant).is_some(),
-                        _ => false,
-                    };
-                if takes_final {
-                    current.push_jong((consonant, index));
-                } else if current.is_empty() {
-                    current.start = index;
-                    current.cho = Some(consonant);
-                } else {
-                    finished(
-                        std::mem::replace(&mut current, Syllable::starting_at(index)),
-                        index,
-                    );
-                    current.cho = Some(consonant);
-                }
-            }
-            Jamo::Vowel(vowel) => {
-                if let Some((moved, moved_at)) = current.pop_jong() {
-                    // 尾辅音后接元音时，将最后一个辅音移作下一音节的首辅音：간+ㅏ → 가나，닭+ㅏ → 달가。
-                    finished(
-                        std::mem::replace(&mut current, Syllable::starting_at(moved_at)),
-                        moved_at,
-                    );
-                    current.cho = Some(moved);
-                    current.push_jung(vowel);
-                } else if current.jung_len == 0 {
-                    if current.is_empty() {
+impl Syllable {
+    /// 两种布局共用的字母组合转移；来源索引用于安全地保留尚可改写的原始按键。
+    pub(super) fn fold_jamos_with(
+        jamos: impl IntoIterator<Item = (usize, Jamo)>,
+        mut finished: impl FnMut(Syllable, usize),
+    ) -> Option<Syllable> {
+        let mut current = Syllable::starting_at(0);
+        for (index, jamo) in jamos {
+            match jamo {
+                Jamo::Consonant(consonant) => {
+                    let takes_final = current.cho.is_some()
+                        && current.jung_len != 0
+                        && match current.jong() {
+                            [] => jongseong_index(consonant).is_some(),
+                            [(first, _)] => compound_final(*first, consonant).is_some(),
+                            _ => false,
+                        };
+                    if takes_final {
+                        current.push_jong((consonant, index));
+                    } else if current.is_empty() {
                         current.start = index;
+                        current.cho = Some(consonant);
+                    } else {
+                        finished(
+                            std::mem::replace(&mut current, Syllable::starting_at(index)),
+                            index,
+                        );
+                        current.cho = Some(consonant);
                     }
-                    current.push_jung(vowel);
-                } else if current.jung_len == 1 && compound_vowel(current.jung[0], vowel).is_some()
-                {
-                    current.push_jung(vowel);
-                } else {
-                    finished(
-                        std::mem::replace(&mut current, Syllable::starting_at(index)),
-                        index,
-                    );
-                    current.push_jung(vowel);
                 }
-            }
-            Jamo::Literal(literal) => {
-                if !current.is_empty() {
-                    finished(
-                        std::mem::replace(&mut current, Syllable::starting_at(index + 1)),
-                        index,
-                    );
+                Jamo::Vowel(vowel) => {
+                    if let Some((moved, moved_at)) = current.pop_jong() {
+                        // 尾辅音后接元音时，将最后一个辅音移作下一音节的首辅音：간+ㅏ → 가나，닭+ㅏ → 달가。
+                        finished(
+                            std::mem::replace(&mut current, Syllable::starting_at(moved_at)),
+                            moved_at,
+                        );
+                        current.cho = Some(moved);
+                        current.push_jung(vowel);
+                    } else if current.jung_len == 0 {
+                        if current.is_empty() {
+                            current.start = index;
+                        }
+                        current.push_jung(vowel);
+                    } else if current.jung_len == 1
+                        && compound_vowel(current.jung[0], vowel).is_some()
+                    {
+                        current.push_jung(vowel);
+                    } else {
+                        finished(
+                            std::mem::replace(&mut current, Syllable::starting_at(index)),
+                            index,
+                        );
+                        current.push_jung(vowel);
+                    }
                 }
-                finished(
-                    Syllable {
-                        start: index,
-                        literal: Some(literal),
-                        ..Syllable::default()
-                    },
-                    index + 1,
-                );
-                current = Syllable::starting_at(index + 1);
+                Jamo::Literal(literal) => {
+                    if !current.is_empty() {
+                        finished(
+                            std::mem::replace(&mut current, Syllable::starting_at(index + 1)),
+                            index,
+                        );
+                    }
+                    finished(
+                        Syllable {
+                            start: index,
+                            literal: Some(literal),
+                            ..Syllable::default()
+                        },
+                        index + 1,
+                    );
+                    current = Syllable::starting_at(index + 1);
+                }
             }
         }
+        (!current.is_empty()).then_some(current)
     }
-    (!current.is_empty()).then_some(current)
 }
 
 /// The Hangul text `keys` spell.

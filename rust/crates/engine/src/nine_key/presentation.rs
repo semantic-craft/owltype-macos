@@ -328,7 +328,7 @@ impl NineKeySession {
         let Some(&digit) = remaining.as_bytes().first() else {
             return;
         };
-        let table = self.grid.spelling_table();
+        let table = self.spelling_table();
         let letters = self.grid.letters(digit);
         let raw_key = !self.precise() && self.locked.is_empty() && self.grid.offers_raw_key();
         self.spellings.reserve(letters.len() + usize::from(raw_key));
@@ -349,7 +349,7 @@ impl NineKeySession {
         let Some(&digit) = remaining.as_bytes().first() else {
             return Vec::new();
         };
-        let table = self.grid.spelling_table();
+        let table = self.spelling_table();
         let mut choices: Vec<String> = self
             .grid
             .letters(digit)
@@ -485,8 +485,7 @@ impl NineKeySession {
             }
         }
         let paths =
-            self.grid
-                .spelling_table()
+            self.spelling_table()
                 .split_paths_limited(tail, &splits[..split_count], prior, 1);
         let Some(path) = paths.first() else {
             return false;
@@ -582,7 +581,7 @@ impl NineKeySession {
             .initial
             .filter(|_| start == self.locked_length())
             .map(|initial| initial.letter);
-        self.grid.spelling_table().lenient_split(
+        self.spelling_table().lenient_split(
             tail,
             &splits[..split_count],
             self.prior.as_ref(),

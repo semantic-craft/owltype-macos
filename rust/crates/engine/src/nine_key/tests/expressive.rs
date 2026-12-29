@@ -266,7 +266,7 @@ fn shuangpin_readings_do_not_allocate_an_intermediate_boundary_table() {
     let fixture = fixture_with(SHUANGPIN_FIXTURE);
     let mut session = shuangpin_session(&fixture.paths, NineKeyShuangpinKind::Migala3);
     session.digits = "6447".into();
-    let alternatives = session.grid.spelling_table().paths("6447");
+    let alternatives = crate::nine_key::decoding::spelling_table(session.grid).paths("6447");
     let candidates = session.candidates.clone();
     let boundaries = [2, 4];
     let (_, allocations) = crate::ime::personal_rerank::allocations::count(|| {
@@ -283,7 +283,7 @@ fn shuangpin_readings_materialize_boundaries_only_for_retained_readings() {
     let fixture = fixture_with(SHUANGPIN_FIXTURE);
     let mut session = shuangpin_session(&fixture.paths, NineKeyShuangpinKind::Migala3);
     session.digits = "94264".into();
-    let alternatives = session.grid.spelling_table().paths("94264");
+    let alternatives = crate::nine_key::decoding::spelling_table(session.grid).paths("94264");
     let candidates = session.candidates.clone();
     let boundaries = [2, 4];
     let (_, allocations) = crate::ime::personal_rerank::allocations::count(|| {
@@ -322,7 +322,7 @@ fn expressive_readings_do_not_allocate_a_separate_locked_prefix() {
             .choose_spelling(spelling_index(&session, "mei"))
             .handled
     );
-    let alternatives = session.grid.spelling_table().paths("486");
+    let alternatives = crate::nine_key::decoding::spelling_table(session.grid).paths("486");
     let candidates = session.candidates.clone();
     let (_, allocations) = crate::ime::personal_rerank::allocations::count(|| {
         session.expressive_readings(&alternatives, &[], &candidates)

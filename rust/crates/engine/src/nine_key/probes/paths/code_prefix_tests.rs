@@ -32,8 +32,7 @@ fn grids() -> Vec<KeyGrid> {
 #[test]
 fn compatible_coverage_matches_owned_encoding() {
     for grid in grids() {
-        let mut readings: Vec<String> = grid
-            .spelling_table()
+        let mut readings: Vec<String> = crate::nine_key::decoding::spelling_table(grid)
             .syllables
             .iter()
             .map(|(syllable, _)| syllable.clone())

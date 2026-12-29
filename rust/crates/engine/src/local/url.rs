@@ -1,7 +1,7 @@
 //! 网址模式：在全拼、双拼、五笔的组字中键入 `www.`、`http:`、`https:`、`ftp.`、`ftp:`，或在由 ASCII 字母、数字组成的组字后键入 `@`（邮箱）后，后续按键原样作为 ASCII 网址输入，不再转成中文。第一行始终是显示整段网址的兜底行，后面跟着补全：邮箱后缀（`email_completions`）和顶级域名（`tld_completions`）。组字里原文是 `ht`、`www` 这类开头时，候选里另有 `https://`、`www.` 等补全（`scheme_completions`），选中后以它进入网址模式。
 
 /// 网址模式下作为输入而非标点的非字母字符：数字和网址里出现的符号。Shift+数字行的符号必须全部列出，宿主才不会把它们当成选候选。
-pub const SPELLING_SYMBOLS: &str = "0123456789-._~:/?#[]@!$&'()*+,;=%^";
+pub const SPELLING_SYMBOLS: &str = crate::types::LocalInputMode::Url.spelling_symbols();
 
 /// 网址的最长长度，超出后按键被吞掉。
 pub const INPUT_LIMIT: usize = 512;

@@ -20,7 +20,7 @@ extension OwlInputController {
   }
 
   override func activateServer(_ sender: Any!) {
-    engineSession?.dollarFragment.reset()
+    engineSession?.interruptDollarFragment()
     templateHostGeneration &+= 1
     automaticEpoch &+= 1
     discardAutomaticExpansion()
@@ -38,6 +38,10 @@ extension OwlInputController {
     preedit = ""
     if engineSession?.isValid != true { createSession() }
     MainActor.assumeIsolated { OwlInputStatusPanel.shared.activate(self) }
+  }
+
+  func deactivateCurrentClient() {
+    deactivateServer(client())
   }
 
   override func deactivateServer(_ sender: Any!) {
@@ -75,7 +79,7 @@ extension OwlInputController {
    to clean up if that is necessary.
    */
   override func commitComposition(_ sender: Any!) {
-    engineSession?.dollarFragment.reset()
+    engineSession?.interruptDollarFragment()
     enrichment.onCompositionCleared()
     if let incoming = sender as? IMKTextInput, let previous = client, incoming !== previous {
       discardAutomaticExpansion()

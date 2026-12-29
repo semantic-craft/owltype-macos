@@ -68,7 +68,7 @@ fn grids() -> [KeyGrid; 3] {
 #[test]
 fn spelling_strings_keep_their_storage_on_warm_queries() {
     for grid in grids() {
-        let table = grid.spelling_table();
+        let table = crate::nine_key::decoding::spelling_table(grid);
         let prior = SyllablePrior::default();
         let digits = grid.encode("ni");
         let mut actual = Vec::new();
@@ -115,7 +115,7 @@ fn spelling_strings_keep_their_storage_on_warm_queries() {
 #[test]
 fn reused_spelling_rows_match_frozen_queries_across_grids_and_lengths() {
     for grid in grids() {
-        let table = grid.spelling_table();
+        let table = crate::nine_key::decoding::spelling_table(grid);
         let weights = table
             .syllables
             .iter()

@@ -145,7 +145,7 @@ pub(super) fn score_fused_cold_into(
     cancelled: &(impl Fn() -> bool + ?Sized),
 ) -> Option<Prefix<'static>> {
     let prefix_len = prefix_tokens.len();
-    let limit = model.config.context.saturating_sub(prefix_len).max(1);
+    let limit = model.continuation_budget(prefix_len);
     let mut tails = Vec::with_capacity(indices.size_hint().0);
     for index in indices {
         if cancelled() {
@@ -251,9 +251,9 @@ pub(super) fn score_fused_cold_into(
                     .collect();
 
                 let total_rows = prefix.length + tail.len() - 1;
-                let mut keys = Vec::with_capacity(model.blocks.len());
-                let mut values = Vec::with_capacity(model.blocks.len());
-                for layer in 0..model.blocks.len() {
+                let mut keys = Vec::with_capacity(model.layer_indices().len());
+                let mut values = Vec::with_capacity(model.layer_indices().len());
+                for layer in model.layer_indices() {
                     let mut k_row = Vec::with_capacity(total_rows * n_embd);
                     let mut v_row = Vec::with_capacity(total_rows * n_embd);
                     k_row.extend_from_slice(&prefix.keys[layer]);
@@ -598,9 +598,9 @@ pub(super) fn score_batch_into(
                 }
 
                 let total_rows = prefix.length + tail.len() - 1;
-                let mut keys = Vec::with_capacity(model.blocks.len());
-                let mut values = Vec::with_capacity(model.blocks.len());
-                for layer in 0..model.blocks.len() {
+                let mut keys = Vec::with_capacity(model.layer_indices().len());
+                let mut values = Vec::with_capacity(model.layer_indices().len());
+                for layer in model.layer_indices() {
                     let (base_k, base_v, term_kv) =
                         trie_base_kv(base, layer, n_embd, prefix, reusable);
                     let mut k_row = Vec::with_capacity(total_rows * n_embd);

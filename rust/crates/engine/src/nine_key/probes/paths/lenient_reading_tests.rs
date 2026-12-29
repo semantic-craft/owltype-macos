@@ -174,8 +174,8 @@ fn lenient(
 /// 长度 1 到 5 的全部 2–9 数字串：容错切分总有结果、逐位落在键上、没有数字；多字母的段都是拼音里有的片段，不在末尾的必须是完整音节；严格切分切得出时两者是同一条。
 #[test]
 fn every_short_digit_string_reads_as_letters_on_its_keys() {
-    let table = KeyGrid::NineKey.spelling_table();
-    let shipped = SyllablePrior::shipped(table);
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
+    let shipped = table.shipped_prior();
     let flat = SyllablePrior::default();
     for length in 1..=5u32 {
         for index in 0..8usize.pow(length) {
@@ -218,8 +218,8 @@ fn every_short_digit_string_reads_as_letters_on_its_keys() {
 /// 切不开的那一键单独成段，显示这个键上频度最高的声母，两边能成音节的照常成音节。
 #[test]
 fn a_stray_key_stands_alone_between_whole_syllables() {
-    let table = KeyGrid::NineKey.spelling_table();
-    let prior = SyllablePrior::shipped(table);
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
+    let prior = table.shipped_prior();
     let read = |codes: &str| lenient(table, codes, &[], Some(&prior), None);
     assert_eq!(read("777"), "s's's");
     assert_eq!(read("8426777"), "tian's's's");
@@ -234,8 +234,8 @@ fn a_stray_key_stands_alone_between_whole_syllables() {
 
 #[test]
 fn fallback_letters_come_from_the_pressed_key() {
-    let table = KeyGrid::NineKey.spelling_table();
-    let prior = SyllablePrior::shipped(table);
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
+    let prior = table.shipped_prior();
     for code in b'2'..=b'9' {
         let letter = table.fallback_letter(code, Some(&prior)).expect("letter");
         assert!(
@@ -283,8 +283,8 @@ fn stray_segments_never_outscore_a_real_syllable() {
 
 #[test]
 fn lenient_split_keeps_user_splits_and_the_chosen_initial() {
-    let table = KeyGrid::NineKey.spelling_table();
-    let prior = SyllablePrior::shipped(table);
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
+    let prior = table.shipped_prior();
     // 切分处必须有一段在那里结束，单键段不跨切分。
     let reading = lenient(table, "42677", &[2], Some(&prior), None);
     assert_aligned(&reading, "42677", KeyGrid::NineKey);
@@ -300,8 +300,8 @@ fn lenient_split_keeps_user_splits_and_the_chosen_initial() {
 
 #[test]
 fn lenient_split_does_not_allocate() {
-    let table = KeyGrid::NineKey.spelling_table();
-    let prior = SyllablePrior::shipped(table);
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
+    let prior = table.shipped_prior();
     let mut reading = String::with_capacity(128);
     let (found, allocations) = crate::ime::personal_rerank::allocations::count(|| {
         table.lenient_split(
@@ -320,16 +320,22 @@ fn lenient_split_does_not_allocate() {
 /// 只有全拼网格有容错切分；空串和超过上限的串不写任何东西。
 #[test]
 fn lenient_split_leaves_the_reading_alone_when_it_does_not_apply() {
-    let table = KeyGrid::NineKey.spelling_table();
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
     let mut reading = String::from("ni'");
     assert!(!table.lenient_split("", &[], None, None, &mut reading));
     assert!(!table.lenient_split(&"7".repeat(DIGIT_LIMIT + 1), &[], None, None, &mut reading));
     let shuangpin = crate::nine_key_shuangpin::resolve(NineKeyShuangpinKind::Migala3, None)
         .expect("builtin table");
     let grid = KeyGrid::NineKeyShuangpin(shuangpin);
-    assert!(!grid
-        .spelling_table()
-        .lenient_split("77", &[], None, None, &mut reading));
+    assert!(
+        !crate::nine_key::decoding::spelling_table(grid).lenient_split(
+            "77",
+            &[],
+            None,
+            None,
+            &mut reading
+        )
+    );
     assert_eq!(reading, "ni'");
     assert!(table.lenient_split(&"7".repeat(DIGIT_LIMIT), &[], None, None, &mut reading));
     assert_aligned(&reading[3..], &"7".repeat(DIGIT_LIMIT), KeyGrid::NineKey);
@@ -338,8 +344,8 @@ fn lenient_split_leaves_the_reading_alone_when_it_does_not_apply() {
 /// 14 键的 UI 键、十八键的 U、V 键不起头任何音节，单独成段时显示键面首字母；精确码的位置只显示它指定的那个字母。
 #[test]
 fn letter_grids_read_stray_keys_and_exact_letters() {
-    let fourteen = KeyGrid::FourteenKey.spelling_table();
-    let prior = SyllablePrior::shipped(fourteen);
+    let fourteen = crate::nine_key::decoding::spelling_table(KeyGrid::FourteenKey);
+    let prior = fourteen.shipped_prior();
     let read = |codes: &str| {
         let reading = lenient(fourteen, codes, &[], Some(&prior), None);
         assert_aligned(&reading, codes, KeyGrid::FourteenKey);
@@ -354,8 +360,8 @@ fn letter_grids_read_stray_keys_and_exact_letters() {
     // 精确码排除了同键的另一个字母：`bn` 键上的 B 只能读 b。
     assert!(read("BuHaou").starts_with("b"));
 
-    let eighteen = KeyGrid::EighteenKey.spelling_table();
-    let prior = SyllablePrior::shipped(eighteen);
+    let eighteen = crate::nine_key::decoding::spelling_table(KeyGrid::EighteenKey);
+    let prior = eighteen.shipped_prior();
     let reading = lenient(eighteen, "uvu", &[], Some(&prior), None);
     assert_eq!(reading, "u'v'u");
     assert_aligned(&reading, "uvu", KeyGrid::EighteenKey);

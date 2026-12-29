@@ -17,6 +17,10 @@ impl Reranker {
         }
     }
 
+    pub fn context_length(&self) -> usize {
+        self.model.context_length()
+    }
+
     pub fn model(&self) -> &SentenceModel {
         &self.model
     }
@@ -198,12 +202,7 @@ impl Reranker {
             };
             let (_, prefix) = self.cached.as_ref().expect("prefix was just computed");
             let reusable = if matched { previous.as_slice() } else { &[] };
-            let limit = self
-                .model
-                .config
-                .context
-                .saturating_sub(prefix.length)
-                .max(1);
+            let limit = self.model.continuation_budget(prefix.length);
             let ok = score_batch_into(
                 &self.model,
                 prefix,

@@ -102,7 +102,7 @@ extension OwlInputController {
     MainActor.assumeIsolated {
       let context = resolveAIWritingContext()
       guard templateHostGeneration == generation, hostEventGeneration == eventGeneration else { return }
-      OwlAIWindow.shared.show(context: context)
+      NSApp.owlAppDelegate.presentWritingPanel(context)
     }
   }
 

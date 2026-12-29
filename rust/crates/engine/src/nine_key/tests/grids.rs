@@ -88,12 +88,14 @@ fn fourteen_key_shares_codes_between_syllables() {
     assert_eq!(grid.encode("shi"), grid.encode("shu"));
     // 跨音节的歧义：sha 和 a'ga 是同一串组码。
     assert_eq!(grid.encode("sha"), grid.encode("a'ga"));
-    let paths = grid
-        .spelling_table()
-        .split_paths("aga", &[], &SyllablePrior::default());
+    let paths = crate::nine_key::decoding::spelling_table(grid).split_paths(
+        "aga",
+        &[],
+        &SyllablePrior::default(),
+    );
     assert!(paths.contains(&path(&["sha"])), "{paths:?}");
     assert!(paths.contains(&path(&["a", "ga"])), "{paths:?}");
-    let table = grid.spelling_table();
+    let table = crate::nine_key::decoding::spelling_table(grid);
     let spellings = table.spellings_for("agu", 0, None, &SyllablePrior::default());
     assert!(spellings.contains(&"shi".to_owned()) && spellings.contains(&"shu".to_owned()));
 }
@@ -657,7 +659,7 @@ fn nine_key_shuangpin_does_not_change_the_nine_key_grid() {
     let mut shuangpin = shuangpin_session(&fixture.paths, NineKeyShuangpinKind::Migala2);
     type_digits(&mut shuangpin, "6442");
     assert_eq!(words(&shuangpin).first().map(String::as_str), Some("你好"));
-    assert!(KeyGrid::NineKey.spelling_table().longest_code > 2);
+    assert!(crate::nine_key::decoding::spelling_table(KeyGrid::NineKey).longest_code > 2);
     assert_ne!(KeyGrid::NineKey, shuangpin.grid);
 }
 

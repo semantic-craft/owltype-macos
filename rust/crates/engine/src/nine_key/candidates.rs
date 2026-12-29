@@ -1,6 +1,6 @@
 //! Refresh candidates from dictionary paths, initials and the active filters.
 
-use super::decoding::{next_seeds, seeded_paths, SyllablePrior};
+use super::decoding::{next_seeds, seeded_paths};
 use super::english::keyword_spells_digits;
 use super::layout::{reading_syllable_count, KeyGrid};
 use super::scoring::{
@@ -229,7 +229,7 @@ impl NineKeySession {
         self.lock_undo.resize_with(self.locked.len(), || None);
         let grid = self.grid;
         let precise = self.precise();
-        let table = grid.spelling_table();
+        let table = self.spelling_table();
         let locked_length = self.locked_length();
         let remaining = remaining_digits(&self.digits, locked_length);
         let unlocked_digit_count = remaining.len();
@@ -251,9 +251,7 @@ impl NineKeySession {
             alternatives.push(Vec::new());
             alternatives
         } else {
-            let prior = self
-                .prior
-                .get_or_insert_with(|| SyllablePrior::shipped(table));
+            let prior = self.prior.get_or_insert_with(|| table.shipped_prior());
             table.spellings_for_into(
                 remaining,
                 locked_length,

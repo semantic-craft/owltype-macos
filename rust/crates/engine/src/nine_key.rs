@@ -20,9 +20,8 @@ use std::sync::OnceLock;
 
 use crate::assets;
 use crate::diagnostics;
-use crate::dictionary::english::{
-    append_keypad_ranked, seat_nine_key_english, EnglishDictionary, KeypadRow,
-};
+use crate::dictionary::english::{append_keypad_ranked, EnglishDictionary, KeypadRow};
+use crate::english_placement::seat_nine_key_english;
 use crate::error::EngineError;
 use crate::ime::queries::{
     insert_expressive_rows, keep_expressive_rows_off_the_lead, MIXED_EXPRESSIVE_MINIMUM_INPUT,
@@ -44,7 +43,7 @@ use crate::paths::RuntimePaths;
 use crate::pinyin::segment::{is_complete_pinyin_input, split_segments};
 use crate::pinyin::syllables::intact_pinyin_list;
 use crate::quanpin::QuanpinDictionary;
-use crate::session::{LocalClock, SessionSnapshot};
+use crate::session_api::{clock::LocalClock, options::SessionSnapshot};
 use crate::stroke;
 use crate::text::{count_utf8_chars, is_all_han, is_han_phrase, last_characters};
 use crate::types::{
@@ -91,10 +90,11 @@ use english::{
     deduplicate_english_words, digits_for_word, keyword_spells_digits, letter_prefixes,
     rank_english, ENGLISH_LIMIT, ENGLISH_PREFIX_BUDGET,
 };
-pub(crate) use layout::eighteen_key_code;
 pub use layout::KeyGrid;
 #[cfg(test)]
-use layout::{reading_syllable_count, EIGHTEEN_KEY_GROUPS, FOURTEEN_KEYPAD, FOURTEEN_KEY_GROUPS};
+use crate::keypad::FOURTEEN_KEY_GROUPS;
+#[cfg(test)]
+use layout::{reading_syllable_count, EIGHTEEN_KEY_GROUPS, FOURTEEN_KEYPAD};
 #[cfg(test)]
 use presentation::{letters_start_with, splits_into_syllables_at, EXPRESSIVE_READING_LIMIT};
 use rerank::RerankEntry;
@@ -211,6 +211,7 @@ pub struct NineKeySession {
     stroke_texts: HashSet<char>,
     /// 把字母归成组码的键盘，`digits` 里存的是它的组码。
     grid: KeyGrid,
+    spelling: OnceLock<&'static SpellingTable>,
     /// 全拼九键的可选精确拼写模式。
     precise_nine_key: bool,
 }
@@ -333,7 +334,55 @@ impl NineKeySession {
             stroke: None,
             stroke_texts: HashSet::new(),
             grid: KeyGrid::NineKey,
+            spelling: OnceLock::new(),
             precise_nine_key: false,
+        }
+    }
+
+    pub(crate) fn from_options(options: &crate::SessionOptions, local: &LocalClock) -> Self {
+        let mut nine_key = Self::new(
+            &options.paths,
+            options.learning,
+            options.frequency,
+            options.fuzzy_pinyin,
+            options.english,
+            options.enabled_schemes.contains(SchemeType::Quanpin),
+            options.single_character_only,
+        );
+        nine_key.set_stroke_dictionary(options.stroke_dictionary.clone());
+        nine_key.set_precise_nine_key(options.precise_nine_key);
+        nine_key.set_mixed_expressive(options.expressive);
+        nine_key.set_mixed_candidates_enabled(options.mixed_candidates);
+        nine_key.set_inline_date_time(
+            options
+                .local_modes
+                .date_time_inline
+                .then(|| std::sync::Arc::clone(local)),
+        );
+        // 九键的整句与 26 键遵守同一组句子联想设置（#6059）。
+        nine_key.set_sentence_options(
+            options.sentence_association.clone(),
+            options.sentence_alternatives,
+        );
+        nine_key.set_first_page_rows(FirstPageRows::new(options.first_page_rows));
+        nine_key.set_rescoring_context(&options.rescoring_context);
+        // 九键选中的词记进同一个个人上下文模型，开关与 26 键相同（#6185）。
+        nine_key.set_personal_context_enabled(options.personal_context);
+        nine_key
+    }
+
+    pub(crate) fn update_learning(
+        &mut self,
+        frequency: FrequencyAdjustmentOptions,
+        personal: bool,
+    ) {
+        self.frequency = frequency;
+        self.set_personal_context_enabled(personal);
+    }
+
+    pub(crate) fn use_local_clock(&mut self, clock: &LocalClock) {
+        if self.inline_date_time.is_some() {
+            self.set_inline_date_time(Some(std::sync::Arc::clone(clock)));
         }
     }
 
@@ -352,11 +401,6 @@ impl NineKeySession {
     /// 和 26 键共用的 emoji、颜文字混排开关；与英文选项一样只在建会话时设置。
     pub fn set_mixed_expressive(&mut self, options: MixedExpressiveOptions) {
         self.expressive = options;
-    }
-
-    /// 调频方式，`Session::set_frequency_adjustment` 换掉 26 键的同时换这里；从下一次选择起生效。
-    pub fn set_frequency(&mut self, frequency: FrequencyAdjustmentOptions) {
-        self.frequency = frequency;
     }
 
     /// 候选混输总开关（`SessionOptions::mixed_candidates`）；与英文选项一样只在建会话时设置。
@@ -462,6 +506,12 @@ impl NineKeySession {
         self.command(Command::Cancel);
         self.sentence_seeds.clear();
         self.grid = grid;
+        self.spelling.take();
+    }
+
+    fn spelling_table(&self) -> &'static SpellingTable {
+        self.spelling
+            .get_or_init(|| decoding::spelling_table(self.grid))
     }
 
     fn ranking_context(&self) -> String {

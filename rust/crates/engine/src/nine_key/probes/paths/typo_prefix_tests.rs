@@ -27,8 +27,8 @@ fn words(session: &NineKeySession) -> Vec<String> {
 
 /// 未锁定的数字整串切不切得成音节（最后一段可以没打完）。
 fn splits_whole(codes: &str) -> bool {
-    let table = KeyGrid::NineKey.spelling_table();
-    let prior = SyllablePrior::shipped(table);
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
+    let prior = table.shipped_prior();
     !table.split_paths_limited(codes, &[], &prior, 1).is_empty()
 }
 
@@ -36,7 +36,7 @@ fn splits_whole(codes: &str) -> bool {
 
 #[test]
 fn the_complete_prefix_stops_before_the_stray_key() {
-    let table = KeyGrid::NineKey.spelling_table();
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
     let prefix = |codes: &str| table.complete_prefix_len(codes, &[]);
     assert_eq!(prefix("5468426777"), 7);
     assert_eq!(prefix("6442677"), 5);
@@ -58,7 +58,7 @@ fn the_complete_prefix_stops_before_the_stray_key() {
 /// 长度 1 到 5 的全部 2–9 数字串：前缀全长时严格切分一定有结果；严格切分没有结果时，后面再按任何一键前缀都不变（拼写表收了每个音节的每个前缀，到得了更远就说明原来的串切得开）。
 #[test]
 fn the_complete_prefix_freezes_once_the_run_cannot_be_split() {
-    let table = KeyGrid::NineKey.spelling_table();
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
     let prior = SyllablePrior::default();
     let mut stuck = 0;
     for length in 1..=5u32 {
@@ -104,12 +104,12 @@ fn the_complete_prefix_freezes_once_the_run_cannot_be_split() {
 
 #[test]
 fn the_complete_prefix_keeps_user_splits() {
-    let table = KeyGrid::NineKey.spelling_table();
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
     // `426` 跨过第 4 位的切分，hao 不成立；切分之前的 `ni'ha` 仍是完整音节。
     let crossing = table.complete_prefix_len("6442677", &[4]);
     assert!((4..=5).contains(&crossing), "{crossing}");
     let mut paths = Vec::new();
-    let prior = SyllablePrior::shipped(table);
+    let prior = table.shipped_prior();
     let prefix = append_prefix_paths(table, "6442677", &[4], &prior, &mut paths);
     assert_eq!(prefix, crossing);
     assert!(!paths.is_empty());
@@ -134,8 +134,8 @@ fn the_complete_prefix_keeps_user_splits() {
 /// 前缀路径就是对这段前缀做的严格切分，与用户刚好打到那一位时的是同一批，最后一段没打完的也在内。
 #[test]
 fn prefix_paths_are_the_strict_split_of_the_prefix() {
-    let table = KeyGrid::NineKey.spelling_table();
-    let prior = SyllablePrior::shipped(table);
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
+    let prior = table.shipped_prior();
     for (codes, prefix, expected) in [
         ("5468426777", 7, &["jin", "tian"][..]),
         // 错键落在音节中间：前 4 键既是 `ji'mu` 也是没打完的 `jin't`，两条都在。
@@ -187,7 +187,7 @@ fn prefix_paths_are_the_strict_split_of_the_prefix() {
 
 #[test]
 fn the_complete_prefix_does_not_allocate() {
-    let table = KeyGrid::NineKey.spelling_table();
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
     let (prefix, allocations) = crate::ime::personal_rerank::allocations::count(|| {
         table.complete_prefix_len(EXTRA_KEY_INSIDE, &[])
     });
@@ -198,7 +198,7 @@ fn the_complete_prefix_does_not_allocate() {
 /// 14 键同样按完整音节找前缀，精确码的位置只认它指定的字母；三种双拼网格不纳入。
 #[test]
 fn letter_grids_find_the_prefix_and_shuangpin_grids_do_not() {
-    let fourteen = KeyGrid::FourteenKey.spelling_table();
+    let fourteen = crate::nine_key::decoding::spelling_table(KeyGrid::FourteenKey);
     // BN UI GH AS OP 之后两个 UI 键：`bu'ga'ou` 到第 6 位，UI 键不起头任何音节。
     assert_eq!(fourteen.complete_prefix_len("bugaouu", &[]), 6);
     assert_eq!(fourteen.complete_prefix_len("uu", &[]), 0);
@@ -209,11 +209,20 @@ fn letter_grids_find_the_prefix_and_shuangpin_grids_do_not() {
     let shuangpin = crate::nine_key_shuangpin::resolve(NineKeyShuangpinKind::Migala3, None)
         .expect("builtin table");
     let grid = KeyGrid::NineKeyShuangpin(shuangpin);
-    assert_eq!(grid.spelling_table().complete_prefix_len("644711", &[]), 0);
+    assert_eq!(
+        crate::nine_key::decoding::spelling_table(grid).complete_prefix_len("644711", &[]),
+        0
+    );
     let mut paths = Vec::new();
     let prior = SyllablePrior::default();
     assert_eq!(
-        append_prefix_paths(grid.spelling_table(), "644711", &[], &prior, &mut paths),
+        append_prefix_paths(
+            crate::nine_key::decoding::spelling_table(grid),
+            "644711",
+            &[],
+            &prior,
+            &mut paths
+        ),
         0
     );
     assert!(paths.is_empty());
@@ -225,7 +234,7 @@ fn letter_grids_find_the_prefix_and_shuangpin_grids_do_not() {
 #[test]
 fn candidates_fall_back_to_the_prefix_before_the_stray_key() {
     let fixture = fixture();
-    let table = KeyGrid::NineKey.spelling_table();
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
     // 每条：数字串、整句开着时的首行、整句关着时的首行。
     for (codes, sentence, word) in [
         ("6442677", "你好", "你好"),
@@ -287,8 +296,7 @@ fn a_stray_key_inside_a_syllable_keeps_the_row_the_prefix_showed() {
     for codes in ["546877", "546877426", "5468777"] {
         assert!(!splits_whole(codes), "{codes}");
         assert_eq!(
-            KeyGrid::NineKey
-                .spelling_table()
+            crate::nine_key::decoding::spelling_table(KeyGrid::NineKey)
                 .complete_prefix_len(codes, &[]),
             4,
             "{codes}"
@@ -409,8 +417,8 @@ fn a_run_that_splits_is_left_alone() {
     let fixture = fixture();
     let mut session = open(&fixture.paths, false);
     type_keys(&mut session, SENTENCE);
-    let table = KeyGrid::NineKey.spelling_table();
-    let prior = SyllablePrior::shipped(table);
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
+    let prior = table.shipped_prior();
     let strict = table.split_paths_limited(SENTENCE, &[], &prior, QUERY_PATH_LIMIT);
     assert_eq!(session.path_buffer[..strict.len()], strict[..]);
     assert_eq!(
@@ -524,9 +532,7 @@ fn the_limit_pick_takes_the_prefix_row() {
     type_keys(&mut session, codes);
     assert_eq!(session.digits.len(), DIGIT_LIMIT);
     assert_eq!(
-        KeyGrid::NineKey
-            .spelling_table()
-            .complete_prefix_len(codes, &[]),
+        crate::nine_key::decoding::spelling_table(KeyGrid::NineKey).complete_prefix_len(codes, &[]),
         13
     );
     let leading = front(&session).expect("leading row");

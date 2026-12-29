@@ -515,6 +515,14 @@ impl SentenceModel {
         &self.license
     }
 
+    pub(crate) fn continuation_budget(&self, prefix: usize) -> usize {
+        self.config.context.saturating_sub(prefix).max(1)
+    }
+
+    pub(crate) fn layer_indices(&self) -> std::ops::Range<usize> {
+        0..self.blocks.len()
+    }
+
     pub fn context_length(&self) -> usize {
         self.config.context
     }

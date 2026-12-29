@@ -63,6 +63,15 @@ impl Runtime<Session> {
 }
 
 impl<E: InputEngine> Runtime<E> {
+    pub fn apply_candidate_preference(&mut self, preference: super::CandidatePreference) {
+        use super::CandidatePreference::*;
+        match preference {
+            Vertical(value) => self.set_vertical_candidates(value),
+            WubiAutoCommitUnique(value) => self.set_wubi_auto_commit_unique(value),
+            WubiFifthCodeTopCommit(value) => self.set_wubi_fifth_code_top_commit(value),
+        }
+    }
+
     pub fn set_paired_punctuation_enabled(&mut self, enabled: bool) -> Result<(), RuntimeError> {
         self.engine.set_paired_punctuation_enabled(enabled)
     }

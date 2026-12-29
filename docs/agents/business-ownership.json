@@ -59,6 +59,13 @@
       "reason": "Native CLI entry point dispatching installer execution or fresh TIS probe inspection"
     },
     {
+      "path": "sources/Core/OwlAccessibilitySettings.swift",
+      "role": "native",
+      "target": "Swift",
+      "issue": null,
+      "reason": "Native accessibility trust probes and System Settings integration"
+    },
+    {
       "path": "sources/Activation/InputSource.swift",
       "role": "adapter",
       "target": "Swift",
@@ -94,7 +101,7 @@
       "reason": "Native Unix domain socket listener, connection lifecycle and line framing; Rust agent owns protocol dispatch and business state"
     },
     {
-      "path": "sources/Agent/OwlAgentBridgeProtocol.swift",
+      "path": "sources/OwlAgentBridgeProtocol.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
@@ -136,7 +143,7 @@
       "reason": "Native Swift utility operators (?=), NSRange empty constants and NSPoint arithmetic extensions; pure platform helpers with no business logic"
     },
     {
-      "path": "sources/Candidates/OwlCandidatePanelState.swift",
+      "path": "sources/UI/Panels/OwlCandidatePanelState.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
@@ -157,21 +164,21 @@
       "reason": "Native controller registry, engine lifecycle coordinator and idle refresh dispatch adapter; engine state transitions, generation tracking and configuration cache are Rust-owned"
     },
     {
-      "path": "sources/Controller/OwlApplicationDelegate.swift",
+      "path": "sources/OwlApplicationDelegate.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native NSApplicationDelegate, Sparkle updater, UserNotifications center delegate and AppKit lifecycle wiring; delegates engine operations to EngineRuntime"
     },
     {
-      "path": "sources/Controller/OwlAutomaticExpansion.swift",
+      "path": "sources/Engine/OwlAutomaticExpansion.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Owned Rust recognition/runtime handles and native committed-library notifications; Rust owns trie, recognition, policy and per-entry revisions"
     },
     {
-      "path": "sources/Controller/OwlCandidateEnrichmentCoordinator.swift",
+      "path": "sources/Engine/OwlCandidateEnrichmentCoordinator.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
@@ -255,42 +262,42 @@
       "reason": "Native IMKInputController subclass handling incoming macOS key events, caret rect tracking and candidate selection dispatch"
     },
     {
-      "path": "sources/Controller/OwlInputMenuTitles.swift",
+      "path": "sources/UI/OwlInputMenuTitles.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native input method status menu titles and localized display strings; pure presentation constants"
     },
     {
-      "path": "sources/Controller/OwlUpdateLogoutPrompt.swift",
+      "path": "sources/Activation/OwlUpdateLogoutPrompt.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native NSAlert recovery prompt presentation and user disposition recording adapter; prompt timing rules, failure version criteria and recovery diagnoses are Rust-owned"
     },
     {
-      "path": "sources/Controller/OwlUserDictResetPrompt.swift",
+      "path": "sources/UI/OwlUserDictResetPrompt.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native NSAlert confirmation dialog presentation and modal response handling for user dictionary reset"
     },
     {
-      "path": "sources/Data/OwlEmojiData.swift",
+      "path": "sources/Core/Data/OwlEmojiData.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native emoji UI glyph DTOs, category metadata and recents UserDefaults persistence adapter; emoji catalog, search keyword matching and recents ordering are Rust-owned"
     },
     {
-      "path": "sources/DictPack/OwlRustDictPackResource.swift",
+      "path": "sources/Core/DictPack/OwlRustDictPackResource.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native path discovery and bundled SQLite validation; Rust resource_catalog owns compatible resource metadata"
     },
     {
-      "path": "sources/DictPack/OwlRustResourceStore.swift",
+      "path": "sources/Core/DictPack/OwlRustResourceStore.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
@@ -304,14 +311,14 @@
       "reason": "macOS key translation, tracing, host facts or attributed-text rendering"
     },
     {
-      "path": "sources/Engine/EngineOption.swift",
+      "path": "sources/Core/Preferences/Input/EngineOption.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Swift strongly-typed option key enum adapter mapping input session option keys to Rust input-runtime engine options"
     },
     {
-      "path": "sources/Engine/EngineValueTypes.swift",
+      "path": "sources/Core/Preferences/Input/EngineValueTypes.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
@@ -325,49 +332,49 @@
       "reason": "macOS key translation, tracing, host facts or attributed-text rendering"
     },
     {
-      "path": "sources/Engine/OwlAppCore.swift",
+      "path": "sources/Core/OwlAppCore.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "App ABI transport and synchronous raw native filesystem, locking and notification effects; Rust owns transaction ordering and recovery"
     },
     {
-      "path": "sources/Engine/OwlClientCapabilityPolicy.swift",
+      "path": "sources/Engine/Host/OwlClientCapabilityPolicy.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native host/privacy DTOs and bounded Rust capability projection cache; all host classification, override precedence and capability reasons live in client_capability.rs"
     },
     {
-      "path": "sources/Engine/OwlElectronHostDetector.swift",
+      "path": "sources/Engine/Host/OwlElectronHostDetector.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "macOS key translation, tracing, host facts or attributed-text rendering"
     },
     {
-      "path": "sources/Engine/OwlForcedFinalize.swift",
+      "path": "sources/Engine/Host/OwlForcedFinalize.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native IMK forced-finalize sequence executor and snapshot emitter adapter; commit text selection decision rules are Rust-owned"
     },
     {
-      "path": "sources/Engine/OwlLatencyTrace.swift",
+      "path": "sources/Core/OwlLatencyTrace.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "macOS key translation, tracing, host facts or attributed-text rendering"
     },
     {
-      "path": "sources/Engine/OwlLiveInputTrace.swift",
+      "path": "sources/Core/Preferences/Input/OwlLiveInputTrace.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "macOS key translation, tracing, host facts or attributed-text rendering"
     },
     {
-      "path": "sources/Engine/OwlMarkedTextResendPolicy.swift",
+      "path": "sources/Engine/Host/OwlMarkedTextResendPolicy.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
@@ -430,14 +437,14 @@
       "reason": "Native async LLM gateway orchestration and candidate line parsing for generative completions"
     },
     {
-      "path": "sources/Lane/OwlAIContextAssembler.swift",
+      "path": "sources/Lane/Conversation/OwlAIContextAssembler.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Explicit-content DTOs and App ABI transport; Rust owns context assembly, prompts and grapheme limits"
     },
     {
-      "path": "sources/Lane/OwlAIConversationModel.swift",
+      "path": "sources/Lane/Conversation/OwlAIConversationModel.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
@@ -458,7 +465,7 @@
       "reason": "Native async LLM polish and reply generation service conforming to writing auxiliary protocols"
     },
     {
-      "path": "sources/Lane/OwlAIWritebackCoordinator.swift",
+      "path": "sources/Writing/OwlAIWritebackCoordinator.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
@@ -472,14 +479,14 @@
       "reason": "Native UserDefaults preferences storage for the AI writing auxiliary panel"
     },
     {
-      "path": "sources/Lane/OwlAskAnythingModule.swift",
+      "path": "sources/Lane/Conversation/OwlAskAnythingModule.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native async transport execution; owned Rust attempt session controls order, pre-content failover and source attribution"
     },
     {
-      "path": "sources/Lane/OwlAskSearchResolver.swift",
+      "path": "sources/Lane/Conversation/OwlAskSearchResolver.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
@@ -493,7 +500,7 @@
       "reason": "Native 5-tier cascading resilient XML parser for dual polish and quick reply candidates"
     },
     {
-      "path": "sources/Lane/OwlLLMGateway.swift",
+      "path": "sources/Lane/Providers/OwlLLMGateway.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
@@ -507,21 +514,21 @@
       "reason": "Native enum, metadata, and prompt catalogs for 4-style dual candidate writing polish"
     },
     {
-      "path": "sources/Lane/OwlProviderAuthGate.swift",
+      "path": "sources/Lane/Providers/OwlProviderAuthGate.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native DTOs, UI and URLSession/Keychain/preferences/filesystem effects; provider_store/provider_wire/provider_search and owned Rust sessions own provider rules, protocol and transactions"
     },
     {
-      "path": "sources/Lane/OwlProviderProfile.swift",
+      "path": "sources/Lane/Providers/OwlProviderProfile.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native DTOs, UI and URLSession/Keychain/preferences/filesystem effects; provider_store/provider_wire/provider_search and owned Rust sessions own provider rules, protocol and transactions"
     },
     {
-      "path": "sources/Lane/OwlProviderRegistry.swift",
+      "path": "sources/Lane/Providers/OwlProviderRegistry.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
@@ -535,14 +542,14 @@
       "reason": "Native enum, perspective metadata, and prompt catalogs for 5 quick reply templates"
     },
     {
-      "path": "sources/Lane/OwlResponsesWire.swift",
+      "path": "sources/Lane/Providers/OwlResponsesWire.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native DTOs, UI and URLSession/Keychain/preferences/filesystem effects; provider_store/provider_wire/provider_search and owned Rust sessions own provider rules, protocol and transactions"
     },
     {
-      "path": "sources/Lane/OwlSearchControl.swift",
+      "path": "sources/Lane/Providers/OwlSearchControl.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
@@ -570,14 +577,14 @@
       "reason": "Drafting modes, native authorization, gateway and error display; Rust owns admission, protected messages and safe outcome parsing"
     },
     {
-      "path": "sources/Lane/OwlTextInserter.swift",
+      "path": "sources/Controller/OwlTextInserter.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native AX/paste/clipboard effects; Rust owns the existing selection-specific strategy sequence and per-App cache"
     },
     {
-      "path": "sources/Lane/OwlWebSearch.swift",
+      "path": "sources/Lane/Providers/OwlWebSearch.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
@@ -598,7 +605,7 @@
       "reason": "Native DTOs, UI and URLSession/Keychain/preferences/filesystem effects; provider_store/provider_wire/provider_search and owned Rust sessions own provider rules, protocol and transactions"
     },
     {
-      "path": "sources/Settings/OwlAISettingsStore.swift",
+      "path": "sources/Core/Preferences/OwlAISettingsStore.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
@@ -612,126 +619,126 @@
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/Settings/OwlAppEnglishSheet.swift",
+      "path": "sources/Settings/Keyboard/OwlAppEnglishSheet.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/Settings/OwlAppInputMemory.swift",
+      "path": "sources/Core/Preferences/OwlAppInputMemory.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native UserDefaults persistence and mode observation adapter for app-specific input habits; mode lookup and recording criteria are Rust-owned"
     },
     {
-      "path": "sources/Settings/OwlAutoPair.swift",
+      "path": "sources/Core/Preferences/OwlAutoPair.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native IMK auto-pairing effect execution adapter; bracket pair catalog, skip-over evaluation and pairing decisions are Rust-owned"
     },
     {
-      "path": "sources/Settings/OwlCandidatePanelSettings.swift",
+      "path": "sources/UI/Panels/OwlCandidatePanelSettings.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Appearance and panel preferences only"
     },
     {
-      "path": "sources/Settings/OwlClipboardPage.swift",
+      "path": "sources/Settings/Library/OwlClipboardPage.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/Settings/OwlFuzzySheet.swift",
+      "path": "sources/Settings/Keyboard/OwlFuzzySheet.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/Settings/OwlInputHabitsSettings.swift",
+      "path": "sources/Settings/Keyboard/OwlInputHabitsSettings.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "SwiftUI controls and workspace application-name lookup; underlying memory and pin stores have their own owners"
     },
     {
-      "path": "sources/Settings/OwlKeyboardPage+SmartPunctuation.swift",
+      "path": "sources/Settings/Keyboard/OwlKeyboardPage+SmartPunctuation.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/Settings/OwlKeyboardPage.swift",
+      "path": "sources/Settings/Keyboard/OwlKeyboardPage.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "SwiftUI controls, native model-file facts and status presentation; invokes Rust-owned settings and application plans"
     },
     {
-      "path": "sources/Settings/OwlKeyboardSettings.swift",
+      "path": "sources/Core/Preferences/OwlKeyboardSettings.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Observable keyboard, fuzzy and rerank preferences backed by the Rust catalog and normalization rules"
     },
     {
-      "path": "sources/Settings/OwlOnboardingPractice.swift",
+      "path": "sources/Settings/Onboarding/OwlOnboardingPractice.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native NSTextView practice field and AppKit text observation adapter; onboarding practice verification rules and target text matching are Rust-owned"
     },
     {
-      "path": "sources/Settings/OwlOnboardingView.swift",
+      "path": "sources/Settings/Onboarding/OwlOnboardingView.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/Settings/OwlOnboardingWindow.swift",
+      "path": "sources/Settings/Onboarding/OwlOnboardingWindow.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/Settings/OwlPanelPreferences.swift",
+      "path": "sources/Core/Preferences/OwlPanelPreferences.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Appearance and panel preferences only"
     },
     {
-      "path": "sources/Settings/OwlPinnedWords.swift",
+      "path": "sources/Core/Preferences/OwlPinnedWords.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Raw preference IO and native text-conversion facts; Rust owns pin order, revision, eligibility, source certification and serialization"
     },
     {
-      "path": "sources/Settings/OwlRaycastImport.swift",
+      "path": "sources/Core/Templates/OwlRaycastImport.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Review DTO bindings; Rust template_import owns conversion, identities, conflict assessment and commit"
     },
     {
-      "path": "sources/Settings/OwlRaycastImportView.swift",
+      "path": "sources/Settings/Library/OwlRaycastImportView.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/Settings/OwlSettingsActions+Stores.swift",
+      "path": "sources/Settings/Library/OwlSettingsActions+Stores.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
@@ -780,7 +787,7 @@
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/Settings/OwlSkillsSettingsStore.swift",
+      "path": "sources/Core/Preferences/OwlSkillsSettingsStore.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
@@ -794,105 +801,105 @@
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/Settings/OwlStyleFlags.swift",
+      "path": "sources/UI/Panels/OwlStyleFlags.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native candidate-window layout, inline presentation and HUD appearance; appearance preferences remain native"
     },
     {
-      "path": "sources/Settings/OwlTemplateCloudSync.swift",
+      "path": "sources/Core/Templates/OwlTemplateCloudSync.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native iCloud Drive CloudDocs directory resolution, NSFileCoordinator replica I/O, DispatchSource watcher, UserDefaults toggle and live-reload wiring; Rust template::sync owns LWW + tombstone merge, deduplication, conflict projection and digest rules"
     },
     {
-      "path": "sources/Settings/OwlTemplateCloudSyncSection.swift",
+      "path": "sources/Settings/Library/OwlTemplateCloudSyncSection.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native SwiftUI iCloud sync toggle, status line, sync-now trigger and warning presentation"
     },
     {
-      "path": "sources/Settings/OwlTemplateEngine.swift",
+      "path": "sources/Core/Templates/OwlTemplateEngine.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Template DTO/FFI transport and frozen Foundation calendar/formatting facts; Rust owns grammar, validation, rendering and readiness"
     },
     {
-      "path": "sources/Settings/OwlTemplatePage.swift",
+      "path": "sources/Settings/Library/OwlTemplatePage.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native draft projection, UI and effect wiring; Rust template_editor owns accepted edits and commit plans"
     },
     {
-      "path": "sources/Settings/OwlTemplateStore.swift",
+      "path": "sources/Core/Templates/OwlTemplateStore.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "DTO facade and commit notifications; Rust owns library rules, persistence, indexes and query decisions"
     },
     {
-      "path": "sources/Settings/OwlWubiCommitSettings.swift",
+      "path": "sources/Settings/Keyboard/OwlWubiCommitSettings.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "SwiftUI commit-option controls only; preferences and engine policy are owned elsewhere"
     },
     {
-      "path": "sources/Settings/OwlWubiLookupSettings.swift",
+      "path": "sources/Settings/Keyboard/OwlWubiLookupSettings.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "SwiftUI lookup-option controls and disabled-control presentation only"
     },
     {
-      "path": "sources/Theme/OwlThemes.swift",
+      "path": "sources/UI/Panels/OwlThemes.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/UI/OwlAIConversationView.swift",
+      "path": "sources/Writing/OwlAIConversationView.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/UI/OwlAIPolishCardsView.swift",
+      "path": "sources/Writing/OwlAIPolishCardsView.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native SwiftUI view for dual candidate polish cards with diff badges, keycaps, and writeback"
     },
     {
-      "path": "sources/UI/OwlAIWindow.swift",
+      "path": "sources/Writing/OwlAIWindow.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/UI/OwlAccessibilityID.swift",
+      "path": "sources/Core/OwlAccessibilityID.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native accessibility identifiers shared by Swift views and UI tests"
     },
     {
-      "path": "sources/UI/OwlCandidatePanelGeometry.swift",
+      "path": "sources/UI/Panels/OwlCandidatePanelGeometry.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/UI/OwlCandidatePanelView.swift",
+      "path": "sources/UI/Panels/OwlCandidatePanelView.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
@@ -913,56 +920,56 @@
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/UI/OwlFloatingPanel.swift",
+      "path": "sources/UI/Panels/OwlFloatingPanel.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Shared non-activating floating NSPanel base class and screen-clamped positioning helpers"
     },
     {
-      "path": "sources/UI/OwlFloatingPanelPositioner.swift",
+      "path": "sources/UI/Panels/OwlFloatingPanelPositioner.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/UI/OwlHostCaretAnchorMemory.swift",
+      "path": "sources/UI/Panels/OwlHostCaretAnchorMemory.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/UI/OwlInputStatusPanel.swift",
+      "path": "sources/Controller/OwlInputStatusPanel.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/UI/OwlPanelInsertionBroker.swift",
+      "path": "sources/Delivery/OwlPanelInsertionBroker.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Rust focus-session effects; native application references, activation, timer scheduling and explicit clipboard writes"
     },
     {
-      "path": "sources/UI/OwlPolishStyleBar.swift",
+      "path": "sources/Writing/OwlPolishStyleBar.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native SwiftUI segmented switcher bar for 4-style writing polish"
     },
     {
-      "path": "sources/UI/OwlPromptFillSheet.swift",
+      "path": "sources/Delivery/OwlPromptFillSheet.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/UI/OwlQuickReplyView.swift",
+      "path": "sources/Writing/OwlQuickReplyView.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
@@ -976,77 +983,77 @@
       "reason": "Native CGEvent tap, Carbon event conversion and SwiftUI hotkey recorder adapter; shortcut combo matching, slot mapping and conflict validation are Rust-owned"
     },
     {
-      "path": "sources/UI/OwlSelectionMenuCoordinator.swift",
+      "path": "sources/Writing/OwlSelectionMenuCoordinator.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native gesture/AX facts, menus and effect execution; Rust owns gesture state, skill routes, selection admission and typesetting"
     },
     {
-      "path": "sources/UI/OwlSelectionRewrite.swift",
+      "path": "sources/Writing/OwlSelectionRewrite.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native generation/confirmation/delivery effects; Rust owns rewrite phases and generation admission"
     },
     {
-      "path": "sources/UI/OwlStatusHUD.swift",
+      "path": "sources/UI/Panels/OwlStatusHUD.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/UI/OwlSwiftUICandidatePanel.swift",
+      "path": "sources/UI/Panels/OwlCandidatePanel.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/UI/OwlTemplateContextCapture.swift",
+      "path": "sources/Delivery/OwlTemplateContextCapture.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/UI/OwlTemplateCursorPlacement.swift",
+      "path": "sources/Delivery/OwlTemplateCursorPlacement.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native UTF-16 geometry, bounded host grapheme facts and UI position descriptions; Rust delivery owns cursor intent"
     },
     {
-      "path": "sources/UI/OwlTemplateHostDelivery.swift",
+      "path": "sources/Controller/OwlTemplateHostDelivery.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Rust delivery effect adapter; native AX/IMK facts, field identity, focus/session rebind and effect execution only"
     },
     {
-      "path": "sources/UI/OwlTemplateInvocation.swift",
+      "path": "sources/Delivery/OwlTemplateInvocation.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,
       "reason": "Native context facts, observable projection and UI/host effects for Rust-owned invocation, frozen context, generation and cancellation decisions"
     },
     {
-      "path": "sources/UI/OwlTemplatePickerView.swift",
+      "path": "sources/Delivery/OwlTemplatePickerView.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native presentation and navigation consume Rust library filtering and picker decisions"
     },
     {
-      "path": "sources/UI/OwlVerificationReceiptCard.swift",
+      "path": "sources/Writing/OwlVerificationReceiptCard.swift",
       "role": "native",
       "target": "Swift",
       "issue": null,
       "reason": "Native views, presentation state, geometry or explicit system context capture"
     },
     {
-      "path": "sources/UI/OwlVerificationReceiptModel.swift",
+      "path": "sources/Writing/OwlVerificationReceiptModel.swift",
       "role": "adapter",
       "target": "Swift",
       "issue": null,

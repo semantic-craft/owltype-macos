@@ -142,7 +142,7 @@ fn grids() -> [KeyGrid; 3] {
 #[test]
 fn changing_paths_match_frozen_order_limits_and_owned_text() {
     for grid in grids() {
-        let table = grid.spelling_table();
+        let table = crate::nine_key::decoding::spelling_table(grid);
         let weights = table
             .syllables
             .iter()
@@ -204,7 +204,7 @@ fn changing_paths_match_frozen_order_limits_and_owned_text() {
 #[test]
 fn cold_paths_keep_frozen_allocation_budget() {
     for grid in grids() {
-        let table = grid.spelling_table();
+        let table = crate::nine_key::decoding::spelling_table(grid);
         let prior = SyllablePrior::default();
         for reading in ["", "o", "ni", "ni'hao", "yi'dian'yi'dian"] {
             let digits = grid.encode(reading);

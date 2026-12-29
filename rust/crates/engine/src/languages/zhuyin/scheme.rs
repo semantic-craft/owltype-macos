@@ -1,0 +1,886 @@
+//! The Dachen bopomofo editor with libchewing's semantics: keys fill the pending syllable, a tone key completes it against the syllable inventory, and the completed syllables are reconverted after every change. Candidates come from a list the user opens; choosing one pins that span's text and never commits. Text leaves the editor only through Enter, Shift punctuation, auto-shift past `MAX_SYLLABLES` and `take_text`.
+//!
+//! 九键模式（`set_nine_key`）下不读大千键：数字串按 `nine_key::KEYPAD` 记下符号位置，声调键结束音节，这个位置的读音是数字串加声调对应的全部合法音节；转换在每个位置的读音里一起挑，用户可以经 `choose_spelling` 逐个钉住目标音节的读音。
+
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use super::conversion::{self, Span, MAX_SYLLABLES};
+use super::layout::{self, DACHEN_SYMBOLS, IDLE_SYMBOLS, SHIFT_PUNCTUATION};
+use super::nine_key::{self, NineKeyIndex};
+use super::syllable::PendingSyllable;
+use crate::error::Result;
+use crate::language_dictionary::{LanguageDictionary, LanguageEntry};
+use crate::types::{QueryRequest, SchemeType};
+
+/// The non-letter keys the editor still claims while the list is open: the phonetic keys that are not selection digits. Digits 1–9 and Space go to selection.
+pub const LIST_OPEN_SYMBOLS: &str = "0,./;-";
+const SMALL_READING_DEDUP: usize = 32;
+
+/// A key as the editor sees it. The session maps host keys and command 16 (`Command::ConvertHanja`, "open the candidate list") onto these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZhuyinKey {
+    /// A printable ASCII key: a Dachen key, a tone key, or a Shift punctuation key.
+    Char(u8),
+    /// Open the list, or close it when it is open.
+    OpenList,
+    Enter,
+    Escape,
+    Backspace,
+}
+
+/// One row of the candidate list: `text` for the syllables from `start` to the end of the composition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListCandidate {
+    pub text: String,
+    pub start: usize,
+    /// 这一行在词库里的键（带调音节以空格连接），选中后随 pin 一起保存，说明被覆盖的音节用的是哪个读音。
+    pub key: String,
+}
+
+/// 一个已完成的音节和打出它的键。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Syllable {
+    /// 大千下是大千键加声调键，九键下是数字串加声调键。
+    keys: String,
+    /// 这个位置合法的带调音节。大千下只有一个；九键下是这串数字和声调对应的全部音节。
+    readings: Arc<[String]>,
+    /// 九键下用户钉住的读音在 `readings` 里的下标；大千下恒为 `None`。
+    locked: Option<usize>,
+}
+
+impl Syllable {
+    /// 转换时这个位置允许的读音：钉住的那一个，否则全部。
+    fn allowed(&self) -> &[String] {
+        match self.locked {
+            Some(index) => std::slice::from_ref(&self.readings[index]),
+            None => &self.readings,
+        }
+    }
+}
+
+#[derive(Default)]
+struct BestCache {
+    entries: HashMap<String, Option<(String, LanguageEntry)>>,
+    description: String,
+}
+
+impl BestCache {
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.description.clear();
+    }
+}
+
+pub struct ZhuyinScheme {
+    dictionary: LanguageDictionary,
+    syllables: Vec<Syllable>,
+    /// Spans whose text the user chose from the list; non-overlapping.
+    pins: Vec<Span>,
+    pending: PendingSyllable,
+    /// The current conversion of `syllables`, recomputed after every change to them or to `pins`.
+    conversion: Vec<Span>,
+    list_open: bool,
+    /// The list rows while `list_open`, empty otherwise.
+    list: Vec<ListCandidate>,
+    /// Text the last key committed, waiting for the session to hand it to the host.
+    committed: String,
+    /// 组字过程中每段位置描述（各位置允许的读音以 `|` 连接，位置之间用空格）的最重词条及其键。词库只读，所以条目一直有效；九键下每次钉读音都会产生新的描述，缓存在组字结束和每次 auto-shift 时清空。
+    best: BestCache,
+    /// 注音九键模式：数字键拼音节，`zxcvb` 和空格是声调键。
+    nine_key: bool,
+    /// 九键模式第一次处理按键时从音节表建出的索引，之后一直保留。
+    nine_key_index: Option<NineKeyIndex>,
+    /// 九键下还没按声调键的数字串。
+    pending_digits: Vec<u8>,
+    /// 九键下供用户钉读音的目标音节的候选读音，当前转换用的排在最前；最近一次转换后算出，列表打开时不对外提供。
+    spellings: Vec<String>,
+    /// `spellings` 对应的音节下标。
+    spelling_target: Option<usize>,
+}
+
+impl ZhuyinScheme {
+    /// An idle editor reading `dictionary` (`msime-zhuyin.db`).
+    pub fn new(dictionary: LanguageDictionary) -> Self {
+        Self {
+            dictionary,
+            syllables: Vec::new(),
+            pins: Vec::new(),
+            pending: PendingSyllable::default(),
+            conversion: Vec::new(),
+            list_open: false,
+            list: Vec::new(),
+            committed: String::new(),
+            best: BestCache::default(),
+            nine_key: false,
+            nine_key_index: None,
+            pending_digits: Vec::new(),
+            spellings: Vec::new(),
+            spelling_target: None,
+        }
+    }
+
+    /// 切换注音九键模式，丢掉正在进行的组字。`reset` 不改变模式。
+    pub fn set_nine_key(&mut self, enabled: bool) {
+        self.clear_composition();
+        self.nine_key = enabled;
+    }
+
+    pub fn nine_key(&self) -> bool {
+        self.nine_key
+    }
+
+    /// The `msime-zhuyin.db` connection, given back when the editor is replaced so the next one reuses it.
+    pub fn into_dictionary(self) -> LanguageDictionary {
+        self.dictionary
+    }
+
+    /// Drops the composition and any text not yet taken.
+    pub fn reset(&mut self) {
+        self.clear_composition();
+        self.committed.clear();
+    }
+
+    pub fn is_composing(&self) -> bool {
+        !self.syllables.is_empty() || !self.pending.is_empty() || !self.pending_digits.is_empty()
+    }
+
+    /// Handles one key and returns whether the editor claimed it. An unclaimed key is left to the session and host (idle tone digits and Space type themselves; selection digits and Space while the list is open select through the session). Text the key committed is in `take_committed`.
+    pub fn handle_key(&mut self, key: ZhuyinKey) -> Result<bool> {
+        match key {
+            ZhuyinKey::Char(byte) => self.handle_char(byte),
+            _ if !self.is_composing() => Ok(false),
+            ZhuyinKey::OpenList => {
+                if self.list_open {
+                    self.close_list();
+                } else {
+                    self.open_list()?;
+                }
+                Ok(true)
+            }
+            ZhuyinKey::Enter => {
+                let text = self.take_text();
+                self.committed.push_str(&text);
+                Ok(true)
+            }
+            ZhuyinKey::Escape => {
+                if self.list_open {
+                    self.close_list();
+                } else {
+                    self.clear_composition();
+                }
+                Ok(true)
+            }
+            ZhuyinKey::Backspace => {
+                if self.list_open {
+                    self.close_list();
+                } else if self.pending_digits.pop().is_none() && !self.pending.pop() {
+                    let end = self.syllables.len();
+                    self.syllables.pop();
+                    self.pins.retain(|pin| pin.end != end);
+                    self.reconvert()?;
+                    if !self.is_composing() {
+                        self.clear_composition();
+                    }
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    /// Pins the text of list row `index` over its span and closes the list. Nothing is committed. Returns false when the list is closed or has no such row.
+    pub fn select(&mut self, index: usize) -> Result<bool> {
+        if !self.list_open {
+            return Ok(false);
+        }
+        if index >= self.list.len() {
+            return Ok(false);
+        }
+        let candidate = self.list.swap_remove(index);
+        let pin = Span {
+            start: candidate.start,
+            end: self.syllables.len(),
+            key: candidate.key,
+            text: candidate.text,
+        };
+        self.pins
+            .retain(|other| !other.overlaps(pin.start, pin.end));
+        self.pins.push(pin);
+        self.pins.sort_by_key(|pin| pin.start);
+        self.close_list();
+        self.reconvert()?;
+        Ok(true)
+    }
+
+    /// The converted text, ending the composition; the pending syllable is dropped. This is what blur, a scheme switch and Enter commit.
+    pub fn take_text(&mut self) -> String {
+        let text = self.converted_text();
+        self.clear_composition();
+        text
+    }
+
+    /// The text the last key committed; empty when it committed none.
+    pub fn take_committed(&mut self) -> String {
+        // Keep the reusable allocation on keys that produced no commit.
+        if self.committed.is_empty() {
+            return String::new();
+        }
+        std::mem::take(&mut self.committed)
+    }
+
+    /// 打出组字的键，按顺序，供光标锁定的编辑文本使用；九键下是数字串加声调键，例如 `28c39c4`。
+    pub fn editing_text(&self) -> String {
+        let mut keys =
+            build_editing_keys(&self.syllables, &self.pending, self.pending_digits.len());
+        keys.extend(self.pending_digits.iter().map(|digit| char::from(*digit)));
+        keys
+    }
+
+    fn editing_text_into(&self, keys: &mut String) {
+        append_editing_keys(
+            &self.syllables,
+            &self.pending,
+            self.pending_digits.len(),
+            keys,
+        );
+        keys.extend(self.pending_digits.iter().map(|digit| char::from(*digit)));
+    }
+
+    /// 转换后的文字加上还在拼的部分：大千是待定的注音符号，例如 `你好ㄇㄚ`；九键是还没按声调的数字，例如 `你好28`。
+    pub fn reading(&self) -> String {
+        let mut reading = String::new();
+        self.reading_into(&mut reading);
+        reading
+    }
+
+    fn reading_into(&self, reading: &mut String) {
+        let pending_capacity = [self.pending.initial, self.pending.medial, self.pending.rime]
+            .into_iter()
+            .flatten()
+            .map(char::len_utf8)
+            .sum::<usize>()
+            + self.pending_digits.len();
+        append_converted_text(&self.conversion, pending_capacity, reading);
+        if let Some(symbol) = self.pending.initial {
+            reading.push(symbol);
+        }
+        if let Some(symbol) = self.pending.medial {
+            reading.push(symbol);
+        }
+        if let Some(symbol) = self.pending.rime {
+            reading.push(symbol);
+        }
+        reading.extend(self.pending_digits.iter().map(|digit| char::from(*digit)));
+    }
+
+    /// What the session shows and tests for a composition: the reading, which is empty exactly when nothing is composing.
+    pub fn preedit(&self) -> String {
+        self.reading()
+    }
+
+    /// The request the session keeps for the composition. Nothing is queried with it, since the list rows come from the editor itself; `raw_input` is the typed keys the caret-locked editing text shows and `normalized_segmentation` the reading the snapshot draws.
+    pub fn build_request(&self) -> QueryRequest {
+        let mut request = QueryRequest::default();
+        self.build_request_into(&mut request);
+        request
+    }
+
+    /// 将注音请求写入已有存储，避免刷新时重复复制按键和读音字符串。
+    pub fn build_request_into(&self, request: &mut QueryRequest) {
+        request.scheme = SchemeType::Zhuyin;
+        self.editing_text_into(&mut request.raw_input);
+        request.raw_input_with_cases.clone_from(&request.raw_input);
+        request.normalized_input.clone_from(&request.raw_input);
+        request.raw_segmentation.clone_from(&request.raw_input);
+        self.reading_into(&mut request.normalized_segmentation);
+        request.segmentation.clear();
+        request.korean_hanja = false;
+        request.valid = self.is_composing();
+    }
+
+    pub fn converted_text(&self) -> String {
+        build_converted_text(&self.conversion)
+    }
+
+    pub fn list_open(&self) -> bool {
+        self.list_open
+    }
+
+    /// The list rows; empty unless the list is open.
+    pub fn candidates(&self) -> &[ListCandidate] {
+        &self.list
+    }
+
+    /// 九键下供用户钉读音的候选读音（带调注音，一声不带符号），当前转换用的排在最前；列表打开、没有歧义音节或在大千模式时为空。
+    pub fn spellings(&self) -> &[String] {
+        if self.list_open {
+            return &[];
+        }
+        &self.spellings
+    }
+
+    /// 把 `spellings()[index]` 钉为目标音节的读音并重新转换，不提交任何文字。读音即使与当前转换相同也照样钉住，目标随之移到下一个歧义音节，用户可以逐个确认。列表打开、没有目标或下标越界时返回 false。
+    pub fn choose_spelling(&mut self, index: usize) -> Result<bool> {
+        if self.list_open {
+            return Ok(false);
+        }
+        let (Some(target), Some(reading)) = (self.spelling_target, self.spellings.get(index))
+        else {
+            return Ok(false);
+        };
+        let Some(syllable) = self.syllables.get_mut(target) else {
+            return Ok(false);
+        };
+        let Some(position) = syllable.readings.iter().position(|other| other == reading) else {
+            return Ok(false);
+        };
+        syllable.locked = Some(position);
+        self.reconvert()?;
+        Ok(true)
+    }
+
+    /// The non-letter keys the editor claims in its current state, in `DACHEN_SYMBOLS` order; 九键下见 `nine_key` 的三个常量。
+    pub fn spelling_symbols(&self) -> &'static str {
+        if self.nine_key {
+            return if !self.is_composing() {
+                nine_key::IDLE_SYMBOLS
+            } else if self.list_open {
+                nine_key::LIST_OPEN_SYMBOLS
+            } else {
+                nine_key::SYMBOLS
+            };
+        }
+        if !self.is_composing() {
+            IDLE_SYMBOLS
+        } else if self.list_open {
+            LIST_OPEN_SYMBOLS
+        } else {
+            DACHEN_SYMBOLS
+        }
+    }
+
+    fn handle_char(&mut self, byte: u8) -> Result<bool> {
+        if let Some((_, mark)) = SHIFT_PUNCTUATION.iter().find(|(key, _)| *key == byte) {
+            let text = self.take_text();
+            self.committed.push_str(&text);
+            self.committed.push(*mark);
+            return Ok(true);
+        }
+        if self.nine_key {
+            return self.handle_nine_key_char(byte);
+        }
+        if self.list_open {
+            if !byte.is_ascii_lowercase() && !LIST_OPEN_SYMBOLS.as_bytes().contains(&byte) {
+                return Ok(false);
+            }
+            self.close_list();
+        }
+        // Every phonetic key is a lowercase letter or one of IDLE_SYMBOLS, so each starts a composition from idle.
+        if let Some((symbol, kind)) = layout::symbol(byte) {
+            self.pending.insert(symbol, kind);
+            return Ok(true);
+        }
+        let Some(mark) = layout::tone_mark(byte) else {
+            return Ok(false);
+        };
+        if !self.is_composing() {
+            return Ok(false);
+        }
+        let Some(toned) = self.pending.toned(mark) else {
+            // A tone with nothing pending: Space opens the list, the tone digits are swallowed.
+            if byte == b' ' {
+                self.open_list()?;
+            }
+            return Ok(true);
+        };
+        // A syllable the inventory does not know stays pending; libchewing beeps here.
+        if !self.dictionary.has_syllable(&toned)? {
+            return Ok(true);
+        }
+        if self.syllables.len() == MAX_SYLLABLES {
+            self.shift_leftmost_word();
+        }
+        let mut keys = self.pending.keys();
+        keys.push(char::from(byte));
+        self.syllables.push(Syllable {
+            keys,
+            readings: Arc::from([toned]),
+            locked: None,
+        });
+        self.pending.clear();
+        self.reconvert()?;
+        Ok(true)
+    }
+
+    /// 九键模式的字符键。列表打开时，数字和声调字母关闭列表后照常处理，其余键（包括空格）不认领，交给运行时选行。数字总是认领，只有还能拼成某个音节时才追加，否则吞掉（libchewing 在这里会响铃）。声调键结束一个音节：空闲时声调字母和空格都不认领（实体键盘上的这几个字母照常上屏，软键盘空闲时不发声调键）；有组字但没有数字时空格打开列表、声调字母被吞掉；数字串加这个声调没有合法音节时数字留着。其他键（包括全部字母）不认领，九键模式不读大千键。
+    fn handle_nine_key_char(&mut self, byte: u8) -> Result<bool> {
+        let mark = nine_key::tone_mark(byte);
+        if self.list_open {
+            if !byte.is_ascii_digit() && (mark.is_none() || byte == b' ') {
+                return Ok(false);
+            }
+            self.close_list();
+        }
+        if byte.is_ascii_digit() {
+            if self.pending_digits.len() == nine_key::MAX_DIGITS {
+                return Ok(true);
+            }
+            let mut next = std::mem::take(&mut self.pending_digits);
+            next.push(byte);
+            let accepted = self.nine_key_index().map(|index| index.accepts(&next));
+            if !matches!(accepted, Ok(true)) {
+                next.pop();
+            }
+            self.pending_digits = next;
+            accepted?;
+            return Ok(true);
+        }
+        let Some(mark) = mark else {
+            return Ok(false);
+        };
+        if !self.is_composing() {
+            return Ok(false);
+        }
+        if self.pending_digits.is_empty() {
+            if byte == b' ' {
+                self.open_list()?;
+            }
+            return Ok(true);
+        }
+        let mut digits = std::mem::take(&mut self.pending_digits);
+        let readings = match self.nine_key_index() {
+            Ok(index) => index.readings(&digits, mark),
+            Err(error) => {
+                self.pending_digits = digits;
+                return Err(error);
+            }
+        };
+        let Some(readings) = readings else {
+            self.pending_digits = digits;
+            return Ok(true);
+        };
+        if self.syllables.len() == MAX_SYLLABLES {
+            self.shift_leftmost_word();
+        }
+        let mut keys: String = digits.iter().map(|digit| char::from(*digit)).collect();
+        keys.push(char::from(byte));
+        digits.clear();
+        self.pending_digits = digits;
+        self.syllables.push(Syllable {
+            keys,
+            readings,
+            locked: None,
+        });
+        self.reconvert()?;
+        Ok(true)
+    }
+
+    /// 九键索引，第一次用到时从 `msime-zhuyin.db` 的音节表建立，大千用户不付出这份代价。
+    fn nine_key_index(&mut self) -> Result<&NineKeyIndex> {
+        let index = match self.nine_key_index.take() {
+            Some(index) => index,
+            None => NineKeyIndex::new(self.dictionary.syllables()?),
+        };
+        Ok(self.nine_key_index.insert(index))
+    }
+
+    /// Commits the first converted word and drops its syllables, making room for one more.
+    fn shift_leftmost_word(&mut self) {
+        let Some(word) = self.conversion.first() else {
+            return;
+        };
+        let end = word.end;
+        self.committed.push_str(&word.text);
+        self.syllables.drain(..end);
+        self.best.clear();
+        self.pins.retain(|pin| pin.start >= end);
+        for pin in &mut self.pins {
+            pin.start -= end;
+            pin.end -= end;
+        }
+    }
+
+    /// Lists every suffix span of the syllables, longest first, each span's entries by weight. Every entry is listed, since the list is the only way to choose a character; common syllables such as ㄧˋ have over 200. The list stays closed when it would be empty.
+    fn open_list(&mut self) -> Result<()> {
+        let count = self.syllables.len();
+        self.list.clear();
+        let positions = list_positions(&self.syllables);
+        for start in 0..count {
+            let mut entries = self
+                .dictionary
+                .lookup_readings(&positions[start..count], usize::MAX)?;
+            // 九键下同一个字可能在同一位置的两个读音下各有一条，只留较重的那条。
+            deduplicate_reading_entries(&mut entries);
+            self.list.reserve(entries.len());
+            self.list
+                .extend(entries.into_iter().map(|(key, entry)| ListCandidate {
+                    text: entry.text,
+                    start,
+                    key,
+                }));
+        }
+        self.list_open = !self.list.is_empty();
+        Ok(())
+    }
+
+    fn close_list(&mut self) {
+        self.list_open = false;
+        self.list.clear();
+    }
+
+    fn clear_composition(&mut self) {
+        self.syllables.clear();
+        self.pins.clear();
+        self.pending.clear();
+        self.pending_digits.clear();
+        self.spellings.clear();
+        self.spelling_target = None;
+        self.conversion.clear();
+        self.close_list();
+        self.best.clear();
+    }
+
+    fn reconvert(&mut self) -> Result<()> {
+        let count = self.syllables.len();
+        let (positions, ambiguous) = reconversion_buffers(&self.syllables);
+        let positions = &positions[..count];
+        let ambiguous = &ambiguous[..count];
+        // 歧义按打字时的读音算，不按钉住后剩下的：钉住当前用的读音不该放出被下限挡住的冷僻词（是之 → 適之）。
+        let dictionary = &self.dictionary;
+        let best = &mut self.best;
+        // 每个位置单字最重词条的权重，只在九键下有位置打出来不止一个读音时才用得到。
+        let mut singles = [0; MAX_SYLLABLES];
+        if ambiguous.iter().any(|&ambiguous| ambiguous) {
+            for index in 0..positions.len() {
+                singles[index] =
+                    cached_best_weight(dictionary, best, &positions[index..=index])?.unwrap_or(0);
+            }
+        }
+        let singles = &singles[..count];
+        self.conversion = conversion::convert_filtered(
+            positions.len(),
+            &self.pins,
+            |start, end, can_improve| {
+                cached_best(
+                    dictionary,
+                    best,
+                    &positions[start..end],
+                    |entry| match entry.filter(|(_, entry)| {
+                        clears_ambiguous_word_floor(&ambiguous[start..end], singles, start, entry)
+                    }) {
+                        Some((key, entry)) if can_improve(entry.weight) => {
+                            conversion::Lookup::Found(key.clone(), entry.clone())
+                        }
+                        Some(_) => conversion::Lookup::Rejected,
+                        None => conversion::Lookup::Missing,
+                    },
+                )
+            },
+            |index| positions[index][0].clone(),
+        )?;
+        self.refresh_spellings()
+    }
+
+    /// 重算钉读音的目标和它的候选读音。目标是第一个不被任何 pin 覆盖、没有钉住、且有不止一个读音的音节；读音按当前转换用的那个、单字最重词条的权重（从重到轻）、字典序排列。没有目标时为空，大千模式下永远为空。
+    fn refresh_spellings(&mut self) -> Result<()> {
+        let result = self.refresh_spelling_choices();
+        if result.is_err() {
+            self.spellings.clear();
+        }
+        result
+    }
+
+    fn refresh_spelling_choices(&mut self) -> Result<()> {
+        self.spelling_target = None;
+        if !self.nine_key {
+            self.spellings.clear();
+            return Ok(());
+        }
+        let Some(target) = self
+            .syllables
+            .iter()
+            .enumerate()
+            .position(|(index, syllable)| {
+                syllable.locked.is_none()
+                    && syllable.readings.len() > 1
+                    && !self.pins.iter().any(|pin| pin.overlaps(index, index + 1))
+            })
+        else {
+            self.spellings.clear();
+            return Ok(());
+        };
+        let current = current_spelling(&self.conversion, target);
+        let readings = Arc::clone(&self.syllables[target].readings);
+        if readings.len() <= SMALL_SPELLING_RANK {
+            let mut ranked = [(false, Reverse(0), 0usize); SMALL_SPELLING_RANK];
+            for (index, reading) in readings.iter().enumerate() {
+                let weight = cached_best_weight(
+                    &self.dictionary,
+                    &mut self.best,
+                    &[std::slice::from_ref(reading)],
+                )?
+                .unwrap_or(i64::MIN);
+                ranked[index] = (current != Some(reading.as_str()), Reverse(weight), index);
+            }
+            ranked[..readings.len()].sort_by(|left, right| {
+                left.0
+                    .cmp(&right.0)
+                    .then_with(|| left.1.cmp(&right.1))
+                    .then_with(|| readings[left.2].cmp(&readings[right.2]))
+            });
+            replace_string_buffer(
+                &mut self.spellings,
+                ranked[..readings.len()]
+                    .iter()
+                    .map(|(_, _, index)| readings[*index].as_str()),
+            );
+        } else {
+            let mut ranked = Vec::with_capacity(readings.len());
+            for reading in readings.iter() {
+                let weight = cached_best_weight(
+                    &self.dictionary,
+                    &mut self.best,
+                    &[std::slice::from_ref(reading)],
+                )?
+                .unwrap_or(i64::MIN);
+                ranked.push((current != Some(reading.as_str()), Reverse(weight), reading));
+            }
+            ranked.sort();
+            replace_string_buffer(
+                &mut self.spellings,
+                ranked.into_iter().map(|(_, _, reading)| reading.as_str()),
+            );
+        }
+        self.spelling_target = Some(target);
+        Ok(())
+    }
+}
+
+fn replace_string_buffer<'a>(
+    destination: &mut Vec<String>,
+    mut source: impl Iterator<Item = &'a str>,
+) {
+    let mut kept = 0;
+    loop {
+        let Some(value) = source.next() else {
+            destination.truncate(kept);
+            return;
+        };
+        if let Some(target) = destination.get_mut(kept) {
+            target.clear();
+            target.push_str(value);
+            kept += 1;
+        } else {
+            destination.extend(std::iter::once(value).chain(source).map(str::to_owned));
+            return;
+        }
+    }
+}
+
+fn deduplicate_reading_entries(entries: &mut Vec<(String, LanguageEntry)>) {
+    if entries.len() <= SMALL_READING_DEDUP {
+        let mut write = 0;
+        for read in 0..entries.len() {
+            if entries[..write]
+                .iter()
+                .any(|(_, entry)| entry.text == entries[read].1.text)
+            {
+                continue;
+            }
+            if write != read {
+                entries.swap(write, read);
+            }
+            write += 1;
+        }
+        entries.truncate(write);
+        return;
+    }
+    let mut seen = HashSet::with_capacity(entries.len());
+    let duplicates = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (_, entry))| (!seen.insert(entry.text.as_str())).then_some(index))
+        .collect::<Vec<_>>();
+    drop(seen);
+    let mut duplicates = duplicates.into_iter().peekable();
+    let mut write = 0;
+    for read in 0..entries.len() {
+        if duplicates.peek() == Some(&read) {
+            duplicates.next();
+            continue;
+        }
+        if write != read {
+            entries.swap(write, read);
+        }
+        write += 1;
+    }
+    entries.truncate(write);
+}
+
+fn list_positions<'a>(syllables: &'a [Syllable]) -> [&'a [String]; MAX_SYLLABLES] {
+    let mut positions: [&'a [String]; MAX_SYLLABLES] = [&[]; MAX_SYLLABLES];
+    for (index, syllable) in syllables.iter().enumerate() {
+        positions[index] = syllable.allowed();
+    }
+    positions
+}
+
+fn reconversion_buffers<'a>(
+    syllables: &'a [Syllable],
+) -> ([&'a [String]; MAX_SYLLABLES], [bool; MAX_SYLLABLES]) {
+    let mut positions: [&'a [String]; MAX_SYLLABLES] = [&[]; MAX_SYLLABLES];
+    let mut ambiguous = [false; MAX_SYLLABLES];
+    for (index, syllable) in syllables.iter().enumerate() {
+        positions[index] = syllable.allowed();
+        ambiguous[index] = syllable.readings.len() > 1;
+    }
+    (positions, ambiguous)
+}
+
+fn current_spelling(conversion: &[Span], target: usize) -> Option<&str> {
+    conversion
+        .iter()
+        .find(|span| span.overlaps(target, target + 1))
+        .and_then(|span| span.key.split(' ').nth(target - span.start))
+}
+
+/// 多音节词经过一个有多种允许读法的位置时，词频最多可以比它覆盖的最弱单字轻多少倍。
+///
+/// Conversion ranks paths by word length first (the sum of squared span lengths in `conversion.rs`), which suits Dachen, where each position has exactly one reading. A nine-key position allows 4 to 23 readings, so the combined reading sets of two or three positions match some obscure word almost everywhere, and length-first alone lets 監聽器 (weight 9) beat 今天 (25469) + 去 (28394). Such a word therefore takes part only when its weight times this factor reaches the smallest single-character weight over its positions. 1000 was chosen against a rebuild of the libchewing-derived dictionary: it drops 監聽器, 趕明兒 and 禮教 from 我們今天去學校, 這個東西很便宜 and 請問你叫什麼名字, and of the sampled counted 2 to 4 syllable words that convert to themselves without the floor all but one still do, while a factor of 300 already loses about one in eight of them.
+const AMBIGUOUS_WORD_FLOOR: i64 = 1000;
+
+/// 九键一个音节的读音通常很短；短列表用栈上的排序状态，避免为临时排名向量分配堆内存。
+const SMALL_SPELLING_RANK: usize = 64;
+
+/// Whether `entry`, the heaviest entry for the span starting at syllable `start` whose positions are flagged in `ambiguous`, may take part in conversion. Single syllables and spans where no position was typed with more than one reading (all of Dachen) always may, so Dachen conversion is unchanged; otherwise see `AMBIGUOUS_WORD_FLOOR`. Ambiguity is how the syllable was typed, not what is left after the user pinned a reading: pinning the reading the conversion already uses must not let a word the floor held back win (是之 turning into 適之). `singles` holds every position's single-character weight over its allowed readings and is empty when no position is ambiguous.
+fn clears_ambiguous_word_floor(
+    ambiguous: &[bool],
+    singles: &[i64],
+    start: usize,
+    entry: &LanguageEntry,
+) -> bool {
+    if ambiguous.len() < 2 || !ambiguous.iter().any(|&ambiguous| ambiguous) {
+        return true;
+    }
+    let weakest = singles[start..start + ambiguous.len()]
+        .iter()
+        .copied()
+        .min()
+        .unwrap_or(0);
+    entry.weight.saturating_mul(AMBIGUOUS_WORD_FLOOR) >= weakest
+}
+
+/// 只取词频时，单位置单读音的缓存键直接借用读音；未命中或需要组合缓存键时复用完整词条的查询路径。
+fn cached_best_weight(
+    dictionary: &LanguageDictionary,
+    best: &mut BestCache,
+    positions: &[&[String]],
+) -> Result<Option<i64>> {
+    if let [[reading]] = positions {
+        if let Some(entry) = best.entries.get(reading.as_str()) {
+            return Ok(entry.as_ref().map(|(_, entry)| entry.weight));
+        }
+    }
+    cached_best(dictionary, best, positions, |entry| {
+        entry.map(|(_, entry)| entry.weight)
+    })
+}
+
+/// 在借用期间消费 `positions` 的缓存词条；只在成功插入新键时复制描述，查询缓冲始终保留。
+fn cached_best<T>(
+    dictionary: &LanguageDictionary,
+    best: &mut BestCache,
+    positions: &[&[String]],
+    consume: impl FnOnce(Option<&(String, LanguageEntry)>) -> T,
+) -> Result<T> {
+    describe(positions, &mut best.description);
+    if let Some(entry) = best.entries.get(best.description.as_str()) {
+        return Ok(consume(entry.as_ref()));
+    }
+    let candidate = dictionary.lookup_readings(positions, 1)?.into_iter().next();
+    let description = best.description.clone();
+    Ok(consume(
+        best.entries
+            .entry(description)
+            .or_insert(candidate)
+            .as_ref(),
+    ))
+}
+
+/// `cached_best` 的缓存键：各位置的读音以 `|` 连接，位置之间用空格。
+fn describe(positions: &[&[String]], description: &mut String) {
+    let capacity = positions
+        .iter()
+        .enumerate()
+        .map(|(position, readings)| {
+            readings.iter().map(String::len).sum::<usize>()
+                + readings.len().saturating_sub(1)
+                + usize::from(position > 0)
+        })
+        .sum();
+    description.clear();
+    description.reserve(capacity);
+    for (position, readings) in positions.iter().enumerate() {
+        if position > 0 {
+            description.push(' ');
+        }
+        for (reading, value) in readings.iter().enumerate() {
+            if reading > 0 {
+                description.push('|');
+            }
+            description.push_str(value);
+        }
+    }
+}
+
+fn build_editing_keys(
+    syllables: &[Syllable],
+    pending: &PendingSyllable,
+    extra_capacity: usize,
+) -> String {
+    let mut keys = String::new();
+    append_editing_keys(syllables, pending, extra_capacity, &mut keys);
+    keys
+}
+
+fn build_converted_text(spans: &[Span]) -> String {
+    let mut text = String::new();
+    append_converted_text(spans, 0, &mut text);
+    text
+}
+
+fn append_editing_keys(
+    syllables: &[Syllable],
+    pending: &PendingSyllable,
+    extra_capacity: usize,
+    keys: &mut String,
+) {
+    let pending_capacity = usize::from(pending.initial.is_some())
+        + usize::from(pending.medial.is_some())
+        + usize::from(pending.rime.is_some());
+    let capacity = syllables
+        .iter()
+        .map(|syllable| syllable.keys.len())
+        .sum::<usize>()
+        + pending_capacity
+        + extra_capacity;
+    keys.clear();
+    keys.reserve(capacity);
+    for syllable in syllables {
+        keys.push_str(&syllable.keys);
+    }
+    pending.append_keys(keys);
+}
+
+fn append_converted_text(spans: &[Span], extra_capacity: usize, text: &mut String) {
+    let capacity = spans.iter().map(|span| span.text.len()).sum::<usize>() + extra_capacity;
+    text.clear();
+    text.reserve(capacity);
+    for span in spans {
+        text.push_str(&span.text);
+    }
+}
+
+#[cfg(test)]
+mod tests;

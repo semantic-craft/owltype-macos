@@ -1088,37 +1088,37 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "merge_block_frozen.rs"]
+#[path = "tests/merge/merge_block_frozen.rs"]
 mod block_frozen;
 
 #[cfg(test)]
-#[path = "merge_block_buffer_tests.rs"]
+#[path = "tests/merge/merge_block_buffer_tests.rs"]
 mod block_buffer_tests;
 
 #[cfg(test)]
-#[path = "merge_borrowed_order_tests.rs"]
+#[path = "tests/merge/merge_borrowed_order_tests.rs"]
 mod borrowed_order_tests;
 
 #[cfg(test)]
-#[path = "generated_ownership_tests.rs"]
+#[path = "tests/merge/generated_ownership_tests.rs"]
 mod generated_ownership_tests;
 
 #[cfg(test)]
-#[path = "neural_ownership_tests.rs"]
+#[path = "tests/merge/neural_ownership_tests.rs"]
 mod neural_ownership_tests;
 
 #[cfg(test)]
-#[path = "empty_source_dedup_tests.rs"]
+#[path = "tests/merge/empty_source_dedup_tests.rs"]
 mod empty_source_dedup_tests;
 
 #[cfg(test)]
-#[path = "merge_single_path_tests.rs"]
+#[path = "tests/merge/merge_single_path_tests.rs"]
 mod single_path_tests;
 
 #[cfg(test)]
-#[path = "merge_collocation_tests.rs"]
+#[path = "tests/merge/merge_collocation_tests.rs"]
 mod collocation_tests;
 
 #[cfg(test)]
-#[path = "decoded_projection_tests.rs"]
+#[path = "tests/merge/decoded_projection_tests.rs"]
 mod decoded_projection_tests;

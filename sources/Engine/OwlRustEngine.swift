@@ -139,7 +139,12 @@ class OwlRustSession {
     .linear: true
   ]
   private var properties: [String: String] = [:]
-  var dollarFragment = OwlDollarFragment()
+  /// The parser in Rust resets its token stack on the first event after a host interruption.
+  private(set) var isInDollarFragment = false
+
+  func interruptDollarFragment() {
+    isInDollarFragment = false
+  }
   private var shiftKeyArmed = false
 
   var generation: UInt64 {
@@ -226,14 +231,14 @@ class OwlRustSession {
     event.linear = option(.linear)
     event.shuangpin = activeSchemaId.hasPrefix("double_pinyin")
     event.armed = shiftKeyArmed
-    event.fragment = dollarFragment.isActive
+    event.fragment = isInDollarFragment
     guard let raw = owl_msime_session_key_json(handle, event) else { return nil }
     defer { owl_msime_string_free(raw) }
     guard let result = try? JSONDecoder().decode(
       OwlKeyResult.self, from: Data(bytes: raw, count: strlen(raw))
     ) else { return nil }
     shiftKeyArmed = result.armed
-    dollarFragment.isActive = result.fragment
+    isInDollarFragment = result.fragment
     if result.slash { onSlash() }
     if let frame = result.frame { _ = applyActionResponse(frame) }
     if let ascii = result.ascii { recordOption(.asciiMode, ascii, notify: true) }
@@ -249,7 +254,7 @@ class OwlRustSession {
   /// Dedicated IME shortcuts and segment editing are resolved before this boundary.
   @discardableResult
   func finishNativeComposition(onFocusLoss: Bool = false) -> Bool {
-    dollarFragment.reset()
+    interruptDollarFragment()
     let action = onFocusLoss ? "finish_on_focus_loss" : "finish"
     guard let response = sendAction(["op": action]), response.isOK else { return false }
     _ = applyActionResponse(response)
@@ -344,7 +349,7 @@ class OwlRustSession {
   }
 
   func clearComposition() {
-    dollarFragment.reset()
+    interruptDollarFragment()
     guard handle != nil else { return }
     _ = applyActionResponse(sendAction(["op": "clear"]))
   }
@@ -414,7 +419,7 @@ class OwlRustSession {
   }
 
   func selectSchema(_ id: String) -> Bool {
-    dollarFragment.reset()
+    interruptDollarFragment()
     guard handle != nil,
           OwlRustSchemaMap.supportedSchemas.contains(where: { $0.id == id }) else {
       return false
@@ -543,7 +548,7 @@ class OwlRustSession {
   }
 
   func setOption(_ option: EngineOption, _ value: Bool, notify: Bool = true) {
-    if option == .asciiMode || option == .fullShape { dollarFragment.reset() }
+    if option == .asciiMode || option == .fullShape { interruptDollarFragment() }
     if option != .asciiMode && option != .fullShape {
       _ = sendAction(["op": "set_option", "name": option.rawValue, "value": value])
     }
@@ -590,7 +595,7 @@ class OwlRustSession {
   }
 
   func destroy() {
-    dollarFragment.reset()
+    interruptDollarFragment()
     if let ptr = handle {
       owl_msime_session_destroy(ptr)
       handle = nil
@@ -748,6 +753,11 @@ class OwlRustEngine {
 
   static func makeConfiguredEngine() -> OwlRustEngine {
     return OwlRustEngine()
+  }
+
+  func configure(_ traits: OwlEngineTraits, notify: @escaping EngineNotificationHandler) {
+    setNotificationHandler(notify)
+    setup(traits)
   }
 
   func setup(_ traits: OwlEngineTraits) {

@@ -107,7 +107,7 @@ impl<E: InputEngine> Runtime<E> {
             all(target_os = "linux", not(target_env = "ohos"))
         ))]
         {
-            self.dispatch_live(action)
+            self.with_live_transform(|runtime| runtime.dispatch_action(action))
         }
         #[cfg(not(any(
             target_os = "macos",
@@ -134,7 +134,7 @@ impl<E: InputEngine> Runtime<E> {
             return Ok(self.transition(empty_result(false)));
         }
         if self.engine.requires_candidate_selection()
-            && crate::glide_selection::is_implicit_commit(&action)
+            && super::glide_selection::is_implicit_commit(&action)
         {
             return Ok(self.transition(empty_result(true)));
         }

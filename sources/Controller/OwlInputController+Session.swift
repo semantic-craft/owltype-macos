@@ -320,7 +320,7 @@ extension OwlInputController {
   }
 
   func isSecureInputGated() -> Bool {
-    if IsSecureEventInputEnabled() { return true }
+    if secureEventInputEnabled() { return true }
     let privacy = privacyStateProvider()
     if privacy.isSecureInputEnabled || privacy.isPasswordLike { return true }
     if let app = NSWorkspace.shared.frontmostApplication,

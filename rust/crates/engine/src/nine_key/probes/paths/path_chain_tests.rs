@@ -96,7 +96,7 @@ fn weighted_prior(table: &SpellingTable) -> SyllablePrior<'_> {
 #[test]
 fn paths_preserve_old_order_with_ties_priors_splits_and_grids() {
     for grid in grids() {
-        let table = grid.spelling_table();
+        let table = crate::nine_key::decoding::spelling_table(grid);
         let mut inputs: Vec<_> = [
             "",
             "o",
@@ -158,7 +158,7 @@ fn paths_preserve_old_order_with_ties_priors_splits_and_grids() {
 
 #[test]
 fn intermediate_paths_do_not_materialize_owned_suffixes() {
-    let table = KeyGrid::NineKey.spelling_table();
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
     let prior = SyllablePrior::default();
     let (expected, old) = crate::ime::personal_rerank::allocations::count(|| {
         reference(table, "666666666666", &[], &prior)
@@ -172,7 +172,7 @@ fn intermediate_paths_do_not_materialize_owned_suffixes() {
 
 #[test]
 fn empty_dead_and_short_paths_keep_the_allocation_budget() {
-    let table = KeyGrid::NineKey.spelling_table();
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
     let prior = SyllablePrior::default();
     for digits in ["", "1", "11111111111111111111111111111111", "6", "64"] {
         let (expected, old) = crate::ime::personal_rerank::allocations::count(|| {
@@ -238,7 +238,7 @@ fn complete_split_paths_paired_budget() {
     let mut failures = Vec::new();
     println!("shape weighted repeats paired_ratio_p50");
     for (name, grid, digits, splits, positive) in cases {
-        let table = grid.spelling_table();
+        let table = crate::nine_key::decoding::spelling_table(grid);
         for (weighted, prior) in [SyllablePrior::default(), weighted_prior(table)]
             .into_iter()
             .enumerate()
@@ -284,7 +284,7 @@ fn complete_split_paths_paired_budget() {
 #[ignore = "四轮端到端结果有漂移，单独配对评测集全部实际按键前缀"]
 fn evaluation_prefixes_complete_split_paths_paired_budget() {
     let grid = KeyGrid::NineKey;
-    let table = grid.spelling_table();
+    let table = crate::nine_key::decoding::spelling_table(grid);
     let inputs: Vec<String> =
         include_str!("../../../../../../resources/eval/sentences-nine-key-v1.tsv")
             .lines()

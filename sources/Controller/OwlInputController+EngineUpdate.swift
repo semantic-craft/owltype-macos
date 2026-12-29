@@ -33,7 +33,7 @@ extension OwlInputController {
       return
     }
     commit(string: text)
-    if engineSession?.dollarFragment.isActive == true {
+    if engineSession?.isInDollarFragment == true {
       punctuation.resetSmart()
       punctuation.resetSpacing()
     }
@@ -259,7 +259,7 @@ extension OwlInputController {
     ) ?? Self.safeFallbackAnchor()
     let inputPos = resolvedAnchor
 
-    // SwiftUI is the sole candidate renderer. Record the caret anchor on the delegate so
+    // AppKit is the sole candidate renderer. Record the caret anchor on the delegate so
     // the status HUD and quick-send panel can position near the caret.
     NSApp.owlAppDelegate.recordCaretAnchor(inputPos, host: host)
     engineRuntime.registerLiveController(self)
@@ -403,7 +403,7 @@ extension OwlInputController {
           // Electron Framework。探测按 bundleID 全程缓存，热路径上是一次字典查找。
           linksElectronFramework: OwlElectronHostDetector.shared.linksElectron(bundleID: bundleID)
         ),
-        privacy: .current(),
+        privacy: privacyStateProvider(),
         workarounds: NSApp.owlAppDelegate.clientWorkarounds
       )
     )
@@ -411,7 +411,7 @@ extension OwlInputController {
 
   private func scheduleDelayedCandidateReposition(
     client: IMKTextInput,
-    panel: OwlSwiftUICandidatePanel,
+    panel: OwlCandidatePanel,
     candidateCount: Int
   ) {
     DispatchQueue.main.async { [weak self, weak panel] in

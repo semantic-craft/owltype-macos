@@ -712,7 +712,7 @@ pub(super) mod tests {
 }
 
 #[cfg(test)]
-#[path = "ngram_lookup_tests.rs"]
+#[path = "tests/merge/ngram_lookup_tests.rs"]
 mod lookup_tests;
 
 // 字节计数仅进入 debug 单测；release 配对计时与产品不含计数分支。

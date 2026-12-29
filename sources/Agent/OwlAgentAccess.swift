@@ -87,7 +87,7 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
   let callLog: OwlAgentCallLog
   /// Reads the input state; called on the main thread.
   var inputSnapshot: @MainActor () -> OwlAgentInputSnapshot = {
-    let controller = (NSApp?.delegate as? OwlApplicationDelegate)?.runtime.activatedInputController
+    let controller = (NSApp?.delegate as? OwlAgentRuntimeHost)?.runtime.activatedInputController
     let schema = controller.map(\.schemaId).flatMap { $0.isEmpty ? nil : $0 } ?? OwlKeyboardPreferences.preferredSchemaID
     return OwlAgentInputSnapshot(schemaID: schema, asciiMode: controller?.engineSession?.option(.asciiMode) ?? false)
   }
@@ -145,7 +145,7 @@ final class OwlAgentAccess: NSObject, OwlAgentBridgeService {
     OwlAgentAccess.liveApplyPinWord(code: $0, text: $1, traditional: $2, pin: $3)
   }
   var redeployEngine: @MainActor () -> Bool = {
-    guard let delegate = NSApp?.delegate as? OwlApplicationDelegate else { return false }
+    guard let delegate = NSApp?.delegate as? OwlAgentRuntimeHost else { return false }
     return delegate.runtime.redeploy()
   }
   /// The active dictionary resource generation; called on the bridge queue.
@@ -630,7 +630,7 @@ extension OwlAgentAccess {
     hasActiveSession: Bool? = nil,
     post: (Bool) -> Void = { NotificationCenter.default.post(name: .init("OwlSetASCIIModeNotification"), object: $0) }
   ) -> OwlAgentActionOutcome {
-    let active = hasActiveSession ?? ((NSApp?.delegate as? OwlApplicationDelegate)?.runtime.activatedInputController?.engineSession != nil)
+    let active = hasActiveSession ?? ((NSApp?.delegate as? OwlAgentRuntimeHost)?.runtime.activatedInputController?.engineSession != nil)
     guard active else {
       return OwlAgentActionOutcome(applied: false, detail: "no_active_session")
     }
@@ -655,13 +655,13 @@ extension OwlAgentAccess {
 
   @MainActor
   private static func defaultApplyConfig(_ mode: OwlKeyboardSettingsApplication.Mode) -> Bool {
-    guard let delegate = NSApp?.delegate as? OwlApplicationDelegate else { return true }
+    guard let delegate = NSApp?.delegate as? OwlAgentRuntimeHost else { return true }
     return (try? delegate.runtime.applyKeyboardSettings(mode).succeeded) ?? false
   }
 
   @MainActor
   private static func defaultSelectSchema(_ schemaID: String) -> Bool {
-    guard let delegate = NSApp?.delegate as? OwlApplicationDelegate else { return true }
+    guard let delegate = NSApp?.delegate as? OwlAgentRuntimeHost else { return true }
     var completed = false
     var succeeded = false
     delegate.selectSettingsSchema(schemaID) { result in
@@ -752,7 +752,7 @@ extension OwlAgentAccess {
       OwlKeyboardSettingsCatalog.live.set(toggle, previous)
       return false
     }
-    let delegate = NSApp?.delegate as? OwlApplicationDelegate
+    let delegate = NSApp?.delegate as? OwlAgentRuntimeHost
     if toggle == .traditionalOutput { delegate?.applyTraditionalOutputToLiveSession(flag) }
     if toggle == .defaultAsciiMode { delegate?.applyDefaultAsciiModeToLiveSession(flag) }
     if toggle == .defaultFullShape { delegate?.applyDefaultFullShapeToLiveSession(flag) }
@@ -820,15 +820,16 @@ extension OwlAgentAccess {
   static func liveApplyPinWord(code: String, text: String, traditional: Bool, pin: Bool,
                                store: OwlPinnedWords = .shared) -> OwlAgentActionOutcome {
     let word = OwlPinnedWord(code: code, text: text, traditional: traditional)
-    if pin {
-      if store.words.contains(word) { return OwlAgentActionOutcome(applied: true, detail: "already_pinned") }
-      _ = store.toggle(word)
-      return OwlAgentActionOutcome(applied: true, detail: "pinned")
-    }
-    guard store.words.contains(word) else {
-      return OwlAgentActionOutcome(applied: true, detail: "not_pinned")
-    }
-    store.remove(word)
-    return OwlAgentActionOutcome(applied: true, detail: "unpinned")
+    let changed = store.setPinned(pin, word: word)
+    let detail = pin ? (changed ? "pinned" : "already_pinned") : (changed ? "unpinned" : "not_pinned")
+    return OwlAgentActionOutcome(applied: true, detail: detail)
   }
+}
+
+protocol OwlAgentRuntimeHost: AnyObject {
+  var runtime: EngineRuntime { get }
+  @discardableResult func selectSettingsSchema(_ id: String, completion: @escaping (Bool) -> Void) -> Bool
+  func applyTraditionalOutputToLiveSession(_ traditional: Bool)
+  func applyDefaultAsciiModeToLiveSession(_ english: Bool)
+  func applyDefaultFullShapeToLiveSession(_ fullShape: Bool)
 }

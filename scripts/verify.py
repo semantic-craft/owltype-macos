@@ -340,8 +340,8 @@ def main():
         parser.error('--test must be CLASS or CLASS/METHOD')
     for selection in args.test:
         suite, _, method = selection.partition('/')
-        sources = [path.read_text() for path in (ROOT / 'tests').glob('*.swift')
-                   if re.search(r'\bclass\s+' + re.escape(suite) + r'\b', path.read_text())]
+        sources = [path.read_text() for path in (ROOT / 'tests').rglob('*.swift')
+                   if re.search(r'\b(?:class|extension)\s+' + re.escape(suite) + r'\b', path.read_text())]
         if not sources or (method and (not method.startswith('test') or not any(re.search(r'\bfunc\s+' + re.escape(method) + r'\s*\(', source)
                                              for source in sources))):
             parser.error(f'unknown test: {selection}')

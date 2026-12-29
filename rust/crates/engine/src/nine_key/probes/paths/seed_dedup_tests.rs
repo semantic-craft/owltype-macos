@@ -66,7 +66,7 @@ fn grids() -> [KeyGrid; 3] {
 #[test]
 fn complete_duplicate_seed_needs_no_path_allocations() {
     for grid in grids() {
-        let table = grid.spelling_table();
+        let table = crate::nine_key::decoding::spelling_table(grid);
         let digits = grid.encode("ni'hao");
         let seeds = vec!["ni'hao'ma".to_owned()];
         let initial = vec![vec!["ni".to_owned(), "hao".to_owned()]];
@@ -86,7 +86,7 @@ fn complete_duplicate_seed_needs_no_path_allocations() {
 #[test]
 fn duplicate_seed_tails_skip_prefix_materialization() {
     for grid in grids() {
-        let table = grid.spelling_table();
+        let table = crate::nine_key::decoding::spelling_table(grid);
         let prior = SyllablePrior::default();
         let digits = grid.encode("wo'jin'tian'qu'shang'ban");
         let seeds = vec!["wo'jin'tian".to_owned()];
@@ -110,7 +110,7 @@ fn duplicate_seed_tails_skip_prefix_materialization() {
 #[test]
 fn seeded_dedup_matches_frozen_order_and_allocation_budget() {
     for grid in grids() {
-        let table = grid.spelling_table();
+        let table = crate::nine_key::decoding::spelling_table(grid);
         let weights = table
             .syllables
             .iter()
@@ -209,7 +209,7 @@ fn elapsed(
 fn seeded_dedup_paired_budget() {
     let mut failures = Vec::new();
     for (grid_index, grid) in grids().into_iter().enumerate() {
-        let table = grid.spelling_table();
+        let table = crate::nine_key::decoding::spelling_table(grid);
         let weights = table
             .syllables
             .iter()
@@ -327,7 +327,7 @@ fn seeded_dedup_preserves_prefixes_beyond_the_session_digit_limit() {
             .join("'");
         let seeds = vec![format!("{reading}'hao")];
         for grid in grids() {
-            let table = grid.spelling_table();
+            let table = crate::nine_key::decoding::spelling_table(grid);
             let digits = grid.encode(&reading);
             let mut old = Vec::new();
             let mut new = Vec::new();

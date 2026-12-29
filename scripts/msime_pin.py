@@ -123,7 +123,8 @@ def literal_sites(pin: Pin) -> dict[str, list[str]]:
             f'{pin.release}: both official 86/98 tables'],
         'rust/crates/owl-app-core/src/resource_catalog.json': [
             f'"sha256:{f["msime-wubi.db"]}"', f'"msime-{pin.engine_tag}-'],
-        'tests/OwlRustEngineTests.swift': [f'"sha256:{f["msime-wubi.db"]}"', f'official {pin.release}'],
+        'tests/Engine/OwlRustEngineTests.swift': [f'"sha256:{f["msime-wubi.db"]}"'],
+        'tests/Engine/OwlRustEngineInputTests.swift': [f'official {pin.release}'],
         'scripts/secret-finding-policy.py': [
             f'Public {pin.release} msime-english.db', f'"{f["msime-english.db"]}"'],
         'rust/crates/owl-msime-ffi/tests/model_parity.rs': [f'{pin.engine_tag} Host API', f'official {pin.release}'],

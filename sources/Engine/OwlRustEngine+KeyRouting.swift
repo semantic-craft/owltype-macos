@@ -1,11 +1,5 @@
 import AppKit
 
-/// The Rust parser owns the token stack. A host reset invalidates it on the next event.
-struct OwlDollarFragment {
-  var isActive = false
-  mutating func reset() { isActive = false }
-}
-
 struct OwlKeyResult: Decodable {
   let handled: Bool
   let armed: Bool

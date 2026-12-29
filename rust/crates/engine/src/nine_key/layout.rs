@@ -8,27 +8,8 @@ const KEYPAD: &[u8; 26] = b"22233344455566677778889999";
 const DIGIT_LETTERS: [&str; 10] = [
     "", "", "abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz",
 ];
-/// 全拼 14 键 `a..=z` 各自的组码：QWERTY 上相邻两个字母一个键，组码取这一组首字母的小写。
-pub(super) const FOURTEEN_KEYPAD: &[u8; 26] = b"abcdedggujjlmbooqeatucqztz";
-/// 全拼 14 键的十四个键，按键面从左到右、从上到下。组码是每组的首字母，与左列的大写字母项和 `'` 都不冲突。
-pub(super) const FOURTEEN_KEY_GROUPS: [&str; 14] = [
-    "qw", "er", "ty", "ui", "op", "as", "df", "gh", "jk", "l", "zx", "cv", "bn", "m",
-];
-/// 全拼十八键的字母归组，组码取键面首字母。
-const EIGHTEEN_KEYPAD: &[u8; 26] = b"abxswffhijjlmbipqrsruvwxyz";
-pub(super) const EIGHTEEN_KEY_GROUPS: [&str; 18] = [
-    "q", "we", "rt", "y", "u", "io", "p", "a", "sd", "fg", "h", "jk", "l", "z", "xc", "v", "bn",
-    "m",
-];
-
-/// 十八键双拼沿用全拼字母分组，并把分号归入 L。
-pub(crate) fn eighteen_key_code(letter: u8) -> Option<u8> {
-    if letter == b';' {
-        Some(b'l')
-    } else {
-        KeyGrid::EighteenKey.code_of(letter)
-    }
-}
+use crate::keypad::{eighteen_key_code, EIGHTEEN_KEYPAD};
+pub(super) use crate::keypad::{EIGHTEEN_KEY_GROUPS, FOURTEEN_KEYPAD};
 
 /// 九宫格会话把字母归成组码用的键盘。一个组码键上有几个字母，解码只认组码：路径搜索、锁定、切分、整句、简拼和英文混入都与「字母怎么变成码」无关，只经由这里的表。
 ///
@@ -140,11 +121,7 @@ impl KeyGrid {
                 DIGIT_LETTERS[usize::from(code - b'0')]
             }
             Self::NineKey => "",
-            Self::FourteenKey => FOURTEEN_KEY_GROUPS
-                .iter()
-                .find(|group| group.as_bytes().first() == Some(&code))
-                .copied()
-                .unwrap_or(""),
+            Self::FourteenKey => crate::keypad::fourteen_key_letters(code),
             Self::EighteenKey => EIGHTEEN_KEY_GROUPS
                 .iter()
                 .find(|group| group.as_bytes().first() == Some(&code))
@@ -415,8 +392,8 @@ mod tests {
     #[test]
     fn marked_paths_are_the_unmarked_paths_whose_letters_agree() {
         for grid in GRIDS {
-            let table = grid.spelling_table();
-            let prior = SyllablePrior::shipped(table);
+            let table = crate::nine_key::decoding::spelling_table(grid);
+            let prior = table.shipped_prior();
             for (syllable, code) in &table.syllables {
                 let doubled: Vec<usize> = (0..code.len())
                     .filter(|&index| grid.letters(code.as_bytes()[index]).len() == 2)
@@ -476,7 +453,7 @@ mod tests {
             (KeyGrid::FourteenKey, "bu", "Nu"),
             (KeyGrid::EighteenKey, "bi", "Ni"),
         ] {
-            let table: &SpellingTable = grid.spelling_table();
+            let table: &SpellingTable = crate::nine_key::decoding::spelling_table(grid);
             let all = table.spellings_for(ambiguous, 0, None, &prior);
             assert!(all.contains(&"bi".to_owned()) && all.contains(&"ni".to_owned()));
             let narrowed = table.spellings_for(exact, 0, None, &prior);

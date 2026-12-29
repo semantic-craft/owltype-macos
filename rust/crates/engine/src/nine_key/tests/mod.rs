@@ -20,7 +20,7 @@ fn letter_prefixes(digits: &str, budget: usize) -> Vec<String> {
 }
 
 fn spelling_table() -> &'static SpellingTable {
-    KeyGrid::NineKey.spelling_table()
+    crate::nine_key::decoding::spelling_table(KeyGrid::NineKey)
 }
 
 #[test]

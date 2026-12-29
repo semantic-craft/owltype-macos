@@ -17,7 +17,19 @@ use msime_engine::SchemeType;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+mod glide_selection;
 mod jianpin_slash;
+#[path = "runtime/providers/multilingual.rs"]
+mod multilingual;
+pub(crate) mod transform;
+
+/// Host preferences that affect candidate movement and automatic selection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CandidatePreference {
+    Vertical(bool),
+    WubiAutoCommitUnique(bool),
+    WubiFifthCodeTopCommit(bool),
+}
 
 pub enum Action {
     ResetCache,
@@ -222,7 +234,7 @@ pub struct Runtime<E: InputEngine = Session> {
         bool,
         msime_client_core::chinese_conversion::TraditionalVariant,
     ),
-    pub(crate) selected_multilingual: Option<crate::multilingual::SelectedMultilingual>,
+    pub(crate) selected_multilingual: Option<multilingual::SelectedMultilingual>,
     /// 组字（预编辑、读音、光标、整句改字、暂存词段）每变一次加一。宿主在一次调用前后各读一次，不同就说明组字变了；只看 refresh 里的比较不够，暂存词段不经过引擎快照。
     pub(crate) composition_epoch: u64,
     /// 候选视图（列表、注释、来源、高亮、页、释义）每变一次加一。高亮移动和翻页在 refresh 之前就返回，所以单独计数。
@@ -233,7 +245,7 @@ pub struct Runtime<E: InputEngine = Session> {
         target_os = "windows",
         all(target_os = "linux", not(target_env = "ohos"))
     ))]
-    pub(crate) plugins: crate::transform::PluginState,
+    pub(crate) plugins: transform::PluginState,
 }
 
 /// `SchemeType::Korean`: Hangul syllables that compose in the preedit, with no Chinese punctuation; the only candidates are the composing syllable's Hanja, in the Engine's table order, once the host asks for them.
@@ -250,7 +262,46 @@ pub(crate) fn script_conversion(scheme: u8, local_mode: &str) -> bool {
         && !matches!(local_mode, "unicode" | "temporary_japanese")
 }
 
+impl<E: InputEngine> Runtime<E> {
+    /// 一次遍历排列，同步交换候选字段和引擎座位映射，共用循环访问缓冲。
+    pub(crate) fn apply_candidate_order(&mut self, order: &[usize]) {
+        ensure_engine_order(&mut self.engine_order, order.len());
+        let snapshot = &mut self.cached;
+        debug_assert_eq!(snapshot.candidates.len(), order.len());
+        debug_assert_eq!(snapshot.candidate_codes.len(), order.len());
+        debug_assert_eq!(snapshot.candidate_annotations.len(), order.len());
+        debug_assert_eq!(snapshot.candidate_sources.len(), order.len());
+        debug_assert_eq!(snapshot.candidate_positions.len(), order.len());
+        debug_assert_eq!(snapshot.candidate_corrected.len(), order.len());
+        debug_assert_eq!(snapshot.candidate_answers_key.len(), order.len());
+        let engine_order = &mut self.engine_order;
+        apply_order_with(order, |left, right| {
+            snapshot.candidates.swap(left, right);
+            snapshot.candidate_codes.swap(left, right);
+            snapshot.candidate_annotations.swap(left, right);
+            snapshot.candidate_sources.swap(left, right);
+            snapshot.candidate_positions.swap(left, right);
+            snapshot.candidate_corrected.swap(left, right);
+            snapshot.candidate_answers_key.swap(left, right);
+            if snapshot.candidate_static_evidence.len() == order.len() {
+                snapshot.candidate_static_evidence.swap(left, right);
+            }
+            if snapshot.candidate_contest.len() == order.len() {
+                snapshot.candidate_contest.swap(left, right);
+            }
+            if snapshot.candidate_touch_supported.len() == order.len() {
+                snapshot.candidate_touch_supported.swap(left, right);
+            }
+            if snapshot.candidate_confident_correction.len() == order.len() {
+                snapshot.candidate_confident_correction.swap(left, right);
+            }
+            engine_order.swap(left, right);
+        });
+    }
+}
+
 mod dispatch;
+#[path = "runtime/providers/online.rs"]
 mod online;
 mod paging;
 mod preferences;
@@ -260,6 +311,7 @@ mod refresh;
 mod scoring;
 mod selection;
 mod shortcuts;
+#[path = "runtime/providers/translations.rs"]
 mod translations;
 mod view;
 

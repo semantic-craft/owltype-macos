@@ -1,6 +1,6 @@
 import AppKit
 
-final class OwlSettingsView: NSSplitView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSplitViewDelegate {
+final class OwlSettingsView: NSSplitView, OwlFormStyleProviding, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSplitViewDelegate {
   private let session: OwlSettingsSession
   private let host: OwlSettingsHost
   private let outline = NSOutlineView()

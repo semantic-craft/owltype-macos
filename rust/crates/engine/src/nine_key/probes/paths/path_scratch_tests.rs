@@ -134,7 +134,7 @@ fn weighted_prior(table: &SpellingTable) -> SyllablePrior<'_> {
 
 #[test]
 fn warm_path_search_reuses_page_storage() {
-    let table = KeyGrid::NineKey.spelling_table();
+    let table = crate::nine_key::decoding::spelling_table(KeyGrid::NineKey);
     let prior = weighted_prior(table);
     let digits = "666666666666";
     let mut old = Vec::new();
@@ -168,7 +168,7 @@ fn warm_path_search_reuses_page_storage() {
 #[test]
 fn scratch_preserves_frozen_output_and_allocation_budget() {
     for grid in grids() {
-        let table = grid.spelling_table();
+        let table = crate::nine_key::decoding::spelling_table(grid);
         let mut inputs: Vec<String> = [
             "",
             "o",
@@ -248,7 +248,7 @@ fn scratch_recomputes_pages_after_grid_prior_and_length_changes() {
     let mut actual = Vec::new();
     for step in 0..48 {
         let grid = grids[step % grids.len()];
-        let table = grid.spelling_table();
+        let table = crate::nine_key::decoding::spelling_table(grid);
         let prior = if step % 2 == 0 {
             SyllablePrior::default()
         } else {
@@ -347,7 +347,7 @@ fn elapsed(
 fn path_scratch_paired_budget() {
     let mut failures = Vec::new();
     for (grid_index, grid) in grids().into_iter().enumerate() {
-        let table = grid.spelling_table();
+        let table = crate::nine_key::decoding::spelling_table(grid);
         for (weighted, prior) in [SyllablePrior::default(), weighted_prior(table)]
             .into_iter()
             .enumerate()
@@ -435,7 +435,7 @@ fn path_scratch_paired_budget() {
 #[ignore = "手动普通System分配器逐句复用工作区，完整配对1791个按键前缀"]
 fn evaluation_prefixes_path_scratch_paired_budget() {
     let grid = KeyGrid::NineKey;
-    let table = grid.spelling_table();
+    let table = crate::nine_key::decoding::spelling_table(grid);
     let inputs: Vec<Vec<String>> =
         include_str!("../../../../../../resources/eval/sentences-nine-key-v1.tsv")
             .lines()
