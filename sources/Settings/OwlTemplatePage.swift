@@ -272,7 +272,7 @@ final class OwlTemplatePage: NSView, NSTextViewDelegate {
     button.isBordered = false
     button.select(selected)
     button.toolTip = entry.body
-    var description = [entry.title]
+    var metadata: [String] = []
     func icon(_ name: String) -> NSImageView {
       let symbol = NSImageView()
       symbol.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
@@ -286,11 +286,11 @@ final class OwlTemplatePage: NSView, NSTextViewDelegate {
     var header: [NSView] = [title]
     if entry.isPinned {
       header.insert(icon("pin.fill"), at: 0)
-      description.append("置顶")
+      metadata.append("置顶")
     }
     if entry.category == .prompt {
       header.append(icon("sparkles"))
-      description.append("提示词")
+      metadata.append("提示词")
     }
     var rows: [NSView] = [OwlForm.row(header)]
     var labels = [title]
@@ -313,10 +313,12 @@ final class OwlTemplatePage: NSView, NSTextViewDelegate {
       label.lineBreakMode = .byTruncatingTail
     }
     for label in labels.dropFirst() {
-      description.append(label.stringValue)
+      metadata.append(label.stringValue)
       rows.append(OwlForm.row([label, NSView()]))
     }
-    button.setAccessibilityLabel(description.joined(separator: "，"))
+    button.setAccessibilityTitle(entry.title)
+    button.setAccessibilityLabel(entry.title)
+    if !metadata.isEmpty { button.setAccessibilityHelp(metadata.joined(separator: "，")) }
     button.setAccessibilityChildren([])
     let stack = OwlForm.column(rows, spacing: 3, inset: 8)
     button.addSubview(stack)

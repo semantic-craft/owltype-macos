@@ -14,11 +14,10 @@ extension OwlKeyboardPage {
   }
 
   var pinnedWordsCard: NSView {
-    let count = OwlPinnedWords.shared.words.count
-    return OwlForm.card("候选词置顶", [
+    OwlForm.card("候选词置顶", [
       recorder(.pinCandidate),
       OwlForm.note("全拼组字时，置顶当前选中的词，再次按下取消。也可以右键候选词操作。仅影响相同完整拼音和简繁状态。"),
-      OwlForm.row([OwlForm.label("已置顶 \(count) 个词", OwlAccessibilityID.Shortcuts.pinnedWordsCount, value: "\(count)"),
+      OwlForm.row([pinnedWordsCount,
         OwlForm.button("管理置顶词…", OwlAccessibilityID.Shortcuts.managePinnedWords) { [weak self] in
           OwlForm.sheet(OwlHabitsSheet(memory: nil) { [weak self] in self?.reload() }, in: self?.window)
         }

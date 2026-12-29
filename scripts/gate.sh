@@ -105,11 +105,12 @@ source_boundary() {
   stage "public source and privacy boundaries"
   bash scripts/check-public-source.sh
 
-  stage "AppKit-only app, installer and tests"
+  stage "AppKit-only app, installer, scripts and tests"
   local host
   host="$(dirname "$(xcrun --find swiftc)")/../lib/swift/host"
   git ls-files -z --cached --others --exclude-standard -- \
     'sources/*.swift' 'installer/Sources/*.swift' 'installer/Shared/*.swift' 'tests/*.swift' \
+    'scripts/*.swift' ':(exclude)scripts/check-appkit.swift' \
     '*project.pbxproj' '*project.yml' '*.xcconfig' '*Package.swift' | \
     xcrun swift -I "$host" -L "$host" -lSwiftParser -lSwiftSyntax scripts/check-appkit.swift
 }
@@ -229,6 +230,12 @@ cleanup_gate_index_snapshot() {
   fi
 }
 
+check_ui_test_linkage() {
+  # The UI scheme can leave a standalone bundle or embed it in the test runner.
+  find "$1/Build/Products" -type f \( -name OwltypeUITests -o -name OwltypeUITests.debug.dylib \) \
+    -exec bash scripts/check-appkit-linkage.sh {} +
+}
+
 check_test_linkage() {
   local contents="$1/Build/Products/Debug/Owltype.app/Contents"
   local binaries=("$contents/MacOS/Owltype" "$contents/PlugIns/OwltypeTests.xctest/Contents/MacOS/OwltypeTests")
@@ -236,6 +243,10 @@ check_test_linkage() {
     binaries+=("$contents/MacOS/Owltype.debug.dylib")
   fi
   bash scripts/check-appkit-linkage.sh "${binaries[@]}"
+  check_ui_test_linkage "$1"
+  if [[ -d build/settings-ui-audit/Build/Products ]]; then
+    check_ui_test_linkage build/settings-ui-audit
+  fi
 }
 
 swift_tests() {
@@ -270,6 +281,7 @@ builds() {
     BUILD_SETTINGS="COMPILER_INDEX_STORE_ENABLE=NO SWIFT_COMPILATION_MODE=singlefile SWIFT_ENABLE_BATCH_MODE=NO"
   app="$root/build/gate-release/Build/Products/Release/Owltype.app"
   bash scripts/check-appkit-linkage.sh "$app/Contents/MacOS/Owltype"
+  check_ui_test_linkage build/gate-release
 }
 
 # Run independent checks with private temporary directories and ordered output.

@@ -34,7 +34,7 @@ final class Boundary: SyntaxVisitor {
 }
 
 func linksFramework(_ source: String) -> Bool {
-  source.range(of: #"\bSwiftUI\.framework\b|(?:-(?:weak_)?framework|\blinkedFramework\s*\()[\s,\\"'\-]+SwiftUI\b"#,
+  source.range(of: #"\bSwiftUI\.framework\b|(?:-(?:weak_)?framework|\blinkedFramework\s*\()[\s,\\"'\-]+(?:-Xlinker[\s,\\"']+)?SwiftUI\b"#,
                options: .regularExpression) != nil
 }
 
@@ -49,9 +49,11 @@ precondition(Boundary.scan("""
   /* NSHostingView /* nested */ import SwiftUI */
   let note = #"UIHostingController"#
   """).isEmpty)
-for sample in ["SwiftUI.framework", "-framework SwiftUI", #""-framework", "SwiftUI""#, #".linkedFramework("SwiftUI")"#] {
+for sample in ["SwiftUI.framework", "-framework SwiftUI", #""-framework", "SwiftUI""#, #".linkedFramework("SwiftUI")"#,
+               "-Xlinker -framework -Xlinker SwiftUI", #""-Xlinker", "-weak_framework", "-Xlinker", "SwiftUI""#] {
   precondition(linksFramework(sample), sample)
 }
+precondition(!linksFramework("-Xlinker -framework -Xlinker SwiftUIExtras"))
 
 var failed = false
 let files = FileHandle.standardInput.readDataToEndOfFile().split(separator: 0)

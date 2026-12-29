@@ -7,6 +7,7 @@ final class OwlKeyboardPage: OwlSettingsPageView {
   let variant: Variant
   private var isAutoApplyingConfig = false
   weak var reverseLookup: OwlFormButton?
+  let pinnedWordsCount = OwlForm.label("", OwlAccessibilityID.Shortcuts.pinnedWordsCount)
   private var applyFailure: String?
   private var fuzzyEnabledCount: Int { keyboard.fuzzySnapshot.enabledCount }
   enum KeyboardTab: String, CaseIterable {
@@ -29,6 +30,11 @@ final class OwlKeyboardPage: OwlSettingsPageView {
       observeSettings { [weak self] in self?.reload() }
     } else {
       reload()
+      observeSettings { [weak self] in
+        let count = OwlPinnedWords.shared.words.count
+        self?.pinnedWordsCount.stringValue = "已置顶 \(count) 个词"
+        self?.pinnedWordsCount.semanticValue = "\(count)"
+      }
     }
   }
 

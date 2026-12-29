@@ -44,6 +44,7 @@ final class OwlAIPage: OwlSettingsPageView {
     super.init()
     observeSettings { [weak self, host] in
       let enabled = host.ai.aiWritingPanelEnabled
+      if !enabled { self?.writingRecorder?.stopRecording() }
       self?.writingRecorder?.isHidden = !enabled
     }
     displayCards([OwlForm.note("正在读取供应商…")])

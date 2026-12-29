@@ -463,6 +463,10 @@ final class OwlHotKeyRecorder: OwlPanelView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  override var isHidden: Bool {
+    didSet { if isHidden { stopRecording() } }
+  }
+
   override func viewWillMove(toWindow newWindow: NSWindow?) {
     if newWindow == nil { stopRecording() }
     super.viewWillMove(toWindow: newWindow)

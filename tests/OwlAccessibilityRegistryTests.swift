@@ -1242,6 +1242,92 @@ private extension OwlAccessibilityRegistryTests {
 
 @MainActor
 extension OwlAccessibilityRegistryTests {
+  func testHidingRecorderImmediatelyRestoresKeyDownDelivery() throws {
+    final class Receiver: NSView {
+      override var acceptsFirstResponder: Bool { true }
+      var received = 0
+      override func keyDown(with event: NSEvent) { received += 1 }
+    }
+    let host = OwlSettingsHost.stub(defaults: makeIsolatedDefaults(prefix: "Recorder"))
+    let receiver = Receiver()
+    let recorder = OwlHotKeyRecorder(slot: .aiWritingPanel, palette: host.panel.skin.theme.light)
+    receiver.addSubview(recorder)
+    try withHostedAXWindow(receiver) { view in
+      let window = try XCTUnwrap(view.window)
+      // The borderless AX host cannot become the key window for NSApp.sendEvent.
+      window.styleMask = [.titled]
+      window.makeKeyAndOrderFront(nil)
+      XCTAssertTrue(window.makeFirstResponder(view))
+      let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                              windowNumber: window.windowNumber, context: nil, characters: "a",
+                                              charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+      let id = OwlAccessibilityID.Shortcuts.hotKeyRecorder("aiWritingPanel")
+      defer { recorder.stopRecording() }
+      NSApp.sendEvent(key)
+      XCTAssertEqual(view.received, 1)
+      pressAXNode(try XCTUnwrap(collectAXByID(from: recorder)[id]), in: view)
+      XCTAssertTrue(OwlHotKeyEventTap.isSuppressed)
+      NSApp.sendEvent(key)
+      XCTAssertEqual(view.received, 1)
+      recorder.isHidden = true
+      XCTAssertFalse(OwlHotKeyEventTap.isSuppressed)
+      NSApp.sendEvent(key)
+      XCTAssertEqual(view.received, 2)
+    }
+  }
+
+  func testDisablingWritingPanelCancelsActiveRecorder() throws {
+    let host = OwlSettingsHost.stub(defaults: makeIsolatedDefaults(prefix: "WritingPanel"))
+    host.ai.aiWritingPanelEnabled = true
+    let id = OwlAccessibilityID.Shortcuts.hotKeyRecorder("aiWritingPanel")
+    try withHostedAXWindow(OwlAIPage(host: host), waitUntil: { $0[id] != nil }) { page in
+      let recorder = try XCTUnwrap(descendants(OwlHotKeyRecorder.self, in: page).first)
+      defer { recorder.stopRecording() }
+      pressAXNode(try XCTUnwrap(collectAXByID(from: page)[id]), in: page)
+      XCTAssertTrue(OwlHotKeyEventTap.isSuppressed)
+      host.ai.aiWritingPanelEnabled = false
+      pumpAXTree(for: page)
+      XCTAssertTrue(recorder.isHidden)
+      XCTAssertFalse(OwlHotKeyEventTap.isSuppressed)
+    }
+  }
+
+  func testShortcutsTracksExternalPinsWithoutReplacingRecorders() throws {
+    let host = OwlSettingsHost.stub(defaults: makeIsolatedDefaults(prefix: "LivePins"))
+    let pins = OwlPinnedWords.shared
+    let pin = OwlPinnedWord(code: "shixing", text: "试行", traditional: false)
+    let initial = pins.words.count
+    try withHostedAXWindow(OwlKeyboardPage(host: host, variant: .shortcuts), size: NSSize(width: 620, height: 660)) { page in
+      let id = OwlAccessibilityID.Shortcuts.pinnedWordsCount
+      let recorder = try XCTUnwrap(descendants(OwlHotKeyRecorder.self, in: page).first)
+      XCTAssertEqual(collectAXByID(from: page)[id]?.value, "\(initial)")
+      try XCTSkipIf(pins.words.contains(pin), "The pin fixture already exists")
+      XCTAssertTrue(pins.toggle(pin))
+      defer { if pins.words.contains(pin) { pins.remove(pin) } }
+      pumpAXTree(for: page)
+      let count = try XCTUnwrap(collectAXByID(from: page)[id])
+      XCTAssertEqual(count.value, "\(initial + 1)")
+      XCTAssertEqual((count.object as? NSTextField)?.stringValue, "已置顶 \(initial + 1) 个词")
+      try capturePanel(page, name: "shortcuts-pins")
+      pins.remove(pin)
+      pumpAXTree(for: page)
+      XCTAssertEqual(collectAXByID(from: page)[id]?.value, "\(initial)")
+      XCTAssertTrue(recorder.isDescendant(of: page))
+    }
+  }
+
+  func testPromptRowMatchesExactUITestButtonName() throws {
+    let model = try templateModel()
+    var entry = OwlTemplateEntry(title: "e2e prompt", body: "Synthetic filter fixture")
+    entry.category = .prompt
+    model.library.entries = [entry]
+    let nodes = renderAXByID(OwlTemplatePage(model: model, hasLoadedLibrary: true))
+    let row = try XCTUnwrap(nodes[OwlAccessibilityID.Templates.entryRow(entry.id.uuidString)])
+    XCTAssertEqual(row.role, "AXButton")
+    XCTAssertEqual(row.label, "e2e prompt")
+    XCTAssertEqual(row.title, "e2e prompt")
+  }
+
   func testKeyboardLiveWritesAndMutuallyExclusiveWubiControls() throws {
     let host = OwlSettingsHost.stub(defaults: makeIsolatedDefaults(prefix: "LiveKeyboard"))
     host.keyboard.wubiZWildcard = false
@@ -1451,6 +1537,8 @@ extension OwlAccessibilityRegistryTests {
       XCTAssertEqual(row.value, "selected")
       let button = try XCTUnwrap(row.object as? NSButton)
       XCTAssertEqual(row.role, "AXButton")
+      XCTAssertEqual(row.label, "草稿")
+      XCTAssertEqual(button.accessibilityHelp(), "置顶，提示词，待处理 · 不可执行，;draft，甲 · 乙")
       XCTAssertTrue(button.accessibilityChildren()?.isEmpty ?? true)
       let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: view.superview)
       XCTAssertTrue(view.hitTest(point) === button)
