@@ -2,7 +2,7 @@
 // 所有系统副作用集中在 Installer.swift 与 OwlInstallSession.swift；本文件负责预检展示、
 // 四合一动作派发与第二步完成向导。
 
-import SwiftUI
+import Combine
 import AppKit
 
 final class InstallerViewModel: ObservableObject {
@@ -17,7 +17,6 @@ final class InstallerViewModel: ObservableObject {
     @Published var phase: Phase = .idle
     @Published var statusText: String = "支持一键安装、覆盖更新、修复安装、清空修复与彻底卸载。"
     @Published var isBusy: Bool = false
-    @Published var showUninstallConfirmation: Bool = false
 
     func refreshPreflight() {
         let report = Installer.inspectPreflight()
@@ -125,202 +124,133 @@ final class InstallerViewModel: ObservableObject {
     }
 }
 
-struct ContentView: View {
-    @StateObject private var model = InstallerViewModel()
+final class ContentView: NSViewController {
+    private let model = InstallerViewModel()
+    private var subscription: AnyCancellable?
+    private var pending = false
 
-    var body: some View {
-        Group {
-            if case .completed(let summary) = model.phase {
-                completionStepView(summary)
-            } else {
-                mainStepView
-            }
-        }
-        .padding(32)
-        .frame(width: 520, height: 470)
-        .onAppear {
-            model.refreshPreflight()
-        }
-        .confirmationDialog(
-            "选择卸载方式",
-            isPresented: $model.showUninstallConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("卸载但保留个人词库与设置") {
-                model.uninstall(keepUserData: true)
-            }
-            Button("彻底卸载并清空全部词库与配置", role: .destructive) {
-                model.uninstall(keepUserData: false)
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("卸载只会清理法墨自有文件与系统注册记录，绝不触碰 Squirrel、~/Library/Rime 或其他输入法。")
-        }
-    }
-
-    private var mainStepView: some View {
-        VStack(spacing: 16) {
-            VStack(spacing: 6) {
-                Image(nsImage: NSImage(named: NSImage.applicationIconName) ?? NSImage())
-                    .resizable()
-                    .frame(width: 56, height: 56)
-
-                Text("法墨输入法")
-                    .font(.system(size: 24, weight: .bold))
-
-                Text(model.preflight.statusHeadline)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-
-            if let warning = model.preflight.anomalyWarning {
-                Text("⚠️ " + warning)
-                    .font(.system(size: 11.5))
-                    .foregroundColor(.orange)
-                    .multilineTextAlignment(.leading)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.orange.opacity(0.10))
-                    .cornerRadius(8)
-            }
-
-            Text("基础输入在本机完成、不联网。AI 为默认关闭的可选功能，需自行填入大模型 API Key；启用后相关文本直接发往所选服务商，法墨无自建服务器、不中转也不留存数据。")
-                .font(.system(size: 11.5))
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Button {
-                model.install()
-            } label: {
-                HStack(spacing: 8) {
-                    if model.isBusy {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                    Text(model.preflight.primaryButtonTitle)
-                        .font(.system(size: 15, weight: .semibold))
-                }
-                .frame(minWidth: 200, minHeight: 28)
-            }
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
-            .controlSize(.large)
-            .disabled(model.isBusy)
-
-            Text(model.statusText)
-                .font(.system(size: 12))
-                .foregroundColor(statusColor)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, minHeight: 36, alignment: .top)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Divider()
-
-            VStack(spacing: 8) {
-                Text("维护与修复工具")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.secondary)
-
-                HStack(spacing: 12) {
-                    Button {
-                        model.repairInstall()
-                    } label: {
-                        Text("修复安装").frame(minWidth: 96)
-                    }
-                    .help("清理残留进程、杂散副本与输入法缓存后，强制重装当前安装包并重新启用（保留个人词库）")
-                    .disabled(model.isBusy)
-
-                    Button {
-                        model.clearAndRepair()
-                    } label: {
-                        Text("清空修复").frame(minWidth: 96)
-                    }
-                    .help("不删除个人词库，清理多余副本、LaunchServices 幽灵注册与系统输入法列表缓存并刷新菜单")
-                    .disabled(model.isBusy)
-
-                    Button {
-                        model.showUninstallConfirmation = true
-                    } label: {
-                        Text("彻底卸载").frame(minWidth: 96)
-                    }
-                    .help("停用输入源、结束进程并移除法墨输入法，可选保留或清空个人词库")
-                    .disabled(model.isBusy)
-                }
-                .controlSize(.regular)
+    override func loadView() {
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 520))
+        render()
+        subscription = model.objectWillChange.sink { [weak self] in
+            guard let self, !pending else { return }
+            pending = true
+            DispatchQueue.main.async { [weak self] in
+                self?.pending = false
+                self?.render()
             }
         }
     }
 
-    private func completionStepView(_ summary: InstallerActivationPolicy.CompletionSummary) -> some View {
-        VStack(spacing: 20) {
-            Spacer(minLength: 8)
-
-            Image(systemName: "checkmark.circle.fill")
-                .resizable()
-                .frame(width: 52, height: 52)
-                .foregroundColor(.green)
-
-            Text(summary.title)
-                .font(.system(size: 24, weight: .bold))
-
-            Text(summary.detail)
-                .font(.system(size: 13))
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 12)
-
+    private func render() {
+        view.subviews.forEach { $0.removeFromSuperview() }
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 16
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.widthAnchor.constraint(equalToConstant: 456),
+            stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 28),
+            stack.centerXAnchor.constraint(equalTo: view.centerXAnchor)
+        ])
+        if case let .completed(summary) = model.phase {
+            let image = NSImageView(image: NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil) ?? NSImage())
+            image.symbolConfiguration = .init(pointSize: 52, weight: .medium)
+            image.contentTintColor = .systemGreen
+            stack.addArrangedSubview(image)
+            stack.addArrangedSubview(label(summary.title, heading: true))
+            stack.addArrangedSubview(label(model.statusText))
             if summary.showsActivateButton {
-                Button {
-                    model.activateAndOpenSettings()
-                } label: {
-                    Text("切换到法墨并打开设置")
-                        .font(.system(size: 14, weight: .semibold))
-                        .frame(minWidth: 220, minHeight: 26)
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .controlSize(.large)
+                stack.addArrangedSubview(button("切换到法墨并打开设置", #selector(activate), primary: true))
             }
-
             if summary.showsSystemSettingsButton {
-                Button {
-                    model.openSystemKeyboardSettings()
-                } label: {
-                    Text("打开「系统设置 → 键盘 → 输入法」")
-                        .frame(minWidth: 220)
-                }
-                .controlSize(.regular)
+                stack.addArrangedSubview(button("打开「系统设置 → 键盘 → 输入法」", #selector(settings)))
             }
-
-            Spacer(minLength: 8)
-
-            Divider()
-
-            HStack(spacing: 16) {
-                Button("返回维护面板") {
-                    model.returnToMain()
-                }
-                .controlSize(.regular)
-
-                Button("完成退出") {
-                    NSApplication.shared.terminate(nil)
-                }
-                .controlSize(.regular)
+            stack.addArrangedSubview(NSStackView(views: [
+                button("返回维护面板", #selector(back)), button("完成退出", #selector(quit))
+            ]))
+        } else {
+            let icon = NSImageView(image: NSApp.applicationIconImage)
+            icon.imageScaling = .scaleProportionallyUpOrDown
+            icon.widthAnchor.constraint(equalToConstant: 72).isActive = true
+            icon.heightAnchor.constraint(equalToConstant: 72).isActive = true
+            stack.addArrangedSubview(icon)
+            stack.addArrangedSubview(label("法墨输入法", heading: true))
+            stack.addArrangedSubview(label(model.preflight.statusHeadline))
+            if let warning = model.preflight.anomalyWarning {
+                stack.addArrangedSubview(label("⚠ " + warning, color: .systemOrange))
             }
+            stack.addArrangedSubview(label("基础输入在本机完成、不联网。AI 默认关闭，需自行填入大模型 API Key。启用后相关文本直接发往所选服务商，法墨不中转也不留存数据。", color: .secondaryLabelColor))
+            if model.isBusy {
+                let progress = NSProgressIndicator()
+                progress.style = .spinning
+                progress.controlSize = .small
+                progress.startAnimation(nil)
+                stack.addArrangedSubview(progress)
+            }
+            stack.addArrangedSubview(button(model.preflight.primaryButtonTitle, #selector(install), primary: true))
+            stack.addArrangedSubview(label(model.statusText, color: model.phase == .failure ? .systemRed : .secondaryLabelColor))
+            stack.addArrangedSubview(label("维护与修复工具"))
+            stack.addArrangedSubview(NSStackView(views: [
+                button("修复安装", #selector(repair), help: "清理残留进程、杂散副本与缓存后强制重装，保留个人词库"),
+                button("清空修复", #selector(clear), help: "清理多余副本、幽灵注册和输入法列表缓存，保留个人词库"),
+                button("彻底卸载", #selector(uninstall), help: "停用并移除法墨，可选保留或清空个人词库")
+            ]))
+        }
+        let size = NSSize(width: 520, height: ceil(stack.fittingSize.height) + 56)
+        preferredContentSize = size
+        if let window = view.window {
+            window.setContentSize(size)
+        } else {
+            view.setFrameSize(size)
         }
     }
 
-    private var statusColor: Color {
-        switch model.phase {
-        case .failure:
-            return .red
-        case .completed:
-            return .green
-        default:
-            return .secondary
+    private func label(_ text: String, heading: Bool = false, color: NSColor = .labelColor) -> NSTextField {
+        let field = NSTextField(wrappingLabelWithString: text)
+        field.alignment = .center
+        field.textColor = color
+        field.font = heading ? .boldSystemFont(ofSize: 22) : .systemFont(ofSize: 13)
+        field.preferredMaxLayoutWidth = 456
+        field.widthAnchor.constraint(equalToConstant: 456).isActive = true
+        return field
+    }
+
+    private func button(_ title: String, _ selector: Selector, primary: Bool = false, help: String? = nil) -> NSButton {
+        let button = NSButton(title: title, target: self, action: selector)
+        button.isEnabled = !model.isBusy
+        button.toolTip = help
+        if primary {
+            button.controlSize = .large
+            button.keyEquivalent = "\r"
+        }
+        return button
+    }
+
+    @objc private func install() { model.install() }
+    @objc private func repair() { model.repairInstall() }
+    @objc private func clear() { model.clearAndRepair() }
+    @objc private func activate() { model.activateAndOpenSettings() }
+    @objc private func settings() { model.openSystemKeyboardSettings() }
+    @objc private func back() { model.returnToMain() }
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    @objc private func uninstall() {
+        guard let window = view.window, !model.isBusy else { return }
+        let alert = NSAlert()
+        alert.messageText = "选择卸载方式"
+        alert.informativeText = "卸载只会清理法墨自有文件与系统注册记录，绝不触碰 Squirrel、~/Library/Rime 或其他输入法。"
+        alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: "卸载但保留个人词库与设置")
+        alert.addButton(withTitle: "彻底卸载并清空全部词库与配置").hasDestructiveAction = true
+        alert.beginSheetModal(for: window) { [weak self] response in
+            switch response {
+            case .alertSecondButtonReturn: self?.model.uninstall(keepUserData: true)
+            case .alertThirdButtonReturn: self?.model.uninstall(keepUserData: false)
+            default: break
+            }
         }
     }
 }

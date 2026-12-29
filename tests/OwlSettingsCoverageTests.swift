@@ -79,7 +79,7 @@ final class OwlSettingsCoverageTests: XCTestCase {
     // 辅助功能权限：状态即入口的单一按钮，accessibilityLabel 随授权态切换。
     "辅助功能已授权，点此打开权限设置",
     "辅助功能未授权，点此前往授权",
-    "删除供应商",
+    "修改", "删除供应商",
     "模型，如 gpt-4o / deepseek-chat",
     "拉取最新",                       // AI 配置：拉取供应商 /models 模型列表
     // AI 配置：拿「端点 + 这个型号 + Key」真发一次最小请求。补的正是「拉取最新」证明不了的那一段——
@@ -199,42 +199,30 @@ final class OwlSettingsCoverageTests: XCTestCase {
   ]
 
   private static let expectedSourceMarkers = [
-    "title: method.displayName",
-    ".accessibilityLabel(skin.displayName)",
+    "OwlForm.choice(method.displayName",
+    ".setAccessibilityLabel(skin.displayName)",
     "case .singleFirst: return \"单字优先\"",
     "case .singleOnly: return \"纯单字\"",
     "(\"竖排\", .vertical)",
-    "ForEach(OwlLLMProviderCatalog.presets)",
+    "let presets = OwlLLMProviderCatalog.presets",
     "providerID: providerID",
     "registry.applyQwenWorkspace(",
     // Key 字段的提示语按「新增 / 编辑」两态分叉：编辑态留空＝保持现有 Key，不是稍后再填。
     // 这个区别是原地改模型不用重贴 Key 的用户可见凭据，两支都钉住。
     "API Key（\\(hint)写入 Keychain，可留空稍后再填）",
     "API Key（\\(hint)留空＝保持现有 Key 不变）",
-    "toggle(.quickPhraseCandidates)",
+    ".quickPhraseCandidates, OwlAccessibilityID.Keyboard.quickPhraseCandidates",
     "keyboard.keyboardRerankEnabled",
     "keyboard.settledRerankEnabled",
   ]
 
   private static let labelPatterns = [
-    LabelPattern(#"Settings(?:ToggleRow|CheckRow|RadioRow)\s*\(\s*title:\s*"([^"]+)""#),
-    LabelPattern(#"row\("([^"]+)""#),
-    LabelPattern(#"Picker\("([^"]+)""#),
-    LabelPattern(#"TextField\("([^"]+)""#),
-    LabelPattern(#"SecureField\("([^"]+)""#),
-    LabelPattern(#"SecureField\s*\(\s*[^?\n]+\?\s*"([^"]+)"\s*:\s*"([^"]+)""#, captures: [1, 2]),
-    LabelPattern(#"Button\("([^"]+)""#),
-    LabelPattern(#"smallButton\("([^"]+)""#),
-    LabelPattern(#"Label\("([^"]+)""#),
-    LabelPattern(#"Label\s*\(\s*[^?\n]+\?\s*"([^"]+)"\s*:\s*"([^"]+)""#, captures: [1, 2]),
-    LabelPattern(#"accessibilityLabel\("([^"]+)""#),
-    LabelPattern(#"accessibilityLabel\s*\(\s*[^?\n]+\?\s*"([^"]+)"\s*:\s*"([^"]+)""#, captures: [1, 2]),
-    LabelPattern(#"actionButton\(title:\s*OwlInputMenuTitles\.([A-Za-z0-9]+)"#) {
+    LabelPattern(#"(?:OwlForm\.(?:toggle|button|popup|field)|setting|pair|setAccessibilityLabel)\("([^"]+)""#),
+    LabelPattern(#"(?:setAccessibilityLabel|OwlForm\.button)\s*\(\s*[^?\n]+\?\s*"([^"]+)"\s*:\s*"([^"]+)""#, captures: [1, 2]),
+    LabelPattern(#"\("([^"]+)", OwlLLMProviderCatalog\.customID\)"#),
+    LabelPattern(#"\(OwlInputMenuTitles\.([A-Za-z0-9]+),"#) {
       ["OwlInputMenuTitles.\($0[0])"]
     },
-    LabelPattern(#"Toggle\s*\([^)]*\)\s*\{\s*Text\("([^"]+)""#),
-    LabelPattern(#"Stepper\s*\([^)]*\)\s*\{\s*Text\("([^"]+)""#),
-    LabelPattern(#"Text\("([^"]+)"\)\s*\.font\([^)]*\)\s*\.foregroundStyle\(palette\.ink2\)"#),
     LabelPattern(#"options:\s*\[(.+?)\]"#) { captures in
       guard let body = captures.first else { return [] }
       let quoted = try! NSRegularExpression(pattern: #""([^"]+)""#)

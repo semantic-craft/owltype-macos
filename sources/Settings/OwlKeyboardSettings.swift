@@ -351,7 +351,7 @@ final class OwlDefaultsObserver {
 /// Injectable `@Observable` store for all keyboard input, fuzzy pinyin, candidate emoji,
 /// and local rerank settings. Uses a single write-through lock so the IMK keystroke hot path
 /// reads cached values without touching `UserDefaults` or Rust FFI, while staying synchronized
-/// with external `UserDefaults` mutations and SwiftUI settings views.
+/// with external `UserDefaults` mutations and AppKit settings views.
 @Observable
 final class OwlKeyboardSettings: @unchecked Sendable {
   static let live = OwlKeyboardSettings(defaults: OwlDefaults.standard)

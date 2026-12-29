@@ -1,22 +1,4 @@
-//
-//  OwlSettingsWindow.swift
-//  法墨输入法 (Owltype) — SwiftUI settings window
-//
-//  v0.2: a standard titled NSWindow hosting `OwlSettingsView` via NSHostingView.
-//  Opened from the IME status menu. Purely additive UI — it only forwards the
-//  already-safe delegate actions (deploy / open folders / schema switch).
-//
-//  Boundary (ADR-0001 / 0002 / 0003): SwiftUI is the settings UI layer only; the
-//  IMK key-event hot path (OwlInputController) is untouched.
-//
-//  Concurrency: not `@MainActor`-isolated (matches the non-isolated
-//  `OwlPanel` / `IMKInputController`). The non-isolated delegate calls
-//  `show(...)` on the main thread; marking this `@MainActor` would cause
-//  isolation errors at the call site.
-//
-
 import AppKit
-import SwiftUI
 
 enum OwlTestWindowPlacement {
   static let defaultDisplayName = "Kumiki Virtual Stage"
@@ -104,22 +86,8 @@ final class OwlSettingsWindow: NSWindowController, NSWindowDelegate {
     self.session = session
 
     let rootView = OwlSettingsView(session: session, host: host)
-    // NavigationSplitView installs a native toolbar. Constrain the hosting surface to
-    // AppKit's actual content layout guide, which updates with toolbar/titlebar size;
-    // otherwise detail pages can start underneath the toolbar material.
     if let window {
-      let container = NSView()
-      let hosting = NSHostingView(rootView: rootView)
-      hosting.translatesAutoresizingMaskIntoConstraints = false
-      window.contentView = container
-      container.addSubview(hosting)
-      let guide = (window.contentLayoutGuide as? NSLayoutGuide) ?? container.safeAreaLayoutGuide
-      NSLayoutConstraint.activate([
-        hosting.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
-        hosting.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
-        hosting.topAnchor.constraint(equalTo: guide.topAnchor),
-        hosting.bottomAnchor.constraint(equalTo: guide.bottomAnchor)
-      ])
+      window.contentView = rootView
       OwlTestWindowPlacement.position(window, onReuse: true)
     }
 

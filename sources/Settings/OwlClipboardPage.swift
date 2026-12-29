@@ -2,12 +2,11 @@
 //  OwlClipboardPage.swift
 //  法墨输入法 (Owltype) — 剪贴板 (Clipboard) settings page + store
 //
-//  Boundary (ADR-0001 / 0002 / 0003): SwiftUI settings UI only; not @MainActor-isolated.
+//  Boundary (ADR-0001 / 0002 / 0003): AppKit settings UI only.
 //
 
 import Foundation
 import AppKit
-import SwiftUI
 
 struct OwlClipboardEntry: Identifiable, Codable, Equatable, Sendable {
   let id: UUID
@@ -103,118 +102,55 @@ enum OwlClipboardStore {
 
 // MARK: - 剪贴板
 
-struct OwlClipboardPage: View {
-  let palette: OwlCandidatePalette
-  let theme: OwlCandidateTheme
-  let reduceTransparency: Bool
+final class OwlClipboardPage: OwlSettingsPageView {
+  private let defaults: UserDefaults
+  private var enabled: Bool { defaults.bool(forKey: OwlClipboardStore.enabledKey) }
+  private var entries: [OwlClipboardEntry] = []
+  private var historyEdited = false
+  private var status = ""
 
-  @AppStorage(OwlClipboardStore.enabledKey) private var enabled = false
-  @State private var entries: [OwlClipboardEntry] = []
-  @State private var historyEdited = false
-  @State private var status = ""
-
-  var body: some View {
-    ScrollView {
-      VStack(spacing: 20) {
-        privacyCard
-        actionsCard
-        historyCard
-      }
-      .padding(20)
-    }
-    .task {
+  init(defaults: UserDefaults) {
+    self.defaults = defaults
+    super.init()
+    reload()
+    Task { [weak self] in
       let history = await Task.detached(priority: .utility) { OwlClipboardStore.load() }.value
-      guard !Task.isCancelled, !historyEdited else { return }
+      guard let self, !historyEdited else { return }
       entries = history
+      reload()
     }
   }
 
-  private var privacyCard: some View {
-    SettingsCard(title: "本地剪贴板", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      VStack(alignment: .leading, spacing: 12) {
-        SettingsToggleRow(
-          title: "启用剪贴板面板",
-          isOn: enabled,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.Clipboard.enabledToggle,
-          onToggle: {
-            status = OwlSettingsActions.setClipboardEnabled(!enabled) {
-              enabled = $0
-            }
-          }
-        )
-        SettingsCardDivider(palette: palette)
-        Text("历史只保存在本机 Owltype 目录；不同步，也不会进入云端 AI 或本地模型请求。")
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-          .frame(maxWidth: .infinity, alignment: .leading)
+  private func reload() {
+    let privacy = OwlForm.card("本地剪贴板", [
+      OwlForm.toggle("启用剪贴板面板", enabled, OwlAccessibilityID.Clipboard.enabledToggle) { [weak self] value in
+        guard let self else { return }
+        status = OwlSettingsActions.setClipboardEnabled(value) { self.defaults.set($0, forKey: OwlClipboardStore.enabledKey) }
+        reload()
+      },
+      OwlForm.note("历史只保存在本机 Owltype 目录，不同步，也不会进入云端 AI 或本地模型请求。")
+    ])
+    var actions: [NSView] = [OwlForm.row([
+      OwlForm.button("捕获当前剪贴板", OwlAccessibilityID.Clipboard.captureButton, enabled: enabled) { [weak self] in
+        self?.captureCurrentPasteboard()
+        self?.reload()
+      },
+      OwlForm.button("清空记录", OwlAccessibilityID.Clipboard.clearButton, enabled: !entries.isEmpty) { [weak self] in
+        self?.clearAll()
+        self?.reload()
       }
+    ])]
+    if !status.isEmpty { actions.append(OwlForm.note(status, OwlAccessibilityID.Clipboard.status)) }
+    var rows: [NSView] = entries.map { entry in
+      let text = OwlForm.label(entry.text)
+      text.maximumNumberOfLines = 3
+      text.isSelectable = true
+      let row = OwlForm.column([text, OwlForm.note(Self.dateFormatter.string(from: entry.createdAt))])
+      row.setAccessibilityIdentifier(OwlAccessibilityID.Clipboard.entryRow(entry.id.uuidString))
+      return row
     }
-  }
-
-  private var actionsCard: some View {
-    SettingsCard(title: "操作", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      VStack(alignment: .leading, spacing: 12) {
-        HStack(spacing: 10) {
-          Button(action: captureCurrentPasteboard) {
-            Label("捕获当前剪贴板", systemImage: "plus")
-              .frame(maxWidth: .infinity)
-          }
-          .buttonStyle(OwlFilledButtonStyle(palette: palette))
-          .disabled(!enabled)
-          .accessibilityIdentifier(OwlAccessibilityID.Clipboard.captureButton)
-
-          Button(action: clearAll) {
-            Label("清空记录", systemImage: "trash")
-          }
-          .buttonStyle(.bordered)
-          .disabled(entries.isEmpty)
-          .accessibilityIdentifier(OwlAccessibilityID.Clipboard.clearButton)
-        }
-        if !status.isEmpty {
-          Text(status)
-            .font(.system(size: 12))
-            .foregroundStyle(palette.ink3)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier(OwlAccessibilityID.Clipboard.status)
-            .accessibilityValue(status)
-        }
-      }
-    }
-  }
-
-  private var historyCard: some View {
-    SettingsCard(title: "本地历史", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      if entries.isEmpty {
-        Text("还没有剪贴板记录。")
-          .font(.system(size: 13))
-          .foregroundStyle(palette.ink3)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .accessibilityIdentifier(OwlAccessibilityID.Clipboard.historyEmpty)
-      } else {
-        VStack(spacing: 0) {
-          ForEach(entries) { entry in
-            VStack(alignment: .leading, spacing: 5) {
-              Text(entry.text)
-                .font(.system(size: 13.5))
-                .foregroundStyle(palette.ink)
-                .lineLimit(3)
-                .textSelection(.enabled)
-              Text(Self.dateFormatter.string(from: entry.createdAt))
-                .font(.system(size: 11.5))
-                .foregroundStyle(palette.ink3)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 8)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier(OwlAccessibilityID.Clipboard.entryRow(entry.id.uuidString))
-            if entry.id != entries.last?.id {
-              SettingsCardDivider(palette: palette)
-            }
-          }
-        }
-      }
-    }
+    if rows.isEmpty { rows.append(OwlForm.note("还没有剪贴板记录。", OwlAccessibilityID.Clipboard.historyEmpty)) }
+    displayCards([privacy, OwlForm.card("操作", actions), OwlForm.card("本地历史", rows)])
   }
 
   private func captureCurrentPasteboard() {

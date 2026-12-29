@@ -1,70 +1,54 @@
-//
-//  OwlAIPage.swift
-//  法墨输入法 (Owltype) — AI 配置 (provider) settings page
-//
-//  Boundary (ADR-0001 / 0002 / 0003): SwiftUI settings UI only; not @MainActor-isolated.
-//
-
-import Foundation
 import AppKit
-import SwiftUI
 
-// MARK: - AI 配置
+final class OwlAIPage: OwlSettingsPageView {
+  private let host: OwlSettingsHost
+  private var profileButtons: [String: OwlFormButton] = [:]
+  private var profileDescriptions: [String: NSTextField] = [:]
+  private let statusLabel = OwlForm.note("", OwlAccessibilityID.AI.providerStatus)
+  private var registry = OwlProviderRegistry()
+  private var providers: [OwlProviderProfile] = []
+  private var didLoadProviders = false
+  private var defaultProviderID: String?
+  private var providerKeyStates: [String: OwlProviderRegistry.KeyState] = [:]
+  private var keyStatusRevision = UUID()
+  private var providerID = OwlLLMProviderCatalog.customID
+  private var providerName = ""
+  private var providerEndpoint = "https://api.openai.com/v1/chat/completions"
+  private weak var modelMenu: OwlFormPopup?
+  private var providerModel = "" {
+    didSet { syncModelMenu() }
+  }
 
-/// Visible product surface for the existing default-off Smart/Cloud lanes.
-/// Network requests run only when the user asks to test a connection or fetch models.
-///
-/// The 云端 AI（全局）on/off (`OwlCloudPreferences.isEnabled`) lives on 划词工具箱页
-/// (`OwlSkillsPage.cloudCard`) instead — 划词工具箱页 is the thing that actually depends on it.
-/// This page is just 供应商（配一个就行）— Responsay-style LLM-only presets + a generic
-/// OpenAI-compatible add form. Keys live in the per-provider `OwlProviderKeychain`.
-struct OwlAIPage: View {
-  let host: OwlSettingsHost
-  let palette: OwlCandidatePalette
-  let theme: OwlCandidateTheme
-  let reduceTransparency: Bool
+  private func syncModelMenu() {
+    guard let modelMenu else { return }
+    modelMenu.selectItem(at: modelMenu.itemTitles.firstIndex(of: providerModel) ?? -1)
+    modelMenu.semanticValue = providerModel.isEmpty ? "empty" : providerModel
+  }
 
-  // AI 供应商 (multi-provider profiles, B1). Profiles, their keys and verification markers change
-  // only through the tested `OwlProviderRegistry` (write-only key field). `@State` keeps one
-  // registry across re-renders, so a probe's result reaches the save that follows it.
-  @State private var registry = OwlProviderRegistry()
-  @State private var providers: [OwlProviderProfile] = []
-  @State private var didLoadProviders = false
-  @State private var defaultProviderID: String?
-  @State private var providerKeyStates: [String: OwlProviderRegistry.KeyState] = [:]
-  @State private var keyStatusRevision = UUID()
-  @State private var providerID = OwlLLMProviderCatalog.customID
-  @State private var providerName = ""
-  @State private var providerEndpoint = "https://api.openai.com/v1/chat/completions"
-  @State private var providerModel = ""
-  @State private var providerKeyInput = ""
-  @State private var providerStatus = ""
+  private var providerKeyInput = ""
+  private var providerStatus = "" { didSet { statusLabel.stringValue = providerStatus } }
   /// Hint for the active preset's key format; shown as the API Key field prompt.
-  @State private var providerKeyHint = ""
+  private var providerKeyHint = ""
   /// Live model ids pulled by 「拉取最新」; merged after the preset's curated models.
-  @State private var fetchedModels: [String] = []
+  private var fetchedModels: [String] = []
   /// Non-nil = the form is editing this saved profile instead of adding a new one. Editing keeps the
   /// profile's `id`/`secretName`, so 换模型 doesn't need the key re-pasted (see
   /// `OwlProviderRegistry.replaceEndpoint`).
-  @State private var editingProfile: OwlProviderProfile?
+  private var editingProfile: OwlProviderProfile?
   /// 百炼 Workspace ID / API Host。非密钥，所有 Qwen 供应商档案共用这一项。
-  @State private var qwenWorkspaceInput = ""
-  @State private var qwenWorkspaceKeyInput = ""
+  private var qwenWorkspaceInput = ""
+  private var qwenWorkspaceKeyInput = ""
 
-  var body: some View {
-    ScrollView {
-      VStack(spacing: 20) {
-        providerSectionCard
-        aiCapabilitiesAndSearchCard
-      }
-      .padding(20)
-    }
-    .task {
+  init(host: OwlSettingsHost) {
+    self.host = host
+    super.init()
+    displayCards([OwlForm.note("正在读取供应商…")])
+    Task { [weak self] in
       let initial = await Task.detached(priority: .userInitiated) {
         let profiles = OwlDefaults.isRunningUnitTests ? [] : OwlProviderProfileStore.shared.profiles()
         return (profiles, OwlQwenWorkspaceSettings.apiHost())
       }.value
-      guard !Task.isCancelled else { return }
+      guard let self, !Task.isCancelled else { return }
       (providers, qwenWorkspaceInput) = initial
       if qwenWorkspaceInput.isEmpty,
          let profile = providers.first(where: { OwlLLMProviderCatalog.inferredProviderID(for: $0) == "qwen" }),
@@ -72,14 +56,14 @@ struct OwlAIPage: View {
         qwenWorkspaceInput = host
       }
       didLoadProviders = true
+      reload()
       refreshProviderKeyStates()
     }
-    .onChange(of: providers) { _, _ in refreshProviderKeyStates() }
-    .task(id: keyStatusRevision) { await loadKeyStatus() }
   }
 
   private func refreshProviderKeyStates() {
     keyStatusRevision = UUID()
+    Task { [weak self] in await self?.loadKeyStatus() }
   }
 
   private func loadKeyStatus() async {
@@ -100,6 +84,7 @@ struct OwlAIPage: View {
     }.value
     guard !Task.isCancelled, revision == keyStatusRevision else { return }
     (defaultProviderID, providerKeyStates) = snapshot
+    updateProfiles()
   }
 
   private func providerRowAccessibilityValue(_ profile: OwlProviderProfile, isActive: Bool) -> String {
@@ -110,219 +95,148 @@ struct OwlAIPage: View {
   // MARK: - AI 能力与联网搜索
 
   /// The search provider and answering model the 联网 copy names, from the provider capabilities.
-  static var searchName: String { OwlProviderCapabilities.askSearch.searchDisplayName ?? "" }
-  static var searchModel: String { OwlProviderCapabilities.askSearch.model }
+  nonisolated static var searchName: String { OwlProviderCapabilities.askSearch.searchDisplayName ?? "" }
+  nonisolated static var searchModel: String { OwlProviderCapabilities.askSearch.model }
 
-  private var aiCapabilitiesAndSearchCard: some View {
-    SettingsCard(title: "AI 能力与联网搜索", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      VStack(spacing: 0) {
-        SettingsToggleRow(
-          title: "AI 联想",
-          subtitle: "打字停顿 120ms 后触发云端生成式「AI 联想」，首条 AI 候选固定在候选窗首页末位展示且带 AI 徽标，前排本地候选不跳变。",
-          isOn: host.ai.aiAssociationEnabled,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.AI.aiAssociation,
-          onToggle: {
-            host.ai.aiAssociationEnabled.toggle()
-          }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "英文模式 AI 候选",
-          subtitle: "在英文输入模式下停顿同样提供云端 AI 候选补全与联想。",
-          isOn: host.ai.aiEnglishCandidateEnabled,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.AI.aiEnglishCandidate,
-          onToggle: {
-            host.ai.aiEnglishCandidateEnabled.toggle()
-          }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "Jev 选词",
-          subtitle: "打字停顿后基于上文语义从本地候选列表中智能提权最匹配词条至首位，零词表外幻觉。",
-          isOn: host.ai.jevDiscriminativeRerankEnabled,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.AI.jevRerank,
-          onToggle: {
-            host.ai.jevDiscriminativeRerankEnabled.toggle()
-          }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "AI 对话面板",
-          subtitle: "按快捷键（默认 ⌃⇧K）呼出非激活 AI 对话面板，支持一键上屏与替换选区。",
-          isOn: host.ai.aiWritingPanelEnabled,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.AI.aiWritingPanel,
-          onToggle: {
-            host.ai.aiWritingPanelEnabled.toggle()
-          }
-        )
-        OwlHotKeyRecorderRow(slot: .aiWritingPanel, palette: palette)
-          .disabled(!host.ai.aiWritingPanelEnabled)
-          .opacity(host.ai.aiWritingPanelEnabled ? 1 : 0.45)
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "联网搜索",
-          subtitle: "供「任意提问」和「来源核验」使用，需配置 \(Self.searchName) 密钥。\(Self.searchModel) 作答并附来源；无可用档案时，任意提问退回普通问答。",
-          isOn: host.ai.askWebSearchEnabled,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.AI.askWebSearch,
-          onToggle: {
-            host.ai.askWebSearchEnabled.toggle()
-          }
-        )
-
-      }
+  private func updateProfiles() {
+    for profile in providers {
+      let isActive = defaultProviderID == profile.id
+      let button = profileButtons[profile.id]
+      button?.setAccessibilityLabel(isActive ? "\(profile.displayName)（当前默认）" : "设为默认：\(profile.displayName)")
+      button?.select(isActive)
+      button?.value = providerRowAccessibilityValue(profile, isActive: isActive)
+      button?.setAccessibilitySelected(isActive)
+      profileDescriptions[profile.id]?.stringValue = "\(profile.model.isEmpty ? "默认模型" : profile.model) · \(OwlLLMProviderCatalog.capabilitySummary(for: profile))"
+        + " · \(providerKeyStates[profile.id]?.statusText ?? "密钥状态待确认")"
     }
   }
 
-  // MARK: - 模型供应商（配一个就行）
-
-  /// Provider list + Responsay-parity LLM presets + generic add form, in one card.
-  private var providerSectionCard: some View {
-    SettingsCard(title: "模型供应商（配一个就行）", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      VStack(alignment: .leading, spacing: 14) {
-        providerList
-        providerForm
-      }
-      .disabled(!didLoadProviders)
+  private func providerRow(_ profile: OwlProviderProfile) -> NSView {
+    let button = OwlForm.button(profile.displayName, OwlAccessibilityID.AI.providerRow(profile.id)) { [weak self] in
+      guard let self, defaultProviderID != profile.id else { return }
+      setDefaultProvider(profile)
+      refreshProviderKeyStates()
     }
+    let description = OwlForm.note("")
+    profileButtons[profile.id] = button
+    profileDescriptions[profile.id] = description
+    let edit = OwlForm.button("修改", OwlAccessibilityID.AI.providerEdit(profile.id)) { [weak self] in
+      self?.beginEdit(profile)
+      self?.reload()
+    }
+    edit.setAccessibilityLabel("修改模型：\(profile.displayName)")
+    return OwlForm.column([OwlForm.row([button, edit,
+      OwlForm.button("删除供应商", OwlAccessibilityID.AI.providerDelete(profile.id)) { [weak self] in
+        self?.deleteProvider(profile)
+        self?.reload()
+      }
+    ]), description])
   }
 
-  private var providerList: some View {
-    Group {
-      if providers.isEmpty {
-        Text("还没有配置 AI 供应商。从下方下拉选一个 LLM 预设最快，只需粘贴 Key；或选「自定义（OpenAI 兼容）」接入任意 OpenAI 兼容端点。")
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      } else {
-        VStack(spacing: 0) {
-          ForEach(providers) { profile in
-            providerRow(profile)
-            if profile.id != providers.last?.id {
-              SettingsCardDivider(palette: palette)
-            }
-          }
+  private func reload() {
+    profileButtons.removeAll()
+    profileDescriptions.removeAll()
+    var rows = providers.map(providerRow)
+    updateProfiles()
+    if providers.isEmpty { rows.append(OwlForm.note("还没有配置 AI 供应商。从下方选择预设，或接入自定义 OpenAI 兼容端点。")) }
+    if let editingProfile {
+      rows.append(OwlForm.label("修改 · \(editingProfile.displayName)"))
+    } else {
+      let presets = OwlLLMProviderCatalog.presets
+      let popup = OwlForm.popup("选择供应商预设", providerName.isEmpty ? "" : providerID,
+        presets.map { ($0.displayName, $0.id) } + [("自定义（OpenAI 兼容）", OwlLLMProviderCatalog.customID)],
+        OwlAccessibilityID.AI.providerPreset) { [weak self] id in
+          guard let self else { return }
+          if let preset = presets.first(where: { $0.id == id }) { fillPreset(preset) } else { fillCustomPreset() }
+          reload()
         }
-      }
+      popup.semanticValue = providerName.isEmpty ? "unselected" : providerName
+      rows.append(OwlForm.row([OwlForm.label("选择供应商预设"), popup], equal: true))
     }
+    if isCustomProvider {
+      rows.append(OwlForm.field("https 端点", providerEndpoint, OwlAccessibilityID.AI.providerEndpoint) { [weak self] in self?.providerEndpoint = $0 })
+    } else {
+      let endpoint = OwlForm.note(URL(string: providerEndpoint)?.host ?? "empty", OwlAccessibilityID.AI.providerEndpoint)
+      if providerID == "qwen" { rows += workspaceFields(endpoint) }
+      rows.append(endpoint)
+    }
+    let model = OwlForm.field("模型，如 gpt-4o / deepseek-chat", providerModel, OwlAccessibilityID.AI.providerModel) { [weak self] in self?.providerModel = $0 }
+    if availableModels.isEmpty {
+      rows.append(model)
+    } else {
+      let popup = OwlForm.popup("选择模型", providerModel, availableModels.map { ($0, $0) }, OwlAccessibilityID.AI.providerModelMenu) { [weak self, weak model] in
+        self?.providerModel = $0
+        model?.stringValue = $0
+      }
+      modelMenu = popup
+      syncModelMenu()
+      rows.append(OwlForm.row([model, popup], equal: true))
+    }
+    let key = OwlForm.field(secureFieldPrompt, providerKeyInput, OwlAccessibilityID.AI.providerKey, secure: true) { [weak self] in self?.providerKeyInput = $0 }
+    rows.append(OwlForm.row([key, OwlForm.button("粘贴", OwlAccessibilityID.AI.providerPasteKey) { [weak self, weak key] in
+      self?.pasteProviderKey()
+      key?.stringValue = self?.providerKeyInput ?? ""
+    }]))
+    var actions: [NSView] = [
+      OwlForm.button("拉取最新", OwlAccessibilityID.AI.providerFetchModels) { [weak self] in self?.fetchModels() },
+      OwlForm.button("验证连通性", OwlAccessibilityID.AI.providerCheckConnectivity) { [weak self] in self?.checkConnectivity() }
+    ]
+    if editingProfile == nil {
+      actions.append(OwlForm.button("添加并设为默认", OwlAccessibilityID.AI.providerAdd) { [weak self] in
+        self?.addProvider()
+        self?.reload()
+      })
+    } else {
+      actions += [
+        OwlForm.button("保存修改", OwlAccessibilityID.AI.providerSaveEdit) { [weak self] in self?.saveEdit(); self?.reload() },
+        OwlForm.button("取消", OwlAccessibilityID.AI.providerCancelEdit) { [weak self] in self?.cancelEdit(); self?.reload() }
+      ]
+    }
+    statusLabel.removeFromSuperview()
+    rows += [OwlForm.row(actions), statusLabel]
+    displayCards([OwlForm.card("AI 供应商", rows), capabilities])
   }
 
-  /// One provider row as a single-select **radio** option: a leading indicator (filled = the active
-  /// default, hollow = tap to switch) makes "one default among many" read as one consistent control,
-  /// replacing the old inverted ✓ that sat on the *non*-default rows (a bare, unlabeled checkmark that
-  /// read as "this one is selected" while meaning the opposite). Tapping anywhere on the row except 🗑
-  /// sets it default; the trash button stays a separate control. The active marker follows the
-  /// **valid** default (`OwlProviderProfileStore.defaultProfile`), so a retired profile that still
-  /// carries `isDefault` in the file is not shown as the active provider.
-  @ViewBuilder
-  private func providerRow(_ profile: OwlProviderProfile) -> some View {
-    let isActive = defaultProviderID == profile.id
-    HStack(spacing: 10) {
-      Button(action: { if !isActive { setDefaultProvider(profile) } }) {
-        HStack(spacing: 10) {
-          Image(systemName: isActive ? "circle.inset.filled" : "circle")
-            .font(.system(size: 15))
-            .foregroundStyle(isActive ? palette.accent : palette.ink3)
-          VStack(alignment: .leading, spacing: 2) {
-            Text(profile.displayName)
-              .font(.system(size: 13.5, weight: .medium))
-              .foregroundStyle(palette.ink)
-            Text("\(profile.model.isEmpty ? "默认模型" : profile.model) · \(OwlLLMProviderCatalog.capabilitySummary(for: profile)) · \(providerKeyStates[profile.id]?.statusText ?? "密钥状态待确认")")
-              .font(.system(size: 11.5, design: .monospaced))
-              .foregroundStyle(palette.ink3)
-          }
-          Spacer(minLength: 8)
-        }
-        .contentShape(Rectangle())
+  private func workspaceFields(_ endpoint: NSTextField) -> [NSView] {
+    let help = OwlForm.note(qwenWorkspaceHelp)
+    let field = OwlForm.field("Workspace ID 或 API Host", qwenWorkspaceInput, OwlAccessibilityID.AI.qwenWorkspaceHost) { [weak self] input in
+      guard let self else { return }
+      qwenWorkspaceInput = input
+      let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+      if trimmed.isEmpty {
+        providerEndpoint = OwlLLMProviderCatalog.qwenResponsesEndpoint
+      } else if let url = OwlQwenWorkspace.responsesEndpoint(for: trimmed) {
+        providerEndpoint = url.absoluteString
       }
-      .buttonStyle(.owlPlain)
-      .accessibilityLabel(isActive ? "\(profile.displayName)（当前默认）" : "设为默认：\(profile.displayName)")
-      .accessibilityValue(providerRowAccessibilityValue(profile, isActive: isActive))
-      .accessibilityAddTraits(isActive ? .isSelected : [])
-      .accessibilityIdentifier(OwlAccessibilityID.AI.providerRow(profile.id))
-
-      Button(action: { beginEdit(profile) }) {
-        Image(systemName: "slider.horizontal.3")
-      }
-      .buttonStyle(.borderless)
-      .accessibilityLabel("修改模型：\(profile.displayName)")
-      .accessibilityIdentifier(OwlAccessibilityID.AI.providerEdit(profile.id))
-
-      Button(action: { deleteProvider(profile) }) {
-        Image(systemName: "trash")
-      }
-      .buttonStyle(.borderless)
-      .accessibilityLabel("删除供应商")
-      .accessibilityIdentifier(OwlAccessibilityID.AI.providerDelete(profile.id))
+      help.stringValue = qwenWorkspaceHelp
+      endpoint.stringValue = URL(string: providerEndpoint)?.host ?? "empty"
     }
-    .padding(.vertical, 8)
+    return [OwlForm.row([field, OwlForm.button("保存空间", OwlAccessibilityID.AI.qwenWorkspaceSave) { [weak self] in
+      self?.saveQwenWorkspaceSetting()
+      self?.reload()
+      self?.refreshProviderKeyStates()
+    }]), OwlForm.field("新 Workspace 的 API Key（换空间时必填）", qwenWorkspaceKeyInput,
+                        OwlAccessibilityID.AI.qwenWorkspaceKey, secure: true) { [weak self] in self?.qwenWorkspaceKeyInput = $0 }, help]
   }
 
-  /// The add/edit provider form as an aligned 标签列 + 控件列 layout (方案 B): every row is
-  /// 「label · control」 so the dropdowns and fields share one left edge. The preset & model
-  /// dropdowns are plain `Menu`s — the old `.borderlessButton` + hand-drawn box collapsed to a
-  /// bare, chevron-leading control on macOS Tahoe; the default menu style paints a real bordered
-  /// pop-up, like the pickers on 键盘输入.
-  private var providerForm: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      // 编辑已配好的一家时不给「预设」——预设的作用是带出 name/endpoint/model，这三样此刻已经有了；
-      // 留着只会让人误以为必须重选一遍。改成一行「正在修改：xx」提示当前编辑对象。
-      if let editingProfile {
-        formRow("修改") {
-          Text(editingProfile.displayName)
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(palette.ink)
-        }
-      } else {
-        formRow("预设") { presetControl }
-      }
-      if providerID == "qwen" {
-        formRow("空间") { qwenWorkspaceControl }
-      }
-      formRow("端点") { endpointControl }
-      formRow("模型") { modelControl }
-      formRow("密钥") { keyControl }
-      formRow("") { addFooter }
-    }
-  }
-
-  private var qwenWorkspaceControl: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      HStack(spacing: 8) {
-        TextField("Workspace ID 或 API Host", text: qwenWorkspaceBinding)
-          .textFieldStyle(.roundedBorder)
-          .accessibilityIdentifier(OwlAccessibilityID.AI.qwenWorkspaceHost)
-        smallButton("保存空间", accessibilityID: OwlAccessibilityID.AI.qwenWorkspaceSave) { saveQwenWorkspaceSetting() }
-      }
-      SecureField("新 Workspace 的 API Key（换空间时必填）", text: $qwenWorkspaceKeyInput)
-        .textFieldStyle(.roundedBorder)
-        .font(.system(size: 13))
-        .accessibilityIdentifier(OwlAccessibilityID.AI.qwenWorkspaceKey)
-      Text(qwenWorkspaceHelp)
-        .font(.system(size: 11.5, design: .monospaced))
-        .foregroundStyle(palette.ink3)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-  }
-
-  private var qwenWorkspaceBinding: Binding<String> {
-    Binding(
-      get: { qwenWorkspaceInput },
-      set: { newValue in
-        qwenWorkspaceInput = newValue
-        guard providerID == "qwen" else { return }
-        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-          providerEndpoint = OwlLLMProviderCatalog.qwenResponsesEndpoint
-        } else if let endpoint = OwlQwenWorkspace.responsesEndpoint(for: trimmed) {
-          providerEndpoint = endpoint.absoluteString
-        }
-      }
-    )
+  private var capabilities: NSView {
+    let recorder = OwlHotKeyRecorder(slot: .aiWritingPanel, palette: host.panel.skin.theme.palette(for: effectiveAppearance))
+    return OwlForm.card("AI 能力与搜索", [
+      OwlForm.toggle("AI 联想", host.ai.aiAssociationEnabled, OwlAccessibilityID.AI.aiAssociation) { [host] in host.ai.aiAssociationEnabled = $0 },
+      OwlForm.note("打字停顿 120ms 后触发云端生成式「AI 联想」，首条 AI 候选固定在候选窗首页末位展示且带 AI 徽标，前排本地候选不跳变。"),
+      OwlForm.toggle("英文模式 AI 候选", host.ai.aiEnglishCandidateEnabled, OwlAccessibilityID.AI.aiEnglishCandidate) { [host] in host.ai.aiEnglishCandidateEnabled = $0 },
+      OwlForm.note("在英文输入模式下停顿同样提供云端 AI 候选补全与联想。"),
+      OwlForm.toggle("Jev 选词", host.ai.jevDiscriminativeRerankEnabled, OwlAccessibilityID.AI.jevRerank) { [host] in host.ai.jevDiscriminativeRerankEnabled = $0 },
+      OwlForm.note("打字停顿后基于上文语义从本地候选列表中智能提权最匹配词条至首位，零词表外幻觉。"),
+      OwlForm.toggle("AI 对话面板", host.ai.aiWritingPanelEnabled, OwlAccessibilityID.AI.aiWritingPanel) { [weak self, host] in
+        host.ai.aiWritingPanelEnabled = $0
+        self?.reload()
+      },
+      OwlForm.note("按快捷键（默认 ⌃⇧K）呼出非激活 AI 对话面板，支持一键上屏与替换选区。"),
+      host.ai.aiWritingPanelEnabled ? recorder : NSView(),
+      OwlForm.toggle("联网搜索", host.ai.askWebSearchEnabled, OwlAccessibilityID.AI.askWebSearch) { [host] in host.ai.askWebSearchEnabled = $0 },
+      OwlForm.note("供「任意提问」和「来源核验」使用，需配置 \(Self.searchName) 密钥。\(Self.searchModel) 作答并附来源；无可用档案时，任意提问退回普通问答。")
+    ])
   }
 
   private var qwenWorkspaceHelp: String {
@@ -338,111 +252,6 @@ struct OwlAIPage: View {
 
   /// One 「label · control」 row: a fixed-width right-aligned label + the control filling the rest,
   /// so every control lines up on a single left edge.
-  private func formRow<Content: View>(_ label: String, @ViewBuilder _ content: () -> Content) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: 12) {
-      Text(label)
-        .font(.system(size: 13))
-        .foregroundStyle(palette.ink3)
-        .frame(width: 40, alignment: .trailing)
-      content()
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-  }
-
-  /// 预设下拉：一档填一家（name/endpoint/model 自动带出，用户只粘 Key）+ 自定义。默认 Menu 样式，
-  /// 在 Tahoe 上渲染成带边框的弹出按钮。
-  private var presetControl: some View {
-    Menu {
-      ForEach(OwlLLMProviderCatalog.presets) { preset in
-        Button(preset.displayName) { fillPreset(preset) }
-      }
-      Divider()
-      Button("自定义（OpenAI 兼容）") { fillCustomPreset() }
-    } label: {
-      Text(providerName.isEmpty ? "选择 LLM 预设…" : providerName)
-    }
-    .fixedSize()
-    .accessibilityLabel("选择供应商预设")
-    .accessibilityIdentifier(OwlAccessibilityID.AI.providerPreset)
-    .accessibilityValue(providerName.isEmpty ? "unselected" : providerName)
-  }
-
-  /// 端点：预设自动匹配、只读展示；自定义时才可编辑。
-  @ViewBuilder private var endpointControl: some View {
-    if isCustomProvider {
-      TextField("https 端点", text: $providerEndpoint)
-        .textFieldStyle(.roundedBorder)
-        .accessibilityIdentifier(OwlAccessibilityID.AI.providerEndpoint)
-    } else if let host = URL(string: providerEndpoint)?.host {
-      Text(host)
-        .font(.system(size: 12.5, design: .monospaced))
-        .foregroundStyle(palette.ink3)
-        .accessibilityIdentifier(OwlAccessibilityID.AI.providerEndpoint)
-        .accessibilityValue(host)
-    } else {
-      Text("选预设后自动填充")
-        .font(.system(size: 12.5))
-        .foregroundStyle(palette.ink3)
-        .accessibilityIdentifier(OwlAccessibilityID.AI.providerEndpoint)
-        .accessibilityValue("empty")
-    }
-  }
-
-  /// 模型：可自由输入，或从 curated + 拉取结果里选（右侧下拉），或「拉取最新」拉 /models。
-  private var modelControl: some View {
-    HStack(spacing: 8) {
-      TextField("模型，如 gpt-4o / deepseek-chat", text: $providerModel)
-        .textFieldStyle(.roundedBorder)
-        .accessibilityIdentifier(OwlAccessibilityID.AI.providerModel)
-      if !availableModels.isEmpty {
-        Menu {
-          ForEach(availableModels, id: \.self) { id in
-            Button(id) { providerModel = id }
-          }
-        } label: {
-          Text("选择")
-        }
-        .fixedSize()
-        .accessibilityLabel("选择模型")
-        .accessibilityIdentifier(OwlAccessibilityID.AI.providerModelMenu)
-        .accessibilityValue(providerModel.isEmpty ? "empty" : providerModel)
-      }
-      smallButton("拉取最新", accessibilityID: OwlAccessibilityID.AI.providerFetchModels) { fetchModels() }
-      // 与「拉取最新」并排但管两件事：那个只证明主机通、Key 有效，**完全不检查你选的型号**。
-      // 详见 `OwlProviderConnectivityCheck`。
-      smallButton("验证连通性", accessibilityID: OwlAccessibilityID.AI.providerCheckConnectivity) { checkConnectivity() }
-    }
-  }
-
-  /// API Key：写入 per-provider Keychain（Owltype 自己写 → ACL 正确）。
-  private var keyControl: some View {
-    HStack(spacing: 8) {
-      SecureField(secureFieldPrompt, text: $providerKeyInput)
-        .textFieldStyle(.roundedBorder)
-        .accessibilityIdentifier(OwlAccessibilityID.AI.providerKey)
-      smallButton("粘贴", accessibilityID: OwlAccessibilityID.AI.providerPasteKey) { pasteProviderKey() }
-    }
-  }
-
-  /// 「添加并设为默认」/ 编辑态的「保存修改」+「取消」+ 状态回显。
-  private var addFooter: some View {
-    HStack(spacing: 8) {
-      if editingProfile == nil {
-        smallButton("添加并设为默认", accessibilityID: OwlAccessibilityID.AI.providerAdd) { addProvider() }
-      } else {
-        smallButton("保存修改", accessibilityID: OwlAccessibilityID.AI.providerSaveEdit) { saveEdit() }
-        smallButton("取消", accessibilityID: OwlAccessibilityID.AI.providerCancelEdit) { cancelEdit() }
-      }
-      if !providerStatus.isEmpty {
-        Text(providerStatus)
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-          .accessibilityIdentifier(OwlAccessibilityID.AI.providerStatus)
-          .accessibilityValue(providerStatus)
-      }
-    }
-  }
-
   private var isCustomProvider: Bool { providerID == OwlLLMProviderCatalog.customID }
 
   /// The preset's built-in model(s) — the always-available fallback shown before / without a fetch.
@@ -529,10 +338,10 @@ struct OwlAIPage: View {
     guard let key = probeKey(missing: "请先填入 API Key 再拉取", endpoint: endpoint) else { return }
     let authStyle = OwlProviderAuthHeaderStyle.bearer
     providerStatus = "拉取模型中…"
-    Task {
+    Task { [self] in
       do {
         let models = try await OwlProviderModelList.fetch(endpoint: endpoint, apiKey: key, authStyle: authStyle)
-        await MainActor.run {
+        await MainActor.run { [self] in
           fetchedModels = models
           if providerModel.isEmpty { providerModel = availableModels.first ?? "" }
           providerStatus = models.isEmpty ? "已连接，但未解析到模型" : "拉到 \(models.count) 个模型，点右侧下拉选择"
@@ -540,10 +349,11 @@ struct OwlAIPage: View {
           // 新增或换 Key 时 profile 还没存这把 Key，由 registry 在保存同一组端点 + Key 时补标。
           registry.probeSucceeded(endpoint: endpoint, key: key, editing: probedProfile)
           providers = registry.profiles
+          reload()
           refreshProviderKeyStates()
         }
       } catch {
-        await MainActor.run { providerStatus = "拉取失败，请检查端点与 Key" }
+        await MainActor.run { [self] in providerStatus = "拉取失败，请检查端点与 Key" }
       }
     }
   }
@@ -567,11 +377,11 @@ struct OwlAIPage: View {
     let authStyle = OwlProviderAuthHeaderStyle.bearer
 
     providerStatus = "验证中…（\(model)）"
-    Task {
+    Task { [self] in
       let outcome = await OwlProviderConnectivityCheck.run(
         endpoint: endpoint, providerID: providerID, model: model,
         apiKey: key, authStyle: authStyle)
-      await MainActor.run {
+      await MainActor.run { [self] in
         providerStatus = outcome.statusText
         guard outcome.isOK else { return }
         // 与 `fetchModels` 同一条。
@@ -679,8 +489,8 @@ struct OwlAIPage: View {
 
   /// 一键从剪贴板填入 API Key（比 ⌘V / 右键更显眼，绕开菜单快捷键问题）。仍走现有的「添加并设为默认」持久化。
   private func pasteProviderKey() {
-    if let s = NSPasteboard.general.string(forType: .string) {
-      providerKeyInput = OwlAppCore.required(.provider, "trim", ["text": s])
+    if let text = NSPasteboard.general.string(forType: .string) {
+      providerKeyInput = OwlAppCore.required(.provider, "trim", ["text": text])
     }
   }
 
@@ -704,17 +514,4 @@ struct OwlAIPage: View {
     }
   }
 
-  private func smallButton(_ title: String, accessibilityID: String? = nil, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Text(title)
-        .font(.system(size: 13, weight: .medium))
-        .foregroundStyle(palette.onAccent)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.accent) }
-    }
-    .buttonStyle(.owlPlain)
-    .accessibilityLabel(title)
-    .owlAccessibilityIdentifier(accessibilityID)
-  }
 }

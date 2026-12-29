@@ -89,79 +89,139 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     XCTAssertEqual(violations, [], "Use OwlAccessibilityID instead of raw string literals for accessibility identifiers")
   }
 
-  func testSharedSettingsComponentsExposeAccessibilityValues() throws {
-    let componentsURL = Self.repoRoot.appendingPathComponent("sources/Settings/OwlSettingsComponents.swift")
-    let source = Self.stripComments(from: try String(contentsOf: componentsURL, encoding: .utf8))
-
-    for typeName in ["OwlSegmentedControl", "SettingsCheckRow", "SettingsRadioRow", "SettingsToggleRow"] {
-      let body = try XCTUnwrap(Self.structBody(named: typeName, in: source), "Missing struct \(typeName)")
-      XCTAssertTrue(body.contains(".accessibilityValue("), "\(typeName) must expose semantic .accessibilityValue(...)")
-      XCTAssertTrue(body.contains(".owlAccessibilityIdentifier("), "\(typeName) must wire .owlAccessibilityIdentifier(...)")
-    }
-
-    let radioBody = try XCTUnwrap(Self.structBody(named: "SettingsRadioRow", in: source))
-    XCTAssertFalse(
-      radioBody.contains(".accessibilityElement(children: .combine)"),
-      "SettingsRadioRow must not combine the HStack or the trailing Picker disappears from the AX tree"
-    )
-
-    let segmentedBody = try XCTUnwrap(Self.structBody(named: "OwlSegmentedControl", in: source))
-    let containerSegment = segmentedBody.components(separatedBy: ".accessibilityElement(children: .contain)").last ?? ""
-    XCTAssertFalse(
-      containerSegment.contains(".accessibilityValue("),
-      "OwlSegmentedControl container AXGroup should not attach ineffective .accessibilityValue"
-    )
-  }
-
-  private struct InteractiveControlsHarness: View {
-    let palette: OwlCandidatePalette
-    @State var isToggleOn = true
-    @State var isCheckOn = false
-    @State var selectedMethod = "pinyin"
-    @State var appearance: OwlPanelAppearance = .dark
-
-    var body: some View {
-      VStack {
-        SettingsToggleRow(
-          title: "测试开关", isOn: isToggleOn, palette: palette,
-          accessibilityID: OwlAccessibilityID.Agent.enabledToggle,
-          onToggle: { isToggleOn.toggle() }
-        )
-        SettingsCheckRow(
-          title: "测试勾选", isOn: isCheckOn, palette: palette,
-          accessibilityID: OwlAccessibilityID.Shortcuts.shiftSwitchCJK,
-          onToggle: { isCheckOn.toggle() }
-        )
-        SettingsRadioRow(
-          title: "双拼输入", isSelected: selectedMethod == "doublePinyin", palette: palette,
-          accessibilityID: OwlAccessibilityID.Keyboard.inputMethod("doublePinyin"),
-          onSelect: { selectedMethod = "doublePinyin" }
-        ) {
-          let scheme = OwlDoublePinyin.allCases[0]
-          Picker("双拼方案", selection: .constant(scheme)) {
-            ForEach(OwlDoublePinyin.allCases, id: \.self) { Text($0.displayName).tag($0) }
-          }
-          .pickerStyle(.menu)
-          .labelsHidden()
-          .accessibilityIdentifier(OwlAccessibilityID.Keyboard.doublePinyinPicker)
-          .accessibilityValue(scheme.displayName)
+  @MainActor
+  func testSettingsSidebarRoutesToNativePagesAndKeepsSaveHittable() throws {
+    let session = OwlSettingsSession()
+    let host = OwlSettingsHost.stub(defaults: makeIsolatedDefaults(prefix: "NativeSettings"))
+    let root = OwlSettingsView(session: session, host: host)
+    try withHostedAXWindow(root, size: NSSize(width: 900, height: 660)) { view in
+      let window = try XCTUnwrap(view.window)
+      if let display = NSScreen.screens.first(where: { $0.localizedName == OwlTestWindowPlacement.targetDisplayName() }) {
+        XCTAssertEqual(window.screen, display)
+      }
+      for page in OwlSettingsPage.visibleCases {
+        let sidebar = OwlAccessibilityID.Settings.sidebar(page.rawValue)
+        let item = try XCTUnwrap(collectAXByID(from: view)[sidebar])
+        let button = try XCTUnwrap(item.object as? NSButton)
+        let frame = button.accessibilityFrame()
+        let point = window.convertPoint(fromScreen: NSPoint(x: frame.maxX - 8, y: frame.midY))
+        XCTAssertTrue(view.hitTest(point) === button, page.rawValue)
+        pressAXNode(item, in: view)
+        XCTAssertEqual(session.selectedPage, page)
+        XCTAssertEqual(collectAXByID(from: view)[sidebar]?.value, "selected")
+        if page == .keyboard {
+          let nodes = collectAXByID(from: view)
+          let toggle = try XCTUnwrap(nodes[OwlAccessibilityID.Keyboard.rememberAppMode]?.object as? NSButton)
+          let manage = try XCTUnwrap(nodes[OwlAccessibilityID.Keyboard.manageAppMemory]?.object as? NSButton)
+          XCTAssertEqual(toggle.accessibilityFrame().maxX, manage.accessibilityFrame().maxX, accuracy: 2)
+          XCTAssertGreaterThan(toggle.accessibilityFrame().width, 400)
         }
-        OwlSegmentedControl(
-          selection: $appearance,
-          options: [("跟随系统", .system), ("亮", .light), ("暗", .dark)],
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.Skin.appearance,
-          segmentID: { OwlAccessibilityID.Skin.appearanceOption($0.rawValue) }
-        )
+        if page == .quickSend {
+          let nodes = collectAXByID(from: view)
+          let save = try XCTUnwrap(nodes[OwlAccessibilityID.Templates.save]?.object as? NSButton)
+          let rect = save.accessibilityFrame()
+          let center = window.convertPoint(fromScreen: NSPoint(x: rect.midX, y: rect.midY))
+          XCTAssertTrue(view.hitTest(center) === save)
+          XCTAssertEqual(nodes[OwlAccessibilityID.Templates.body]?.role, "AXTextArea")
+        }
+        try capturePanel(view, name: "settings-" + page.rawValue)
       }
     }
   }
 
   @MainActor
-  func testRenderedSharedControlsAndPanelsExposeAccessibilityIdentifiersAndValues() throws {
-    let palette = OwlCandidateTheme.shenda.palette(for: .light)
+  func testModelMenuTracksFreeformAndPresetValues() throws {
+    let page = OwlAIPage(host: .stub(defaults: makeIsolatedDefaults(prefix: "ModelSelection")))
+    let presetID = OwlAccessibilityID.AI.providerPreset
+    try withHostedAXWindow(page, waitUntil: { $0[presetID] != nil }) { view in
+      let preset = try XCTUnwrap(collectAXByID(from: view)[presetID]?.object as? NSPopUpButton)
+      preset.selectItem(withTitle: "DeepSeek")
+      XCTAssertTrue(preset.sendAction(preset.action, to: preset.target))
+      let nodes = collectAXByID(from: view)
+      let model = try XCTUnwrap(nodes[OwlAccessibilityID.AI.providerModel]?.object as? NSTextField)
+      let menu = try XCTUnwrap(nodes[OwlAccessibilityID.AI.providerModelMenu]?.object as? NSPopUpButton)
+      for value in ["local-model", ""] {
+        model.stringValue = value
+        NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: model)
+        XCTAssertEqual(menu.accessibilityValue() as? String, value.isEmpty ? "empty" : value)
+      }
+      menu.selectItem(at: 0)
+      XCTAssertTrue(menu.sendAction(menu.action, to: menu.target))
+      XCTAssertEqual(model.stringValue, menu.titleOfSelectedItem)
+      XCTAssertEqual(menu.accessibilityValue() as? String, model.stringValue)
+    }
+  }
 
-    try withHostedAXWindow(InteractiveControlsHarness(palette: palette)) { host in
+  @MainActor
+  func testOnboardingReportsApplyingBeforeAllowingNextStep() throws {
+    var selections: [String] = []
+    let view = OwlOnboardingView(onOpenSystemSettings: {}, onSelectSchema: { selections.append($0) },
+                                 onOpenInputSettings: {}, onFinish: {}, initialStep: 3)
+    try withHostedAXWindow(view) { host in
+      let primary = OwlAccessibilityID.Onboarding.primaryButton
+      let apply = try XCTUnwrap(collectAXByID(from: host)[primary])
+      pressAXNode(apply, in: host)
+      let pending = try XCTUnwrap(collectAXByID(from: host)[primary])
+      XCTAssertEqual(pending.value, "应用中…")
+      XCTAssertFalse(try XCTUnwrap(pending.object as? NSButton).isEnabled)
+      let deadline = Date().addingTimeInterval(2)
+      while collectAXByID(from: host)[primary]?.value != "下一步" && Date() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+      }
+      XCTAssertEqual(collectAXByID(from: host)[primary]?.value, "下一步")
+      XCTAssertEqual(selections, ["rime_ice"])
+    }
+  }
+
+  @MainActor
+  func testTemplateSaveHitTargetInCompactWindow() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = OwlTemplateEditorModel(dataDir: directory, defaults: makeIsolatedDefaults(prefix: "CompactSave"),
+                                       automaticRuntime: OwlAutomaticExpansionRuntime())
+    let page = OwlTemplatePage(model: model, hasLoadedLibrary: true)
+    try withHostedAXWindow(page, size: NSSize(width: 440, height: 438)) { host in
+      let window = try XCTUnwrap(host.window)
+      let nodes = collectAXByID(from: host)
+      let title = try XCTUnwrap(nodes[OwlAccessibilityID.Templates.title]?.object as? NSTextField)
+      title.stringValue = "Save"
+      NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: title)
+      let body = try XCTUnwrap(nodes[OwlAccessibilityID.Templates.body]?.object as? NSTextView)
+      body.insertText("first\nsecond", replacementRange: NSRange(location: 0, length: 0))
+      let button = try XCTUnwrap(nodes[OwlAccessibilityID.Templates.save]?.object as? NSButton)
+      let frame = button.accessibilityFrame()
+      let point = window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
+      XCTAssertTrue(button.isEnabled)
+      XCTAssertTrue(host.hitTest(point) === button)
+      button.performClick(nil)
+      let saved = try XCTUnwrap(OwlTemplateStore.load(dataDir: directory).entries.first)
+      XCTAssertEqual(saved.title, "Save")
+      XCTAssertEqual(saved.body, "first\nsecond")
+    }
+  }
+
+  @MainActor
+  private func interactiveControlsHarness() -> NSView {
+    let scheme = OwlDoublePinyin.allCases[0]
+    return OwlForm.column([
+      OwlForm.toggle("测试开关", true, OwlAccessibilityID.Agent.enabledToggle) { _ in },
+      OwlForm.toggle("测试勾选", false, OwlAccessibilityID.Shortcuts.shiftSwitchCJK) { _ in },
+      OwlForm.row([
+        OwlForm.choice("双拼输入", false, OwlAccessibilityID.Keyboard.inputMethod("doublePinyin")) {},
+        OwlForm.popup("双拼方案", scheme, OwlDoublePinyin.allCases.map { ($0.displayName, $0) },
+                      OwlAccessibilityID.Keyboard.doublePinyinPicker) { _ in }
+      ]),
+      OwlForm.segments(OwlPanelAppearance.dark, options: [("跟随系统", .system), ("亮", .light), ("暗", .dark)],
+                       id: OwlAccessibilityID.Skin.appearance,
+                       optionID: { OwlAccessibilityID.Skin.appearanceOption($0.rawValue) }) { _ in }
+    ])
+  }
+
+  @MainActor
+  func testRenderedSharedControlsAndPanelsExposeAccessibilityIdentifiersAndValues() throws {
+
+    try withHostedAXWindow(interactiveControlsHarness()) { host in
       var nodes = collectAXByID(from: host)
       XCTAssertEqual(nodes[OwlAccessibilityID.Agent.enabledToggle]?.value, "on")
       XCTAssertEqual(nodes[OwlAccessibilityID.Shortcuts.shiftSwitchCJK]?.value, "off")
@@ -220,7 +280,7 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     XCTAssertNotNil(deliveryNodes[OwlAccessibilityID.DeliveryPanel.cancel])
 
     let diagNodes = renderAXByID(
-      OwlDiagnosticsPage(palette: palette, theme: .shenda, reduceTransparency: false),
+      OwlDiagnosticsPage(),
       waitUntil: { nodes in nodes[OwlAccessibilityID.Diagnostics.summaryCode] != nil }
     )
     XCTAssertFalse((diagNodes[OwlAccessibilityID.Diagnostics.summaryCode]?.value ?? "").isEmpty)
@@ -231,15 +291,7 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     let aboutState = OwlSettingsSession()
     aboutState.engineVersion = "0.9.0"
     let aboutNodes = renderAXByID(
-      OwlAboutPage(
-        state: aboutState,
-        host: .stub(),
-        palette: palette,
-        theme: .shenda,
-        reduceTransparency: false,
-        actionSection: { AnyView(EmptyView()) },
-        statusLine: { AnyView(EmptyView()) }
-      )
+      OwlAboutPage(state: aboutState, host: .stub())
     )
     XCTAssertFalse((aboutNodes[OwlAccessibilityID.About.appVersion]?.value ?? "").isEmpty)
     XCTAssertEqual(aboutNodes[OwlAccessibilityID.About.engineVersion]?.value, "0.9.0")
@@ -248,7 +300,6 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
 
   @MainActor
   func testTemplateDisclosuresPreserveChildIDsAndUniqueBodyEditor() throws {
-    let palette = OwlCandidateTheme.shenda.palette(for: .light)
     let tempDir = FileManager.default.temporaryDirectory
       .appendingPathComponent("OwlAccessibilityTemplateTests-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -260,8 +311,8 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     model.draft.invocationMode = .automatic
     model.draft.isExposedToAgents = true
 
-    let page = OwlTemplatePage(palette: palette, theme: .shenda, reduceTransparency: false, model: model, hasLoadedLibrary: true)
-      .frame(width: 900, height: 760)
+    let page = OwlTemplatePage(model: model, hasLoadedLibrary: true)
+
     try withHostedAXWindow(page, size: NSSize(width: 900, height: 760)) { host in
       let allNodes = collectAXNodes(from: host)
       let byID = Dictionary(allNodes.compactMap { node in node.identifier.map { ($0, node) } }, uniquingKeysWith: { _, last in last })
@@ -321,15 +372,14 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
 
   @MainActor
   func testDiagnosticsLayerRowPreservesErrorCodeAndDetailText() throws {
-    let palette = OwlCandidateTheme.shenda.palette(for: .light)
-    let page = OwlDiagnosticsPage(palette: palette, theme: .shenda, reduceTransparency: false)
+    let page = OwlDiagnosticsPage()
     let layer = LayerResult(
       layer: .enumerate,
       ok: false,
       code: "OWL-TIS-001",
       detail: "TIS enumerate detail message"
     )
-    try withHostedAXWindow(page.layerRow(layer)) { host in
+    withHostedAXWindow(page.layerRow(layer)) { host in
       let allNodes = collectAXNodes(from: host)
       let byID = Dictionary(allNodes.compactMap { node in node.identifier.map { ($0, node) } }, uniquingKeysWith: { _, last in last })
       XCTAssertEqual(byID[OwlAccessibilityID.Diagnostics.layerRow("enumerate")]?.value, "failed")
@@ -341,7 +391,6 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
 
   @MainActor
   func testStaticTextValuesAndAXPressOnConvertedTapGestureControls() throws {
-    let palette = OwlCandidateTheme.shenda.palette(for: .light)
 
     var selectedCandidateID: Int?
     var expandToggled = false
@@ -407,12 +456,7 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     let secondSkin = OwlSkin.allCases[1]
     skinState.edit(.skin(firstSkin))
     try withHostedAXWindow(
-      OwlSkinPage(
-        host: settingsHost,
-        palette: palette,
-        theme: .shenda,
-        reduceTransparency: false
-      )
+      OwlSkinPage(host: settingsHost)
     ) { host in
       let nodes = collectAXByID(from: host)
       let targetCard = try XCTUnwrap(nodes[OwlAccessibilityID.Skin.skinCard(secondSkin.rawValue)])
@@ -462,8 +506,7 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     let defaults = makeIsolatedDefaults(prefix: "SelectionMenuAX")
     var actions: [OwlSettingsHost.Action] = []
     let settings = OwlSettingsHost.stub(defaults: defaults, perform: { actions.append($0) })
-    let page = OwlSkillsPage(host: settings, palette: OwlCandidateTheme.shenda.palette(for: .light),
-                             theme: .shenda, reduceTransparency: false)
+    let page = OwlSkillsPage(host: settings)
     try withHostedAXWindow(page, size: NSSize(width: 720, height: 860)) { host in
       let toggle = OwlAccessibilityID.Skills.selectionMenuEnabled
       XCTAssertTrue(actions.isEmpty)
@@ -656,11 +699,8 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
 
   @MainActor
   func testRenderedAgentPageExposesCapabilityBridgeStatusAndCLIControls() throws {
-    let palette = OwlCandidateTheme.shenda.palette(for: .light)
     let isolated = makeIsolatedDefaults(prefix: "AgentAX")
-    let page = OwlAgentPage(palette: palette, theme: .shenda, reduceTransparency: false)
-      .defaultAppStorage(isolated)
-      .frame(width: 720, height: 860)
+    let page = OwlAgentPage(defaults: isolated)
     try withHostedAXWindow(page, size: NSSize(width: 720, height: 860)) { host in
       var nodes = collectAXByID(from: host)
       let enabledToggle = try XCTUnwrap(nodes[OwlAccessibilityID.Agent.enabledToggle])
@@ -834,9 +874,9 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
   }
 
   @MainActor
-  private func renderAXByID(_ view: NSView) -> [String: AXSnapshot] {
+  private func renderAXByID(_ view: NSView, waitUntil predicate: (([String: AXSnapshot]) -> Bool)? = nil) -> [String: AXSnapshot] {
     var result: [String: AXSnapshot] = [:]
-    withHostedAXWindow(view) { result = collectAXByID(from: $0) }
+    withHostedAXWindow(view, waitUntil: predicate) { result = collectAXByID(from: $0) }
     return result
   }
 
@@ -856,6 +896,7 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     window.contentView = host
     let targetSize = size ?? NSSize(width: max(host.fittingSize.width, 460), height: max(host.fittingSize.height, 260))
     window.setContentSize(targetSize)
+    OwlTestWindowPlacement.position(window)
     window.orderFront(nil)
     defer { window.orderOut(nil) }
     pumpAXTree(for: host)
@@ -1196,38 +1237,5 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
       referenced.insert(nsSource.substring(with: match.range(at: 1)))
     }
     return referenced
-  }
-
-  private static func structBody(named name: String, in source: String) -> String? {
-    guard let start = source.range(of: "struct \(name)") else { return nil }
-    var index = start.lowerBound
-    var depth = 0
-    var opened = false
-    var inString = false
-    var escaped = false
-    while index < source.endIndex {
-      let character = source[index]
-      if inString {
-        if escaped {
-          escaped = false
-        } else if character == "\\" {
-          escaped = true
-        } else if character == "\"" {
-          inString = false
-        }
-      } else if character == "\"" {
-        inString = true
-      } else if character == "{" {
-        depth += 1
-        opened = true
-      } else if character == "}" {
-        depth -= 1
-        if opened && depth == 0 {
-          return String(source[start.lowerBound...index])
-        }
-      }
-      index = source.index(after: index)
-    }
-    return nil
   }
 }

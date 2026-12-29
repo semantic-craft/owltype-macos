@@ -7,7 +7,7 @@ struct SchemaItem: Identifiable, Sendable, Equatable {
   let name: String
 }
 
-/// Sidebar pages of the NavigationSplitView settings window.
+/// Sidebar pages of the NSSplitView settings window.
 enum OwlSettingsPage: String, CaseIterable, Identifiable, Sendable {
   case keyboard
   case shortcuts
@@ -100,7 +100,7 @@ final class OwlSettingsSession {
   }
 }
 
-/// Narrow host adapter connecting the SwiftUI settings UI to the domain stores and runtime
+/// Narrow host adapter connecting the AppKit settings UI to the domain stores and runtime
 /// actions. Production wires it from `OwlApplicationDelegate` / `EngineRuntime`; UI tests
 /// and unit tests pass `OwlSettingsHost.stub(...)`.
 struct OwlSettingsHost {

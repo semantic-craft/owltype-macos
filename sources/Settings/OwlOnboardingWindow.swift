@@ -1,23 +1,4 @@
-//
-//  OwlOnboardingWindow.swift
-//  法墨输入法 (Owltype) — SwiftUI onboarding / welcome window
-//
-//  v0.3.3: a 豆包-style first-run welcome window — a standard titled NSWindow
-//  hosting `OwlOnboardingView` via NSHostingView. Shown on first launch and
-//  openable from the IME status menu. Purely additive UI — it only forwards the
-//  already-safe delegate actions (open System Settings / deploy / open settings).
-//
-//  Boundary (ADR-0001 / 0002 / 0003): SwiftUI is the onboarding UI layer only; the
-//  IMK key-event hot path (OwlInputController) is untouched.
-//
-//  Concurrency: not `@MainActor`-isolated (matches the non-isolated
-//  `OwlPanel` / `IMKInputController`). The non-isolated delegate calls
-//  `show(...)` on the main thread; marking this `@MainActor` would cause
-//  isolation errors at the call site (mirrors `OwlSettingsWindow`).
-//
-
 import AppKit
-import SwiftUI
 
 /// First-run flag for the onboarding window. Get/set so the `"OwlOnboardingDone"`
 /// UserDefaults key string has exactly one home (matching the single-key-home convention of
@@ -74,7 +55,7 @@ final class OwlOnboardingWindow: NSWindowController, NSWindowDelegate {
       isOwltypeEnabled: isOwltypeEnabled
     )
     if let window {
-      window.contentView = NSHostingView(rootView: rootView)
+      window.contentView = rootView
       OwlTestWindowPlacement.position(window, onReuse: true)
     }
 

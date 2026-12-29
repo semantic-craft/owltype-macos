@@ -675,18 +675,14 @@ final class OwlTemplateCloudSyncTests: XCTestCase {
       defaults: makeIsolatedDefaults(prefix: "CloudSyncPageUI"),
       automaticRuntime: OwlAutomaticExpansionRuntime()
     )
-    let palette = OwlCandidateTheme.shenda.palette(for: .light)
     let page = OwlTemplatePage(
-      palette: palette,
-      theme: .shenda,
-      reduceTransparency: false,
       model: model,
       hasLoadedLibrary: true,
       cloudSync: sync
-    ).frame(width: 900, height: 760)
+    )
 
     NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
-    let host = NSHostingView(rootView: page)
+    let host = page
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 900, height: 760),
       styleMask: [.borderless], backing: .buffered, defer: false

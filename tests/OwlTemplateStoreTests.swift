@@ -300,8 +300,7 @@ final class OwlTemplateStoreTests: XCTestCase {
   func testSettingsAndPickerRenderWithIsolatedData() throws {
     let item = entry()
     try OwlTemplateStore.save(OwlTemplateLibrary(entries: [item]), dataDir: root)
-    let theme = OwlCandidatePanelSettings.live.currentSkin().theme
-    let settings = NSHostingView(rootView: OwlTemplatePage(palette: theme.palette(for: .light), dataDir: root))
+    let settings = OwlTemplatePage(dataDir: root)
     settings.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
     settings.layoutSubtreeIfNeeded()
     XCTAssertGreaterThan(settings.fittingSize.height, 0)
@@ -527,19 +526,17 @@ final class OwlTemplateStoreTests: XCTestCase {
     try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
     let theme = OwlCandidateTheme.shenda
 
-    func renderSnapshot(_ name: String, scheme: ColorScheme, model: OwlTemplateEditorModel, height: CGFloat = 660) throws {
-      let palette = theme.palette(for: scheme)
-      let view = OwlTemplatePage(palette: palette, theme: theme, reduceTransparency: false, model: model, hasLoadedLibrary: true)
-        .background(palette.card2)
-        .environment(\.colorScheme, scheme)
-      let host = NSHostingView(rootView: view)
+    func renderSnapshot(_ name: String, scheme: OwlPanelAppearance, model: OwlTemplateEditorModel, height: CGFloat = 660) throws {
+      let palette = scheme == .dark ? theme.dark : theme.light
+      let view = OwlTemplatePage(model: model, hasLoadedLibrary: true)
+      let host = view
       let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 720, height: height),
         styleMask: [.borderless], backing: .buffered, defer: false
       )
       window.isReleasedWhenClosed = false
       window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
-      window.backgroundColor = NSColor(palette.card2)
+      window.backgroundColor = palette.card2
       window.contentView = host
       host.frame = NSRect(x: 0, y: 0, width: 720, height: height)
       host.layoutSubtreeIfNeeded()

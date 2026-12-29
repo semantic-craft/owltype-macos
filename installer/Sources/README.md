@@ -1,21 +1,21 @@
 # Sources
 
 ## Overview
-The installer/Sources directory implements OwltypeInstaller, a standalone SwiftUI macOS installer and --tis-probe diagnostic tool for Owltype.app. InstallerActivationPolicy encapsulates pure decision tables, version comparison, preflight reporting, completion copy, and probe formatting, while Installer executes payload verification, Carbon TIS/LaunchServices cleanup, cache purging, and NSAppleScript-elevated staging into /Library/Input Methods/Owltype.app. ContentView and InstallerViewModel connect those operations to a two-step install/repair/clear/uninstall GUI wizard.
+The installer/Sources directory implements OwltypeInstaller, a standalone AppKit macOS installer and --tis-probe diagnostic tool for Owltype.app. InstallerActivationPolicy encapsulates pure decision tables, version comparison, preflight reporting, completion copy, and probe formatting, while Installer executes payload verification, Carbon TIS/LaunchServices cleanup, cache purging, and NSAppleScript-elevated staging into /Library/Input Methods/Owltype.app. ContentView and InstallerViewModel connect those operations to a two-step install/repair/clear/uninstall GUI wizard.
 
 ## Interface
-- [main.swift:--tis-probe] CLI flag checked before SwiftUI startup to print InstallerTISProbe.output() and exit 0
-- [OwltypeInstallerApp.swift:OwltypeInstallerApp] SwiftUI App entry scene hosting ContentView with AppDelegate adapter
+- [main.swift:--tis-probe] CLI flag checked before AppKit startup to print InstallerTISProbe.output() and exit 0
+- [OwltypeInstallerApp.swift:OwltypeInstallerApp] NSApplication entry point with a retained delegate
 - [OwltypeInstallerApp.swift:AppDelegate] NSApplicationDelegate configuring .regular activation policy and exit-on-last-window-close
-- [ContentView.swift:InstallerViewModel] ObservableObject exposing Phase, preflight/phase/statusText/isBusy/showUninstallConfirmation, action dispatchers (refreshPreflight, install, repairInstall, clearAndRepair, uninstall, activateAndOpenSettings, openSystemKeyboardSettings, returnToMain), and failureText(for:)
-- [ContentView.swift:ContentView] SwiftUI View rendering the preflight/four-action main wizard, uninstall confirmationDialog, and completion step view
+- [ContentView.swift:InstallerViewModel] ObservableObject exposing Phase, preflight/phase/statusText/isBusy, action dispatchers (refreshPreflight, install, repairInstall, clearAndRepair, uninstall, activateAndOpenSettings, openSystemKeyboardSettings, returnToMain), and failureText(for:)
+- [ContentView.swift:ContentView] NSViewController rendering the preflight/four-action main wizard, uninstall NSAlert sheet, and completion step view
 - [Installer.swift:InstallerError] LocalizedError enum (embeddedAppNotFound, userCancelled, validationFailed, privilegedCommandFailed, activationFailed)
 - [Installer.swift:Installer] Side-effect namespace exposing installedAppPath, inputMethodID, primaryModeID, AppMetadata, embeddedOwltypeAppURL(), inspectPreflight(), install(), repairInstall(), clearAndRepair(), uninstall(), uninstall(keepUserData:), activateAndOpenSettings(), openSystemKeyboardSettings(), and runProcess(_:_:)
 - [InstallerActivationPolicy.swift:InstallerActivationPolicy] Pure decision enum exposing ActivationPlan, VersionRelation, PreflightReport, SessionStatus, ActionKind, CompletionSummary, ProbeSignals, and static helpers (parkingSourceID, plan, parseVersionComponents, compareVersions, versionRelation, parseFinishInstallStatus, completionSummary, probeOutput, parseProbeOutput, successText)
 - [InstallerTISProbe.swift:InstallerTISProbe] Enum exposing output() for single-line machine-readable TIS diagnostics
 
 ## Invariants
-- [main.swift:--tis-probe] Must be evaluated prior to OwltypeInstallerApp.main() so fresh-process TIS probing runs before SwiftUI initialization
+- [main.swift:--tis-probe] Must be evaluated prior to OwltypeInstallerApp.main() so fresh-process TIS probing runs before AppKit initialization
 - [Installer.swift:Installer.validatePayload(at:)] Requires embedded bundle ID im.owltype.inputmethod.Owltype, parseable dot-separated non-negative integer CFBundleShortVersionString/CFBundleVersion, executable Contents/MacOS/Owltype, no nested Owltype.app, and Developer ID signature matching TeamIdentifier LQAVR62TK2 via Apple Root CA and Developer ID CA in [Installer.swift:Installer.verifyCodeSignature(at:)]
 - [Installer.swift:Installer.validateInstalledApp(expected:)] Re-validates bundle ID, short/build versions, and Developer ID code signature at /Library/Input Methods/Owltype.app after privileged replacement
 - [Installer.swift:Installer.rejectForeignBundleAtInstallPath()] Rejects install/repair if /Library/Input Methods/Owltype.app exists with a non-empty CFBundleIdentifier different from im.owltype.inputmethod.Owltype

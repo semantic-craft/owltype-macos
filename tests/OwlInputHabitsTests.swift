@@ -141,7 +141,7 @@ final class OwlInputHabitsTests: XCTestCase {
   func testPracticeFieldFitsOnboardingWindow() throws {
     let view = OwlOnboardingView(onOpenSystemSettings: {}, onSelectSchema: { _ in },
       onOpenInputSettings: {}, onFinish: {}, initialStep: 4)
-    let host = NSHostingView(rootView: view)
+    let host = view
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 880, height: 580),
       styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false

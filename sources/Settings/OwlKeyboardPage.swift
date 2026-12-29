@@ -1,39 +1,13 @@
-// Keyboard input settings persist preferences and apply them to active Rust sessions.
-
 import AppKit
-import SwiftUI
 
-struct OwlKeyboardPage: View {
+final class OwlKeyboardPage: OwlSettingsPageView {
   let host: OwlSettingsHost
-  let palette: OwlCandidatePalette
-  let theme: OwlCandidateTheme
-  let reduceTransparency: Bool
   var keyboard: OwlKeyboardSettings { host.keyboard }
-
-  /// Which card group this instance renders. 键盘输入 shows the four input cards plus the
-  /// collapsed 高级 section; 快捷键设置 (a separate sidebar page) shows the five shortcut items. One view
-  /// + one apply path, two sidebar entries — avoids duplicating all the toggle plumbing.
-  enum Variant { case keyboard, shortcuts }  // ponytail: one view, two sidebar pages
-  var variant: Variant = .keyboard
-
-  /// Drives the 模糊拼音 「设置…」 `.sheet`.
-  @State private var showFuzzySheet = false
-
-  /// Drives the 指定「应用」默认英文 「管理…」 `.sheet`. `appEnglishSnapshot` records the
-  /// bundle-ID list at open time so the parent applies the Rime patch once on dismiss
-  /// only if something actually changed (matches the 模糊拼音 sheet's apply-on-close).
-  @State private var showAppEnglishSheet = false
-  @State private var appEnglishSnapshot: [String] = []
-
-  @State private var fuzzySnapshot: OwlFuzzySnapshot?
+  enum Variant { case keyboard, shortcuts }
+  let variant: Variant
+  private var isAutoApplyingConfig = false
+  private var applyFailure: String?
   private var fuzzyEnabledCount: Int { keyboard.fuzzySnapshot.enabledCount }
-
-  /// Settings apply as soon as a row changes, so the page shows nothing on success; a failed
-  /// apply stays on screen until the next one succeeds. Local convenience transforms stay
-  /// live-only and never report here.
-  @State private var isAutoApplyingConfig = false
-  @State private var applyFailure: String?
-
   enum KeyboardTab: String, CaseIterable {
     case scheme
     case pinyin
@@ -41,825 +15,218 @@ struct OwlKeyboardPage: View {
     case habits
   }
 
-  @State private var keyboardTab: KeyboardTab = .scheme
-  @State private var rerankRuntimeStatuses =
+  private var keyboardTab: KeyboardTab = .scheme
+  private var rerankRuntimeStatuses =
     OwlRerankRuntimeStatusRegistry.shared.snapshot()
-  @State private var rerankStatusTimer: Timer?
+  private var rerankStatusTimer: Timer?
 
-  var body: some View {
-    ScrollView {
-      VStack(spacing: 20) {
-        if let applyFailure {
-          applyFailureCard(applyFailure)
-        }
-        switch variant {
-        case .keyboard:
-          keyboardTabSelector
-          switch keyboardTab {
-          case .scheme:
-            inputMethodCard
-            defaultStateCard
-            dictPackCard
-          case .pinyin:
-            fuzzyCard
-            rerankCard
-          case .wubi:
-            wubiCard
-          case .habits:
-            symbolCard
-            localConvenienceCard
-            candidateEmojiCard
-          }
-        case .shortcuts:
-          cjkSwitchCard
-          pagingAndSelectCard
-          OwlPinnedWordsSettings(palette: palette, theme: theme, reduceTransparency: reduceTransparency)
-          quickSendPanelHotKeyCard
-          aiWritingPanelHotKeyCard
-          selectionMenuPanelHotKeyCard
-        }
-      }
-      .padding(20)
-    }
-    .onAppear {
-      startRerankStatusRefresh()
-    }
-    .onDisappear {
-      rerankStatusTimer?.invalidate()
-      rerankStatusTimer = nil
-    }
-    .sheet(isPresented: $showFuzzySheet, onDismiss: {
-      refreshFuzzySnapshotAndApplyIfNeeded()
-    }) {
-      OwlFuzzySheet(keyboard: keyboard, palette: palette, theme: theme, reduceTransparency: reduceTransparency)
-    }
-    .sheet(isPresented: $showAppEnglishSheet, onDismiss: {
-      if keyboard.appEnglishBundleIDs != appEnglishSnapshot {
-        applyCurrentKeyboardSnapshot()
-      }
-    }) {
-      OwlAppEnglishSheet(
-        palette: palette,
-        theme: theme,
-        reduceTransparency: reduceTransparency,
-        bundleIDs: keyboard.appEnglishBundleIDs,
-        onChange: { newIDs in
-          keyboard.appEnglishBundleIDs = newIDs
-        }
-      )
-    }
+  init(host: OwlSettingsHost, variant: Variant = .keyboard) {
+    self.host = host
+    self.variant = variant
+    super.init()
+    reload()
   }
 
-  // MARK: - 输入方式
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    rerankStatusTimer?.invalidate()
+    if window != nil { reload() }
+  }
 
-  /// Shown only after an apply failed, so a change that did not take effect is never silent.
-  private func applyFailureCard(_ message: String) -> some View {
-    SettingsCard(title: "", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
-        Image(systemName: "exclamationmark.triangle.fill")
-          .font(.system(size: 13))
-          .foregroundStyle(.orange)
-        Text(message)
-          .font(.system(size: 12, weight: .medium))
-          .foregroundStyle(palette.ink2)
-          .fixedSize(horizontal: false, vertical: true)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .accessibilityIdentifier(OwlAccessibilityID.Keyboard.applyFailure)
-          .accessibilityValue(message)
+  func reload() {
+    rerankStatusTimer?.invalidate()
+    var cards: [NSView] = []
+    if let applyFailure { cards.append(OwlForm.label(applyFailure, OwlAccessibilityID.Keyboard.applyFailure)) }
+    if variant == .shortcuts {
+      cards += shortcuts
+    } else {
+      cards.append(OwlForm.segments(keyboardTab,
+        options: [("方案与状态", .scheme), ("拼音设置", .pinyin), ("五笔设置", .wubi), ("标点与习惯", .habits)],
+        id: OwlAccessibilityID.Keyboard.tabs, optionID: { OwlAccessibilityID.Keyboard.tab($0.rawValue) }, action: { [weak self] in
+          self?.keyboardTab = $0
+          self?.reload()
+        }))
+      switch keyboardTab {
+      case .scheme:
+        cards += [inputMethodCard, defaultStateCard, OwlForm.card("完整词库", [
+          OwlForm.note("随包 SQLite 词库已就绪（v\(OwlRustCompatibleResources.packageVersion) · \(OwlRustCompatibleResources.configurationVersion)）",
+                       OwlAccessibilityID.Keyboard.dictPackStatus, value: "ready:\(OwlRustCompatibleResources.packageVersion)")
+        ])]
+      case .pinyin: cards += [fuzzyCard, rerankCard]
+      case .wubi: cards.append(wubiCard)
+      case .habits: cards += habits
       }
     }
+    displayCards(cards)
   }
 
-  private var keyboardTabSelector: some View {
-    OwlSegmentedControl(
-      selection: $keyboardTab,
-      options: [
-        ("方案与状态", KeyboardTab.scheme),
-        ("拼音设置", KeyboardTab.pinyin),
-        ("五笔设置", KeyboardTab.wubi),
-        ("标点与习惯", KeyboardTab.habits)
-      ],
-      palette: palette,
-      accessibilityID: OwlAccessibilityID.Keyboard.tabs,
-      segmentID: { OwlAccessibilityID.Keyboard.tab($0.rawValue) }
-    )
-    .frame(maxWidth: .infinity)
+  func setting(_ title: String, _ key: OwlKeyboardSwitch, _ id: String) -> NSView {
+    OwlForm.toggle(title, keyboard[key], id, enabled: !isAutoApplyingConfig) { [weak self] in self?.setSwitch(key, $0) }
   }
 
-  private var dictPackCard: some View {
-    SettingsCard(title: "完整词库", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      VStack(alignment: .leading, spacing: 8) {
-        HStack(spacing: 10) {
-          Image(systemName: "checkmark.circle.fill")
-            .font(.system(size: 13))
-            .foregroundStyle(Color(nsColor: OwlProvenanceColor.verified))
-          Text("随包 SQLite 词库已就绪（v\(OwlRustCompatibleResources.packageVersion) · \(OwlRustCompatibleResources.configurationVersion)）")
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(palette.ink3)
-            .accessibilityIdentifier(OwlAccessibilityID.Keyboard.dictPackStatus)
-            .accessibilityValue("ready:\(OwlRustCompatibleResources.packageVersion)")
-          Spacer(minLength: 8)
+  private var inputMethodCard: NSView {
+    let rows = OwlInputMethod.allCases.map { method -> NSView in
+      let select = OwlForm.choice(method.displayName, keyboard.inputMethod == method, OwlAccessibilityID.Keyboard.inputMethod(method.rawValue)) { [weak self] in
+        guard let self else { return }
+        keyboard.selectInputMethod(method, applyConfig: applyCurrentKeyboardSnapshot, onSelectSchema: host.selectSchema)
+        reload()
+      }
+      select.isEnabled = !isAutoApplyingConfig
+      let popup: OwlFormPopup
+      switch method {
+      case .doublePinyin:
+        popup = OwlForm.popup("双拼方案", keyboard.doublePinyin, OwlDoublePinyin.allCases.map { ($0.displayName, $0) },
+                              OwlAccessibilityID.Keyboard.doublePinyinPicker) { [weak self] scheme in
+          guard let self else { return }
+          keyboard.selectDoublePinyin(scheme, applyConfig: applyCurrentKeyboardSnapshot, onSelectSchema: host.selectSchema)
         }
-        Text("词库与二元/三元语言模型直接从 Bundle.main.sharedSupportURL/msime 下的预置 SQLite 资源加载，无需额外下载或部署。")
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      }
-    }
-  }
-
-  /// ◉ 拼音输入 / ○ 双拼输入 [小鹤双拼 ▼] / ○ 五笔 86 / ○ 五笔拼音混输.
-  /// The scheme `Picker` is enabled only when 双拼 is selected. Radios write the
-  /// input-method mirror + prefs; the Picker writes the double-pinyin mirror + prefs.
-  private var inputMethodCard: some View {
-    let methodBinding = Binding(
-      get: { keyboard.inputMethod },
-      set: { newValue in
-        keyboard.selectInputMethod(
-          newValue,
-          applyConfig: applyCurrentKeyboardSnapshot,
-          onSelectSchema: host.selectSchema
-        )
-      }
-    )
-    let schemeBinding = Binding(
-      get: { keyboard.doublePinyin },
-      set: { newValue in
-        keyboard.selectDoublePinyin(
-          newValue,
-          applyConfig: applyCurrentKeyboardSnapshot,
-          onSelectSchema: host.selectSchema
-        )
-      }
-    )
-    let wubiSchemeBinding = Binding(
-      get: { keyboard.wubiScheme },
-      set: { newValue in
-        keyboard.selectWubiScheme(
-          newValue,
-          applyConfig: applyCurrentKeyboardSnapshot,
-          onSelectSchema: host.selectSchema
-        )
-      }
-    )
-    return SettingsCard(
-      title: "输入方式",
-      palette: palette,
-      theme: theme,
-      reduceTransparency: reduceTransparency
-    ) {
-      VStack(spacing: 0) {
-        ForEach(OwlInputMethod.allCases, id: \.self) { method in
-          SettingsRadioRow(
-            title: method.displayName,
-            isSelected: methodBinding.wrappedValue == method,
-            palette: palette,
-            accessibilityID: OwlAccessibilityID.Keyboard.inputMethod(method.rawValue),
-            onSelect: { methodBinding.wrappedValue = method }
-          ) {
-            if method == .doublePinyin {
-              doublePinyinPicker(methodBinding: methodBinding, schemeBinding: schemeBinding)
-            } else if method == .wubi {
-              wubiSchemePicker(methodBinding: methodBinding, schemeBinding: wubiSchemeBinding)
-            }
-          }
-          if method != OwlInputMethod.allCases.last {
-            SettingsCardDivider(palette: palette)
-          }
+        popup.alphaValue = Self.doublePinyinPickerOpacity(for: keyboard.inputMethod)
+      case .wubi:
+        popup = OwlForm.popup("五笔方案", keyboard.wubiScheme, OwlWubiScheme.allCases.map { ($0.displayName, $0) },
+                              OwlAccessibilityID.Keyboard.wubiSchemePicker) { [weak self] scheme in
+          guard let self else { return }
+          keyboard.selectWubiScheme(scheme, applyConfig: applyCurrentKeyboardSnapshot, onSelectSchema: host.selectSchema)
         }
-        // 底座方案署名：拼音 / 双拼走雾凇拼音（rime-ice），五笔走极点五笔 86。
-        // 用户看得见自己在用谁家的方案，也是 GPL 上游的显性致谢。
-        Text("拼音与双拼底座：雾凇拼音 rime-ice；五笔：极点五笔 86。")
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.top, 6)
+      default: return OwlForm.row([select, NSView()], equal: true)
       }
-      .disabled(!configBackedRowsEnabled)
-      .opacity(configBackedRowsEnabled ? 1 : 0.55)
+      popup.isEnabled = keyboard.inputMethod == method && !isAutoApplyingConfig
+      return OwlForm.row([select, popup], equal: true)
     }
+    return OwlForm.card("输入方式", rows + [OwlForm.note("拼音与双拼底座：雾凇拼音 rime-ice；五笔：极点五笔 86。")])
   }
 
-  private func doublePinyinPicker(
-    methodBinding: Binding<OwlInputMethod>,
-    schemeBinding: Binding<OwlDoublePinyin>
-  ) -> some View {
-    let pickerEnabled = Self.isDoublePinyinPickerEnabled(for: methodBinding.wrappedValue)
-    return Group {
-      Picker("双拼方案", selection: schemeBinding) {
-        ForEach(OwlDoublePinyin.allCases, id: \.self) { scheme in
-          Text(scheme.displayName).tag(scheme)
-        }
-      }
-      .pickerStyle(.menu)
-      .labelsHidden()
-      .fixedSize()
-      .disabled(!pickerEnabled)
-      .opacity(Self.doublePinyinPickerOpacity(for: methodBinding.wrappedValue))
-      .accessibilityIdentifier(OwlAccessibilityID.Keyboard.doublePinyinPicker)
-      .accessibilityValue(schemeBinding.wrappedValue.displayName)
-    }
-  }
-
-  static func isDoublePinyinPickerEnabled(for method: OwlInputMethod) -> Bool {
+  nonisolated static func isDoublePinyinPickerEnabled(for method: OwlInputMethod) -> Bool {
     method == .doublePinyin
   }
 
-  static func doublePinyinPickerOpacity(for method: OwlInputMethod) -> Double {
+  nonisolated static func doublePinyinPickerOpacity(for method: OwlInputMethod) -> Double {
     isDoublePinyinPickerEnabled(for: method) ? 1 : 0.4
   }
 
-  /// 五笔方案 dropdown — same shape as `doublePinyinPicker`; lives in the 五笔输入 row and is
-  /// enabled (full opacity) only when 五笔输入 is the selected method.
-  private func wubiSchemePicker(
-    methodBinding: Binding<OwlInputMethod>,
-    schemeBinding: Binding<OwlWubiScheme>
-  ) -> some View {
-    let enabled = methodBinding.wrappedValue == .wubi
-    return Picker("五笔方案", selection: schemeBinding) {
-      ForEach(OwlWubiScheme.allCases, id: \.self) { scheme in
-        Text(scheme.displayName).tag(scheme)
-      }
+  private var defaultStateCard: NSView {
+    func picker(_ title: String, _ key: OwlKeyboardSwitch, _ live: OwlSettingsLiveOption, _ off: String, _ onLabel: String, _ id: String) -> NSView {
+      OwlForm.row([OwlForm.label(title), OwlForm.popup(title, keyboard[key], [(off, false), (onLabel, true)], id) { [weak self] value in
+        self?.setSwitch(key, value)
+        self?.host.applyLiveOption(live, value)
+      }], equal: true)
     }
-    .pickerStyle(.menu)
-    .labelsHidden()
-    .fixedSize()
-    .disabled(!enabled)
-    .opacity(enabled ? 1 : 0.4)
-    .accessibilityIdentifier(OwlAccessibilityID.Keyboard.wubiSchemePicker)
-    .accessibilityValue(schemeBinding.wrappedValue.displayName)
+    let manage = OwlForm.button("管理…", OwlAccessibilityID.Keyboard.manageAppEnglish) { [weak self] in
+      guard let self else { return }
+      let snapshot = keyboard.appEnglishBundleIDs
+      OwlForm.sheet(OwlAppEnglishSheet(keyboard: keyboard) { [weak self] in
+        guard let self else { return }
+        if keyboard.appEnglishBundleIDs != snapshot { applyCurrentKeyboardSnapshot() }
+        reload()
+      }, in: window)
+    }
+    manage.value = appEnglishSummary
+    return OwlForm.card("中英文与初始状态", appModeRows + [
+      picker("初始中英文", .defaultAsciiMode, .defaultAsciiMode, "中文", "英文", OwlAccessibilityID.Keyboard.defaultAsciiMode),
+      picker("简繁体", .traditionalOutput, .traditionalOutput, "简体", "繁体", OwlAccessibilityID.Keyboard.defaultTraditional),
+      picker("全半角", .defaultFullShape, .defaultFullShape, "半角", "全角", OwlAccessibilityID.Keyboard.defaultFullShape),
+      OwlForm.row([OwlForm.note("指定应用初始英文 · \(appEnglishSummary)"), manage])
+    ])
   }
 
-  // MARK: - 默认状态（搜狗式：新会话 / 切 App 时的初始态）
-
-  /// 中英文 / 简繁体 / 全半角 三个下拉，决定输入法激活时的初始状态（跨会话持久）。简繁体复用
-  /// `traditionalOutput`（原「简入繁出」卡的唯一入口）；中英文 / 全半角 走新增的 `defaultAsciiMode`
-  /// / `defaultFullShape` pref。改下拉即写 pref + 对当前 live session 立即生效；新 session 从 pref seed。
-  private var defaultStateCard: some View {
-    let asciiBinding = Binding(
-      get: { keyboard.defaultAsciiMode },
-      set: { newValue in
-        setSwitch(.defaultAsciiMode, newValue)
-        host.applyLiveOption(.defaultAsciiMode, newValue)
-      }
-    )
-    let traditionalBinding = Binding(
-      get: { keyboard.traditionalOutput },
-      set: { newValue in
-        setSwitch(.traditionalOutput, newValue)
-        host.applyLiveOption(.traditionalOutput, newValue)
-      }
-    )
-    let fullShapeBinding = Binding(
-      get: { keyboard.defaultFullShape },
-      set: { newValue in
-        setSwitch(.defaultFullShape, newValue)
-        host.applyLiveOption(.defaultFullShape, newValue)
-      }
-    )
-    return SettingsCard(
-      title: "中英文与初始状态",
-      palette: palette,
-      theme: theme,
-      reduceTransparency: reduceTransparency
-    ) {
-      VStack(spacing: 0) {
-        OwlAppModeControls(memory: host.inputMemory, palette: palette)
-        defaultStatePickerRow(title: "初始中英文", selection: asciiBinding, offLabel: "中文", onLabel: "英文", accessibilityID: OwlAccessibilityID.Keyboard.defaultAsciiMode)
-        SettingsCardDivider(palette: palette)
-        defaultStatePickerRow(title: "简繁体", selection: traditionalBinding, offLabel: "简体", onLabel: "繁体", accessibilityID: OwlAccessibilityID.Keyboard.defaultTraditional)
-        SettingsCardDivider(palette: palette)
-        defaultStatePickerRow(title: "全半角", selection: fullShapeBinding, offLabel: "半角", onLabel: "全角", accessibilityID: OwlAccessibilityID.Keyboard.defaultFullShape)
-        HStack {
-          VStack(alignment: .leading, spacing: 4) {
-            Text("指定应用初始英文").font(.system(size: 13))
-            Text(appEnglishSummary + "；已有记忆时优先恢复上次选择。")
-              .font(.system(size: 12)).foregroundStyle(palette.ink3)
-          }
-          Spacer()
-          Button("管理…") {
-            appEnglishSnapshot = keyboard.appEnglishBundleIDs
-            showAppEnglishSheet = true
-          }
-          .accessibilityIdentifier(OwlAccessibilityID.Keyboard.manageAppEnglish)
-          .accessibilityValue(appEnglishSummary)
-        }.padding(.vertical, 10)
-        Text("简繁体打开后全拼 / 双拼 / 五笔候选转繁体（s2t），立即生效。")
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.top, 6)
-      }
-    }
+  private var wubiCard: NSView {
+    let mode = OwlForm.segments(keyboard.wubiCandidateMode, options: OwlWubiCandidateMode.allCases.map { ($0.displayName, $0) },
+                                id: OwlAccessibilityID.Keyboard.wubiCandidateMode,
+                                optionID: { OwlAccessibilityID.Keyboard.wubiCandidateModeOption($0.rawValue) }, action: { [weak self] value in
+      self?.persistAndApplyConfig { self?.keyboard.wubiCandidateMode = value }
+    })
+    return OwlForm.card("五笔", wubiLookupRows + [OwlForm.label("单字候选"), mode] + wubiCommitRows + [
+      setting("空码自动清码", .wubiAutoClear, OwlAccessibilityID.Keyboard.wubiAutoClear),
+      setting("` 临时英文", .wubiEnglishChannel, OwlAccessibilityID.Keyboard.wubiEnglishChannel),
+      setting("记住我常用的词（个性化）", .wubiUserDictLearning, OwlAccessibilityID.Keyboard.wubiUserDictLearning)
+    ])
   }
 
-  /// A 默认状态 row: left label + a hidden-label two-option menu `Picker` over a Bool
-  /// (false→`offLabel` / true→`onLabel`). Same layout as the wubi 单字候选 row.
-  private func defaultStatePickerRow(
-    title: String,
-    selection: Binding<Bool>,
-    offLabel: String,
-    onLabel: String,
-    accessibilityID: String
-  ) -> some View {
-    HStack(spacing: 11) {
-      Text(title)
-        .font(.system(size: 14))
-        .foregroundStyle(palette.ink)
-      Spacer(minLength: 8)
-      Picker(title, selection: selection) {
-        Text(offLabel).tag(false)
-        Text(onLabel).tag(true)
-      }
-      .pickerStyle(.menu)
-      .labelsHidden()
-      .fixedSize()
-      .accessibilityIdentifier(accessibilityID)
-      .accessibilityValue(selection.wrappedValue ? onLabel : offLabel)
-    }
-    .padding(.vertical, 8)
+  func recorder(_ slot: OwlHotKeySlot) -> NSView {
+    OwlHotKeyRecorder(slot: slot, palette: host.panel.skin.theme.palette(for: effectiveAppearance))
   }
 
-  // MARK: - 五笔
-
-  private var wubiCard: some View {
-    let modeBinding = Binding(
-      get: { keyboard.wubiCandidateMode },
-      set: { newValue in
-        persistAndApplyConfig {
-          keyboard.wubiCandidateMode = newValue
-        }
-      }
-    )
-    return SettingsCard(
-      title: "五笔",
-      palette: palette,
-      theme: theme,
-      reduceTransparency: reduceTransparency
-    ) {
-      VStack(spacing: 0) {
-        OwlWubiLookupSettings(
-          codeHint: keyboard.wubiCodeHint,
-          zWildcard: keyboard.wubiZWildcard,
-          zReverseLookup: keyboard.wubiZReverseLookup,
-          palette: palette,
-          isEnabled: configBackedRowsEnabled,
-          onToggleCodeHint: { toggle(.wubiCodeHint) },
-          onToggleZWildcard: { toggle(.wubiZWildcard) },
-          onToggleZReverseLookup: { toggle(.wubiZReverseLookup) }
-        )
-        HStack(spacing: 11) {
-          Text("单字候选")
-            .font(.system(size: 14))
-            .foregroundStyle(palette.ink)
-          Spacer(minLength: 8)
-          OwlSegmentedControl(
-            selection: modeBinding,
-            options: OwlWubiCandidateMode.allCases.map { ($0.displayName, $0) },
-            palette: palette,
-            accessibilityID: OwlAccessibilityID.Keyboard.wubiCandidateMode,
-            segmentID: { OwlAccessibilityID.Keyboard.wubiCandidateModeOption($0.rawValue) }
-          )
-          .frame(width: 220)
-          .disabled(!configBackedRowsEnabled)
-        }
-        .padding(.vertical, 8)
-        .opacity(configBackedRowsEnabled ? 1 : 0.55)
-        SettingsCardDivider(palette: palette)
-        OwlWubiCommitSettings(
-          autoCommitUnique: keyboard.wubiAutoCommitUnique,
-          fifthCodeTopCommit: keyboard.wubiFifthCodeTopCommit,
-          palette: palette,
-          isEnabled: configBackedRowsEnabled,
-          onToggleAutoCommitUnique: { toggle(.wubiAutoCommitUnique) },
-          onToggleFifthCodeTopCommit: { toggle(.wubiFifthCodeTopCommit) }
-        )
-        SettingsToggleRow(
-          title: "空码自动清码",
-          isOn: keyboard.wubiAutoClear,
-          palette: palette,
-          isEnabled: configBackedRowsEnabled,
-          accessibilityID: OwlAccessibilityID.Keyboard.wubiAutoClear,
-          onToggle: { toggle(.wubiAutoClear) }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "` 临时英文",
-          isOn: keyboard.wubiEnglishChannel,
-          palette: palette,
-          isEnabled: configBackedRowsEnabled,
-          accessibilityID: OwlAccessibilityID.Keyboard.wubiEnglishChannel,
-          onToggle: { toggle(.wubiEnglishChannel) }
-        )
-        Text("按 `（反引号）后直接打英文单词，候选出英文、上屏后回到五笔；不切换模式，也不影响四码上屏。")
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.top, 4)
-          .padding(.bottom, 4)
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "记住我常用的词（个性化）",
-          isOn: keyboard.wubiUserDictLearning,
-          palette: palette,
-          isEnabled: configBackedRowsEnabled,
-          accessibilityID: OwlAccessibilityID.Keyboard.wubiUserDictLearning,
-          onToggle: { toggle(.wubiUserDictLearning) }
-        )
-      }
-    }
+  private var shortcuts: [NSView] {
+    [
+      OwlForm.card("中英文状态切换", [
+        setting("使用 Shift 切换中英文", .shiftSwitchCJK, OwlAccessibilityID.Shortcuts.shiftSwitchCJK),
+        setting("Caps Lock 切换西文", .goodOldCapsLock, OwlAccessibilityID.Shortcuts.goodOldCapsLock)
+      ]),
+      OwlForm.card("翻页与选词键", [
+        setting("减号等号翻页", .pageMinusEquals, OwlAccessibilityID.Shortcuts.pageMinusEquals),
+        setting("左右中括号翻页", .pageBrackets, OwlAccessibilityID.Shortcuts.pageBrackets),
+        setting("逗号句号翻页", .pageCommaPeriod, OwlAccessibilityID.Shortcuts.pageCommaPeriod),
+        setting("分号引号选 2/3 位", .select23Semicolon, OwlAccessibilityID.Shortcuts.select23Semicolon)
+      ]),
+      pinnedWordsCard,
+      OwlForm.card("快捷片段", [recorder(.quickSendPanel)]),
+      OwlForm.card("AI 写作面板", [recorder(.aiWritingPanel), OwlForm.note("默认快捷键为 ⌃⇧K，关闭 AI 对话面板时释放该组合键。")]),
+      OwlForm.card("划词工具箱", [recorder(.selectionMenu), OwlForm.note("也可双击 ⌥（Option）唤起。")])
+    ]
   }
 
-  // MARK: - 中英文状态切换
+  private var habits: [NSView] {
+    [
+      OwlForm.card("符号", [
+        setting("中文下使用英文标点", .cjkPunctToggle, OwlAccessibilityID.Keyboard.cjkPunctToggle),
+        setting("输入中文时 “/” 弹出符号选单", .slashSymbolMenu, OwlAccessibilityID.Keyboard.slashSymbolMenu),
+        setting("输入中文时 “<” 弹出符号选单", .angleSymbolMenu, OwlAccessibilityID.Keyboard.angleSymbolMenu)
+      ]),
+      OwlForm.card("本地便捷输入", [
+        OwlForm.toggle("中文与英文间加入空格", keyboard.cjkAlnumSpacing, OwlAccessibilityID.Keyboard.cjkAlnumSpacing) { [keyboard] in keyboard.cjkAlnumSpacing = $0 }
+      ] + smartPunctuationRows + [setting("成对输入", .autoPairBrackets, OwlAccessibilityID.Keyboard.autoPairBrackets)]),
+      OwlForm.card("emoji 与快捷短语", [
+        OwlForm.toggle("在候选中显示 emoji", keyboard.candidateEmojiEnabled, OwlAccessibilityID.Keyboard.candidateEmoji) { [host] in
+          host.keyboard.candidateEmojiEnabled = $0
+          host.applyLiveOption(.emojiSuggestion, $0)
+        },
+        setting("普通候选中显示快捷短语", .quickPhraseCandidates, OwlAccessibilityID.Keyboard.quickPhraseCandidates)
+      ])
+    ]
+  }
 
-  /// ☑ 使用 Shift 切换中英文 [⇧]（左右 Shift 都切）· ☑ Caps Lock 切换西文（经典 good_old_caps_lock）。
-  /// (中文下使用英文标点 moved to the 「符号」card on the 键盘输入 page.)
-  private var cjkSwitchCard: some View {
-    SettingsCard(
-      title: "中英文状态切换",
-      palette: palette,
-      theme: theme,
-      reduceTransparency: reduceTransparency
-    ) {
-      VStack(spacing: 0) {
-        SettingsCheckRow(
-          title: "使用 Shift 切换中英文",
-          isOn: keyboard.shiftSwitchCJK,
-          keys: ["⇧"],
-          palette: palette,
-          isEnabled: configBackedRowsEnabled,
-          accessibilityID: OwlAccessibilityID.Shortcuts.shiftSwitchCJK,
-          onToggle: { toggle(.shiftSwitchCJK) }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsCheckRow(
-          title: "Caps Lock 切换西文",
-          isOn: keyboard.goodOldCapsLock,
-          palette: palette,
-          isEnabled: configBackedRowsEnabled,
-          accessibilityID: OwlAccessibilityID.Shortcuts.goodOldCapsLock,
-          onToggle: { toggle(.goodOldCapsLock) }
-        )
+  private var fuzzyCard: NSView {
+    let open = OwlForm.button("设置模糊拼音", OwlAccessibilityID.Keyboard.fuzzyOpen, enabled: !isAutoApplyingConfig) { [weak self] in
+      guard let self else { return }
+      let snapshot = keyboard.fuzzySnapshot
+      OwlForm.sheet(OwlFuzzySheet(keyboard: keyboard) { [weak self] in
+        guard let self else { return }
+        if keyboard.fuzzySnapshot != snapshot { applyKeyboardSnapshot(.fuzzy) }
+        reload()
+      }, in: window, size: NSSize(width: 460, height: 550))
+    }
+    open.value = "\(fuzzyEnabledCount)"
+    return OwlForm.card("模糊拼音", [OwlForm.note("已开启 \(fuzzyEnabledCount) 项", OwlAccessibilityID.Keyboard.fuzzySummary, value: open.value), open])
+  }
+
+  private var rerankCard: NSView {
+    let first = OwlForm.note("", OwlAccessibilityID.Keyboard.keyboardRerankStatus)
+    let second = OwlForm.note("", OwlAccessibilityID.Keyboard.settledRerankStatus)
+    func update(_ page: OwlKeyboardPage) {
+      page.rerankRuntimeStatuses = OwlRerankRuntimeStatusRegistry.shared.snapshot()
+      for (kind, field) in [(OwlRerankModelKind.keyboard, first), (.settled, second)] {
+        field.stringValue = page.rerankStatusLine(kind)
+        field.semanticValue = page.rerankStatusValue(kind)
       }
     }
-  }
-
-  // 简入繁出 卡已并入「默认状态」组的「简繁体」下拉（同一 `traditionalOutput` pref，
-  // 去重，对标搜狗式默认状态）。
-
-  // MARK: - 翻页与选词键
-
-  /// ☑ 减号等号 [- =] · ☐ 左右中括号 [[ ]] · ☑ 逗号句号 [, 。] · ☐ 分号引号选 2/3 位 [; ']
-  private var pagingAndSelectCard: some View {
-    SettingsCard(
-      title: "翻页与选词键",
-      palette: palette,
-      theme: theme,
-      reduceTransparency: reduceTransparency
-    ) {
-      VStack(spacing: 0) {
-        SettingsCheckRow(
-          title: "减号等号翻页",
-          isOn: keyboard.pageMinusEquals,
-          keys: ["- ="],
-          palette: palette,
-          isEnabled: configBackedRowsEnabled,
-          accessibilityID: OwlAccessibilityID.Shortcuts.pageMinusEquals,
-          onToggle: { toggle(.pageMinusEquals) }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsCheckRow(
-          title: "左右中括号翻页",
-          isOn: keyboard.pageBrackets,
-          keys: ["[ ]"],
-          palette: palette,
-          isEnabled: configBackedRowsEnabled,
-          accessibilityID: OwlAccessibilityID.Shortcuts.pageBrackets,
-          onToggle: { toggle(.pageBrackets) }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsCheckRow(
-          title: "逗号句号翻页",
-          isOn: keyboard.pageCommaPeriod,
-          keys: [", 。"],
-          palette: palette,
-          isEnabled: configBackedRowsEnabled,
-          accessibilityID: OwlAccessibilityID.Shortcuts.pageCommaPeriod,
-          onToggle: { toggle(.pageCommaPeriod) }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsCheckRow(
-          title: "分号引号选 2/3 位",
-          isOn: keyboard.select23Semicolon,
-          keys: ["; '"],
-          palette: palette,
-          isEnabled: configBackedRowsEnabled,
-          accessibilityID: OwlAccessibilityID.Shortcuts.select23Semicolon,
-          onToggle: { toggle(.select23Semicolon) }
-        )
+    update(self)
+    rerankStatusTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
+      MainActor.assumeIsolated {
+        guard let self else { timer.invalidate(); return }
+        update(self)
       }
     }
+    return OwlForm.card("本地轻量重排（实验）", [
+      OwlForm.toggle("逐键候选重排", keyboard.keyboardRerankEnabled, OwlAccessibilityID.Keyboard.keyboardRerank) { [keyboard] in keyboard.keyboardRerankEnabled = $0 },
+      OwlForm.note("每次按键轻量排序。\(rerankResourceSummary(.keyboard))"), first,
+      OwlForm.toggle("停顿候选重排", keyboard.settledRerankEnabled, OwlAccessibilityID.Keyboard.settledRerank) { [keyboard] in keyboard.settledRerankEnabled = $0 },
+      OwlForm.note("停顿 150 ms 后后台重排。\(rerankResourceSummary(.settled))"), second,
+      OwlForm.note("模型来自 metasequoiaime/chinese-ime-lm model-v1，权重许可 Apache-2.0，完整 SHA-256 随模型 manifest 提供。")
+    ])
   }
 
-  /// 快捷短语面板 summon hotkey (default off — the user RECORDS a combo here, same restricted range
-  /// as 划词菜单; NOT a Rime key_binder, never touches the config pipeline). Was a three-preset
-  /// Picker defaulting to ⌃⇧Space; both hotkeys now share `OwlHotKeyRecorderRow` and start unset.
-  private var quickSendPanelHotKeyCard: some View {
-    SettingsCard(
-      title: "快捷片段",
-      palette: palette,
-      theme: theme,
-      reduceTransparency: reduceTransparency
-    ) {
-      OwlHotKeyRecorderRow(slot: .quickSendPanel, palette: palette)
-    }
-  }
-
-  /// AI 写作面板 summon hotkey (default ⌃⇧K when unclaimed; gated by `OwlAIWritingSettings.isEnabled`).
-  private var aiWritingPanelHotKeyCard: some View {
-    SettingsCard(
-      title: "AI 写作面板",
-      palette: palette,
-      theme: theme,
-      reduceTransparency: reduceTransparency
-    ) {
-      VStack(alignment: .leading, spacing: 8) {
-        OwlHotKeyRecorderRow(slot: .aiWritingPanel, palette: palette)
-        Text("默认快捷键为 ⌃⇧K；关闭「AI 配置 → AI 对话面板」总开关时将自动释放该组合键。")
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-          .fixedSize(horizontal: false, vertical: true)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      }
-    }
-  }
-
-  /// 划词工具箱 summon hotkey (default off — the user RECORDS a combo here, restricted range; never
-  /// a Rime key_binder). The recorder control + its labels live in the UI layer
-  /// (`OwlHotKeyRecorderRow`); the IMK-path matcher reads the stored combo live, so recording
-  /// needs no re-registration. 工具箱 enable（双击 ⌥ 手势）/permission live on 划词工具箱页；本热键
-  /// 是平行入口，不受那个开关约束。
-  private var selectionMenuPanelHotKeyCard: some View {
-    SettingsCard(
-      title: "划词工具箱",
-      palette: palette,
-      theme: theme,
-      reduceTransparency: reduceTransparency
-    ) {
-      VStack(alignment: .leading, spacing: 8) {
-        OwlHotKeyRecorderRow(slot: .selectionMenu, palette: palette)
-        Text("默认的内置唤起键为双击 ⌥（Option）键，无需录制；这里录的组合是并行入口，不录也不影响双击唤起。")
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-          .fixedSize(horizontal: false, vertical: true)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      }
-    }
-  }
-
-  // MARK: - 模糊拼音
-
-  /// 模糊拼音 row with a summary line ("已开启 N 项" / "未开启") and a 「设置…」 button
-  /// that opens `OwlFuzzySheet`. The sheet owns the per-pair toggles + write-through;
-  /// this card only summarizes and launches it (no key literals here).
-  private var fuzzyCard: some View {
-    SettingsCard(
-      title: "模糊拼音",
-      palette: palette,
-      theme: theme,
-      reduceTransparency: reduceTransparency
-    ) {
-      HStack(spacing: 10) {
-        VStack(alignment: .leading, spacing: 2) {
-          Text("模糊拼音")
-            .font(.system(size: 14))
-            .foregroundStyle(palette.ink)
-          Text(fuzzyEnabledCount == 0 ? "未开启" : "已开启 \(fuzzyEnabledCount) 项")
-            .font(.system(size: 12))
-            .foregroundStyle(palette.ink3)
-            .accessibilityIdentifier(OwlAccessibilityID.Keyboard.fuzzySummary)
-            .accessibilityValue("\(fuzzyEnabledCount)")
-        }
-        Spacer(minLength: 8)
-        Button(action: {
-          fuzzySnapshot = keyboard.fuzzySnapshot
-          showFuzzySheet = true
-        }) {
-          Text("设置…")
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(palette.onAccent)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background {
-              RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(palette.accent)
-            }
-        }
-        .buttonStyle(.owlPlain)
-        .disabled(isAutoApplyingConfig)
-        .opacity(isAutoApplyingConfig ? 0.55 : 1)
-        .accessibilityLabel("设置模糊拼音")
-        .accessibilityIdentifier(OwlAccessibilityID.Keyboard.fuzzyOpen)
-        .accessibilityValue("\(fuzzyEnabledCount)")
-      }
-      .padding(.vertical, 4)
-      .frame(maxWidth: .infinity, alignment: .leading)
-    }
-  }
-
-  // MARK: - 本地轻量重排
-
-  private var rerankCard: some View {
-    SettingsCard(
-      title: "本地轻量重排（实验）",
-      palette: palette,
-      theme: theme,
-      reduceTransparency: reduceTransparency
-    ) {
-      VStack(alignment: .leading, spacing: 10) {
-        SettingsToggleRow(
-          title: "逐键候选重排",
-          isOn: keyboard.keyboardRerankEnabled,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.Keyboard.keyboardRerank,
-          onToggle: { toggleKeyboardRerank() }
-        )
-        Text("每次按键用 4.3 MB 本地模型轻量排序；按真实来源保护精确词、用户置顶、快捷短语和生成句。\(rerankResourceSummary(.keyboard))")
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-          .fixedSize(horizontal: false, vertical: true)
-        Text(rerankStatusLine(.keyboard))
-          .font(.system(size: 12, weight: .medium))
-          .foregroundStyle(palette.ink2)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .accessibilityIdentifier(OwlAccessibilityID.Keyboard.keyboardRerankStatus)
-          .accessibilityValue(rerankStatusValue(.keyboard))
-
-        SettingsCardDivider(palette: palette)
-
-        SettingsToggleRow(
-          title: "停顿候选重排",
-          isOn: keyboard.settledRerankEnabled,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.Keyboard.settledRerank,
-          onToggle: { toggleSettledRerank() }
-        )
-        Text("停止输入 150 ms 后用 24.3 MB 桌面模型在后台重排；旧结果会丢弃并归还模型，不阻塞继续输入。\(rerankResourceSummary(.settled))")
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-          .fixedSize(horizontal: false, vertical: true)
-        Text(rerankStatusLine(.settled))
-          .font(.system(size: 12, weight: .medium))
-          .foregroundStyle(palette.ink2)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .accessibilityIdentifier(OwlAccessibilityID.Keyboard.settledRerankStatus)
-          .accessibilityValue(rerankStatusValue(.settled))
-
-        Text("两个开关默认关闭。模型来自 metasequoiaime/chinese-ime-lm model-v1；权重许可 Apache-2.0，来源与完整 SHA-256 随模型 manifest 提供。")
-          .font(.system(size: 11))
-          .foregroundStyle(palette.ink3)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-    }
-  }
-
-  // MARK: - 符号
-
-  /// 中文标点模式、`/` 与 `<` 的可选候选菜单。
-  private var symbolCard: some View {
-    SettingsCard(
-      title: "符号",
-      palette: palette,
-      theme: theme,
-      reduceTransparency: reduceTransparency
-    ) {
-      VStack(spacing: 0) {
-        SettingsToggleRow(
-          title: "中文下使用英文标点",
-          isOn: keyboard.cjkPunctToggle,
-          palette: palette,
-          isEnabled: configBackedRowsEnabled,
-          accessibilityID: OwlAccessibilityID.Keyboard.cjkPunctToggle,
-          onToggle: { toggle(.cjkPunctToggle) }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "输入中文时 “/” 弹出符号选单",
-          isOn: keyboard.slashSymbolMenu,
-          palette: palette,
-          isEnabled: symbolMenusEnabled,
-          accessibilityID: OwlAccessibilityID.Keyboard.slashSymbolMenu,
-          onToggle: { toggle(.slashSymbolMenu) }
-        )
-        Text("打开后按 / 键从 、 / ／ ÷ 里挑一个；关闭时维持默认行为：提交当前中文候选、切到英文并直接输入 /。")
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.top, 4)
-          .padding(.bottom, 4)
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "输入中文时 “<” 弹出符号选单",
-          isOn: keyboard.angleSymbolMenu,
-          palette: palette,
-          isEnabled: symbolMenusEnabled,
-          accessibilityID: OwlAccessibilityID.Keyboard.angleSymbolMenu,
-          onToggle: { toggle(.angleSymbolMenu) }
-        )
-        Text("按 < 键从 《 〈 < 「 “ 里挑一个；首选仍是 《，继续打字会自动上屏首选。配合「成对输入」，选出的开括号（含弯引号）会自动补全成对。")
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.top, 4)
-          .padding(.bottom, 4)
-      }
-    }
-  }
-
-  // MARK: - 候选 emoji
-
-  /// 在打字候选里显示 emoji, applied live via the delegate (no redeploy). Defaults on when never
-  /// stored, like the pinned macOS upstream (`OwlEmojiPreferences.candidateEmojiEnabled`).
-  private var candidateEmojiCard: some View {
-    SettingsCard(title: "emoji 与快捷短语", palette: palette, theme: theme, reduceTransparency: reduceTransparency) {
-      VStack(spacing: 0) {
-        SettingsToggleRow(
-          title: "在候选中显示 emoji",
-          isOn: keyboard.candidateEmojiEnabled,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.Keyboard.candidateEmoji,
-          onToggle: {
-            keyboard.candidateEmojiEnabled.toggle()
-            host.applyLiveOption(.emojiSuggestion, keyboard.candidateEmojiEnabled)
-          }
-        )
-        SettingsToggleRow(
-          title: "普通候选中显示快捷短语", isOn: keyboard.quickPhraseCandidates,
-          palette: palette, accessibilityID: OwlAccessibilityID.Keyboard.quickPhraseCandidates,
-          onToggle: { toggle(.quickPhraseCandidates) }
-        )
-        Text("打开后，打字时 emoji 会作为候选出现（如 weixiao → 微笑 😊）。默认开启，与水杉一致。")
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.top, 4)
-          .padding(.bottom, 4)
-      }
-    }
-  }
-
-  private var localConvenienceCard: some View {
-    SettingsCard(
-      title: "本地便捷输入",
-      palette: palette,
-      theme: theme,
-      reduceTransparency: reduceTransparency
-    ) {
-      VStack(spacing: 0) {
-        SettingsToggleRow(
-          title: "中文与英文间加入空格",
-          isOn: keyboard.cjkAlnumSpacing,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.Keyboard.cjkAlnumSpacing,
-          onToggle: { toggleCJKAlnumSpacing() }
-        )
-        SettingsCardDivider(palette: palette)
-        smartPunctuationRows
-        // 07-21 机主拍板改名：配对表早已不限于括号（含引号 + ASCII），名称与最初需求「成对输入」对齐。
-        // 注释必须在 SettingsToggleRow( 之外——覆盖清单的提取正则不容 `(` 与 `title:` 之间有注释行。
-        SettingsToggleRow(
-          title: "成对输入",
-          isOn: keyboard.autoPairBrackets,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.Keyboard.autoPairBrackets,
-          onToggle: { toggle(.autoPairBrackets) }
-        )
-        Text("输入中文括号或引号时补全闭合符，闭合符随当前组合一起提交。默认关闭；关闭后引号保持正常前后交替。")
-          .font(.system(size: 12))
-          .foregroundStyle(palette.ink3)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.top, 4)
-          .padding(.bottom, 4)
-      }
-    }
-  }
-
-  /// 指定「应用」默认使用英文: a row summarising how many apps are set + a 「管理…」 button
-  /// that opens `OwlAppEnglishSheet` (WeChat-style icon/name picker, replaces the old
-  /// comma-separated bundle-ID text field). Storage + apply path are unchanged.
-  /// Reactive count of configured apps (reads the observed mirror, not prefs, so the row
-  /// refreshes after the sheet closes). Phrased so the empty state still explains itself.
   private var appEnglishSummary: String {
     let ids = keyboard.appEnglishBundleIDs
     return ids.isEmpty ? "未指定应用（指定后该应用默认英文输入）" : "已指定 \(ids.count) 个应用"
-  }
-
-  private var configBackedRowsEnabled: Bool {
-    !isAutoApplyingConfig
-  }
-
-  private var symbolMenusEnabled: Bool {
-    configBackedRowsEnabled
   }
 
   private func persistAndApplyConfig(_ mutation: () -> Void) {
@@ -878,7 +245,7 @@ struct OwlKeyboardPage: View {
     guard !isAutoApplyingConfig else { return }
     isAutoApplyingConfig = true
 
-    DispatchQueue.main.async {
+    DispatchQueue.main.async { [self] in
       do {
         let succeeded = try host.applyKeyboardSettings(mode)
         applyFailure = succeeded ? nil : Self.autoApplyStatusMessage(deploySucceeded: false)
@@ -886,17 +253,8 @@ struct OwlKeyboardPage: View {
         applyFailure = "应用失败，改动未生效，请查看诊断日志：\(error.localizedDescription)"
       }
       isAutoApplyingConfig = false
+      reload()
     }
-  }
-
-  private func startRerankStatusRefresh() {
-    rerankRuntimeStatuses = OwlRerankRuntimeStatusRegistry.shared.snapshot()
-    rerankStatusTimer?.invalidate()
-    let timer = Timer(timeInterval: 0.5, repeats: true) { _ in
-      rerankRuntimeStatuses = OwlRerankRuntimeStatusRegistry.shared.snapshot()
-    }
-    rerankStatusTimer = timer
-    RunLoop.main.add(timer, forMode: .common)
   }
 
   private func rerankResourceSummary(_ kind: OwlRerankModelKind) -> String {
@@ -908,27 +266,32 @@ struct OwlKeyboardPage: View {
     guard keyboard.rerankEnabled(for: kind) else {
       return "状态：已关闭"
     }
-    if let runtime = rerankRuntimeStatuses[kind] {
-      switch runtime.state {
-      case "ready":
-        return "状态：已加载并完成 SHA-256 校验"
-      case "loading":
-        return "状态：正在后台校验并加载…"
-      case "missing":
-        return "状态：包内模型缺失，输入继续使用普通排序"
-      case "corrupt":
-        return "状态：模型校验失败，输入继续使用普通排序"
-      case "oversized":
-        return "状态：模型文件超出大小上限，已拒绝加载"
-      case "error":
-        return "状态：加载失败，输入继续使用普通排序"
-      case "disabled":
-        return "状态：已关闭"
-      default:
-        return "状态：\(runtime.state)"
-      }
-    }
+    if let runtime = rerankRuntimeStatuses[kind] { return runtimeDescription(runtime.state) }
+    return bundledStatus(kind)
+  }
 
+  private func runtimeDescription(_ state: String) -> String {
+    switch state {
+    case "ready":
+      return "状态：已加载并完成 SHA-256 校验"
+    case "loading":
+      return "状态：正在后台校验并加载…"
+    case "missing":
+      return "状态：包内模型缺失，输入继续使用普通排序"
+    case "corrupt":
+      return "状态：模型校验失败，输入继续使用普通排序"
+    case "oversized":
+      return "状态：模型文件超出大小上限，已拒绝加载"
+    case "error":
+      return "状态：加载失败，输入继续使用普通排序"
+    case "disabled":
+      return "状态：已关闭"
+    default:
+      return "状态：\(state)"
+    }
+  }
+
+  private func bundledStatus(_ kind: OwlRerankModelKind) -> String {
     let descriptor = OwlRerankModelDescriptor.descriptor(for: kind)
     guard let url = descriptor.url(sharedSupportURL: Bundle.main.sharedSupportURL) else {
       return "状态：应用资源目录不可用"
@@ -954,25 +317,13 @@ struct OwlKeyboardPage: View {
     return size == descriptor.expectedSize ? "bundled" : "size_mismatch"
   }
 
-  private func refreshFuzzySnapshotAndApplyIfNeeded() {
-    if keyboard.fuzzySnapshot != fuzzySnapshot { applyKeyboardSnapshot(.fuzzy) }
-  }
-
-  static func autoApplyStatusMessage(deploySucceeded: Bool) -> String {
+  nonisolated static func autoApplyStatusMessage(deploySucceeded: Bool) -> String {
     if deploySucceeded { return "配置已生效。" }
     return "应用失败，改动未生效，请查看诊断日志。"
   }
 
-  // MARK: - Switch write path
-
-  /// The one write path for catalog switches: persist through the store,
-  /// then re-apply the keyboard configuration when the row asks for it.
-  func toggle(_ toggle: OwlKeyboardSwitch) {
-    setSwitch(toggle, !keyboard[toggle])
-  }
-
   func setSwitch(_ toggle: OwlKeyboardSwitch, _ value: Bool) {
-    let write = { keyboard.set(toggle, value) }
+    let write = { [keyboard] in keyboard.set(toggle, value) }
     if toggle.row.reappliesConfiguration {
       persistAndApplyConfig(write)
     } else {
@@ -980,22 +331,4 @@ struct OwlKeyboardPage: View {
     }
   }
 
-  // 左右 Command 选 2/3：暂不开放——UI 行 isEnabled:false，snapshot 硬编码 false 且由
-  // OwlSettingsE2ETests 锁死（macOS 优先处理 ⌘，待真机验证后再加绑定）。故此处刻意没有
-  // toggle handler；别再加回来，否则就是一个永远不会被调用的死开关。
-
-  /// One UI switch over two catalog keys, so it is not a catalog row of its own.
-  private func toggleCJKAlnumSpacing() {
-    keyboard.cjkAlnumSpacing.toggle()
-  }
-
-  private func toggleKeyboardRerank() {
-    keyboard.keyboardRerankEnabled.toggle()
-    rerankRuntimeStatuses = OwlRerankRuntimeStatusRegistry.shared.snapshot()
-  }
-
-  private func toggleSettledRerank() {
-    keyboard.settledRerankEnabled.toggle()
-    rerankRuntimeStatuses = OwlRerankRuntimeStatusRegistry.shared.snapshot()
-  }
 }

@@ -1,31 +1,11 @@
-import SwiftUI
+import AppKit
 
 extension OwlKeyboardPage {
-  @ViewBuilder
-  var smartPunctuationRows: some View {
-        SettingsToggleRow(
-          title: "智能标点",
-          isOn: keyboard.smartPunctuation,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.Keyboard.smartPunctuation,
-          onToggle: { toggle(.smartPunctuation) }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "重复标点改为中文",
-          isOn: keyboard.smartPunctuationRepeat,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.Keyboard.smartPunctuationRepeat,
-          onToggle: { toggle(.smartPunctuationRepeat) }
-        )
-        SettingsCardDivider(palette: palette)
-        SettingsToggleRow(
-          title: "标点后空格改为英文",
-          isOn: keyboard.smartPunctuationSpace,
-          palette: palette,
-          accessibilityID: OwlAccessibilityID.Keyboard.smartPunctuationSpace,
-          onToggle: { toggle(.smartPunctuationSpace) }
-        )
-        SettingsCardDivider(palette: palette)
+  var smartPunctuationRows: [NSView] {
+    [
+      setting("智能标点", .smartPunctuation, OwlAccessibilityID.Keyboard.smartPunctuation),
+      setting("重复标点改为中文", .smartPunctuationRepeat, OwlAccessibilityID.Keyboard.smartPunctuationRepeat),
+      setting("标点后空格改为英文", .smartPunctuationSpace, OwlAccessibilityID.Keyboard.smartPunctuationSpace)
+    ]
   }
 }

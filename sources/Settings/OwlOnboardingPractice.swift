@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 /// Proof is scoped to the practice field. Pasting and edits from other sources cannot pass.
 struct OwlPracticeProof {
@@ -23,11 +22,9 @@ struct OwlPracticeProof {
   }
 }
 
-/// NSTextView supplies actual marked-text/commit evidence; SwiftUI TextField cannot distinguish paste.
-struct OwlPracticeField: NSViewRepresentable {
-  var onChange: (String, Bool, String?) -> Void
-
-  func makeNSView(context: Context) -> NSScrollView {
+@MainActor
+enum OwlPracticeField {
+  static func make(onChange: @escaping (String, Bool, String?) -> Void) -> NSScrollView {
     let scroll = NSScrollView()
     scroll.borderType = .bezelBorder
     scroll.hasVerticalScroller = true
@@ -48,10 +45,6 @@ struct OwlPracticeField: NSViewRepresentable {
     scroll.documentView = text
     text.unregisterDraggedTypes()
     return scroll
-  }
-
-  func updateNSView(_ nsView: NSScrollView, context: Context) {
-    (nsView.documentView as? OwlPracticeTextView)?.onChange = onChange
   }
 }
 

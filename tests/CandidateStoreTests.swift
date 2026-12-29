@@ -195,7 +195,7 @@ final class OwlModernUISmokeTests: XCTestCase {
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
     for step in 0..<5 {
-      let view = OwlOnboardingView(
+      let host = OwlOnboardingView(
         onOpenSystemSettings: {},
         onSelectSchema: { _ in },
         onOpenInputSettings: {},
@@ -203,18 +203,12 @@ final class OwlModernUISmokeTests: XCTestCase {
         isOwltypeEnabled: { step > 2 },   // 走到「启用」之后的步骤按已启用渲染
         initialStep: step
       )
-      // 必须挂进真窗口：`initialStep` 经 onAppear 落到 @State，离屏裸 hosting view 不触发。
-      let host = NSHostingView(rootView: view)
       host.frame = NSRect(
         x: 0, y: 0,
         width: OwlOnboardingMetrics.width, height: OwlOnboardingMetrics.height)
       let window = NSWindow(
         contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
       window.contentView = host
-      host.layoutSubtreeIfNeeded()
-      // 等 onAppear 换步 + 换步动画（.snappy 0.2s）整个走完再取图，否则抓到的是过渡中间态，
-      // 上一步的内容还叠在画面上，看起来像重影 bug。
-      RunLoop.current.run(until: Date().addingTimeInterval(0.8))
       host.layoutSubtreeIfNeeded()
 
       let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
