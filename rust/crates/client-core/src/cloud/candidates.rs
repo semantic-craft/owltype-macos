@@ -45,11 +45,19 @@ impl TranslationCache {
     }
 
     pub fn get(&mut self, key: &str) -> Option<Option<String>> {
+        self.get_with_clock(key, Instant::now)
+    }
+
+    fn get_with_clock(
+        &mut self,
+        key: &str,
+        now: impl FnOnce() -> Instant,
+    ) -> Option<Option<String>> {
         if let Some((value, _)) = self.positive.get(key) {
             return Some(Some(value.clone()));
         }
         if let Some(expires) = self.negative.get(key).copied() {
-            if expires > Instant::now() {
+            if expires > now() {
                 return Some(None);
             }
             self.negative.remove(key);
@@ -207,9 +215,16 @@ mod tests {
         cache.remember("negative".into(), None);
         assert_eq!(cache.get("positive"), Some(Some("译文".into())));
         assert_eq!(cache.get("negative"), Some(None));
-        cache
-            .negative
-            .insert("expired".into(), Instant::now() - Duration::from_millis(1));
+        cache.remember("expired".into(), None);
+        let expiry = cache.negative["expired"];
+        assert_eq!(
+            cache.get_with_clock("expired", || expiry - Duration::from_millis(1)),
+            Some(None)
+        );
+        assert_eq!(
+            cache.get_with_clock("expired", || expiry + Duration::from_millis(1)),
+            None
+        );
         assert_eq!(cache.get("expired"), None);
     }
 }

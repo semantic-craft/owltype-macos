@@ -1361,12 +1361,12 @@ fn shipped_dictionary_leave_one_out_sentences() {
         scheme.set_force_shuangpin(true);
         for length in 1..=codes.len() {
             scheme.set_raw_input(&codes[..length]);
-            let started = std::time::Instant::now();
+            let started = test_clock::benchmark();
             scheme
                 .candidates_into(lexicon, &mut buffer, &mut candidates)
                 .unwrap();
             warm.push(started.elapsed());
-            let started = std::time::Instant::now();
+            let started = test_clock::benchmark();
             scheme
                 .candidates_into(
                     lexicon,
@@ -1376,7 +1376,7 @@ fn shipped_dictionary_leave_one_out_sentences() {
                 .unwrap();
             cold.push(started.elapsed());
             // 不组句时的同一次查询，作对照。
-            let started = std::time::Instant::now();
+            let started = test_clock::benchmark();
             match scheme.shuangpin_expansions() {
                 Some(expansion) => scheme
                     .shuangpin_candidates_into(lexicon, &mut buffer, &expansion, &mut candidates)

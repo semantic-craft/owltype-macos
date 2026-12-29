@@ -1,6 +1,5 @@
 use super::*;
 use std::hint::black_box;
-use std::time::Instant;
 
 // 固定 4007628d74 的完整展开正文，只改函数名。
 #[inline(never)]
@@ -171,7 +170,7 @@ fn paired_initials_timing() {
             let mut iterations = 1;
             let mut ratios = Vec::new();
             let run = |f: fn(KeyGrid, &str, usize) -> Option<Vec<String>>, iterations| {
-                let start = Instant::now();
+                let start = test_clock::benchmark();
                 for _ in 0..iterations {
                     drop(black_box(f(grid, black_box(input), black_box(1024))));
                 }

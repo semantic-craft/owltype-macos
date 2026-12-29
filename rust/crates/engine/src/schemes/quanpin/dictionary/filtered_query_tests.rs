@@ -198,7 +198,7 @@ fn filtered_queries_preserve_cold_fuzzy_marking_and_cache_state() {
 #[ignore = "完整入口配对计时，需在没有并行构建时手动运行"]
 fn cold_filtered_query_paired_latency() {
     use std::hint::black_box;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     fn run(
         dictionary: &mut QuanpinDictionary,
@@ -250,7 +250,7 @@ fn cold_filtered_query_paired_latency() {
                 run(&mut after, false, key, keep_count, 4);
                 let mut batch = 1;
                 loop {
-                    let start = Instant::now();
+                    let start = test_clock::benchmark();
                     run(&mut before, true, key, keep_count, batch);
                     if start.elapsed() >= Duration::from_millis(10) {
                         break;
@@ -261,7 +261,7 @@ fn cold_filtered_query_paired_latency() {
                 for pair in 0..40 {
                     let mut elapsed = [Duration::ZERO; 2];
                     for arm in if pair % 2 == 0 { [0, 1] } else { [1, 0] } {
-                        let start = Instant::now();
+                        let start = test_clock::benchmark();
                         if arm == 0 {
                             run(&mut before, true, key, keep_count, batch);
                         } else {

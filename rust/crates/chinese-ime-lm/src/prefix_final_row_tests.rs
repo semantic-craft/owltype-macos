@@ -202,7 +202,7 @@ fn production_prefix(model: &SentenceModel, tokens: &[u32]) -> Prefix<'static> {
 
 type Run = fn(&SentenceModel, &[u32]) -> Prefix<'static>;
 fn elapsed(run: Run, model: &SentenceModel, tokens: &[u32], repeats: usize) -> f64 {
-    let started = std::time::Instant::now();
+    let started = test_clock::benchmark();
     for _ in 0..repeats {
         drop(std::hint::black_box(run(
             std::hint::black_box(model),

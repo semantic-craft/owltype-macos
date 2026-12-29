@@ -181,6 +181,8 @@ struct Writer {
 }
 
 pub struct PersonalNgramStore {
+    #[cfg(test)]
+    committed: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     model: std::sync::RwLock<PersonalNgram>,
     path: PathBuf,
     writer: Mutex<Writer>,
@@ -211,6 +213,8 @@ impl PersonalNgramStore {
 
     fn new(user_db: &Path) -> PersonalNgramStore {
         PersonalNgramStore {
+            #[cfg(test)]
+            committed: Mutex::new(None),
             model: RwLock::new(PersonalNgram::new(PersonalNgramOptions::default())),
             path: user_db.to_path_buf(),
             writer: Mutex::new(Writer::default()),
@@ -584,6 +588,10 @@ impl PersonalNgramStore {
             pending.extend(newer);
             self.write_failed.store(true, Ordering::Release);
             return Err(error);
+        }
+        #[cfg(test)]
+        if let Some(committed) = lock(&self.committed).take() {
+            let _ = committed.send(());
         }
         self.write_failed.store(false, Ordering::Release);
         let over_limit = {
@@ -1593,15 +1601,12 @@ mod tests {
         let batch: Vec<PersonalTransition> = (0..FLUSH_BATCH)
             .map(|i| transition("", "", &format!("词{i}"), 1))
             .collect();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *lock(&store.committed) = Some(tx);
         store.record(&batch).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while count(&journal, "SELECT count(*) FROM personal_bigram") < FLUSH_BATCH as i64 {
-            assert!(
-                Instant::now() < deadline,
-                "a full batch was not written at once"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("a full batch was not written at once");
+        assert!(count(&journal, "SELECT count(*) FROM personal_bigram") >= FLUSH_BATCH as i64);
     }
 
     #[test]
@@ -1674,7 +1679,10 @@ mod tests {
         let dir = Dir::new();
         let journal = dir.journal();
         let store = PersonalNgramStore::for_journal(&journal);
-        let start = Instant::now();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *lock(&store.committed) = Some(tx);
+        let timer = test_clock::benchmark();
+        let start = timer.deadline(Duration::ZERO);
         store.record(&[transition("", "", "迟", 1)]).unwrap();
         let due = lock(&FLUSH_WORKER.state)
             .due
@@ -1686,11 +1694,9 @@ mod tests {
             "a small batch was scheduled {:?} after the record",
             due.saturating_duration_since(start)
         );
-        let deadline = start + Duration::from_secs(10);
-        while count(&journal, "SELECT count(*) FROM personal_bigram") < 1 {
-            assert!(Instant::now() < deadline, "the delayed write never landed");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        rx.recv_timeout(timer.remaining(Duration::from_secs(10)))
+            .expect("the delayed write never landed");
+        assert!(count(&journal, "SELECT count(*) FROM personal_bigram") >= 1);
     }
 
     /// test_personal_context_input_session.cpp:398-413: once the journal was closed, a file at its path that cannot be read must not leave the previous journal's counts in service, and the failed read is not retried on every access.

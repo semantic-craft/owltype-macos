@@ -105,7 +105,6 @@ fn lookup_batch(table: &NgramTable, keys: &[u64], lookup: fn(&NgramTable, u64) -
 #[test]
 #[ignore = "需固定 n 元资源与独立计时；设置 MSIME_NEURAL_MODEL_DIR 后手工运行 release"]
 fn bucket_lookup_release_budget() {
-    use std::time::Instant;
 
     assert!(!cfg!(debug_assertions), "必须使用 --release 计时");
     let root = std::env::var_os("MSIME_NEURAL_MODEL_DIR").expect("需指定固定资源目录");
@@ -152,7 +151,7 @@ fn bucket_lookup_release_budget() {
             let mut ratios = Vec::with_capacity(80);
             for pair in 0..80 {
                 let measure = |lookup| {
-                    let start = Instant::now();
+                    let start = test_clock::benchmark();
                     assert_eq!(lookup_batch(&table, &keys, lookup), expected);
                     start.elapsed().as_nanos() as f64
                 };
@@ -217,7 +216,7 @@ fn strict_budget_batch(
 #[test]
 #[ignore = "固定完整资源、release、无并行构建时手工运行，必须另存进程监测"]
 fn strict_bisect_release_budget() {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     const PAIRS: usize = 21;
     const MINIMUM: Duration = Duration::from_millis(20);
@@ -287,7 +286,7 @@ fn strict_bisect_release_budget() {
             }
             let checksum = strict_budget_batch(&table, &keys, 1, partition_reference_lookup);
             let measure = |repeats, lookup| {
-                let start = Instant::now();
+                let start = test_clock::benchmark();
                 let actual = strict_budget_batch(&table, &keys, repeats, lookup);
                 let duration = start.elapsed();
                 assert_eq!(actual, checksum.wrapping_mul(repeats as u64));

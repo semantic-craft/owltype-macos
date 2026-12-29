@@ -218,7 +218,6 @@ fn provider_matches_old_pending_keys_across_edits_and_dynamic_rows() {
 #[ignore = "本地 release 对照，比较 provider 待定前缀查询；不设置 CI 时间阈值"]
 fn benchmark_provider_pending_prefix_queries() {
     use std::hint::black_box;
-    use std::time::Instant;
     let (_root, mut actual_provider) = provider_with(Some(test_model::bytes(
         &[
             ("かか", "仮仮", 0, 0, 500),
@@ -245,7 +244,7 @@ fn benchmark_provider_pending_prefix_queries() {
         let mut new_batches = Vec::new();
         for batch in 0..10 {
             let mut old = || {
-                let start = Instant::now();
+                let start = test_clock::benchmark();
                 for _ in 0..1000 {
                     reference_query_into(
                         &mut reference_provider,
@@ -256,7 +255,7 @@ fn benchmark_provider_pending_prefix_queries() {
                 old_batches.push(start.elapsed());
             };
             let mut new = || {
-                let start = Instant::now();
+                let start = test_clock::benchmark();
                 for _ in 0..1000 {
                     actual_provider.query_into(black_box(&request), black_box(&mut actual));
                 }

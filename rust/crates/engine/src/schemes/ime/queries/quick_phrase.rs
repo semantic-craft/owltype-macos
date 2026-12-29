@@ -52,12 +52,8 @@ impl CandidateQueries {
     }
 
     pub(crate) fn quick_phrase_position(&self, code: &str, text: &str) -> Option<usize> {
-        let start = self
-            .quick_phrase_table
-            .partition_point(|entry| entry.key.as_str() < code);
-        self.quick_phrase_table[start..]
+        self.exact_phrases(code)
             .iter()
-            .take_while(|entry| entry.key == code)
             .find(|entry| entry.text == text)
             .and_then(|entry| entry.position.map(usize::from))
     }

@@ -2,7 +2,7 @@ use super::*;
 use crate::ime::personal_rerank::allocations;
 use std::collections::BTreeSet;
 use std::hint::black_box;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[test]
 fn indexed_entries_match_source_order_for_full_and_initial_spellings() {
@@ -94,13 +94,13 @@ fn index_initialization_cost() {
     let mut new_samples = [Duration::ZERO; 7];
     for index in 0..old_samples.len() {
         let old = || {
-            let start = Instant::now();
+            let start = test_clock::benchmark();
             let table = frozen_parse(black_box(TABLE));
             black_box(&table);
             start.elapsed()
         };
         let new = || {
-            let start = Instant::now();
+            let start = test_clock::benchmark();
             let table = Places::parse(black_box(TABLE));
             black_box(&table);
             start.elapsed()

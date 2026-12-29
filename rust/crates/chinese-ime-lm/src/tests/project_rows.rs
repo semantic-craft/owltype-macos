@@ -1,6 +1,5 @@
 use crate::{Config, Matrix, SentenceModel, Tensor};
 use std::hint::black_box;
-use std::time::Instant;
 
 // 固定 362bf56 的完整投影正文，只把方法接收者改为显式参数。
 #[inline(never)]
@@ -116,7 +115,7 @@ fn projection_preserves_every_logit_and_the_normalizer() {
 type Project = fn(&SentenceModel, &[f32]) -> (Vec<f32>, f32);
 
 fn elapsed(project: Project, model: &SentenceModel, hidden: &[f32]) -> f64 {
-    let started = Instant::now();
+    let started = test_clock::benchmark();
     for _ in 0..50 {
         black_box(project(black_box(model), black_box(hidden)));
     }

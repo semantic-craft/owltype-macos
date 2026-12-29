@@ -1,6 +1,5 @@
 use super::*;
 use std::hint::black_box;
-use std::time::Instant;
 
 // 固定 cc1d3dd 的完整前馈、线性层、归一化和前向路径，计时包含原来的申请与析构。
 fn reference_feed_forward(model: &SentenceModel, x: &mut [f32], block: &Block) {
@@ -533,7 +532,7 @@ fn new_qkv_chain(model: &SentenceModel, x: &[f32]) -> Vec<f32> {
 type QkvChain = fn(&SentenceModel, &[f32]) -> Vec<f32>;
 
 fn elapsed_qkv(chain: QkvChain, model: &SentenceModel, x: &[f32], repeats: usize) -> f64 {
-    let start = Instant::now();
+    let start = test_clock::benchmark();
     for _ in 0..repeats {
         drop(black_box(chain(black_box(model), black_box(x))));
     }
@@ -625,7 +624,7 @@ fn elapsed_query_split(
     width: usize,
     repeats: usize,
 ) -> f64 {
-    let start = Instant::now();
+    let start = test_clock::benchmark();
     for _ in 0..repeats {
         drop(black_box(chain(black_box(qkv), rows, width)));
     }
@@ -699,7 +698,7 @@ fn elapsed_layer_norm(
     x: &[f32],
     repeats: usize,
 ) -> f64 {
-    let start = Instant::now();
+    let start = test_clock::benchmark();
     for _ in 0..repeats {
         drop(black_box(chain(black_box(model), black_box(x))));
     }
@@ -763,7 +762,7 @@ fn six_layer_attention_layer_norm_paired_budget() {
 }
 
 fn elapsed(chain: Chain, model: &SentenceModel, x: &[f32], repeats: usize) -> f64 {
-    let start = Instant::now();
+    let start = test_clock::benchmark();
     for _ in 0..repeats {
         drop(black_box(chain(black_box(model), black_box(x))));
     }

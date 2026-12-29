@@ -667,7 +667,7 @@ mod tests {
         english_lock.execute_batch("BEGIN EXCLUSIVE;").unwrap();
         let gloss_lock = Connection::open(&gloss_path).unwrap();
         gloss_lock.execute_batch("BEGIN EXCLUSIVE;").unwrap();
-        let start = std::time::Instant::now();
+        let start = test_clock::benchmark();
         assert!(dictionary.query_prefix("hel", 5).is_empty());
         assert_eq!(dictionary.query_chinese_gloss("hello"), "");
         assert!(

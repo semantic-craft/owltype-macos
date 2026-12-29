@@ -91,10 +91,21 @@ impl CandidateQueries {
         }
     }
 
+    fn exact_phrases(&self, code: &str) -> &[QuickPhraseEntry] {
+        let table = &self.quick_phrase_table;
+        let start = table.partition_point(|entry| entry.key.as_str() < code);
+        let end = table.partition_point(|entry| entry.key.as_str() <= code);
+        &table[start..end]
+    }
+
     /// Keeps the rows `/` mode can use and drops the rest.
     pub fn set_command_table(&mut self, table: &[CommandTableEntry]) {
         self.command_table = usable_command_table(table);
         // 用户的指令表永远赢：表变了，插件指令按新表重新过滤。
+        self.refresh_plugin_commands();
+    }
+
+    fn refresh_plugin_commands(&mut self) {
         self.plugin_commands =
             usable_plugin_commands(&self.command_table, &self.requested_plugin_commands);
     }
@@ -102,7 +113,7 @@ impl CandidateQueries {
     /// 换上宿主算好的插件指令，只留下引擎能用的（见 `usable_plugin_commands`）。
     pub fn set_plugin_commands(&mut self, commands: &[PluginCommand]) {
         self.requested_plugin_commands = commands.to_vec();
-        self.plugin_commands = usable_plugin_commands(&self.command_table, commands);
+        self.refresh_plugin_commands();
     }
 
     /// 生效的插件指令里 `trigger` 的标题；`trigger` 不属于任何生效的插件指令时为 `None`。宿主交来的表里触发词重复、或者标题不合规时，标题以过滤之后留下的那一条为准。
@@ -176,13 +187,7 @@ impl CandidateQueries {
                 let table = if self.quick_phrase_table_in_candidates {
                     &self.quick_phrase_table[..]
                 } else {
-                    let start = self
-                        .quick_phrase_table
-                        .partition_point(|row| row.key.as_str() < code);
-                    let end = self
-                        .quick_phrase_table
-                        .partition_point(|row| row.key.as_str() <= code);
-                    &self.quick_phrase_table[start..end]
+                    self.exact_phrases(code)
                 };
                 merge_quick_phrases(
                     code,

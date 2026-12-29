@@ -92,6 +92,8 @@ mod tibetan;
 pub mod time;
 #[path = "api/touch/mod.rs"]
 pub mod touch;
+#[path = "api/pinyin_options.rs"]
+mod pinyin_options;
 #[path = "api/types/mod.rs"]
 mod types;
 mod user_dictionary;

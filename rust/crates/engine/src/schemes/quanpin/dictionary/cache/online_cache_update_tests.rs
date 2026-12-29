@@ -232,7 +232,7 @@ fn replacement_sequence() -> Vec<(Vec<String>, CandidateSource)> {
 }
 
 fn time_batch(iterations: usize, mut update: impl FnMut() -> bool) -> u128 {
-    let started = std::time::Instant::now();
+    let started = test_clock::benchmark();
     for _ in 0..iterations {
         std::hint::black_box(update());
     }

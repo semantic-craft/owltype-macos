@@ -81,6 +81,7 @@ version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
+ "test-clock",
  "thiserror",
 ]
 
@@ -782,6 +783,7 @@ dependencies = [
  "sha2",
  "sqlite-wasm-rs",
  "tempfile",
+ "test-clock",
  "thiserror",
  "time",
  "vi",
@@ -802,6 +804,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "test-clock",
  "thiserror",
 ]
 
@@ -1396,6 +1399,10 @@ dependencies = [
  "rustix",
  "windows-sys",
 ]
+
+[[package]]
+name = "test-clock"
+version = "0.1.0"
 
 [[package]]
 name = "thiserror"

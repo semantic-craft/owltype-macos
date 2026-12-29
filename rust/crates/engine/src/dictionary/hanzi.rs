@@ -422,7 +422,7 @@ mod tests {
         let path = fixture(directory.path());
         let locker = Connection::open(&path).unwrap();
         locker.execute_batch("BEGIN EXCLUSIVE;").unwrap();
-        let start = std::time::Instant::now();
+        let start = test_clock::benchmark();
         assert_eq!(hanzi_to_pinyin(&path, "你好"), "");
         assert!(
             start.elapsed() < std::time::Duration::from_millis(1_000),

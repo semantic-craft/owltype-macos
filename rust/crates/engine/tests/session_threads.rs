@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use msime_engine::assets;
 use msime_engine::{reset_learned_data, RuntimePaths, Session, SessionOptions};
@@ -92,9 +92,9 @@ fn a_session_used_and_dropped_on_another_thread_leaves_the_journal_free_to_reset
         let mut created = session(&creator_paths);
         pick(&mut created);
         created_tx.send(created).unwrap();
-        finish_rx.recv().unwrap();
+        finish_rx.recv_timeout(Duration::from_secs(30)).unwrap();
     });
-    let mut moved = created_rx.recv().unwrap();
+    let mut moved = created_rx.recv_timeout(Duration::from_secs(30)).unwrap();
     let user = std::thread::spawn(move || {
         pick(&mut moved);
         drop(moved);
@@ -130,15 +130,30 @@ fn shutdown_writes_the_queue_now_and_learning_resumes_after_it() {
 
     // The next record starts the writer again: its batch lands on its own, with nobody flushing.
     pick(&mut live);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while learned_pairs(&journal) <= first {
-        assert!(
-            Instant::now() < deadline,
-            "no writer wrote the pick after shutdown"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let second = learned_pairs(&journal);
+    // No in-process hooks in this public API test. Observe the commit from
+    // another connection, and stop the observer as soon as its caller leaves.
+    let (cancel, cancelled) = mpsc::channel::<()>();
+    let (tx, rx) = mpsc::channel();
+    let observed = journal.clone();
+    let observer = std::thread::spawn(move || loop {
+        let count = learned_pairs(&observed);
+        if count > first {
+            let _ = tx.send(count);
+            break;
+        }
+        if !matches!(
+            cancelled.recv_timeout(Duration::from_millis(20)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ) {
+            break;
+        }
+    });
+    let second = rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("no writer wrote the pick after shutdown");
+    drop(cancel);
+    test_clock::within(Duration::from_secs(1), move || observer.join().unwrap());
+    assert!(second > first);
 
     // A second shutdown stops it again and still writes what is queued.
     pick(&mut live);
@@ -189,19 +204,26 @@ fn concurrent_shutdowns_and_records_all_finish() {
             })
         })
         .collect();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !recorders.iter().all(std::thread::JoinHandle::is_finished) {
-        assert!(Instant::now() < deadline, "a shutdown never returned");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    // Use a single budget for both phases, including thread teardown.
+    let stop = Arc::clone(&recording);
+    let (finished, completion) = mpsc::channel();
+    std::thread::spawn(move || {
+        let recorded = recorders
+            .into_iter()
+            .map(|thread| thread.join())
+            .collect::<Vec<_>>();
+        stop.store(false, Ordering::Release);
+        for result in recorded
+            .into_iter()
+            .chain(stoppers.into_iter().map(|thread| thread.join()))
+        {
+            result.unwrap();
+        }
+        let _ = finished.send(());
+    });
+    let result = completion.recv_timeout(Duration::from_secs(60));
     recording.store(false, Ordering::Release);
-    while !stoppers.iter().all(std::thread::JoinHandle::is_finished) {
-        assert!(Instant::now() < deadline, "a shutdown never returned");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    for thread in recorders.into_iter().chain(stoppers) {
-        thread.join().unwrap();
-    }
+    result.expect("a shutdown never returned");
     for (journal, _) in &journals {
         assert!(
             learned_pairs(journal) >= ROUNDS as i64,

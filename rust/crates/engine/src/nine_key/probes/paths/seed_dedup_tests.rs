@@ -189,7 +189,7 @@ fn elapsed(
     repeats: usize,
 ) -> f64 {
     let mut paths = initial.to_vec();
-    let start = std::time::Instant::now();
+    let start = test_clock::benchmark();
     for _ in 0..repeats {
         append(
             &mut paths,

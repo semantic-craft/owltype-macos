@@ -603,7 +603,7 @@ mod tests {
     #[test]
     #[ignore = "需要真实词库，见文档注释"]
     fn wubi_grid_real_table_latency_and_rank() {
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
         let path = std::path::PathBuf::from(
             std::env::var_os("MSIME_WUBI_GRID_DB").expect("MSIME_WUBI_GRID_DB"),
         );
@@ -622,7 +622,7 @@ mod tests {
             })
             .collect();
         let mut provider = WubiProvider::new(&path);
-        let cold = Instant::now();
+        let cold = test_clock::benchmark();
         provider.query(&QueryRequest {
             wubi_grid: true,
             ..request("q")
@@ -643,13 +643,13 @@ mod tests {
             // 逐键的耗时只抽样量，排名每行都算。
             if index % 16 == 0 {
                 for length in 1..=groups.len() {
-                    let started = Instant::now();
+                    let started = test_clock::benchmark();
                     provider.query(&QueryRequest {
                         wubi_grid: true,
                         ..request(&groups[..length])
                     });
                     latencies[length - 1].push(started.elapsed());
-                    let started = Instant::now();
+                    let started = test_clock::benchmark();
                     provider.query(&request(&code[..length]));
                     baseline[length - 1].push(started.elapsed());
                 }

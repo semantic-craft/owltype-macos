@@ -320,7 +320,7 @@ fn elapsed(
             );
         }
     }
-    let start = std::time::Instant::now();
+    let start = test_clock::benchmark();
     for _ in 0..repeats {
         split(
             std::hint::black_box(case.table),
@@ -450,7 +450,7 @@ fn evaluation_prefixes_path_scratch_paired_budget() {
     assert_eq!(inputs.len(), 81);
     assert_eq!(inputs.iter().map(Vec::len).sum::<usize>(), 1791);
     let batch = |split: Split, prior: &SyllablePrior, repeats: usize| {
-        let start = std::time::Instant::now();
+        let start = test_clock::benchmark();
         for _ in 0..repeats {
             for case in &inputs {
                 // 一句内逐键复用页与输出，两臂都在句末释放全部状态。

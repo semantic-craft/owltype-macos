@@ -143,7 +143,7 @@ fn terminal_stream_preserves_nonfinite_ties_and_extreme_limits() {
 #[ignore = "同机 release 配对计时，普通 CI 不依赖共享机器速度"]
 fn terminal_stream_release_comparison() {
     use super::capacity_tests::{assert_paths, graph};
-    use std::{hint::black_box, time::Instant};
+    use std::hint::black_box;
     let directory = tempfile::tempdir().unwrap();
     let table = Arc::new(pair_table(
         directory.path(),
@@ -185,7 +185,7 @@ fn terminal_stream_release_comparison() {
                     &legacy::decode_graph(&graph, &old_options, extra),
                 );
                 let run = |arm, repeats| {
-                    let start = Instant::now();
+                    let start = test_clock::benchmark();
                     for _ in 0..repeats {
                         if arm == 0 {
                             black_box(legacy::decode_graph(

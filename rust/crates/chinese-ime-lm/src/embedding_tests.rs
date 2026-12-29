@@ -1,6 +1,6 @@
 use super::*;
 use std::hint::black_box;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 // 固定 926915e73bfafbc2545574c1203a98f0f4f849ba 的完整嵌入路径，保持临时行申请与析构。
 fn legacy_embed(model: &SentenceModel, tokens: &[u32], offset: usize) -> Vec<f32> {
@@ -100,7 +100,7 @@ fn new(model: &SentenceModel, tokens: &[u32], offset: usize) -> Vec<f32> {
 
 type Embed = fn(&SentenceModel, &[u32], usize) -> Vec<f32>;
 fn timed(f: Embed, model: &SentenceModel, tokens: &[u32], count: usize) -> Duration {
-    let started = Instant::now();
+    let started = test_clock::benchmark();
     for _ in 0..count {
         drop(black_box(f(
             black_box(model),

@@ -1,6 +1,5 @@
 use super::*;
 use std::hint::black_box;
-use std::time::Instant;
 
 // 固定 c2d2d0c78c 的候选组码非空、双向前缀判定和覆盖长度。
 #[inline(never)]
@@ -138,7 +137,7 @@ fn shuangpin_checks_keep_the_original_allocation_budget() {
 type Check = fn(KeyGrid, &str, &str) -> Option<usize>;
 
 fn elapsed(check: Check, grid: KeyGrid, reading: &str, digits: &str, repeats: usize) -> f64 {
-    let start = Instant::now();
+    let start = test_clock::benchmark();
     for _ in 0..repeats {
         black_box(check(
             black_box(grid),

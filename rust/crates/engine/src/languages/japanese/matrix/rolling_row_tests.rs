@@ -158,7 +158,6 @@ fn rolling_rows_match_linear_query_across_wraps_and_maximum_spans() {
 #[ignore = "本地 release 滚动行与边界组合对固定线性查询交替对照；不设置 CI 时间阈值"]
 fn benchmark_rolling_matrix_rows() {
     use std::hint::black_box;
-    use std::time::Instant;
     for (dense, length, unknown, iterations) in [
         (false, 1, false, 20000),
         (false, 2, false, 20000),
@@ -195,7 +194,7 @@ fn benchmark_rolling_matrix_rows() {
             let mut timings = [Vec::new(), Vec::new()];
             for batch in 0..10 {
                 for index in if batch % 2 == 0 { [0, 1] } else { [1, 0] } {
-                    let start = Instant::now();
+                    let start = test_clock::benchmark();
                     for _ in 0..iterations {
                         black_box(if index == 0 {
                             linear_search(
@@ -232,7 +231,7 @@ fn paired_batch(
     iterations: usize,
 ) -> std::time::Duration {
     use std::hint::black_box;
-    let start = std::time::Instant::now();
+    let start = test_clock::benchmark();
     for _ in 0..iterations {
         drop(black_box(if rolling {
             search_converted(

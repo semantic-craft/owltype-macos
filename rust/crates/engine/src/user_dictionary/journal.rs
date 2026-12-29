@@ -337,6 +337,13 @@ pub(crate) fn open_existing_read_only(path: &Path) -> Result<Option<Connection>>
 ///
 /// 只采信 SQLite 自己的判断：读取 schema 失败且错误为 `SQLITE_NOTADB` 或 `SQLITE_CORRUPT` 时才改名。仅仅忙、被锁定或权限不足的日志保持不动，避免误挪正常日志。改名后的文件保留在原目录，名称为 `msime_user.db.corrupt-<unix seconds>`；`-wal`、`-shm` 和 `-journal` 旁路文件也使用同一名称前缀，因此不会删除数据，也不会让旧旁路文件套到新日志上。日志被挪动时返回新路径，否则返回 `None`。
 pub fn quarantine_corrupt_journal(path: &Path) -> std::io::Result<Option<PathBuf>> {
+    quarantine_with_clock(path, std::time::SystemTime::now)
+}
+
+fn quarantine_with_clock(
+    path: &Path,
+    now: impl FnOnce() -> std::time::SystemTime,
+) -> std::io::Result<Option<PathBuf>> {
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_file() => {}
         // 文件不存在或不是普通文件：打开路径已经会拒绝后者。
@@ -359,7 +366,7 @@ pub fn quarantine_corrupt_journal(path: &Path) -> std::io::Result<Option<PathBuf
     }
     // 当前线程可能仍持有该文件的连接；Windows 不能改名移动已打开的文件。
     close_cached_journals();
-    let stamp = std::time::SystemTime::now()
+    let stamp = now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
     let name = path
@@ -1413,7 +1420,9 @@ mod tests {
         let wal = dir.root.path().join("msime_user.db-wal");
         std::fs::write(&wal, b"stale wal").unwrap();
 
-        let moved = quarantine_corrupt_journal(&journal).unwrap().unwrap();
+        let stamp = 1_700_000_000;
+        let now = || std::time::UNIX_EPOCH + std::time::Duration::from_secs(stamp);
+        let moved = quarantine_with_clock(&journal, now).unwrap().unwrap();
         assert!(!journal.exists());
         assert!(!wal.exists());
         let name = moved.file_name().unwrap().to_string_lossy().into_owned();
@@ -1428,17 +1437,17 @@ mod tests {
         close_cached_journals();
         // 同一秒再次出现损坏日志时也不会覆盖第一次挪开的文件。
         write_zeroed_journal(&journal);
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
         let occupied_sidecar = dir
             .root
             .path()
-            .join(format!("msime_user.db.corrupt-{stamp}-wal"));
+            .join(format!("msime_user.db.corrupt-{stamp}-1-wal"));
         std::fs::write(&occupied_sidecar, b"occupied target").unwrap();
-        let again = quarantine_corrupt_journal(&journal).unwrap().unwrap();
+        let again = quarantine_with_clock(&journal, now).unwrap().unwrap();
         assert_ne!(again, moved);
+        assert_eq!(
+            again,
+            journal.with_file_name(format!("msime_user.db.corrupt-{stamp}-2"))
+        );
         assert_eq!(
             std::fs::read(&occupied_sidecar).unwrap(),
             b"occupied target"

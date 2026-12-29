@@ -145,7 +145,6 @@ fn provider_exact_streaming_reuses_full_candidate_fields_and_saves_two_vectors()
 #[ignore = "本地 release 与固定 Vec 查询对照；不设置 CI 时间阈值"]
 fn benchmark_exact_lemma_streaming() {
     use std::hint::black_box;
-    use std::time::Instant;
     for (dense, input, iterations) in [
         (false, "ka".to_owned(), 20_000),
         (false, "kiki".to_owned(), 20_000),
@@ -182,7 +181,7 @@ fn benchmark_exact_lemma_streaming() {
             let mut timings = [Vec::new(), Vec::new()];
             for batch in 0..10 {
                 for index in if batch % 2 == 0 { [0, 1] } else { [1, 0] } {
-                    let start = Instant::now();
+                    let start = test_clock::benchmark();
                     for _ in 0..iterations {
                         black_box(if index == 0 {
                             vector_reference_search(

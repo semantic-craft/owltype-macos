@@ -251,7 +251,6 @@ fn inline_search_matches_vector_fields_and_saves_one_buffer_per_row() {
 #[ignore = "本地 release 固定 Vec 行对照，交替计时；不设置 CI 时间阈值"]
 fn benchmark_inline_matrix_rows() {
     use std::hint::black_box;
-    use std::time::Instant;
     eprintln!(
         "布局：Node={}，旧Row={}，新Row={}，每行旧总存储={}，新总存储={}",
         std::mem::size_of::<Node>(),
@@ -298,7 +297,7 @@ fn benchmark_inline_matrix_rows() {
             let mut timings = [Vec::new(), Vec::new()];
             for batch in 0..10 {
                 for index in if batch % 2 == 0 { [0, 1] } else { [1, 0] } {
-                    let start = Instant::now();
+                    let start = test_clock::benchmark();
                     for _ in 0..iterations {
                         let result = if index == 0 {
                             vector_reference_search(

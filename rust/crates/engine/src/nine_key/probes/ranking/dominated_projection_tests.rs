@@ -683,10 +683,10 @@ fn invalidated_rows_and_owned_outputs_remain_independent() {
 #[ignore = "手动运行普通系统分配器下的完整刷新配对计时"]
 fn dominated_projection_paired_latency() {
     use std::hint::black_box;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     fn batch(session: &mut NineKeySession, old: bool, iterations: usize) -> Duration {
-        let started = Instant::now();
+        let started = test_clock::benchmark();
         for _ in 0..iterations {
             if old {
                 black_box(&mut *session).before_dominated_refresh();

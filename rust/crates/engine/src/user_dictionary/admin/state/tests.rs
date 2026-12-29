@@ -129,7 +129,16 @@ fn the_cached_revision_is_reused_only_while_the_journal_is_untouched() {
     let root = tempfile::tempdir().unwrap();
     let paths = paths(root.path());
     let journal = paths.user(assets::USER_JOURNAL);
-    let later = || SystemTime::now() + REVISION_SETTLE * 30;
+    let later = || {
+        let stamp = JournalStamp::read(&journal).unwrap();
+        let last = stamp
+            .0
+            .iter()
+            .flatten()
+            .filter_map(FileStamp::last_change)
+            .max();
+        last.unwrap_or(SystemTime::UNIX_EPOCH) + REVISION_SETTLE * 30
+    };
     let cached = |paths: &RuntimePaths| state_revision(paths, true, later).unwrap();
     let entry = |journal: &Path| {
         revision_cache()

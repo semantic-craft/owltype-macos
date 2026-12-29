@@ -245,10 +245,8 @@ pub(crate) static SHARED_CACHE_TEST_LOCK: Mutex<()> = Mutex::new(());
 static LOAD_COUNTS: LazyLock<Mutex<HashMap<PathBuf, usize>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// 测试让下一次读某个路径停在读文件之前：读的线程先和测试线程碰一次头，再等测试线程放行，测试借这段时间制造并发。
 #[cfg(test)]
-static LOAD_PAUSES: LazyLock<Mutex<HashMap<PathBuf, Arc<std::sync::Barrier>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+mod load_sync;
 
 pub struct JapaneseDictionary {
     bytes: ModelBytes,
@@ -338,11 +336,7 @@ impl JapaneseDictionary {
     fn load_with_identity(path: &Path) -> Option<(JapaneseDictionary, FileIdentity)> {
         #[cfg(test)]
         {
-            let pause = lock(&LOAD_PAUSES).remove(path);
-            if let Some(pause) = pause {
-                pause.wait();
-                pause.wait();
-            }
+            load_sync::before_read(path);
             *lock(&LOAD_COUNTS).entry(path.to_path_buf()).or_default() += 1;
         }
         if !std::fs::symlink_metadata(path).ok()?.file_type().is_file() {
@@ -493,6 +487,8 @@ impl JapaneseDictionary {
         if let Some(model) = lock(&SHARED).current(path, SHARED_MODEL_CAPACITY) {
             return Some(model);
         }
+        #[cfg(test)]
+        load_sync::before_lock(path);
         let _loading = lock(&LOADING);
         // 等锁期间别的线程（预热或另一个会话）可能已经把它读好了。
         if let Some(model) = lock(&SHARED).current(path, SHARED_MODEL_CAPACITY) {
@@ -546,6 +542,8 @@ impl JapaneseDictionary {
         impl Drop for Warming {
             fn drop(&mut self) {
                 lock(&WARMING).remove(&self.0);
+                #[cfg(test)]
+                load_sync::WARMED.notify_all();
             }
         }
         let warming = Warming(path.to_path_buf());
@@ -570,27 +568,6 @@ impl JapaneseDictionary {
     #[cfg(test)]
     pub(crate) fn load_count(path: &Path) -> usize {
         lock(&LOAD_COUNTS).get(path).copied().unwrap_or(0)
-    }
-
-    /// 让下一次读 `path` 停在读文件之前；返回的屏障先 `wait` 一次等读的线程到场，做完要并发的事再 `wait` 一次放它继续。
-    #[cfg(test)]
-    pub(crate) fn pause_next_load(path: &Path) -> Arc<std::sync::Barrier> {
-        let pause = Arc::new(std::sync::Barrier::new(2));
-        lock(&LOAD_PAUSES).insert(path.to_path_buf(), Arc::clone(&pause));
-        pause
-    }
-
-    /// 等 `path` 的后台预热结束，最多等五秒。
-    #[cfg(test)]
-    pub(crate) fn wait_until_warmed(path: &Path) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while lock(&WARMING).contains(path) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "warm-up did not finish"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
     }
 
     /// 读音等于 `reading` 的词条，按 `(cost, id)` 取最便宜的 `limit` 条。
@@ -1819,15 +1796,17 @@ mod tests {
         std::fs::write(&path, test_model::single("甲")).expect("write model");
         let pause = JapaneseDictionary::pause_next_load(&path);
         JapaneseDictionary::warm_up_in_background(&path);
-        pause.wait();
+        pause.wait_for_load();
         let query = std::thread::spawn({
             let path = path.clone();
             move || JapaneseDictionary::shared(&path)
         });
-        // 让查询线程走到 `LOADING` 上等着。它若还没走到，就在预热读完后直接拿缓存，下面的断言同样成立，只是这一次没测到等锁那条路。
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        pause.wait();
-        let queried = query.join().expect("query thread").expect("loads");
+        pause.wait_for_query();
+        pause.resume();
+        let queried = test_clock::within(std::time::Duration::from_secs(5), move || {
+            query.join().expect("query thread")
+        })
+        .expect("loads");
         JapaneseDictionary::wait_until_warmed(&path);
         let cached = JapaneseDictionary::shared(&path).expect("cached");
         assert!(Arc::ptr_eq(&queried, &cached));
@@ -1846,10 +1825,13 @@ mod tests {
             let path = path.clone();
             move || JapaneseDictionary::shared(&path)
         });
-        pause.wait();
+        pause.wait_for_load();
         JapaneseDictionary::release_shared();
-        pause.wait();
-        let loaded = loader.join().expect("loader thread").expect("loads");
+        pause.resume();
+        let loaded = test_clock::within(std::time::Duration::from_secs(5), move || {
+            loader.join().expect("loader thread")
+        })
+        .expect("loads");
         assert!(!JapaneseDictionary::is_shared(&path));
         let again = JapaneseDictionary::shared(&path).expect("handed back");
         assert!(Arc::ptr_eq(&loaded, &again));
