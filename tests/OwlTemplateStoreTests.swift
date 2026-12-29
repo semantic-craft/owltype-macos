@@ -305,7 +305,7 @@ final class OwlTemplateStoreTests: XCTestCase {
     settings.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
     settings.layoutSubtreeIfNeeded()
     XCTAssertGreaterThan(settings.fittingSize.height, 0)
-    let picker = NSHostingView(rootView: OwlTemplatePickerView(entries: [item], promptOnly: false, onPick: { _ in }, onPreview: { _ in }, onClose: {}))
+    let picker = OwlTemplatePickerView(entries: [item], promptOnly: false, onPick: { _ in }, onPreview: { _ in }, onClose: {})
     picker.layoutSubtreeIfNeeded()
     XCTAssertGreaterThan(picker.fittingSize.height, 0)
   }

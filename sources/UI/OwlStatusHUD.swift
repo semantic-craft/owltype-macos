@@ -1,32 +1,4 @@
-//
-//  OwlStatusHUD.swift
-//  法墨输入法 (Owltype) — SwiftUI status HUD (mode/schema toast)
-//
-//  The transient toast that briefly announces a mode/schema change (e.g. 中/英、
-//  简/繁、方案切换). Reimplemented in SwiftUI to replace the legacy AppKit
-//  OwlPanel.show(status:) path, so SwiftUI is the SOLE renderer (candidates +
-//  status). It is NOT on the IMK hot path: it fires only on an engine option/schema
-//  notification (mode change), never per keystroke — so SwiftUI is fine here.
-//
-//  Styling: the `OwlThemes` design system (OwlSkin → OwlCandidateTheme palette,
-//  Font.owlSerif), matching the SwiftUI candidate panel's look.
-//
-//  Positioning: caret-relative, mirroring OwlSwiftUICandidatePanel's clamping
-//  (multi-display safe). The anchor is the last caret rect the candidate panel saw
-//  IN THE FRONTMOST APP (the controller records it per host on every showPanel);
-//  when that app has no caret on record — nothing composed there yet, or the stored
-//  anchor belongs to another app — it falls back to the top-trailing corner of the
-//  active screen, matching the old toast's "appears near where you're typing"
-//  behavior.
-//
-//  Duration: auto-dismiss after `OwlStatusHUD.showDuration` (≈1.2s — inlined here;
-//  OwlTheme used to own this constant and is being deleted).
-//
-//  Boundary (ADR-0001 / 0002): UI layer only; no engine / hot-path involvement.
-//
-
 import AppKit
-import SwiftUI
 
 /// How a mode/schema toast renders its long vs. short label. Mirrors the Rime
 /// `style/status_message_type` config (long / short / mix). Pure value type so the
@@ -57,65 +29,38 @@ enum OwlStatusMessageType: String, Sendable {
   }
 }
 
-/// Observable state for the status toast. Not `@MainActor`-isolated (matches the
-/// candidate panel state); all access is on the main thread via the delegate.
-@Observable
+/// Status toast state, updated on the main thread by the delegate.
 final class OwlStatusHUDState {
   var message: String = ""
   var theme: OwlCandidateTheme = .shenda
 }
 
-/// The SwiftUI toast view. A single pill with the mode/schema label, styled with the
-/// chosen 皮肤 palette (glass card + accent text), honoring Reduce Transparency.
-struct OwlStatusHUDView: View {
-  @Bindable var state: OwlStatusHUDState
+final class OwlStatusHUDView: OwlPanelView {
+  private let state: OwlStatusHUDState
 
-  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-  @Environment(\.colorScheme) private var colorScheme
-
-  private var palette: OwlCandidatePalette { state.theme.palette(for: colorScheme) }
-  private var panelBorder: Color { palette.accentDeep.opacity(0.16) }
-
-  var body: some View {
-    Text(state.message)
-      .font(.owlSerif(size: 17, weight: .semibold))
-      .foregroundStyle(palette.ink)
-      .lineLimit(1)
-      .fixedSize()
-      .padding(.horizontal, 18)
-      .padding(.vertical, 11)
-      .background { glass }
-      .overlay {
-        RoundedRectangle(cornerRadius: state.theme.cornerRadius, style: .continuous)
-          .strokeBorder(panelBorder, lineWidth: 1)
-      }
-      .clipShape(RoundedRectangle(cornerRadius: state.theme.cornerRadius, style: .continuous))
-      // 投影不在这里画：SwiftUI 的 .shadow 不撑布局，而窗口尺寸 = contentView.fittingSize，
-      // 模糊没有落点。改由 NSPanel 的 `hasShadow` 按内容 alpha 画（见下方 OwlStatusHUD.init）。
-      .accessibilityLabel("状态 \(state.message)")
-      .accessibilityValue(state.message)
-      .accessibilityIdentifier(OwlAccessibilityID.StatusHUD.toast)
+  init(state: OwlStatusHUDState) {
+    self.state = state
+    super.init(frame: .zero)
+    refreshColors()
   }
 
-  /// Half-transparent glass matching the candidate panel; opaque card under Reduce Transparency.
-  @ViewBuilder private var glass: some View {
-    let shape = RoundedRectangle(cornerRadius: state.theme.cornerRadius, style: .continuous)
-    if reduceTransparency {
-      shape.fill(palette.card)
-    } else {
-      ZStack {
-        shape.fill(.regularMaterial)
-        shape.fill(palette.card.opacity(0.85))
-      }
-    }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func refreshColors() {
+    clearContent()
+    let colors = state.theme.palette(for: effectiveAppearance)
+    decorate(colors.card, radius: state.theme.cornerRadius, border: colors.accentDeep.withAlphaComponent(0.16))
+    let field = label(state.message, .zero, font: .owlSerif(size: 17), color: colors.ink,
+                      id: OwlAccessibilityID.StatusHUD.toast, value: state.message)
+    field.setAccessibilityLabel("状态 \(state.message)")
+    field.sizeToFit()
+    field.setFrameOrigin(NSPoint(x: 18, y: 11))
+    measure(field.frame.width + 36, field.frame.height + 22)
   }
 }
 
-/// Non-activating floating panel that hosts the SwiftUI status toast. Created lazily by
-/// the delegate; never steals focus (matches OwlSwiftUICandidatePanel / OwlEmojiPanel).
 final class OwlStatusHUD: OwlFloatingPanel {
-  /// Auto-dismiss interval (was `OwlTheme.showStatusDuration`; inlined here because
-  /// OwlTheme is deleted — SwiftUI is the sole renderer).
   static let showDuration: Double = 1.2
 
   private let hudState = OwlStatusHUDState()
@@ -126,7 +71,7 @@ final class OwlStatusHUD: OwlFloatingPanel {
       contentRect: NSRect(x: 0, y: 0, width: 120, height: 44),
       collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     )
-    contentView = NSHostingView(rootView: OwlStatusHUDView(state: hudState))
+    contentView = OwlStatusHUDView(state: hudState)
   }
 
   /// Show a mode/schema toast resolved from its long/short labels, anchored near the
@@ -144,14 +89,10 @@ final class OwlStatusHUD: OwlFloatingPanel {
     hudState.theme = appearanceSettings.skin.theme
     appearance = settings.appKitAppearance(for: appearanceSettings)
 
-    contentView?.layoutSubtreeIfNeeded()
+    (contentView as? OwlStatusHUDView)?.refreshColors()
     let fittingSize = contentView?.fittingSize ?? NSSize(width: 120, height: 44)
     let newFrame = clampedFrame(anchor: anchor, size: fittingSize)
-    let sizeChanged = newFrame.size != frame.size
-    setFrame(newFrame, display: true)
-    // 尺寸变了才重算窗口投影（toast 一秒一次、不在按键热路径上，但判据与候选窗保持一致）。
-    if sizeChanged { invalidateShadow() }
-
+    setPanelFrame(newFrame)
     if !isVisible {
       orderFrontRegardless()
     }
@@ -168,8 +109,6 @@ final class OwlStatusHUD: OwlFloatingPanel {
     orderOut(nil)
   }
 
-  /// Keep the toast on-screen relative to the caret anchor, clamped to the screen that
-  /// contains the anchor (multi-display safe). Mirrors OwlSwiftUICandidatePanel.clampedFrame.
   /// When `anchor` is `.zero` (no composition has positioned a caret yet), fall back to the
   /// active screen's top-trailing corner so the toast still appears in a sensible place.
   private func clampedFrame(anchor: NSRect, size: NSSize) -> NSRect {

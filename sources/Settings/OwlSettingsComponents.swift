@@ -517,3 +517,25 @@ extension View {
     }
   }
 }
+
+/// Temporary adapter for the native recorder while Settings uses SwiftUI.
+struct OwlHotKeyRecorderRow: NSViewRepresentable {
+  let slot: OwlHotKeySlot
+  let palette: OwlCandidatePalette
+
+  func makeNSView(context: Context) -> OwlHotKeyRecorder {
+    OwlHotKeyRecorder(slot: slot, palette: palette.native)
+  }
+
+  func updateNSView(_ view: OwlHotKeyRecorder, context: Context) {
+    if view.colors != palette.native { view.colors = palette.native }
+  }
+
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: OwlHotKeyRecorder, context: Context) -> CGSize? {
+    CGSize(width: proposal.width ?? 400, height: nsView.intrinsicContentSize.height)
+  }
+
+  static func dismantleNSView(_ view: OwlHotKeyRecorder, coordinator: ()) {
+    view.stopRecording()
+  }
+}

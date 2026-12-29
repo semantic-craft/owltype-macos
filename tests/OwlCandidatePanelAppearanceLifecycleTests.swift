@@ -5,7 +5,6 @@
 
 import AppKit
 import XCTest
-import SwiftUI
 @testable import Owltype
 
 @MainActor
@@ -20,6 +19,32 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
   override func tearDown() {
     defaults = nil
     super.tearDown()
+  }
+
+  func testPreviewButtonAcceptsFirstClickAndPreservesEngineToken() throws {
+    let state = CandidatePanelState()
+    state.isScroll = true
+    state.candidates = [.init(id: 0, label: "1", text: "中")]
+    let token = OwlCandidateToken(sessionID: 21, generation: 9, candidateID: 7, isAbsolute: true)
+    state.scrollRows = [.init(id: 1, candidates: [.init(id: 7, label: "", text: "忠", token: token)])]
+    var selected: OwlCandidateToken?
+    let root = OwlCandidatePanelView(state: state, onSelect: { _ in XCTFail() }, onPage: { _ in },
+                                     onSelectToken: { selected = $0 })
+    let button = try XCTUnwrap(root.subviews.compactMap { $0 as? NSButton }.first {
+      $0.accessibilityIdentifier() == OwlAccessibilityID.CandidatePanel.scrollCandidate(7)
+    })
+    XCTAssertTrue(button.acceptsFirstMouse(for: nil))
+    XCTAssertEqual(button.accessibilityValue() as? String, "preview")
+    XCTAssertTrue(button.accessibilityPerformPress())
+    XCTAssertEqual(selected, token)
+  }
+
+  func testShadowSizeComparisonUsesBackingPixels() {
+    let base = NSSize(width: 240.10, height: 36.24)
+    let other = NSSize(width: 240.35, height: 36.26)
+    XCTAssertEqual(OwlFloatingPanel.pixels(base, scale: 1), OwlFloatingPanel.pixels(other, scale: 1))
+    XCTAssertEqual(OwlFloatingPanel.pixels(base, scale: 2), NSSize(width: 480, height: 72))
+    XCTAssertEqual(OwlFloatingPanel.pixels(other, scale: 2), NSSize(width: 481, height: 73))
   }
 
   func testHostFacingPanelsCannotBecomeKeyOrMain() {
@@ -224,7 +249,7 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
     XCTAssertFalse(panel.hasRenderedComposition)
   }
 
-  func testCandidatePanelCoalescesAsyncReframeAndKeepsGeometryRefit() throws {
+  func testCandidatePanelFitsImmediatelyAndRemainsStableAcrossRunLoop() throws {
     let panel = OwlSwiftUICandidatePanel()
     defer { panel.hidePanel() }
 
@@ -251,9 +276,10 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
     )
 
     XCTAssertTrue(panel.update(pageZero, settings: snapshot))
-    XCTAssertTrue(panel.hasPendingReframe)
+    let initial = panel.frame
+    XCTAssertEqual(initial.size, panel.contentView?.fittingSize)
     RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-    XCTAssertFalse(panel.hasPendingReframe)
+    XCTAssertEqual(panel.frame, initial)
 
     let steadyState = OwlPanelContent(
       preedit: "nihaoshijie",
@@ -274,7 +300,7 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
       anchor: NSRect(x: 200, y: 200, width: 1, height: 18)
     )
     XCTAssertFalse(panel.update(steadyState, settings: snapshot))
-    XCTAssertTrue(panel.hasPendingReframe)
+    XCTAssertEqual(panel.frame.size, panel.contentView?.fittingSize)
 
     let scrollTwoRows = OwlPanelContent(
       preedit: "nihaoshijie",
@@ -298,9 +324,10 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
       ]
     )
     XCTAssertFalse(panel.update(scrollTwoRows, settings: snapshot))
-    XCTAssertTrue(panel.hasPendingReframe)
+    let scroll = panel.frame
+    XCTAssertEqual(scroll.size, panel.contentView?.fittingSize)
     RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-    XCTAssertFalse(panel.hasPendingReframe)
+    XCTAssertEqual(panel.frame, scroll)
     let settledFitting = try XCTUnwrap(panel.contentView?.fittingSize)
     XCTAssertEqual(panel.frame.size.width, settledFitting.width, accuracy: 1.0)
     XCTAssertEqual(panel.frame.size.height, settledFitting.height, accuracy: 1.0)
@@ -308,9 +335,10 @@ final class OwlCandidatePanelAppearanceLifecycleTests: XCTestCase {
     panel.panelState.isExpanded = true
     XCTAssertFalse(panel.update(steadyState, settings: snapshot))
     XCTAssertFalse(panel.panelState.isExpanded)
-    XCTAssertTrue(panel.hasPendingReframe)
+    let collapsed = panel.frame
+    XCTAssertEqual(collapsed.size, panel.contentView?.fittingSize)
     RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-    XCTAssertFalse(panel.hasPendingReframe)
+    XCTAssertEqual(panel.frame, collapsed)
   }
 
   func testSwitchingOrientationFromVerticalToAutoClearsVerticalAfterRefreshPreferences() throws {
@@ -557,8 +585,7 @@ final class OwlInputStatusPanelRenderingTests: XCTestCase {
         let presentation = OwlInputStatusPanel.Presentation(
           schema: "wubi86_jidian_pinyin", ascii: false, punctuation: false,
           fullShape: false, traditional: false, settings: snapshot)
-        let host = NSHostingView(rootView: OwlInputStatusView(presentation: presentation, action: { _ in })
-          .environment(\.colorScheme, dark ? .dark : .light))
+        let host = OwlInputStatusView(presentation: presentation, action: { _ in })
         host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let size = host.fittingSize
         XCTAssertGreaterThan(size.width, 200)

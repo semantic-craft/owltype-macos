@@ -308,6 +308,7 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     let contentView = try XCTUnwrap(sheet.window?.contentView)
     pumpAXTree(for: contentView)
     let before = collectAXByID(from: contentView)
+    try capturePanel(contentView, name: "prompt")
     XCTAssertNotNil(before[OwlAccessibilityID.PromptFill.missingClipboard])
     let continueButton = try XCTUnwrap(
       before[OwlAccessibilityID.PromptFill.continueEmptyClipboard],
@@ -423,10 +424,11 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     }
 
     var pickedGlyph: String?
-    try withHostedAXWindow(OwlEmojiPanelView(onPick: { pickedGlyph = $0 }, onClose: {}), size: NSSize(width: 400, height: 340)) { host in
+    try withHostedAXWindow(OwlEmojiPanelView(onPick: { pickedGlyph = $0 }, onClose: {}), size: NSSize(width: 372, height: 318)) { host in
       let nodes = collectAXByID(from: host)
       let tab = try XCTUnwrap(nodes[OwlAccessibilityID.EmojiPanel.categoryTab(OwlEmojiCategory.emoji.rawValue)])
       pressAXNode(tab, in: host)
+      try capturePanel(host, name: "emoji")
       let afterTab = collectAXNodes(from: host)
       let firstGlyph = try XCTUnwrap(afterTab.first { ($0.identifier ?? "").hasPrefix("emojiPanel.glyph.") })
       pressAXNode(firstGlyph, in: host)
@@ -708,6 +710,109 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     }
   }
 
+  @MainActor
+  private func capturePanel(_ view: NSView, name: String) throws {
+    view.layoutSubtreeIfNeeded()
+    let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: rep)
+    let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+    let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
+  @MainActor
+  func testPickerSelectionAndPreviewViaAccessibility() throws {
+    let entries = [OwlTemplateEntry(title: "约定时间", body: "周三下午两点见。"), OwlTemplateEntry(title: "确认收件", body: "材料已收到，谢谢。")]
+    var preview: String?
+    let picker = OwlTemplatePickerView(entries: entries, promptOnly: false, onPick: { _ in XCTFail() },
+                                       onPreview: { preview = $0.body }, onClose: {})
+    try withHostedAXWindow(picker, size: picker.fittingSize) { host in
+      let before = collectAXByID(from: host)
+      XCTAssertEqual(before[OwlAccessibilityID.TemplatePicker.scopePicker]?.value, "all")
+      XCTAssertEqual(before[OwlAccessibilityID.TemplatePicker.tagPicker]?.value, "all")
+      let target = try XCTUnwrap(entries.first {
+        before[OwlAccessibilityID.TemplatePicker.row($0.id.uuidString)]?.value == "unselected"
+      })
+      let row = OwlAccessibilityID.TemplatePicker.row(target.id.uuidString)
+      pressAXNode(try XCTUnwrap(before[row]), in: host)
+      let after = collectAXByID(from: host)
+      XCTAssertEqual(after[row]?.value, "selected")
+      XCTAssertEqual(after[OwlAccessibilityID.TemplatePicker.fullPreview]?.value, target.body)
+      pressAXNode(try XCTUnwrap(after[OwlAccessibilityID.TemplatePicker.openResultPreview]), in: host)
+      XCTAssertEqual(preview, target.body)
+      try capturePanel(host, name: "picker")
+    }
+  }
+
+  @MainActor
+  func testReceiptDisclosureAndSummaryFollowVerification() throws {
+    let text = "根据《中华人民共和国民法典》第五百七十七条。"
+    let anchors = OwlVerificationReceiptModel.admittedAnchors(from: text, currentYear: 2026)
+    let anchor = try XCTUnwrap(anchors.first)
+    let model = OwlVerificationReceiptModel(selectedText: text, anchors: anchors, onlineVerifyAvailable: true,
+                                            verifier: { _ in OwlSourceVerificationOutcome(content: "", sources: []) })
+    let view = OwlVerificationReceiptView(model: model)
+    try withHostedAXWindow(view, size: view.fittingSize) { host in
+      host.onSizeChange = { [weak host] in host?.window?.setContentSize($0) }
+      let before = collectAXByID(from: host)
+      XCTAssertEqual(before[OwlAccessibilityID.VerificationReceipt.seal]?.value, "pending")
+      pressAXNode(try XCTUnwrap(before[OwlAccessibilityID.VerificationReceipt.anchorVerify(anchor.id)]), in: host)
+      let disclosure = OwlAccessibilityID.VerificationReceipt.anchorDisclosure(anchor.id)
+      let deadline = Date().addingTimeInterval(2)
+      while collectAXByID(from: host)[disclosure] == nil && Date() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+      }
+      let after = collectAXByID(from: host)
+      XCTAssertEqual(after[OwlAccessibilityID.VerificationReceipt.seal]?.value, "ready")
+      XCTAssertEqual(after[OwlAccessibilityID.VerificationReceipt.summaryCounts]?.value, "verified:0,pending:1,suspected:1")
+      let closed = host.fittingSize.height
+      XCTAssertEqual(after[disclosure]?.value, "collapsed")
+      pressAXNode(try XCTUnwrap(after[disclosure]), in: host)
+      XCTAssertEqual(collectAXByID(from: host)[disclosure]?.value, "expanded")
+      XCTAssertGreaterThan(host.fittingSize.height, closed)
+      try capturePanel(host, name: "receipt")
+    }
+  }
+
+  @MainActor
+  func testConversationAndCardActionsExposeCurrentAnswer() throws {
+    let model = OwlAIConversationModel(selectedText: "请帮我确认周三的会议时间。", initialState: .done(answer: "会议安排在周三下午两点。"))
+    defer { model.teardown() }
+    var chosen: String?
+    let view = OwlAIConversationView(model: model, context: .standalone, initialMode: .chat, initialQuestion: "请翻译成英文",
+                                     initialDisplayQuestion: nil, autoSubmit: false, initialTask: nil, toolbox: nil,
+                                     onWriteback: { chosen = $0 }, onCopy: { _ in }, onClose: {})
+    try withHostedAXWindow(view, size: view.fittingSize) { host in
+      let nodes = collectAXByID(from: host)
+      XCTAssertEqual(nodes[OwlAccessibilityID.AIWindow.modeTab("chat")]?.value, "selected")
+      XCTAssertEqual(nodes[OwlAccessibilityID.AIWindow.composerInput]?.value, "请翻译成英文")
+      pressAXNode(try XCTUnwrap(nodes[OwlAccessibilityID.AIWindow.writeback]), in: host)
+      XCTAssertEqual(chosen, "会议安排在周三下午两点。")
+      try capturePanel(host, name: "conversation")
+    }
+    let polish = OwlAIPolishViewModel(originalText: "请确认开会时间", context: .standalone)
+    polish.candidates = ["请确认会议时间。", "烦请确认会议时间，谢谢。"]
+    let reply = OwlQuickReplyViewModel(contextText: "周三下午开会吗？", invocationContext: .standalone)
+    reply.candidates = ["好的，周三见。", "周三下午可以。", "可以，时间已记下。"]
+    let frames = NSSize(width: 428, height: 220)
+    try withHostedAXWindow(OwlAIPolishCardsView(model: polish, onChoose: { chosen = $0 }), size: frames) { host in
+      let nodes = collectAXByID(from: host)
+      XCTAssertEqual(nodes[OwlAccessibilityID.AIWindow.polishStyle("faithful")]?.value, "selected")
+      pressAXNode(try XCTUnwrap(nodes[OwlAccessibilityID.AIWindow.polishCardChoose(2)]), in: host)
+      XCTAssertEqual(chosen, polish.candidates[1])
+      try capturePanel(host, name: "polish")
+    }
+    try withHostedAXWindow(OwlQuickReplyView(model: reply, onChoose: { chosen = $0 }), size: frames) { host in
+      let nodes = collectAXByID(from: host)
+      XCTAssertEqual(nodes[OwlAccessibilityID.AIWindow.quickReplyTemplate("agree")]?.value, "selected")
+      pressAXNode(try XCTUnwrap(nodes[OwlAccessibilityID.AIWindow.quickReplyChoose(3)]), in: host)
+      XCTAssertEqual(chosen, reply.candidates[2])
+      try capturePanel(host, name: "reply")
+    }
+  }
+
   private struct AXSnapshot {
     let identifier: String?
     let role: String?
@@ -725,8 +830,24 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
     waitUntil predicate: (([String: AXSnapshot]) -> Bool)? = nil,
     body: (NSHostingView<Content>) throws -> Void
   ) rethrows {
+    try withHostedAXWindow(NSHostingView(rootView: view), size: size, waitUntil: predicate, body: body)
+  }
+
+  @MainActor
+  private func renderAXByID(_ view: NSView) -> [String: AXSnapshot] {
+    var result: [String: AXSnapshot] = [:]
+    withHostedAXWindow(view) { result = collectAXByID(from: $0) }
+    return result
+  }
+
+  @MainActor
+  private func withHostedAXWindow<Content: NSView>(
+    _ host: Content,
+    size: NSSize? = nil,
+    waitUntil predicate: (([String: AXSnapshot]) -> Bool)? = nil,
+    body: (Content) throws -> Void
+  ) rethrows {
     NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
-    let host = NSHostingView(rootView: view)
     let initialRect = NSRect(origin: .zero, size: size ?? NSSize(width: 640, height: 480))
     let window = NSWindow(
       contentRect: initialRect,

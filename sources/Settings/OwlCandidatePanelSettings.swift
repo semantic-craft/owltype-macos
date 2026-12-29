@@ -530,3 +530,31 @@ final class OwlCandidatePanelSettings: @unchecked Sendable {
     min(Self.scrollRowsRange.upperBound, max(Self.scrollRowsRange.lowerBound, rows))
   }
 }
+
+// MARK: - Temporary bridge for settings and onboarding
+
+struct OwlCandidatePalette: Equatable {
+  let native: OwlNativePalette
+  var accent: Color { Color(nsColor: native.accent) }
+  var accentDeep: Color { Color(nsColor: native.accentDeep) }
+  var onAccent: Color { Color(nsColor: native.onAccent) }
+  var card: Color { Color(nsColor: native.card) }
+  var card2: Color { Color(nsColor: native.card2) }
+  var ink: Color { Color(nsColor: native.ink) }
+  var ink2: Color { Color(nsColor: native.ink2) }
+  var ink3: Color { Color(nsColor: native.ink3) }
+}
+
+extension OwlCandidateTheme {
+  func palette(for scheme: ColorScheme) -> OwlCandidatePalette {
+    OwlCandidatePalette(native: scheme == .dark ? dark : light)
+  }
+}
+
+extension Font {
+  /// 法墨标题衬线（Claude design 编辑式标题）。`.serif` design 在 macOS 以 New York +
+  /// 系统中文衬线（Songti 风格）呈现，自带回退，无需硬编码字体名；正文仍用系统无衬线。
+  static func owlSerif(size: CGFloat, weight: Font.Weight = .semibold) -> Font {
+    .system(size: size, weight: weight, design: .serif)
+  }
+}

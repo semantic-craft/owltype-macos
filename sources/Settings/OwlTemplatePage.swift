@@ -410,8 +410,8 @@ struct OwlTemplatePage: View {
       case .automatic:
         if !model.presentation.automaticValid { return ("需 ; 或 / 前缀", .orange, Color.orange.opacity(0.14)) }
         let label = model.draft.expansionMode == .immediate ? "自动立即展开" : "分隔符后自动展开"
-        return (label, OwlProvenanceColor.verified, OwlProvenanceColor.verified.opacity(0.14))
-      case .candidate: return ("大写 K 候选", OwlProvenanceColor.project, OwlProvenanceColor.project.opacity(0.14))
+        return (label, Color(nsColor: OwlProvenanceColor.verified), Color(nsColor: OwlProvenanceColor.verified).opacity(0.14))
+      case .candidate: return ("大写 K 候选", Color(nsColor: OwlProvenanceColor.project), Color(nsColor: OwlProvenanceColor.project).opacity(0.14))
       case .searchOnly: return ("仅 ⌃⇧S 面板搜索", palette.ink2, palette.ink.opacity(0.08))
       }
     }()

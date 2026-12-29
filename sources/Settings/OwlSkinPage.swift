@@ -49,7 +49,7 @@ struct OwlSkinPage: View {
     } label: {
       HStack(spacing: 12) {
         RoundedRectangle(cornerRadius: 9, style: .continuous)
-          .fill(skin.swatch)
+          .fill(Color(nsColor: skin.swatch))
           .frame(width: 38, height: 38)
           .overlay {
             RoundedRectangle(cornerRadius: 9, style: .continuous)

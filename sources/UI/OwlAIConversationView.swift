@@ -1,31 +1,5 @@
-//
-//  OwlAIConversationView.swift
-//  法墨输入法 (Owltype) — AI conversation window SwiftUI view (roadmap B10, v1)
-//
-//  The chat surface hosted by `OwlAIWindow`. First screen IS the usable chat UI (not settings /
-//  marketing): a captured-context quote, a provider-route seal, the conversation flow, a composer,
-//  and copy / regenerate / stop / close controls. It renders the view model's `state` and forwards
-//  user intents back to it; the window owns copy + close (copy-only — no auto-insert).
-//
-//  Look (方案 C · 书卷编辑式): leans into Owltype's 法律/学术 identity — warm paper ground
-//  (`palette.card`), 衬线正文 (`Font.owlSerif`), an accent hairline rule, the captured context as a
-//  pull-quote, and a wax-seal route chip. Colors come from the active skin's 8-token
-//  `OwlCandidatePalette` (skin- and light/dark-aware), same source the candidate panel / 划词菜单 use.
-//
-//  Conversation layout: the user's questions are right-aligned bubbles, answers are serif body with
-//  an accent lead line — the two roles are visually distinct and the flow reads like a chat. The
-//  composer is a bordered multi-line card (1–6 growing lines) with an optional task chip on top
-//  (`OwlAIComposerTask`): 划词脚手架不再把指令句预填进输入框，指令藏在卡里，用户只填自己的部分。
-//
-//  Boundary: no engine / hot-path involvement — UI only.
-//
+import AppKit
 
-import SwiftUI
-
-/// A task chip mounted on the composer. 划词技能的脚手架（参考风格对齐 / 提示词优化澄清 / 结构化
-/// 澄清）改由它承载：指令前缀藏进 `scaffold`（不再预填进输入框），澄清问题逐条显示在卡上，用户
-/// 只输入自己要补的内容；送出时发给模型的是 `scaffold + 输入`，气泡里展示的是「任务名：输入」。
-/// 点 × 可摘掉任务，退回普通提问。
 struct OwlAIComposerTask: Codable, Equatable {
   /// 任务签标题；也用作提问气泡的前缀，让历史可读。
   let label: String
@@ -61,589 +35,342 @@ enum OwlAIWritingMode: String, CaseIterable, Identifiable, Sendable {
   }
 }
 
-struct OwlAIConversationView: View {
-  let model: OwlAIConversationModel
-  var context: OwlAIInvocationContext = .standalone
-  var initialMode: OwlAIWritingMode = .chat
-  let initialQuestion: String
-  /// 展示用短署名（如「辅助检索」）：autoSubmit 技能的完整指令 prompt 不适合整段出现在提问气泡里。
-  let initialDisplayQuestion: String?
-  let autoSubmit: Bool
-  /// 划词脚手架任务卡（nil = 普通提问窗口）。
-  let initialTask: OwlAIComposerTask?
-  /// 工具箱上下文（2026-07-26 重设计）：非 nil 时在引文下渲染技能按钮行；nil = 纯任意提问窗。
-  let toolbox: OwlAIToolboxContext?
-  var onWriteback: ((String) -> Void)? = nil
-  /// Window-owned copy (copy-only; never auto-inserts into the target app).
-  let onCopy: (String) -> Void
-  /// Window-owned close.
-  let onClose: () -> Void
+final class OwlAIConversationView: OwlPanelView, NSTextFieldDelegate {
+  private let model: OwlAIConversationModel
+  private let context: OwlAIInvocationContext
+  private let toolbox: OwlAIToolboxContext?
+  private let onWriteback: ((String) -> Void)?
+  private let onCopy: (String) -> Void
+  private let onClose: () -> Void
+  private var task: OwlAIComposerTask?
+  private var mode: OwlAIWritingMode
+  private let polish: OwlAIPolishViewModel
+  private let reply: OwlQuickReplyViewModel
+  private var cards: OwlWritingCards?
+  private let question = NSTextField()
+  private let header = OwlPanelView()
+  private let controls = OwlPanelView()
+  private let composer = OwlPanelView()
+  private let flow = NSTextView()
+  private var transcript: NSScrollView!
+  private var send: OwlPanelButton?
+  private var route: NSTextField?
+  private var lastLayoutSize: NSSize = .zero
 
-  @State private var writingMode: OwlAIWritingMode = .chat
-  @State private var polishViewModel: OwlAIPolishViewModel?
-  @State private var replyViewModel: OwlQuickReplyViewModel?
-  @State private var question: String = ""
-  @State private var task: OwlAIComposerTask?
-  @State private var state: OwlAIConversationState = .idle
-  /// 已完成的历史轮镜像（issue #137）。轮次只在 state 变化时增减，故与 state 同步刷新即可。
-  @State private var turns: [OwlConversationTurn] = []
-  @State private var didApplyInitialQuestion = false
-  @FocusState private var inputFocused: Bool
-  @Environment(\.colorScheme) private var colorScheme
-
-  /// The active skin's resolved palette (荔园红 by default), light/dark-aware — the whole window is
-  /// themed through it, not ad-hoc colors.
-  private var palette: OwlCandidatePalette {
-    OwlCandidatePanelSettings.live.currentSkin().theme.palette(for: colorScheme)
-  }
-
-  var body: some View {
-    ZStack(alignment: .top) {
-      palette.card.ignoresSafeArea()
-      VStack(alignment: .leading, spacing: 12) {
-        header
-        contextQuote
-        skillChips
-        switch writingMode {
-        case .polish:
-          if let pvm = polishViewModel {
-            OwlAIPolishCardsView(
-              viewModel: pvm,
-              palette: palette,
-              inputFocused: inputFocused,
-              onChoose: { chosen in
-                onWriteback?(chosen)
-              }
-            )
-          }
-        case .quickReply:
-          if let rvm = replyViewModel {
-            OwlQuickReplyView(
-              viewModel: rvm,
-              palette: palette,
-              inputFocused: inputFocused,
-              onChoose: { chosen in
-                onWriteback?(chosen)
-              }
-            )
-          }
-        case .chat:
-          conversationFlow
-          if composerVisible {
-            composer
-          }
-        }
-        controlRow
-      }
-      // top inset clears the transparent titlebar's traffic lights.
-      .padding(.top, 28)
-      .padding(.horizontal, 22)
-      .padding(.bottom, 16)
-    }
-    .frame(minWidth: 420, minHeight: 360)
-    .onAppear {
-      writingMode = initialMode
-      let targetText: String = {
-        if case let .selection(snapshot) = context {
-          return snapshot.text
-        }
-        if case let .typing(_, preedit, _, _, _) = context, !preedit.isEmpty {
-          return preedit
-        }
-        return model.capturedContextSummary
-      }()
-      polishViewModel = OwlAIPolishViewModel(originalText: targetText, context: context)
-      replyViewModel = OwlQuickReplyViewModel(contextText: targetText, invocationContext: context)
-
-      // Mirror the model's state into the view, and seed from the current state.
-      state = model.state
-      turns = model.turns
-      model.onStateChange = { newState in
-        DispatchQueue.main.async {
-          state = newState
-          turns = model.turns
-        }
-      }
-      applyInitialQuestionIfNeeded()
-      // 划词召唤的核心动线是「选中 → 出框 → 直接打指令」，焦点必须已经落在输入框里；
-      // 异步一拍等窗口成 key 后再落焦（同步设在 makeKeyAndOrderFront 之前会被吞掉）。
-      DispatchQueue.main.async { inputFocused = true }
-    }
-  }
-
-  // MARK: - Header (kicker + serif title + route seal + accent rule)
-
-  private var header: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(NSLocalizedString("法墨", comment: "AI window kicker"))
-            .font(.system(size: 10, weight: .bold))
-            .tracking(3)
-            .foregroundColor(palette.ink3)
-          Text(NSLocalizedString("AI 对话", comment: "AI window title"))
-            .font(Font.owlSerif(size: 20, weight: .bold))
-            .foregroundColor(palette.accent)
-        }
-        Spacer()
-        modeSwitcherBar
-        routeSeal
-      }
-      RoundedRectangle(cornerRadius: 1)
-        .fill(palette.accent)
-        .frame(width: 40, height: 2)
-    }
-  }
-
-  private var modeSwitcherBar: some View {
-    HStack(spacing: 4) {
-      ForEach(OwlAIWritingMode.allCases) { mode in
-        let isSelected = (mode == writingMode)
-        Button {
-          writingMode = mode
-        } label: {
-          HStack(spacing: 3) {
-            Image(systemName: mode.iconName)
-              .font(.system(size: 9.5, weight: isSelected ? .bold : .medium))
-            Text(mode.rawValue)
-              .font(.system(size: 10.5, weight: isSelected ? .semibold : .regular))
-          }
-          .padding(.horizontal, 6)
-          .padding(.vertical, 3)
-          .background(isSelected ? palette.accent.opacity(0.18) : palette.card2.opacity(0.6))
-          .overlay(
-            RoundedRectangle(cornerRadius: 5)
-              .stroke(isSelected ? palette.accent : palette.ink3.opacity(0.2), lineWidth: 1)
-          )
-          .foregroundColor(isSelected ? palette.accent : palette.ink)
-          .cornerRadius(5)
-        }
-        .buttonStyle(.owlPlain)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityValue(isSelected ? "selected" : "unselected")
-        .accessibilityIdentifier(OwlAccessibilityID.AIWindow.modeTab(mode.accessibilityKey))
-      }
-    }
-  }
-
-  /// Editorial route chip — a bordered "seal" rather than a filled badge. Once an answer has been
-  /// routed through 联网搜索 it names the 联网模型 that answered (「联网 · 通义千问」), so the user can
-  /// tell a live-searched answer from a training-cutoff one.
-  private var routeSeal: some View {
-    let (label, color): (String, Color)
-    if let attribution = model.searchAttribution {
-      label = String(
-        format: NSLocalizedString("联网 · %@", comment: "web-search route badge with provider name"),
-        attribution)
-      color = palette.accent
-    } else {
-      switch model.currentReadiness() {
-      case .ready:
-        label = NSLocalizedString("云端", comment: "cloud route badge")
-        color = palette.accent
-      case .missingKey:
-        label = NSLocalizedString("缺少密钥", comment: "missing key badge")
-        color = .orange
-      case .unconfigured:
-        label = NSLocalizedString("未配置", comment: "unconfigured badge")
-        color = palette.ink3
-      }
-    }
-    return Text(label)
-      .font(.system(size: 10, weight: .semibold))
-      .padding(.horizontal, 9)
-      .padding(.vertical, 3)
-      .foregroundColor(color)
-      .overlay(Capsule().stroke(color.opacity(0.5), lineWidth: 1))
-      .accessibilityValue(label)
-      .accessibilityIdentifier(OwlAccessibilityID.AIWindow.routeSeal)
-  }
-
-  // MARK: - Captured context (pull-quote)
-
-  @ViewBuilder private var contextQuote: some View {
-    if !model.capturedContextSummary.isEmpty {
-      HStack(alignment: .top, spacing: 10) {
-        RoundedRectangle(cornerRadius: 1)
-          .fill(palette.accent)
-          .frame(width: 3)
-        Text(model.capturedContextSummary)
-          .font(Font.owlSerif(size: 11))
-          .italic()
-          .foregroundColor(palette.ink2)
-          .lineLimit(2)
-          .truncationMode(.middle)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-    }
-  }
-
-  // MARK: - Toolbox skill chips (2026-07-26 重设计：技能入口从选区旁小菜单搬进本窗)
-
-  /// 技能按钮行：按 enabledActions 顺序平铺，自适应换行。点击派回协调器（翻译/辅助检索原地
-  /// 刷新本窗；核验与替换类技能先关窗再执行）。
-  @ViewBuilder private var skillChips: some View {
-    if let toolbox, !toolbox.actions.isEmpty {
-      LazyVGrid(
-        columns: [GridItem(.adaptive(minimum: 96), spacing: 6, alignment: .leading)],
-        alignment: .leading,
-        spacing: 6
-      ) {
-        ForEach(toolbox.actions, id: \.rawValue) { action in
-          skillChip(action) { toolbox.onSkill(action) }
-        }
-      }
-    }
-  }
-
-  private func skillChip(_ action: OwlSelectionMenuAction, onTap: @escaping () -> Void) -> some View {
-    Button(action: onTap) {
-      HStack(spacing: 5) {
-        Image(systemName: action.symbol)
-          .font(.system(size: 10.5, weight: .semibold))
-          .foregroundColor(palette.accent)
-        Text(action.title)
-          .font(.system(size: 12, weight: .medium))
-          .foregroundColor(palette.ink)
-          .lineLimit(1)
-      }
-      .padding(.horizontal, 10)
-      .padding(.vertical, 5)
-      .background(Capsule().fill(palette.card2.opacity(0.7)))
-      .overlay(Capsule().stroke(palette.ink3.opacity(0.35), lineWidth: 1))
-      .contentShape(Capsule())
-    }
-    .buttonStyle(.owlPlain)
-    .accessibilityLabel(action.title)
-    .accessibilityIdentifier(OwlAccessibilityID.AIWindow.skillChip(action.rawValue))
-  }
-
-  // MARK: - Conversation flow (question bubbles ↔ typeset serif answers)
-
-  private var conversationFlow: some View {
-    ScrollViewReader { proxy in
-      ScrollView {
-        VStack(alignment: .leading, spacing: 10) {
-          ForEach(Array(turns.enumerated()), id: \.offset) { _, turn in
-            questionBubble(turn.displayText)
-            answerBlock(turn.answer)
-          }
-          switch state {
-          case .idle:
-            // 已经聊过就别再劝人开口——空白提示只在真正空白时出现。带选区时教「下指令」用法。
-            if turns.isEmpty {
-              placeholder(hasSelection
-                ? NSLocalizedString("对选中文本下指令：改写、排版、翻译、拟回复…也可以直接提问。", comment: "idle placeholder with selection")
-                : NSLocalizedString("问点什么？答案会带上你此刻的上下文。", comment: "idle placeholder"))
-            }
-          case let .streaming(partial):
-            questionBubble(model.lastDisplayQuestion ?? model.lastQuestion)
-            answerBlock(partial.isEmpty ? NSLocalizedString("正在生成…", comment: "streaming") : partial)
-          case .done:
-            // 完成的这一轮已经在上面的历史里了，再渲染一次就是重影。
-            EmptyView()
-          case let .failed(message):
-            placeholder(message, isError: true)
-          case .unconfigured:
-            placeholder(NSLocalizedString("尚未配置 AI 供应商，请在设置中添加。", comment: "unconfigured body"), isError: true)
-          }
-          Color.clear.frame(height: 1).id("owl-ai-bottom")
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 4)
-      }
-      .frame(maxHeight: .infinity)
-      .onChange(of: state) {
-        proxy.scrollTo("owl-ai-bottom", anchor: .bottom)
-      }
-    }
-  }
-
-  /// 用户的提问：右对齐小气泡（card2 底 + 细描边），和左侧的衬线答案在形态上一眼可分。
-  @ViewBuilder private func questionBubble(_ text: String) -> some View {
-    if !text.isEmpty {
-      HStack {
-        Spacer(minLength: 48)
-        Text(text)
-          .font(.system(size: 12.5))
-          .foregroundColor(palette.ink)
-          .textSelection(.enabled)
-          .padding(.horizontal, 11)
-          .padding(.vertical, 7)
-          .background(RoundedRectangle(cornerRadius: 10).fill(palette.card2))
-          .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.ink3.opacity(0.2), lineWidth: 1))
-      }
-      .frame(maxWidth: .infinity, alignment: .trailing)
-    }
-  }
-
-  /// 答案正文：衬线排版 + 主题色引线，与提问气泡、composer 卡都区隔开。
-  private func answerBlock(_ text: String) -> some View {
-    HStack(alignment: .top, spacing: 10) {
-      RoundedRectangle(cornerRadius: 1)
-        .fill(palette.accent.opacity(0.55))
-        .frame(width: 2)
-      Text(text)
-        .font(Font.owlSerif(size: 14, weight: .regular))
-        .lineSpacing(6)
-        .foregroundColor(palette.ink)
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-  }
-
-  private func placeholder(_ text: String, isError: Bool = false) -> some View {
-    Text(text)
-      .font(Font.owlSerif(size: 13, weight: .regular))
-      .foregroundColor(isError ? .red : palette.ink3)
-      .frame(maxWidth: .infinity, alignment: .leading)
-  }
-
-  // MARK: - Composer (bordered card: optional task chip + growing multi-line field + send row)
-
-  private var composer: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      if let task {
-        taskHeader(task)
-      }
-      TextField(
-        task?.placeholder
-          ?? (hasSelection
-            ? NSLocalizedString("对选中文本下指令，或提问…", comment: "question field placeholder with selection")
-            : NSLocalizedString("向 AI 提问…", comment: "question field placeholder")),
-        text: $question,
-        axis: .vertical
-      )
-      .textFieldStyle(.plain)
-      .lineLimit(1...6)
-      .font(Font.owlSerif(size: 14))
-      .foregroundColor(palette.ink)
-      .focused($inputFocused)
-      .onSubmit(submit)
-      .accessibilityIdentifier(OwlAccessibilityID.AIWindow.composerInput)
-      HStack {
-        Text(NSLocalizedString("⌥⏎ 换行", comment: "newline hint"))
-          .font(.system(size: 10))
-          .foregroundColor(palette.ink3.opacity(0.8))
-        Spacer()
-        Button(action: submit) {
-          HStack(spacing: 4) {
-            Text(NSLocalizedString("送出", comment: "send button"))
-            Image(systemName: "return")
-          }
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundColor(canSend ? palette.accent : palette.ink3.opacity(0.6))
-        }
-        .buttonStyle(.owlPlain)
-        .disabled(!canSend)
-        .accessibilityIdentifier(OwlAccessibilityID.AIWindow.composerSend)
-      }
-    }
-    .padding(10)
-    .background(RoundedRectangle(cornerRadius: 10).fill(palette.card2.opacity(0.6)))
-    .overlay(
-      RoundedRectangle(cornerRadius: 10)
-        .stroke(
-          inputFocused ? palette.accent.opacity(0.9) : palette.ink3.opacity(0.35),
-          lineWidth: inputFocused ? 1.5 : 1)
-    )
-  }
-
-  /// 任务签：标题 + 逐条澄清问题 + 摘除钮。摘掉即退回普通提问（脚手架随之丢弃）。
-  private func taskHeader(_ task: OwlAIComposerTask) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      HStack(spacing: 6) {
-        Text(task.label)
-          .font(.system(size: 11, weight: .semibold))
-          .foregroundColor(palette.accent)
-        Spacer()
-        Button {
-          self.task = nil
-        } label: {
-          Image(systemName: "xmark")
-            .font(.system(size: 9, weight: .semibold))
-            .foregroundColor(palette.ink3)
-        }
-        .buttonStyle(.owlPlain)
-        .accessibilityLabel(NSLocalizedString("移除任务", comment: "remove composer task"))
-        .accessibilityIdentifier(OwlAccessibilityID.AIWindow.composerRemoveTask)
-      }
-      ForEach(task.clarifications, id: \.self) { clarification in
-        Text("· \(clarification)")
-          .font(.system(size: 11))
-          .foregroundColor(palette.ink2)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-      Rectangle()
-        .fill(palette.ink3.opacity(0.2))
-        .frame(height: 1)
-        .padding(.top, 2)
-    }
-  }
-
-  private var primaryActionSymbol: String {
+  init(model: OwlAIConversationModel, context: OwlAIInvocationContext, initialMode: OwlAIWritingMode,
+       initialQuestion: String, initialDisplayQuestion: String?, autoSubmit: Bool,
+       initialTask: OwlAIComposerTask?, toolbox: OwlAIToolboxContext?, onWriteback: ((String) -> Void)?,
+       onCopy: @escaping (String) -> Void, onClose: @escaping () -> Void) {
+    self.model = model
+    self.context = context
+    self.toolbox = toolbox
+    self.onWriteback = onWriteback
+    self.onCopy = onCopy
+    self.onClose = onClose
+    task = initialTask
+    mode = initialMode
+    let text: String
     switch context {
-    case .typing:
-      return "arrow.up.forward.app"
-    case let .selection(snapshot) where snapshot.replacementTarget != nil:
-      return "arrow.triangle.2.circlepath"
-    default:
-      return "doc.on.doc"
+    case .selection(let snapshot): text = snapshot.text
+    case let .typing(_, preedit, _, _, _) where !preedit.isEmpty: text = preedit
+    default: text = model.capturedContextSummary
     }
+    polish = OwlAIPolishViewModel(originalText: text, context: context)
+    reply = OwlQuickReplyViewModel(contextText: text, invocationContext: context)
+    super.init(frame: .zero)
+    measure(460, 420)
+    addSubview(header)
+    addSubview(controls)
+    addSubview(composer)
+    flow.isEditable = false
+    flow.isSelectable = true
+    flow.isVerticallyResizable = true
+    flow.autoresizingMask = [.width]
+    flow.textContainer?.widthTracksTextView = true
+    flow.drawsBackground = false
+    transcript = scroll(flow, NSRect(x: 16, y: 100, width: 428, height: 130))
+    question.font = .owlSerif(size: 14)
+    question.isBordered = false
+    question.drawsBackground = false
+    question.lineBreakMode = .byWordWrapping
+    question.maximumNumberOfLines = 6
+    question.delegate = self
+    question.setAccessibilityIdentifier(OwlAccessibilityID.AIWindow.composerInput)
+    let initial = initialQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !autoSubmit { question.stringValue = initial }
+    model.onStateChange = { [weak self] _ in self?.updateConversation() }
+    selectMode(initialMode)
+    if autoSubmit && !initial.isEmpty { model.submit(question: initial, displayQuestion: initialDisplayQuestion) }
   }
 
-  private var controlRow: some View {
-    HStack(spacing: 12) {
-      if writingMode == .chat {
-        if let onWriteback {
-          let primaryTitle = context.primaryActionTitle
-          Button(action: {
-            if let answer = currentAnswer {
-              onWriteback(answer)
-            }
-          }) {
-            HStack(spacing: 4) {
-              Image(systemName: primaryActionSymbol)
-                .font(.system(size: 11, weight: .semibold))
-              Text(primaryTitle)
-                .font(.system(size: 12, weight: .semibold))
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(currentAnswer != nil ? palette.accent : palette.ink3.opacity(0.15))
-            .foregroundColor(currentAnswer != nil ? palette.onAccent : palette.ink3.opacity(0.5))
-            .cornerRadius(5)
-          }
-          .buttonStyle(.owlPlain)
-          .disabled(currentAnswer == nil)
-          .accessibilityIdentifier(OwlAccessibilityID.AIWindow.writeback)
-          .keyboardShortcut(.defaultAction)
-          .background(
-            Button("") {
-              if let answer = currentAnswer {
-                onWriteback(answer)
-              }
-            }
-            .keyboardShortcut(.return, modifiers: [.command])
-            .opacity(0)
-          )
-        }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
 
-        quietButton(
-          NSLocalizedString("复制", comment: "copy button"),
-          enabled: currentAnswer != nil,
-          accessibilityID: OwlAccessibilityID.AIWindow.copy
-        ) {
-          if let answer = currentAnswer { onCopy(answer) }
-        }
-        // 「复制粘贴回去」的一键动线：复制结果 + 关窗（关窗自动把焦点还给原 App），回去 ⌘V 即贴。
-        quietButton(
-          NSLocalizedString("复制并关闭", comment: "copy and close button"),
-          enabled: currentAnswer != nil,
-          accessibilityID: OwlAccessibilityID.AIWindow.copyAndClose
-        ) {
-          guard let answer = currentAnswer else { return }
-          onCopy(answer)
-          onClose()
-        }
-        quietButton(
-          NSLocalizedString("重新生成", comment: "regenerate button"),
-          enabled: !model.lastQuestion.isEmpty && !isStreaming,
-          accessibilityID: OwlAccessibilityID.AIWindow.regenerate
-        ) {
-          model.regenerate()
-        }
-        quietButton(
-          NSLocalizedString("停止", comment: "stop button"),
-          enabled: isStreaming,
-          accessibilityID: OwlAccessibilityID.AIWindow.stop
-        ) {
-          model.stop()
-        }
-        quietButton(
-          NSLocalizedString("新对话", comment: "new conversation button"),
-          enabled: !turns.isEmpty && !isStreaming,
-          accessibilityID: OwlAccessibilityID.AIWindow.newConversation
-        ) {
-          model.newConversation()
-          state = model.state
-          turns = model.turns
-          question = ""
-        }
-      }
-      Spacer()
-      quietButton(
-        NSLocalizedString("取消 (Esc)", comment: "cancel button"),
-        enabled: true,
-        accessibilityID: OwlAccessibilityID.AIWindow.close,
-        action: onClose
-      )
-        .keyboardShortcut(.cancelAction)
-    }
-  }
-
-  /// Quiet text button (editorial): no bordered chrome, just ink2 text that dims when disabled.
-  private func quietButton(_ title: String, enabled: Bool, accessibilityID: String, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Text(title).font(.system(size: 12, weight: .medium))
-    }
-    .buttonStyle(.owlPlain)
-    .foregroundColor(enabled ? palette.ink2 : palette.ink3.opacity(0.5))
-    .disabled(!enabled)
-    .accessibilityIdentifier(accessibilityID)
-  }
-
-  // MARK: - Helpers
-
-  /// 窗口是否由划词入口带着明确选区打开（决定占位文案教不教「下指令」用法）。
-  private var hasSelection: Bool {
-    !model.capturedContextSummary.isEmpty
-  }
-
-  /// 输入框可见性：任意提问技能被关（toolbox.askEnabled == false）时藏起输入框，窗口只当技能
-  /// 面板用；带任务卡（提示词优化澄清）时属于技能自己的补答流，照常显示。
-  private var composerVisible: Bool {
-    task != nil || toolbox?.askEnabled != false
-  }
-
+  private var composerVisible: Bool { mode == .chat && (task != nil || toolbox?.askEnabled != false) }
   private var isStreaming: Bool {
-    if case .streaming = state { return true }
+    if case .streaming = model.state { return true }
     return false
   }
-
-  private var canSend: Bool {
-    OwlAIContextAssembler.submission(question).accepted && !isStreaming
-  }
-
-  /// The answer currently available to copy (a finished answer, or a non-empty partial mid-stream).
-  private var currentAnswer: String? {
-    switch state {
-    case let .done(answer): return answer.isEmpty ? nil : answer
-    case let .streaming(partial): return partial.isEmpty ? nil : partial
+  private var answer: String? {
+    switch model.state {
+    case let .done(text), let .streaming(text): return text.isEmpty ? nil : text
     default: return nil
     }
   }
 
-  private func applyInitialQuestionIfNeeded() {
-    guard !didApplyInitialQuestion else { return }
-    didApplyInitialQuestion = true
-    task = initialTask
-    let initial = initialQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !initial.isEmpty else { return }
-    if autoSubmit {
-      // autoSubmit 技能的完整指令不进输入框（也不该在送出后留在框里）；气泡用短署名。
-      model.submit(question: initial, displayQuestion: initialDisplayQuestion)
-    } else {
-      question = initial
+  private func selectMode(_ mode: OwlAIWritingMode) {
+    self.mode = mode
+    cards?.removeFromSuperview()
+    switch mode {
+    case .chat: cards = nil
+    case .polish: cards = OwlAIPolishCardsView(model: polish, onChoose: onWriteback)
+    case .quickReply: cards = OwlQuickReplyView(model: reply, onChoose: onWriteback)
     }
+    if let cards { addSubview(cards) }
+    refreshColors()
+    focusInput()
+  }
+
+  func focusInput() {
+    if composerVisible { window?.makeFirstResponder(question) } else { window?.makeFirstResponder(nil) }
+  }
+
+  func handle(_ event: NSEvent) -> Bool {
+    guard event.type == .keyDown, (question.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return false }
+    let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+    if event.keyCode == 53 { onClose(); return true }
+    if let cards, modifiers.isEmpty || modifiers == .command, let number = Int(event.charactersIgnoringModifiers ?? "") {
+      return cards.choose(number)
+    }
+    if mode == .chat, [36, 76].contains(event.keyCode), modifiers == .command || (modifiers.isEmpty && question.currentEditor() == nil),
+       let answer, let onWriteback {
+      onWriteback(answer)
+      return true
+    }
+    return false
+  }
+
+  override func layout() {
+    super.layout()
+    if lastLayoutSize != bounds.size { refreshColors() }
+  }
+
+  override func refreshColors() {
+    guard transcript != nil, bounds.width > 0 else { return }
+    lastLayoutSize = bounds.size
+    let colors = palette
+    decorate(colors.card)
+    let width = bounds.width - 32
+    let top = buildHeader(width, colors)
+    let bottom = bounds.height - (mode == .chat ? 72 : 42)
+    place(controls, 16, bottom, width, bounds.height - bottom)
+    transcript.isHidden = mode != .chat
+    composer.isHidden = !composerVisible
+    if let cards {
+      place(cards, 16, top, width, bottom - top - 6)
+    } else {
+      let height = composerVisible ? buildComposer(width, colors) : 0
+      place(composer, 16, bottom - height - 6, width, height)
+      place(transcript, 16, top, width, bottom - top - height - 12)
+      flow.frame.size.width = width
+    }
+    updateConversation()
+  }
+
+  private func buildHeader(_ width: CGFloat, _ colors: OwlNativePalette) -> CGFloat {
+    header.clearContent()
+    var top: CGFloat = 48
+    header.label("法 墨", NSRect(x: 0, y: 0, width: 80, height: 14), font: .systemFont(ofSize: 10, weight: .bold), color: colors.ink3)
+    header.label("AI 对话", NSRect(x: 0, y: 15, width: 83, height: 28), font: .owlSerif(size: 19, weight: .bold), color: colors.accent)
+    let cell = min(100, (width - 80) / 3)
+    for (index, option) in OwlAIWritingMode.allCases.enumerated() {
+      let selected = mode == option
+      let rect = NSRect(x: width - cell * CGFloat(3 - index), y: 15, width: cell - 4, height: 26)
+      let tab = header.button(option.rawValue, rect, id: OwlAccessibilityID.AIWindow.modeTab(option.accessibilityKey), value: selected ? "selected" : "unselected") { [weak self] in
+        self?.selectMode(option)
+      }
+      tab.style(colors, primary: selected)
+      tab.font = .systemFont(ofSize: 11)
+      tab.symbol(option.iconName)
+    }
+    route = header.label("", NSRect(x: 90, y: -2, width: width - 94, height: 15), font: .systemFont(ofSize: 10), id: OwlAccessibilityID.AIWindow.routeSeal)
+    route?.alignment = .right
+    if !model.capturedContextSummary.isEmpty {
+      let quote = header.label(model.capturedContextSummary, NSRect(x: 8, y: top, width: width - 8, height: 30),
+                               font: .owlSerif(size: 11), color: colors.ink2)
+      quote.maximumNumberOfLines = 2
+      quote.lineBreakMode = .byTruncatingMiddle
+      let stripe = NSView()
+      stripe.decorate(colors.accent)
+      header.place(stripe, 0, top, 3, 27)
+      top += 36
+    }
+    if let toolbox, !toolbox.actions.isEmpty {
+      let chips = OwlPanelView()
+      let columns = max(1, Int(width / 98))
+      let cell = floor((width - 10) / CGFloat(columns))
+      for (index, skill) in toolbox.actions.enumerated() {
+        let rect = NSRect(x: CGFloat(index % columns) * cell, y: CGFloat(index / columns * 30), width: cell - 5, height: 25)
+        let control = chips.button(skill.title, rect, id: OwlAccessibilityID.AIWindow.skillChip(skill.rawValue), help: skill.title) { toolbox.onSkill(skill) }
+        control.symbol(skill.symbol)
+        control.style(colors)
+      }
+      let rows = (toolbox.actions.count + columns - 1) / columns
+      chips.measure(width - 10, CGFloat(rows * 30))
+      let height = min(chips.fittingSize.height, bounds.height < 440 ? 30 : 60)
+      header.scroll(chips, NSRect(x: 0, y: top, width: width, height: height))
+      top += height + 3
+    }
+    place(header, 16, 27, width, top)
+    return top + 27
+  }
+
+  private func buildComposer(_ width: CGFloat, _ colors: OwlNativePalette) -> CGFloat {
+    composer.subviews.filter { $0 !== question }.forEach { $0.removeFromSuperview() }
+    composer.decorate(colors.card2, radius: 9, border: colors.accent.withAlphaComponent(0.4))
+    var top: CGFloat = 8
+    if let task {
+      composer.label(task.label, NSRect(x: 8, y: top, width: width - 46, height: 18), color: colors.accent)
+      composer.button("", NSRect(x: width - 32, y: 4, width: 26, height: 22), id: OwlAccessibilityID.AIWindow.composerRemoveTask, help: "移除任务") { [weak self] in
+        self?.task = nil
+        self?.refreshColors()
+      }.symbol("xmark")
+      top += 20
+      if !task.clarifications.isEmpty {
+        let height = min(52, CGFloat(task.clarifications.count * 18))
+        let lines = task.clarifications.map { "· " + $0 }.joined(separator: "\n")
+        composer.textPreview(lines, NSRect(x: 6, y: top, width: width - 12, height: height), font: .systemFont(ofSize: 11)).textColor = colors.ink2
+        top += height + 3
+      }
+    }
+    question.placeholderString = task?.placeholder ?? (model.capturedContextSummary.isEmpty ? "向 AI 提问…" : "对选中文本下指令，或提问…")
+    question.textColor = colors.ink
+    let height = min(104, max(26, ceil(question.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width - 20, height: 110)).height ?? 26)))
+    composer.place(question, 10, top, width - 20, height)
+    top += height
+    composer.label("⌥⏎ 换行", NSRect(x: 8, y: top + 4, width: 96, height: 16), font: .systemFont(ofSize: 10), color: colors.ink3)
+    send = composer.button("送出 ↩", NSRect(x: width - 76, y: top - 2, width: 68, height: 24), id: OwlAccessibilityID.AIWindow.composerSend) { [weak self] in self?.submit() }
+    send?.contentTintColor = colors.accent
+    return top + 28
+  }
+
+  func controlTextDidChange(_ obj: Notification) {
+    let height = question.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: question.frame.width, height: 110)).height ?? 26
+    if min(104, max(26, ceil(height))) != question.frame.height { refreshColors() }
+    updateSend()
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+    if commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:))
+      || (commandSelector == #selector(NSResponder.insertNewline(_:)) && NSApp.currentEvent?.modifierFlags.contains(.option) == true) {
+      textView.insertNewlineIgnoringFieldEditor(nil)
+      return true
+    }
+    guard commandSelector == #selector(NSResponder.insertNewline(_:)) else { return false }
+    submit()
+    return true
+  }
+
+  private func updateSend() {
+    send?.isEnabled = !isStreaming && OwlAIContextAssembler.submission(question.stringValue).accepted
   }
 
   private func submit() {
-    let submission = OwlAIContextAssembler.submission(question, scaffold: task?.scaffold, label: task?.label)
+    guard !isStreaming else { return }
+    let submission = OwlAIContextAssembler.submission(question.stringValue, scaffold: task?.scaffold, label: task?.label)
     guard submission.accepted else { return }
-    model.submit(question: submission.question, displayQuestion: submission.displayQuestion)
+    question.stringValue = ""
     task = nil
-    question = ""
+    model.submit(question: submission.question, displayQuestion: submission.displayQuestion)
+    refreshColors()
+  }
+
+  private func updateConversation() {
+    let colors = palette
+    if let attribution = model.searchAttribution {
+      route?.stringValue = "联网 · \(attribution)"
+      route?.textColor = colors.accent
+    } else {
+      switch model.currentReadiness() {
+      case .ready: route?.stringValue = "云端"; route?.textColor = colors.accent
+      case .missingKey: route?.stringValue = "缺少密钥"; route?.textColor = .systemOrange
+      case .unconfigured: route?.stringValue = "未配置"; route?.textColor = colors.ink3
+      }
+    }
+    updateControls(colors)
+    guard mode == .chat else { return }
+    updateSend()
+    updateTranscript(colors)
+  }
+
+  private func updateTranscript(_ colors: OwlNativePalette) {
+    let text = NSMutableAttributedString()
+    func append(_ line: String, question: Bool = false, color: NSColor? = nil) {
+      guard !line.isEmpty else { return }
+      let style = NSMutableParagraphStyle()
+      style.alignment = question ? .right : .left
+      style.lineSpacing = 4
+      style.paragraphSpacing = 10
+      let font = question ? NSFont.systemFont(ofSize: 12.5) : NSFont.owlSerif(size: 14, weight: .regular)
+      text.append(NSAttributedString(string: line + "\n", attributes: [
+        .font: font, .foregroundColor: color ?? colors.ink, .paragraphStyle: style,
+        .backgroundColor: question ? colors.card2 : NSColor.clear
+      ]))
+    }
+    for turn in model.turns {
+      append(turn.displayText, question: true)
+      append(turn.answer)
+    }
+    switch model.state {
+    case .idle where model.turns.isEmpty:
+      append(model.capturedContextSummary.isEmpty ? "问点什么？答案会带上你此刻的上下文。" : "对选中文本下指令：改写、排版、翻译、拟回复…也可以直接提问。", color: colors.ink3)
+    case .streaming(let partial):
+      append(model.lastDisplayQuestion ?? model.lastQuestion, question: true)
+      append(partial.isEmpty ? "正在生成…" : partial)
+    case .failed(let message): append(message, color: .systemRed)
+    case .unconfigured: append("尚未配置 AI 供应商，请在设置中添加。", color: .systemRed)
+    case .done(let answer) where model.turns.isEmpty: append(answer)
+    default: break
+    }
+    flow.textStorage?.setAttributedString(text)
+    flow.scrollRangeToVisible(NSRange(location: text.length, length: 0))
+  }
+
+  private func updateControls(_ colors: OwlNativePalette) {
+    controls.clearContent()
+    let width = controls.bounds.width
+    var x: CGFloat = 0
+    var y: CGFloat = 0
+    func control(_ title: String, _ id: String, _ enabled: Bool, primary: Bool = false, action: @escaping () -> Void) {
+      let button = controls.button(title, .zero, id: id, action: action)
+      button.isEnabled = enabled
+      if primary { button.style(colors, primary: true) } else { button.contentTintColor = colors.ink2 }
+      let length = ceil(button.intrinsicContentSize.width) + 14
+      if x + length > width - 88 { x = 0; y = 30 }
+      controls.place(button, x, y, length, 26)
+      x += length + 4
+    }
+    if mode == .chat {
+      if let onWriteback {
+        control(context.primaryActionTitle, OwlAccessibilityID.AIWindow.writeback, answer != nil, primary: true) { [weak self] in
+          if let text = self?.answer { onWriteback(text) }
+        }
+      }
+      control("复制", OwlAccessibilityID.AIWindow.copy, answer != nil) { [weak self] in
+        if let text = self?.answer { self?.onCopy(text) }
+      }
+      control("复制并关闭", OwlAccessibilityID.AIWindow.copyAndClose, answer != nil) { [weak self] in
+        guard let self, let text = self.answer else { return }
+        self.onCopy(text)
+        self.onClose()
+      }
+      control("重新生成", OwlAccessibilityID.AIWindow.regenerate, !model.lastQuestion.isEmpty && !isStreaming, action: model.regenerate)
+      control("停止", OwlAccessibilityID.AIWindow.stop, isStreaming, action: model.stop)
+      control("新对话", OwlAccessibilityID.AIWindow.newConversation, !model.turns.isEmpty && !isStreaming) { [weak self] in
+        self?.question.stringValue = ""
+        self?.model.newConversation()
+      }
+    }
+    controls.button("取消 (Esc)", NSRect(x: width - 84, y: y, width: 84, height: 26), id: OwlAccessibilityID.AIWindow.close, action: onClose)
   }
 }

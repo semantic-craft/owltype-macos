@@ -713,7 +713,7 @@ final class OwlCandidateLabelSlotTests: XCTestCase {
   }
 }
 
-/// Measure the actual SwiftUI accessibility frames, not a duplicate width formula.
+/// Measure the actual AppKit accessibility frames, not a duplicate width formula.
 @MainActor
 final class OwlScrollLayoutTests: XCTestCase {
   private func state() -> CandidatePanelState {
@@ -743,12 +743,11 @@ final class OwlScrollLayoutTests: XCTestCase {
     // A fresh test host has no external AX client. Request the same enhanced tree explicitly
     // instead of depending on a prior UI test having enabled accessibility for this build path.
     NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
-    let host = NSHostingView(rootView: OwlCandidatePanelView(state: state, onSelect: { _ in }, onPage: { _ in }))
+    let host = OwlCandidatePanelView(state: state, onSelect: { _ in }, onPage: { _ in })
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 300),
                           styleMask: [.borderless], backing: .buffered, defer: false)
     window.contentView = host
     window.setContentSize(host.fittingSize)
-    // SwiftUI publishes accessibility geometry only after the window is presented.
     window.orderFront(nil)
     defer { window.orderOut(nil) }
     host.layoutSubtreeIfNeeded()
@@ -758,8 +757,9 @@ final class OwlScrollLayoutTests: XCTestCase {
     }
     var frames: [String: NSRect] = [:]
     for node in host.accessibilityChildren() ?? [] {
-      if let element = node as? NSAccessibilityElementProtocol,
-         let identifier = element.accessibilityIdentifier?() {
+      if let view = node as? NSView {
+        frames[view.accessibilityIdentifier()] = view.accessibilityFrame()
+      } else if let element = node as? NSAccessibilityElementProtocol, let identifier = element.accessibilityIdentifier?() {
         frames[identifier] = element.accessibilityFrame()
       }
     }

@@ -11,7 +11,6 @@
 
 import AppKit
 import ApplicationServices
-import SwiftUI
 
 /// 2026-07-26 技能精简：公文排版 / 润色·多版本挑选 / 润色·仿我的范例已删——个性化的加工需求由
 /// 「任意提问」对选区直接下指令兜底；「结构化·加标签」并入「提示词优化」（优化+加标签一次做完）。
@@ -521,7 +520,7 @@ struct OwlSelectionPublishFormatter {
   private func reflow(_ text: String) async throws -> String {
     let messages = [
       OwlDeepSeekMessage(role: "system", content: OwlSelectionSkillPrompts.publishReflowSystemPrompt),
-      OwlDeepSeekMessage(role: "user", content: text),
+      OwlDeepSeekMessage(role: "user", content: text)
     ]
     switch stream(messages) {
     case .failure:
@@ -534,8 +533,8 @@ struct OwlSelectionPublishFormatter {
   }
 
   static func message(for error: Error) -> String {
-    if let e = error as? OwlSelectionPublishFormattingError {
-      switch e {
+    if let failure = error as? OwlSelectionPublishFormattingError {
+      switch failure {
       case .providerUnavailable: return "尚未配置可用 AI 供应商或 API Key。"
       case .emptyResult: return "未生成可替换文本。"
       }

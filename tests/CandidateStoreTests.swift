@@ -235,6 +235,11 @@ final class OwlModernUISmokeTests: XCTestCase {
     return host.fittingSize
   }
 
+  private func fittingSize(of view: NSView) -> NSSize {
+    view.layoutSubtreeIfNeeded()
+    return view.fittingSize
+  }
+
   func testSwiftUISurfacesHaveNonZeroFittingSizes() {
     let panelState = CandidatePanelState()
     panelState.preedit = "ni hao"

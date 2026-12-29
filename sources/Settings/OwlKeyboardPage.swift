@@ -152,7 +152,7 @@ struct OwlKeyboardPage: View {
         HStack(spacing: 10) {
           Image(systemName: "checkmark.circle.fill")
             .font(.system(size: 13))
-            .foregroundStyle(OwlProvenanceColor.verified)
+            .foregroundStyle(Color(nsColor: OwlProvenanceColor.verified))
           Text("随包 SQLite 词库已就绪（v\(OwlRustCompatibleResources.packageVersion) · \(OwlRustCompatibleResources.configurationVersion)）")
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(palette.ink3)
