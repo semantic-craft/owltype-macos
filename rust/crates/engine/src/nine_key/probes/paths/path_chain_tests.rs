@@ -285,16 +285,17 @@ fn complete_split_paths_paired_budget() {
 fn evaluation_prefixes_complete_split_paths_paired_budget() {
     let grid = KeyGrid::NineKey;
     let table = grid.spelling_table();
-    let inputs: Vec<String> = include_str!("../../../../resources/eval/sentences-nine-key-v1.tsv")
-        .lines()
-        .filter(|line| !line.starts_with('#') && !line.is_empty() && !line.starts_with("id\t"))
-        .flat_map(|line| {
-            let digits = grid.encode(line.split('\t').nth(1).unwrap());
-            (1..=digits.len())
-                .map(|end| digits[..end].to_owned())
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let inputs: Vec<String> =
+        include_str!("../../../../../../resources/eval/sentences-nine-key-v1.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.is_empty() && !line.starts_with("id\t"))
+            .flat_map(|line| {
+                let digits = grid.encode(line.split('\t').nth(1).unwrap());
+                (1..=digits.len())
+                    .map(|end| digits[..end].to_owned())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
     assert_eq!(inputs.len(), 1791);
     let elapsed_batch = |split: SplitPaths, prior: &SyllablePrior, repeats: usize| {
         let start = Instant::now();

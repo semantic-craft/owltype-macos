@@ -2,11 +2,6 @@ use super::*;
 use std::hint::black_box;
 use std::time::Instant;
 
-#[cfg(debug_assertions)]
-std::thread_local! {
-    pub(super) static KEY_EVALUATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 // 固定 1e12fd8466 的完整排名正文；共用未改动的键、去重、交错和个人调频函数。
 #[inline(never)]
 fn reference(

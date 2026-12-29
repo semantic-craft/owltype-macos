@@ -4,10 +4,8 @@
 //!
 //! 做法是在严格切分失败之后再切一次，多一种转移：切不开的那一键单独成段，显示这个键上频度最高的声母。能成音节的照常成音节，单键段越少越好。这不是纠错：不出键外的字母，不丢键，候选也不因此改变（整串切不开时候选退到错键之前的前缀是另一件事，见 `typo_prefix`）。三种双拼网格一个音节两位，单独跳过一位会让后面的配对整体错位，不纳入；英文专用模式的读音照旧为空。取舍见 `.agents/notes/implemented/bug-fix/2026-11-12-nine-key-typo-reading-and-prefix-candidates.md`，尾段原来的做法见同目录的 `2026-11-02-nine-key-uncovered-tail-reading.md`。
 
-use super::{
-    fits, marks_agree, KeyGrid, NineKeySession, SpellingTable, SyllablePrior, DIGIT_LIMIT,
-};
-use crate::types::{CandidateSource, WordItem};
+use super::{marks_agree, SpellingTable, SyllablePrior, DIGIT_LIMIT};
+
 use std::cmp::Ordering;
 
 /// 从某个键位到末尾的最好一条切分的第一段，`end` 指向下一段开始的键位。每个键位只留一条，整张表放在栈上。
@@ -182,96 +180,5 @@ impl SpellingTable {
             }
         }
         best.map(|(letter, _)| letter).or_else(|| letters.get(..1))
-    }
-}
-
-impl NineKeySession {
-    /// 读音行。先按首行写（`write_front_reading`）；全拼九键上首行给不出读音时（没有首行、模糊音首行、emoji 和日期时间行、英文词）改写成已按的键的拼写，不让宿主退回去画数字。首行是英文词时是这个词覆盖已按键数的小写字母，与 14 键一致；其余是锁定的拼写接上未锁定数字的容错切分，数字全部锁定时就是锁定的拼写。14／18 键读音为空时宿主画的是组码字母，三种双拼网格不做单键兜底，都保持原样。
-    pub(super) fn write_reading(&self, front: Option<&WordItem>, reading: &mut String) {
-        self.write_front_reading(front, reading);
-        if !reading.is_empty()
-            || !matches!(self.grid, KeyGrid::NineKey)
-            || self.english_only
-            || !self.pinyin
-        {
-            return;
-        }
-        let locked_length = self.locked_length();
-        if locked_length >= self.digits.len() {
-            // 数字全部锁定：没有要切的键，读音就是锁定的拼写。
-            for (index, spelling) in self.locked.iter().enumerate() {
-                if index != 0 {
-                    reading.push('\'');
-                }
-                reading.push_str(spelling);
-            }
-            return;
-        }
-        if front.is_some_and(|front| {
-            front.source == CandidateSource::EnglishDictionary
-                && self.write_english_letters(front.word.as_str(), reading)
-        }) {
-            return;
-        }
-        for spelling in &self.locked {
-            reading.push_str(spelling);
-            reading.push('\'');
-        }
-        if !self.write_lenient_tail(locked_length, reading) {
-            reading.clear();
-        }
-    }
-
-    /// 英文词的前几个字母逐位落在已按的键上时，把它们的小写写进 `reading`。行的 `pinyin` 在九键上是什么形状没有保证，所以取词本身逐位核对；词比已按的键短或有一位对不上时返回 `false`，不动 `reading`。
-    fn write_english_letters(&self, word: &str, reading: &mut String) -> bool {
-        let Some(keypad) = self.grid.keypad() else {
-            return false;
-        };
-        let typed = self.digits.as_bytes();
-        let Some(letters) = word.as_bytes().get(..typed.len()) else {
-            return false;
-        };
-        if !letters
-            .iter()
-            .zip(typed)
-            .all(|(letter, &code)| fits(keypad, letter.to_ascii_lowercase(), code))
-        {
-            return false;
-        }
-        reading.extend(
-            letters
-                .iter()
-                .map(|letter| char::from(letter.to_ascii_lowercase())),
-        );
-        true
-    }
-
-    /// 从第 `start` 位起的数字按容错切分接到 `reading` 后面，用户打的切分照样守住（换算成这一段里的位置，末尾的切分不算）；这一段从第一个未锁定的数字开始时还守住选定的首字母。只对全拼网格有效，双拼网格返回 `false`、不动 `reading`，由调用方原样写键码。
-    pub(super) fn write_lenient_tail(&self, start: usize, reading: &mut String) -> bool {
-        if self.grid.keypad().is_none() {
-            return false;
-        }
-        let Some(tail) = self.digits.get(start..) else {
-            return false;
-        };
-        let mut splits = [0usize; DIGIT_LIMIT];
-        let mut split_count = 0;
-        for &split in &self.splits {
-            if split > start && split < self.digits.len() && split_count < splits.len() {
-                splits[split_count] = split - start;
-                split_count += 1;
-            }
-        }
-        let initial = self
-            .initial
-            .filter(|_| start == self.locked_length())
-            .map(|initial| initial.letter);
-        self.grid.spelling_table().lenient_split(
-            tail,
-            &splits[..split_count],
-            self.prior.as_ref(),
-            initial,
-            reading,
-        )
     }
 }

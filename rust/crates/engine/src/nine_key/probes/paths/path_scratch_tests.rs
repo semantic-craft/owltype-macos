@@ -437,7 +437,7 @@ fn evaluation_prefixes_path_scratch_paired_budget() {
     let grid = KeyGrid::NineKey;
     let table = grid.spelling_table();
     let inputs: Vec<Vec<String>> =
-        include_str!("../../../../resources/eval/sentences-nine-key-v1.tsv")
+        include_str!("../../../../../../resources/eval/sentences-nine-key-v1.tsv")
             .lines()
             .filter(|line| !line.starts_with('#') && !line.is_empty() && !line.starts_with("id\t"))
             .map(|line| {

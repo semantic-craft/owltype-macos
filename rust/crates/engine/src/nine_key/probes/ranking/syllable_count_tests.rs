@@ -495,7 +495,7 @@ mod frozen {
         grid: KeyGrid,
     ) -> RankKey {
         #[cfg(all(test, debug_assertions))]
-        cached_rank_tests::KEY_EVALUATIONS.with(|count| count.set(count.get() + 1));
+        KEY_EVALUATIONS.with(|count| count.set(count.get() + 1));
         let completion = prefer_exact && reading_code_len(grid, canonical) > covered;
         let initials = is_initials_reading(item, covered, canonical);
         (
@@ -664,7 +664,7 @@ mod frozen {
                 if rank == 0 {
                     break;
                 }
-                rank = ranking::ranking_target(
+                rank = crate::user_dictionary::ranking::ranking_target(
                     rank,
                     boost.frequency.mode,
                     boost.frequency.linear_step,

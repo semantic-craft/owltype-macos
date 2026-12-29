@@ -1,7 +1,9 @@
 # runtime
 
 ## Overview
-Preserves and restores the runtime's host-highlighted candidate seat across Shuangpin postfix `/` conversion into SuperJianpin mode. Because the underlying engine is unaware of runtime-side highlighting, reordering, and injected rows, this module records the pre-conversion highlight before `/` dispatch and restores it on backspace undo or `//` escape before committing with `/`.
+`../runtime.rs` owns the engine, context, and cached state. `dispatch.rs` routes actions to shortcut, punctuation, paging, and selection handlers. `refresh.rs` rebuilds candidate state with scoring, online rows, and translations. `view.rs` and `presentation.rs` expose the resulting state to the host. `preferences.rs` applies runtime settings.
+
+`jianpin_slash.rs` preserves and restores the runtime's host-highlighted candidate seat across Shuangpin postfix `/` conversion into SuperJianpin mode. Because the underlying engine is unaware of runtime-side highlighting, reordering, and injected rows, this module records the pre-conversion highlight before `/` dispatch and restores it on backspace undo or `//` escape before committing with `/`.
 
 ## Interface
 - `pub(crate) struct SlashHighlight` storing private pre-conversion `origin`, `seat`, `text`, and `code` fields for slash-to-SuperJianpin highlight preservation [jianpin_slash.rs:SlashHighlight]

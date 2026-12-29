@@ -1,3 +1,5 @@
+use super::*;
+
 const PRECISE_DICTIONARY: &str = "CREATE TABLE tbl_1_g(key TEXT,jp TEXT,value TEXT,weight INTEGER);
      INSERT INTO tbl_1_g VALUES('ge','g','歌',100),('gen','g','根',1000);
      CREATE TABLE tbl_2_g(key TEXT,jp TEXT,value TEXT,weight INTEGER);
