@@ -940,14 +940,16 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
   }
 
   @MainActor
-  private func pumpAXTree(for view: NSView?) {
+  private func pumpAXTree(for view: NSView?, until ready: () -> Bool = { true }) {
     guard let view else { return }
     view.layoutSubtreeIfNeeded()
     let deadline = Date().addingTimeInterval(1)
     while (view.accessibilityChildren() ?? []).isEmpty && Date() < deadline {
       RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     }
-    RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    repeat {
+      RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    } while !ready() && Date() < deadline
   }
 
   private func collectAXByID(from root: Any?) -> [String: AXSnapshot] {
@@ -1286,7 +1288,7 @@ extension OwlAccessibilityRegistryTests {
       pressAXNode(try XCTUnwrap(collectAXByID(from: page)[id]), in: page)
       XCTAssertTrue(OwlHotKeyEventTap.isSuppressed)
       host.ai.aiWritingPanelEnabled = false
-      pumpAXTree(for: page)
+      pumpAXTree(for: page) { recorder.isHidden }
       XCTAssertTrue(recorder.isHidden)
       XCTAssertFalse(OwlHotKeyEventTap.isSuppressed)
     }
@@ -1304,13 +1306,13 @@ extension OwlAccessibilityRegistryTests {
       try XCTSkipIf(pins.words.contains(pin), "The pin fixture already exists")
       XCTAssertTrue(pins.toggle(pin))
       defer { if pins.words.contains(pin) { pins.remove(pin) } }
-      pumpAXTree(for: page)
+      pumpAXTree(for: page) { self.collectAXByID(from: page)[id]?.value == "\(initial + 1)" }
       let count = try XCTUnwrap(collectAXByID(from: page)[id])
       XCTAssertEqual(count.value, "\(initial + 1)")
       XCTAssertEqual((count.object as? NSTextField)?.stringValue, "已置顶 \(initial + 1) 个词")
       try capturePanel(page, name: "shortcuts-pins")
       pins.remove(pin)
-      pumpAXTree(for: page)
+      pumpAXTree(for: page) { self.collectAXByID(from: page)[id]?.value == "\(initial)" }
       XCTAssertEqual(collectAXByID(from: page)[id]?.value, "\(initial)")
       XCTAssertTrue(recorder.isDescendant(of: page))
     }
@@ -1393,11 +1395,11 @@ extension OwlAccessibilityRegistryTests {
       XCTAssertEqual(collectAXByID(from: view)[OwlAccessibilityID.Settings.schemaRow("one")]?.value, "selected")
       XCTAssertEqual(collectAXByID(from: view)[OwlAccessibilityID.Settings.engineFooter]?.value, "msime-rust · v1")
       session.selectedPage = .shortcuts
-      pumpAXTree(for: view)
+      pumpAXTree(for: view) { !self.descendants(OwlHotKeyRecorder.self, in: view).isEmpty }
       host.editPanel(.appearance(.dark))
       host.editPanel(.skin(.wuda))
-      pumpAXTree(for: view)
       let palette = OwlSkin.wuda.theme.dark
+      pumpAXTree(for: view) { view.window?.backgroundColor == palette.card2 }
       XCTAssertEqual(view.window?.appearance?.name, .darkAqua)
       XCTAssertEqual(view.window?.backgroundColor, palette.card2)
       XCTAssertEqual(descendants(OwlHotKeyRecorder.self, in: view).first?.colors, palette)
@@ -1408,12 +1410,12 @@ extension OwlAccessibilityRegistryTests {
       XCTAssertEqual(card.layer?.borderColor, palette.ink.withAlphaComponent(0.07).cgColor)
       try capturePanel(view, name: "live-theme")
       host.editPanel(.appearance(.light))
-      pumpAXTree(for: view)
+      pumpAXTree(for: view) { view.window?.backgroundColor == OwlSkin.wuda.theme.light.card2 }
       XCTAssertEqual(view.window?.backgroundColor, OwlSkin.wuda.theme.light.card2)
       session.selectedPage = .appearance
-      pumpAXTree(for: view)
+      pumpAXTree(for: view) { self.collectAXByID(from: view)[OwlAccessibilityID.Appearance.orientation] != nil }
       host.editPanel(.orientation(.scroll))
-      pumpAXTree(for: view)
+      pumpAXTree(for: view) { self.collectAXByID(from: view)[OwlAccessibilityID.Appearance.scrollRows] != nil }
       XCTAssertNotNil(collectAXByID(from: view)[OwlAccessibilityID.Appearance.scrollRows])
     }
   }
