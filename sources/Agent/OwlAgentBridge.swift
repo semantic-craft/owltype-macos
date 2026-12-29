@@ -282,16 +282,21 @@ final class OwlAgentBridge {
       let count = read(descriptor, &chunk, chunk.count)
       if count < 0, errno == EAGAIN || errno == EINTR { return }
       guard count > 0 else { return close() }
-      buffer.append(contentsOf: chunk[0..<count])
-      while let newline = buffer.firstIndex(of: 0x0A) {
-        let line = buffer[buffer.startIndex..<newline]
-        buffer.removeSubrange(buffer.startIndex...newline)
-        // A complete line can arrive in the same read that crosses the limit; check each one.
-        guard line.count <= Wire.maxLineBytes else { return refuseLongLine() }
-        receive(Data(line))
+
+      // The buffered prefix has no newline. Rescanning it on every short read can exhaust the hello timeout.
+      var remaining = chunk[..<count]
+      while !remaining.isEmpty {
+        let end = remaining.firstIndex(of: 0x0A) ?? remaining.endIndex
+        let fragment = remaining[..<end]
+        guard buffer.count + fragment.count <= Wire.maxLineBytes else { return refuseLongLine() }
+        buffer.append(contentsOf: fragment)
+        guard end < remaining.endIndex else { return }
+
+        receive(buffer)
         if isClosed { return }
+        buffer.removeAll()
+        remaining = remaining[(end + 1)...]
       }
-      if buffer.count > Wire.maxLineBytes { refuseLongLine() }
     }
 
     private func refuseLongLine() {

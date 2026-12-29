@@ -58,9 +58,18 @@ private final class TestClient {
 
   deinit { close(descriptor) }
 
-  func send(_ line: String) {
-    let data = Array((line + "\n").utf8)
-    _ = data.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
+  func send(_ line: String, terminated: Bool = true) {
+    let data = Array((terminated ? line + "\n" : line).utf8)
+    data.withUnsafeBytes { bytes in
+      var offset = 0
+      while offset < bytes.count {
+        let written = write(descriptor, bytes.baseAddress! + offset, bytes.count - offset)
+        if written < 0, errno == EINTR { continue }
+        // A refused peer can be disconnected before it finishes writing.
+        guard written > 0 else { return }
+        offset += written
+      }
+    }
   }
 
   /// The next line, or nil when the server closed the connection or nothing came in time.
@@ -160,6 +169,25 @@ final class OwlAgentBridgeTests: XCTestCase {
     XCTAssertEqual(invalid?["error"]?["data"]?["field"], .string("requestId"))
   }
 
+  func testHelloAtLineLimitAndFollowingRequestAreFramedSeparately() throws {
+    try bridge.start()
+    let client = try XCTUnwrap(TestClient(socketPath))
+    let hello = #"{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocolVersion":1,"helper":{"name":"owltype-mcp","version":"0"}}}"#
+    let padding = String(repeating: " ", count: OwlAgentBridgeProtocol.maxLineBytes - hello.utf8.count)
+    client.send(hello + padding + "\n" + #"{"jsonrpc":"2.0","id":2,"method":"owltype_status"}"#)
+    XCTAssertEqual(client.receive()?["result"]?["protocolVersion"], .number(1))
+    XCTAssertEqual(client.receive()?["result"]?["ok"], .bool(true))
+  }
+
+  func testOverlongLineIsRefusedWithoutWaitingForANewline() throws {
+    try bridge.start()
+    let client = try XCTUnwrap(TestClient(socketPath))
+    client.send(String(repeating: "x", count: OwlAgentBridgeProtocol.maxLineBytes + 1), terminated: false)
+    XCTAssertEqual(client.receive()?["error"]?["code"], .number(-32600))
+    XCTAssertNil(client.receive(), "the connection is closed")
+    XCTAssertTrue(service.calls.isEmpty)
+  }
+
   func testOverlongLineIsRefusedEvenWhenItsNewlineArrivesInTheSameRead() throws {
     try bridge.start()
     let client = try XCTUnwrap(TestClient(socketPath))
@@ -190,10 +218,11 @@ final class OwlAgentBridgeTests: XCTestCase {
 
   func testDisconnectCancelsTheRequestInFlight() throws {
     service.holdReplies = true
-    bridge.idleTimeout = .milliseconds(100)
     try bridge.start()
     var client = TestClient(socketPath)
-    _ = client?.hello()
+    XCTAssertEqual(client?.hello()?["result"]?["protocolVersion"], .number(1))
+    // Exercise the short idle timeout on the held request, after the handshake.
+    bridge.queue.sync { bridge.idleTimeout = .milliseconds(100) }
     client?.send(#"{"jsonrpc":"2.0","id":2,"method":"owltype_status"}"#)
     // A pending request keeps the connection past its idle timeout.
     Thread.sleep(forTimeInterval: 0.3)
