@@ -650,6 +650,27 @@ fn nine_key_shuangpin_splits_and_letters_follow_the_table() {
 }
 
 #[test]
+fn shuangpin_spelling_reuses_each_grid_after_switching() {
+    let profile = crate::nine_key_shuangpin::resolve(NineKeyShuangpinKind::Migala2, None).unwrap();
+    let grids = [
+        KeyGrid::NineKeyShuangpin(profile),
+        KeyGrid::FourteenKeyShuangpin(profile),
+        KeyGrid::EighteenKeyShuangpin(profile),
+    ];
+    let mut session = detached();
+    let tables = grids.map(|grid| {
+        session.set_grid(grid);
+        let table = session.spelling_table();
+        assert_eq!(table.grid, grid);
+        table
+    });
+    for (grid, table) in grids.into_iter().zip(tables) {
+        session.set_grid(grid);
+        assert!(std::ptr::eq(session.spelling_table(), table));
+    }
+}
+
+#[test]
 fn nine_key_shuangpin_does_not_change_the_nine_key_grid() {
     let fixture = fixture_with(SHUANGPIN_FIXTURE);
     let mut session = open(&fixture.paths, false, mixed());

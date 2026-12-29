@@ -4,6 +4,7 @@
 //!
 //! 合法的表按内容只留一份，与自定义 26 键双拼（`shuangpin::custom`）相同：同一张表反复校验、反复应用拿到的是同一个引用，进程里只为实际用过的每一张不同的表各留一份（含它的拼写表，几十 KB）；不合法的表不留任何东西。
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
@@ -448,6 +449,13 @@ fn canonical_part<K: Copy>(
         .collect()
 }
 
+/// A public KeyGrid can wrap the same profile in different grid variants.
+pub(crate) enum SpellingGrid {
+    Nine,
+    Fourteen,
+    Eighteen,
+}
+
 /// 一张两键双拼表，进程里按内容只留一份，以 `&'static` 交给九宫格；九键用户表使用数字，14 键表从已解析的字母方案派生。
 pub struct NineKeyShuangpin {
     canonical: Canonical,
@@ -457,6 +465,8 @@ pub struct NineKeyShuangpin {
     aliases: HashMap<&'static str, Vec<[u8; 2]>>,
     /// 每个组码键上能起头一个音节的字母，按字母序：声母的首字母（`zh` 算 `z`），以及编码从这个键开始的零声母音节的首字母。槽位由 `key_slot` 确定。
     letters: [String; 62],
+    // The decoder owns the concrete spelling type. Keep its cache local to this profile.
+    spelling: [OnceLock<Box<dyn Any + Send + Sync>>; 3],
 }
 
 impl fmt::Debug for NineKeyShuangpin {
@@ -540,7 +550,19 @@ impl NineKeyShuangpin {
             codes,
             aliases: HashMap::new(),
             letters,
+            spelling: std::array::from_fn(|_| OnceLock::new()),
         }
+    }
+
+    pub(crate) fn get_or_init_spelling<T: Send + Sync + 'static>(
+        &self,
+        grid: SpellingGrid,
+        init: impl FnOnce() -> T,
+    ) -> &T {
+        self.spelling[grid as usize]
+            .get_or_init(|| Box::new(init()))
+            .downcast_ref()
+            .expect("a grid must always use the same spelling table type")
     }
 
     /// 完整音节的两位编码；不是能打的音节时为 `None`。

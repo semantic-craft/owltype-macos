@@ -5,6 +5,7 @@ use super::{
     fits, intact_pinyin_list, marks_agree, HashMap, HashSet, NineKeyShuangpin, OnceLock, Ordering,
     Path, WordItem, DIGIT_LIMIT, PATH_LIMIT,
 };
+use crate::nine_key_shuangpin::SpellingGrid;
 
 /// 每次刷新从排在前面、覆盖全部数字的行里取几条切分当种子，见 `seeded_paths`。
 const SENTENCE_SEED_LIMIT: usize = 4;
@@ -18,6 +19,9 @@ pub(super) const SYLLABLE_FREQUENCY: &str = include_str!("syllable_frequency.tsv
 
 /// 这种键盘的拼写表，每种键盘（九键双拼是每张表）在进程里建一次。
 pub(super) fn spelling_table(grid: KeyGrid) -> &'static SpellingTable {
+    let shuangpin = |table: &'static NineKeyShuangpin, kind| {
+        table.get_or_init_spelling(kind, || SpellingTable::build_shuangpin(grid, table))
+    };
     match grid {
         KeyGrid::NineKey => {
             static TABLE: OnceLock<SpellingTable> = OnceLock::new();
@@ -31,28 +35,9 @@ pub(super) fn spelling_table(grid: KeyGrid) -> &'static SpellingTable {
             static TABLE: OnceLock<SpellingTable> = OnceLock::new();
             TABLE.get_or_init(|| SpellingTable::build(grid, intact_pinyin_list()))
         }
-        KeyGrid::NineKeyShuangpin(table)
-        | KeyGrid::FourteenKeyShuangpin(table)
-        | KeyGrid::EighteenKeyShuangpin(table) => {
-            // Custom layouts are interned for the process lifetime. Hold the registry
-            // lock only to obtain a per-layout slot, never during table construction.
-            type Slot = &'static OnceLock<SpellingTable>;
-            static CUSTOM: std::sync::Mutex<Vec<(KeyGrid, Slot)>> =
-                std::sync::Mutex::new(Vec::new());
-            let slot = {
-                let mut slots = CUSTOM
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Some((_, slot)) = slots.iter().find(|(key, _)| *key == grid) {
-                    *slot
-                } else {
-                    let slot: Slot = Box::leak(Box::new(OnceLock::new()));
-                    slots.push((grid, slot));
-                    slot
-                }
-            };
-            slot.get_or_init(|| SpellingTable::build_shuangpin(grid, table))
-        }
+        KeyGrid::NineKeyShuangpin(table) => shuangpin(table, SpellingGrid::Nine),
+        KeyGrid::FourteenKeyShuangpin(table) => shuangpin(table, SpellingGrid::Fourteen),
+        KeyGrid::EighteenKeyShuangpin(table) => shuangpin(table, SpellingGrid::Eighteen),
     }
 }
 
