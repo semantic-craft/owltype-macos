@@ -501,7 +501,7 @@ final class OwlCandidatePanelSettings: @unchecked Sendable {
     return OwlCandidateFont(selection: selection, resolution: resolution)
   }
 
-  private func resolvedAppearance(_ appearance: OwlPanelAppearance) -> NSAppearance? {
+  func resolvedAppearance(_ appearance: OwlPanelAppearance) -> NSAppearance? {
     switch appearance {
     case .system: nil
     case .light: NSAppearance(named: .aqua)

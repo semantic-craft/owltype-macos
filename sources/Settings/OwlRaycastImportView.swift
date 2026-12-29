@@ -39,6 +39,7 @@ final class OwlRaycastImportView: OwlSettingsPageView {
         validate()
       }
     }
+    let cancel = OwlForm.button("取消", OwlAccessibilityID.Templates.raycastImportCancel) { [weak self] in self?.dismissSheet() }
     confirm = submit
     validation.removeFromSuperview()
     validation.textColor = .systemRed
@@ -51,7 +52,7 @@ final class OwlRaycastImportView: OwlSettingsPageView {
         self?.reload()
       },
       validation,
-      OwlForm.row([OwlForm.button("取消", OwlAccessibilityID.Templates.raycastImportCancel) { [weak self] in self?.dismissSheet() }, submit])
+      OwlForm.sheetActions(cancel: cancel, confirm: submit)
     ])]
     for (index, row) in preview.rows.enumerated() {
       let duplicate = review.duplicates[index]

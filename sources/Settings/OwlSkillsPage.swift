@@ -487,38 +487,33 @@ final class OwlSkillsPage: OwlSettingsPageView {
     permission.setAccessibilityLabel(accessibilityState == .granted ? "辅助功能已授权，点此打开权限设置" : "辅助功能未授权，点此前往授权")
     permission.value = accessibilityState == .granted ? "trusted" : "untrusted"
     let selection = OwlForm.card("启用与权限", [
-      OwlForm.toggle("启用划词工具箱", host.skills.isEnabled, OwlAccessibilityID.Skills.selectionMenuEnabled) { [host] in
+      OwlForm.toggle("启用划词工具箱", read: { [host] in host.skills.isEnabled }, OwlAccessibilityID.Skills.selectionMenuEnabled, action: { [host] in
         host.skills.isEnabled = $0
         if $0 { host.perform(.requestAccessibility) }
-      },
+      }),
       OwlForm.note("选中文字后快速双击 ⌥（Option）键呼出工具箱。关闭后仍可用录制的快捷键呼出。"),
       OwlForm.row([OwlForm.label("辅助功能权限"), permission]), OwlForm.note(permissionSubtitle)
     ])
     let cloud = OwlForm.card("云端 AI（全局）", [
-      OwlForm.toggle("启用云端 AI", host.ai.cloudEnabled, OwlAccessibilityID.Skills.cloudEnabled) { [weak self, host] in
-        host.ai.cloudEnabled = $0
-        self?.reload()
-      },
+      OwlForm.toggle("启用云端 AI", host.ai, \.cloudEnabled, OwlAccessibilityID.Skills.cloudEnabled),
       OwlForm.note("关闭后工具箱和全部内置技能停用。主动使用划词技能会发送所选文本，任意提问会发送输入的问题。主候选始终由本地水杉引擎计算。")
     ])
     let skills = OwlForm.card("内置技能", [
-      OwlForm.toggle("任意提问", host.skills.askEnabled, OwlAccessibilityID.Skills.askAnything, enabled: host.ai.cloudEnabled) { [host] in host.skills.askEnabled = $0 },
+      OwlForm.toggle("任意提问", host.skills, \.askEnabled, OwlAccessibilityID.Skills.askAnything, enabled: { [host] in host.ai.cloudEnabled }),
       OwlForm.note("全部技能的兜底，也是工具箱的输入框：对选中文本直接下指令（改写、排版、拟回复…）或提问；只回结果、一键复制，不改动原文"),
-      OwlForm.toggle("来源核验", host.skills.sourceVerificationEnabled, OwlAccessibilityID.Skills.sourceVerification, enabled: host.ai.cloudEnabled) { [host] in
-        host.skills.sourceVerificationEnabled = $0
-      },
+      OwlForm.toggle("来源核验", host.skills, \.sourceVerificationEnabled, OwlAccessibilityID.Skills.sourceVerification, enabled: { [host] in host.ai.cloudEnabled }),
       OwlForm.note("选中引文或法条，核验来源与版本是否一致"),
-      OwlForm.toggle("辅助检索", host.skills.researchAssistEnabled, OwlAccessibilityID.Skills.researchAssist, enabled: host.ai.cloudEnabled) { [host] in host.skills.researchAssistEnabled = $0 },
+      OwlForm.toggle("辅助检索", host.skills, \.researchAssistEnabled, OwlAccessibilityID.Skills.researchAssist, enabled: { [host] in host.ai.cloudEnabled }),
       OwlForm.note("选中关键词，生成检索式与可查线索"),
-      OwlForm.toggle("规范排版", host.skills.publishFormattingEnabled, OwlAccessibilityID.Skills.publishFormatting, enabled: host.ai.cloudEnabled) { [host] in host.skills.publishFormattingEnabled = $0 },
+      OwlForm.toggle("规范排版", host.skills, \.publishFormattingEnabled, OwlAccessibilityID.Skills.publishFormatting, enabled: { [host] in host.ai.cloudEnabled }),
       OwlForm.note("选中从 PDF/网页复制的中文，修正冗余换行、引号与全半角，规范为大陆出版排版；内容一字不改"),
-      OwlForm.toggle("划词翻译", host.skills.translationEnabled, OwlAccessibilityID.Skills.translation, enabled: host.ai.cloudEnabled) { [host] in host.skills.translationEnabled = $0 },
+      OwlForm.toggle("划词翻译", host.skills, \.translationEnabled, OwlAccessibilityID.Skills.translation, enabled: { [host] in host.ai.cloudEnabled }),
       OwlForm.note("选中文本，意译成中/英，结果在窗口显示、可复制，不改动原文"),
-      OwlForm.toggle("润色", host.skills.polishEnabled, OwlAccessibilityID.Skills.polish, enabled: host.ai.cloudEnabled) { [host] in host.skills.polishEnabled = $0 },
+      OwlForm.toggle("润色", host.skills, \.polishEnabled, OwlAccessibilityID.Skills.polish, enabled: { [host] in host.ai.cloudEnabled }),
       OwlForm.note("选中文本，AI 改写一版并直接替换原文；宿主不允许替换时改为复制到剪贴板"),
-      OwlForm.toggle("提示词优化", host.skills.promptOptimizeEnabled, OwlAccessibilityID.Skills.promptOptimize, enabled: host.ai.cloudEnabled) { [host] in host.skills.promptOptimizeEnabled = $0 },
+      OwlForm.toggle("提示词优化", host.skills, \.promptOptimizeEnabled, OwlAccessibilityID.Skills.promptOptimize, enabled: { [host] in host.ai.cloudEnabled }),
       OwlForm.note("选中写给 AI 的草稿提示词，改写成结构化提示词：补齐意图、目标、约束、产出形态，并按语义加上成对 XML 标签；预览确认后替换原文。用系统听写口述出草稿后选中即可"),
-      OwlForm.toggle("任务书", host.skills.goalBriefEnabled, OwlAccessibilityID.Skills.goalBrief, enabled: host.ai.cloudEnabled) { [host] in host.skills.goalBriefEnabled = $0 },
+      OwlForm.toggle("任务书", host.skills, \.goalBriefEnabled, OwlAccessibilityID.Skills.goalBrief, enabled: { [host] in host.ai.cloudEnabled }),
       OwlForm.note("选中口述的模糊需求，按「目标七问」整理成 AI Agent 可独立执行的目标任务书：目的、完成态、证据、反作弊、边界、取舍逐节补齐，说不清的列进「未知」待你裁决；预览确认后替换原文")
     ])
     displayCards([selection, cloud, skills])

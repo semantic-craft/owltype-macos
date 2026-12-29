@@ -106,13 +106,12 @@ source_boundary() {
   bash scripts/check-public-source.sh
 
   stage "AppKit-only app, installer and tests"
-  if git grep --untracked -nE 'import[[:space:]]+SwiftUI|NSHostingView|NSHostingController' -- sources/ installer/Sources/ tests/; then
-    echo "SwiftUI imports and hosting types are forbidden. Use AppKit directly." >&2
-    return 1
-  else
-    # Only exit 1 means no matches. A failed scan must fail the gate.
-    [[ $? == 1 ]]
-  fi
+  local host
+  host="$(dirname "$(xcrun --find swiftc)")/../lib/swift/host"
+  git ls-files -z --cached --others --exclude-standard -- \
+    'sources/*.swift' 'installer/Sources/*.swift' 'installer/Shared/*.swift' 'tests/*.swift' \
+    '*project.pbxproj' '*project.yml' '*.xcconfig' '*Package.swift' | \
+    xcrun swift -I "$host" -L "$host" -lSwiftParser -lSwiftSyntax scripts/check-appkit.swift
 }
 
 portable_scripts() {
@@ -230,16 +229,27 @@ cleanup_gate_index_snapshot() {
   fi
 }
 
+check_test_linkage() {
+  local contents="$1/Build/Products/Debug/Owltype.app/Contents"
+  local binaries=("$contents/MacOS/Owltype" "$contents/PlugIns/OwltypeTests.xctest/Contents/MacOS/OwltypeTests")
+  if [[ -f "$contents/MacOS/Owltype.debug.dylib" ]]; then
+    binaries+=("$contents/MacOS/Owltype.debug.dylib")
+  fi
+  bash scripts/check-appkit-linkage.sh "${binaries[@]}"
+}
+
 swift_tests() {
   stage "Swift tests"
   if [[ ",${selected:-}," != *,unused_code,* ]]; then
     make test DERIVED_DATA_PATH=build/gate-quick-tests TEST_ONLY=
+    check_test_linkage build/gate-quick-tests
     return 0
   fi
   local index_nonce
   index_nonce="$(uuidgen)"
   rm -rf build/gate-tests/Index.noindex/DataStore
   make test DERIVED_DATA_PATH=build/gate-tests TEST_ONLY= TEST_INDEX_NONCE="${index_nonce//-/}"
+  check_test_linkage build/gate-tests
   if ! test_index_ready build/gate-tests/Index.noindex/DataStore; then
     echo "Swift tests did not produce index units in build/gate-tests/Index.noindex/DataStore/v5/units" >&2
     return 1
@@ -259,6 +269,7 @@ builds() {
     RELEASE_OUTPUT_ROOT=build/gate-release \
     BUILD_SETTINGS="COMPILER_INDEX_STORE_ENABLE=NO SWIFT_COMPILATION_MODE=singlefile SWIFT_ENABLE_BATCH_MODE=NO"
   app="$root/build/gate-release/Build/Products/Release/Owltype.app"
+  bash scripts/check-appkit-linkage.sh "$app/Contents/MacOS/Owltype"
 }
 
 # Run independent checks with private temporary directories and ordered output.

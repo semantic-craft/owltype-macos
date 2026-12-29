@@ -42,6 +42,10 @@ final class OwlAIPage: OwlSettingsPageView {
   init(host: OwlSettingsHost) {
     self.host = host
     super.init()
+    observeSettings { [weak self, host] in
+      let enabled = host.ai.aiWritingPanelEnabled
+      self?.writingRecorder?.isHidden = !enabled
+    }
     displayCards([OwlForm.note("正在读取供应商…")])
     Task { [weak self] in
       let initial = await Task.detached(priority: .userInitiated) {
@@ -219,22 +223,23 @@ final class OwlAIPage: OwlSettingsPageView {
                         OwlAccessibilityID.AI.qwenWorkspaceKey, secure: true) { [weak self] in self?.qwenWorkspaceKeyInput = $0 }, help]
   }
 
+  private weak var writingRecorder: OwlHotKeyRecorder?
+
   private var capabilities: NSView {
     let recorder = OwlHotKeyRecorder(slot: .aiWritingPanel, palette: host.panel.skin.theme.palette(for: effectiveAppearance))
+    writingRecorder = recorder
+    recorder.isHidden = !host.ai.aiWritingPanelEnabled
     return OwlForm.card("AI 能力与搜索", [
-      OwlForm.toggle("AI 联想", host.ai.aiAssociationEnabled, OwlAccessibilityID.AI.aiAssociation) { [host] in host.ai.aiAssociationEnabled = $0 },
+      OwlForm.toggle("AI 联想", host.ai, \.aiAssociationEnabled, OwlAccessibilityID.AI.aiAssociation),
       OwlForm.note("打字停顿 120ms 后触发云端生成式「AI 联想」，首条 AI 候选固定在候选窗首页末位展示且带 AI 徽标，前排本地候选不跳变。"),
-      OwlForm.toggle("英文模式 AI 候选", host.ai.aiEnglishCandidateEnabled, OwlAccessibilityID.AI.aiEnglishCandidate) { [host] in host.ai.aiEnglishCandidateEnabled = $0 },
+      OwlForm.toggle("英文模式 AI 候选", host.ai, \.aiEnglishCandidateEnabled, OwlAccessibilityID.AI.aiEnglishCandidate),
       OwlForm.note("在英文输入模式下停顿同样提供云端 AI 候选补全与联想。"),
-      OwlForm.toggle("Jev 选词", host.ai.jevDiscriminativeRerankEnabled, OwlAccessibilityID.AI.jevRerank) { [host] in host.ai.jevDiscriminativeRerankEnabled = $0 },
+      OwlForm.toggle("Jev 选词", host.ai, \.jevDiscriminativeRerankEnabled, OwlAccessibilityID.AI.jevRerank),
       OwlForm.note("打字停顿后基于上文语义从本地候选列表中智能提权最匹配词条至首位，零词表外幻觉。"),
-      OwlForm.toggle("AI 对话面板", host.ai.aiWritingPanelEnabled, OwlAccessibilityID.AI.aiWritingPanel) { [weak self, host] in
-        host.ai.aiWritingPanelEnabled = $0
-        self?.reload()
-      },
+      OwlForm.toggle("AI 对话面板", host.ai, \.aiWritingPanelEnabled, OwlAccessibilityID.AI.aiWritingPanel),
       OwlForm.note("按快捷键（默认 ⌃⇧K）呼出非激活 AI 对话面板，支持一键上屏与替换选区。"),
-      host.ai.aiWritingPanelEnabled ? recorder : NSView(),
-      OwlForm.toggle("联网搜索", host.ai.askWebSearchEnabled, OwlAccessibilityID.AI.askWebSearch) { [host] in host.ai.askWebSearchEnabled = $0 },
+      recorder,
+      OwlForm.toggle("联网搜索", host.ai, \.askWebSearchEnabled, OwlAccessibilityID.AI.askWebSearch),
       OwlForm.note("供「任意提问」和「来源核验」使用，需配置 \(Self.searchName) 密钥。\(Self.searchModel) 作答并附来源；无可用档案时，任意提问退回普通问答。")
     ])
   }

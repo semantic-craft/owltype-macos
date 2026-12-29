@@ -6,6 +6,7 @@ final class OwlKeyboardPage: OwlSettingsPageView {
   enum Variant { case keyboard, shortcuts }
   let variant: Variant
   private var isAutoApplyingConfig = false
+  weak var reverseLookup: OwlFormButton?
   private var applyFailure: String?
   private var fuzzyEnabledCount: Int { keyboard.fuzzySnapshot.enabledCount }
   enum KeyboardTab: String, CaseIterable {
@@ -24,13 +25,16 @@ final class OwlKeyboardPage: OwlSettingsPageView {
     self.host = host
     self.variant = variant
     super.init()
-    reload()
+    if variant == .keyboard {
+      observeSettings { [weak self] in self?.reload() }
+    } else {
+      reload()
+    }
   }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    rerankStatusTimer?.invalidate()
-    if window != nil { reload() }
+    if window == nil { rerankStatusTimer?.invalidate() }
   }
 
   func reload() {
@@ -60,8 +64,10 @@ final class OwlKeyboardPage: OwlSettingsPageView {
     displayCards(cards)
   }
 
-  func setting(_ title: String, _ key: OwlKeyboardSwitch, _ id: String) -> NSView {
-    OwlForm.toggle(title, keyboard[key], id, enabled: !isAutoApplyingConfig) { [weak self] in self?.setSwitch(key, $0) }
+  func setting(_ title: String, _ key: OwlKeyboardSwitch, _ id: String, enabled: @escaping () -> Bool = { true }) -> OwlFormButton {
+    OwlForm.toggle(title, read: { [keyboard] in keyboard[key] }, id, enabled: { [weak self] in
+      self?.isAutoApplyingConfig == false && enabled()
+    }, action: { [weak self] in self?.setSwitch(key, $0) })
   }
 
   private var inputMethodCard: NSView {
@@ -172,13 +178,13 @@ final class OwlKeyboardPage: OwlSettingsPageView {
         setting("输入中文时 “<” 弹出符号选单", .angleSymbolMenu, OwlAccessibilityID.Keyboard.angleSymbolMenu)
       ]),
       OwlForm.card("本地便捷输入", [
-        OwlForm.toggle("中文与英文间加入空格", keyboard.cjkAlnumSpacing, OwlAccessibilityID.Keyboard.cjkAlnumSpacing) { [keyboard] in keyboard.cjkAlnumSpacing = $0 }
+        OwlForm.toggle("中文与英文间加入空格", keyboard, \.cjkAlnumSpacing, OwlAccessibilityID.Keyboard.cjkAlnumSpacing)
       ] + smartPunctuationRows + [setting("成对输入", .autoPairBrackets, OwlAccessibilityID.Keyboard.autoPairBrackets)]),
       OwlForm.card("emoji 与快捷短语", [
-        OwlForm.toggle("在候选中显示 emoji", keyboard.candidateEmojiEnabled, OwlAccessibilityID.Keyboard.candidateEmoji) { [host] in
+        OwlForm.toggle("在候选中显示 emoji", read: { [keyboard] in keyboard.candidateEmojiEnabled }, OwlAccessibilityID.Keyboard.candidateEmoji, action: { [host] in
           host.keyboard.candidateEmojiEnabled = $0
           host.applyLiveOption(.emojiSuggestion, $0)
-        },
+        }),
         setting("普通候选中显示快捷短语", .quickPhraseCandidates, OwlAccessibilityID.Keyboard.quickPhraseCandidates)
       ])
     ]
@@ -216,9 +222,11 @@ final class OwlKeyboardPage: OwlSettingsPageView {
       }
     }
     return OwlForm.card("本地轻量重排（实验）", [
-      OwlForm.toggle("逐键候选重排", keyboard.keyboardRerankEnabled, OwlAccessibilityID.Keyboard.keyboardRerank) { [keyboard] in keyboard.keyboardRerankEnabled = $0 },
+      OwlForm.toggle("逐键候选重排", read: { [keyboard] in keyboard.keyboardRerankEnabled }, OwlAccessibilityID.Keyboard.keyboardRerank,
+                     action: { [keyboard] in keyboard.keyboardRerankEnabled = $0 }),
       OwlForm.note("每次按键轻量排序。\(rerankResourceSummary(.keyboard))"), first,
-      OwlForm.toggle("停顿候选重排", keyboard.settledRerankEnabled, OwlAccessibilityID.Keyboard.settledRerank) { [keyboard] in keyboard.settledRerankEnabled = $0 },
+      OwlForm.toggle("停顿候选重排", read: { [keyboard] in keyboard.settledRerankEnabled }, OwlAccessibilityID.Keyboard.settledRerank,
+                     action: { [keyboard] in keyboard.settledRerankEnabled = $0 }),
       OwlForm.note("停顿 150 ms 后后台重排。\(rerankResourceSummary(.settled))"), second,
       OwlForm.note("模型来自 metasequoiaime/chinese-ime-lm model-v1，权重许可 Apache-2.0，完整 SHA-256 随模型 manifest 提供。")
     ])
@@ -329,6 +337,7 @@ final class OwlKeyboardPage: OwlSettingsPageView {
     } else {
       write()
     }
+    if toggle == .wubiZWildcard { reverseLookup?.syncToggle?() }
   }
 
 }

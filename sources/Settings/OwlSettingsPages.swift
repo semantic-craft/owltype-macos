@@ -1,5 +1,4 @@
 import AppKit
-import Observation
 
 final class OwlAboutPage: OwlSettingsPageView {
   private let state: OwlSettingsSession
@@ -9,13 +8,7 @@ final class OwlAboutPage: OwlSettingsPageView {
     self.state = state
     self.host = host
     super.init()
-    observe()
-  }
-
-  private func observe() {
-    withObservationTracking { reload() } onChange: { [weak self] in
-      DispatchQueue.main.async { [weak self] in self?.observe() }
-    }
+    observeSettings { [weak self] in self?.reload() }
   }
 
   private func reload() {

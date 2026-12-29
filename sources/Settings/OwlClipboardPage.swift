@@ -112,7 +112,7 @@ final class OwlClipboardPage: OwlSettingsPageView {
   init(defaults: UserDefaults) {
     self.defaults = defaults
     super.init()
-    reload()
+    observeSettings(defaults: defaults) { [weak self] in self?.reload() }
     Task { [weak self] in
       let history = await Task.detached(priority: .utility) { OwlClipboardStore.load() }.value
       guard let self, !historyEdited else { return }
@@ -123,11 +123,11 @@ final class OwlClipboardPage: OwlSettingsPageView {
 
   private func reload() {
     let privacy = OwlForm.card("本地剪贴板", [
-      OwlForm.toggle("启用剪贴板面板", enabled, OwlAccessibilityID.Clipboard.enabledToggle) { [weak self] value in
+      OwlForm.toggle("启用剪贴板面板", read: { [weak self] in self?.enabled == true }, OwlAccessibilityID.Clipboard.enabledToggle, action: { [weak self] value in
         guard let self else { return }
         status = OwlSettingsActions.setClipboardEnabled(value) { self.defaults.set($0, forKey: OwlClipboardStore.enabledKey) }
         reload()
-      },
+      }),
       OwlForm.note("历史只保存在本机 Owltype 目录，不同步，也不会进入云端 AI 或本地模型请求。")
     ])
     var actions: [NSView] = [OwlForm.row([

@@ -201,26 +201,27 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
   }
 
   @MainActor
-  private func interactiveControlsHarness() -> NSView {
+  private func interactiveControlsHarness(record: @escaping (String) -> Void) -> NSView {
     let scheme = OwlDoublePinyin.allCases[0]
     return OwlForm.column([
-      OwlForm.toggle("测试开关", true, OwlAccessibilityID.Agent.enabledToggle) { _ in },
-      OwlForm.toggle("测试勾选", false, OwlAccessibilityID.Shortcuts.shiftSwitchCJK) { _ in },
+      OwlForm.toggle("测试开关", true, OwlAccessibilityID.Agent.enabledToggle) { record("toggle:\($0)") },
+      OwlForm.toggle("测试勾选", false, OwlAccessibilityID.Shortcuts.shiftSwitchCJK) { record("check:\($0)") },
       OwlForm.row([
-        OwlForm.choice("双拼输入", false, OwlAccessibilityID.Keyboard.inputMethod("doublePinyin")) {},
+        OwlForm.choice("双拼输入", false, OwlAccessibilityID.Keyboard.inputMethod("doublePinyin")) { record("choice") },
         OwlForm.popup("双拼方案", scheme, OwlDoublePinyin.allCases.map { ($0.displayName, $0) },
-                      OwlAccessibilityID.Keyboard.doublePinyinPicker) { _ in }
+                      OwlAccessibilityID.Keyboard.doublePinyinPicker) { record("popup:\($0.rawValue)") }
       ]),
       OwlForm.segments(OwlPanelAppearance.dark, options: [("跟随系统", .system), ("亮", .light), ("暗", .dark)],
                        id: OwlAccessibilityID.Skin.appearance,
-                       optionID: { OwlAccessibilityID.Skin.appearanceOption($0.rawValue) }) { _ in }
+                       optionID: { OwlAccessibilityID.Skin.appearanceOption($0.rawValue) }) { record("appearance:\($0.rawValue)") }
     ])
   }
 
   @MainActor
   func testRenderedSharedControlsAndPanelsExposeAccessibilityIdentifiersAndValues() throws {
 
-    try withHostedAXWindow(interactiveControlsHarness()) { host in
+    var events: [String] = []
+    try withHostedAXWindow(interactiveControlsHarness { events.append($0) }) { host in
       var nodes = collectAXByID(from: host)
       XCTAssertEqual(nodes[OwlAccessibilityID.Agent.enabledToggle]?.value, "on")
       XCTAssertEqual(nodes[OwlAccessibilityID.Shortcuts.shiftSwitchCJK]?.value, "off")
@@ -238,7 +239,14 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
       pressAXNode(try XCTUnwrap(nodes[OwlAccessibilityID.Keyboard.inputMethod("doublePinyin")]), in: host)
       pressAXNode(try XCTUnwrap(nodes[OwlAccessibilityID.Skin.appearanceOption("light")]), in: host)
 
+      let popupID = OwlAccessibilityID.Keyboard.doublePinyinPicker
+      let popup = try XCTUnwrap(nodes[popupID]?.object as? NSPopUpButton)
+      let scheme = OwlDoublePinyin.allCases[1]
+      popup.selectItem(at: 1)
+      XCTAssertTrue(popup.sendAction(popup.action, to: popup.target))
+      XCTAssertEqual(events, ["toggle:false", "check:true", "choice", "appearance:light", "popup:\(scheme.rawValue)"])
       nodes = collectAXByID(from: host)
+      XCTAssertEqual(nodes[popupID]?.value, scheme.displayName)
       XCTAssertEqual(nodes[OwlAccessibilityID.Agent.enabledToggle]?.value, "off")
       XCTAssertEqual(nodes[OwlAccessibilityID.Shortcuts.shiftSwitchCJK]?.value, "on")
       XCTAssertEqual(nodes[OwlAccessibilityID.Keyboard.inputMethod("doublePinyin")]?.value, "selected")
@@ -1214,5 +1222,251 @@ final class OwlAccessibilityRegistryTests: XCTestCase {
       referenced.insert(nsSource.substring(with: match.range(at: 1)))
     }
     return referenced
+  }
+}
+
+@MainActor
+private extension OwlAccessibilityRegistryTests {
+  func descendants<T: NSView>(_ type: T.Type, in root: NSView) -> [T] {
+    root.subviews.compactMap { $0 as? T } + root.subviews.flatMap { descendants(type, in: $0) }
+  }
+
+  func templateModel() throws -> OwlTemplateEditorModel {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+    return OwlTemplateEditorModel(dataDir: directory, defaults: makeIsolatedDefaults(prefix: "Editing"),
+                                  automaticRuntime: OwlAutomaticExpansionRuntime())
+  }
+}
+
+@MainActor
+extension OwlAccessibilityRegistryTests {
+  func testKeyboardLiveWritesAndMutuallyExclusiveWubiControls() throws {
+    let host = OwlSettingsHost.stub(defaults: makeIsolatedDefaults(prefix: "LiveKeyboard"))
+    host.keyboard.wubiZWildcard = false
+    host.keyboard.wubiZReverseLookup = false
+    try withHostedAXWindow(OwlKeyboardPage(host: host)) { page in
+      typealias Key = OwlAccessibilityID.Keyboard
+      @MainActor func button(_ id: String) throws -> NSButton {
+        try XCTUnwrap(collectAXByID(from: page)[id]?.object as? NSButton)
+      }
+      pressAXNode(try XCTUnwrap(collectAXByID(from: page)[Key.tab("wubi")]), in: page)
+      let wildcard = try button(Key.wubiZWildcard)
+      host.keyboard.wubiZWildcard = true
+      XCTAssertTrue(wildcard.accessibilityPerformPress())
+      XCTAssertFalse(host.keyboard.wubiZWildcard)
+      pumpAXTree(for: page)
+      host.defaults.set(true, forKey: OwlKeyboardSwitch.wubiZWildcard.key)
+      pumpAXTree(for: page)
+      XCTAssertEqual(collectAXByID(from: page)[Key.wubiZWildcard]?.value, "on")
+      let reverse = try button(Key.wubiZReverseLookup)
+      XCTAssertFalse(reverse.isEnabled)
+      XCTAssertFalse(try XCTUnwrap(descendants(NSSwitch.self, in: reverse).first).isEnabled)
+      XCTAssertFalse(reverse.accessibilityPerformPress())
+      XCTAssertFalse(host.keyboard.wubiZReverseLookup)
+      try capturePanel(page, name: "wubi-guard")
+      pressAXNode(try XCTUnwrap(collectAXByID(from: page)[Key.wubiZWildcard]), in: page)
+      XCTAssertTrue(try button(Key.wubiZReverseLookup).isEnabled)
+      pressAXNode(try XCTUnwrap(collectAXByID(from: page)[Key.wubiZWildcard]), in: page)
+      XCTAssertFalse(try button(Key.wubiZReverseLookup).isEnabled)
+      pressAXNode(try XCTUnwrap(collectAXByID(from: page)[Key.tab("habits")]), in: page)
+      let emoji = try button(Key.candidateEmoji)
+      let initial = host.keyboard.candidateEmojiEnabled
+      host.keyboard.candidateEmojiEnabled = !initial
+      XCTAssertTrue(emoji.accessibilityPerformPress())
+      XCTAssertEqual(host.keyboard.candidateEmojiEnabled, initial)
+    }
+  }
+
+  func testStandaloneCardResolvesBackgroundAfterWindowAppearanceChanges() throws {
+    let card = OwlForm.card("模板", [OwlForm.label("正文")])
+    try withHostedAXWindow(card) { view in
+      let window = try XCTUnwrap(view.window)
+      for name in [NSAppearance.Name.darkAqua, .aqua] {
+        window.appearance = NSAppearance(named: name)
+        pumpAXTree(for: view)
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+          XCTAssertEqual(view.layer?.backgroundColor, NSColor.controlBackgroundColor.cgColor)
+        }
+      }
+    }
+  }
+
+  func testSessionAndThemeFollowExternalChangesOnActivePage() throws {
+    let host = OwlSettingsHost.stub(defaults: makeIsolatedDefaults(prefix: "LiveTheme"))
+    let session = OwlSettingsSession(selectedPage: .schemes)
+    let root = OwlSettingsView(session: session, host: host)
+    try withHostedAXWindow(root) { view in
+      session.schemas = [SchemaItem(id: "one", name: "一"), SchemaItem(id: "two", name: "二")]
+      session.currentSchemaId = "two"
+      pumpAXTree(for: view)
+      session.currentSchemaId = "one"
+      session.engineVersion = "msime-rust-1"
+      pumpAXTree(for: view)
+      XCTAssertEqual(collectAXByID(from: view)[OwlAccessibilityID.Settings.schemaRow("one")]?.value, "selected")
+      XCTAssertEqual(collectAXByID(from: view)[OwlAccessibilityID.Settings.engineFooter]?.value, "msime-rust · v1")
+      session.selectedPage = .shortcuts
+      pumpAXTree(for: view)
+      host.editPanel(.appearance(.dark))
+      host.editPanel(.skin(.wuda))
+      pumpAXTree(for: view)
+      let palette = OwlSkin.wuda.theme.dark
+      XCTAssertEqual(view.window?.appearance?.name, .darkAqua)
+      XCTAssertEqual(view.window?.backgroundColor, palette.card2)
+      XCTAssertEqual(descendants(OwlHotKeyRecorder.self, in: view).first?.colors, palette)
+      let sidebar = try XCTUnwrap(collectAXByID(from: view)[OwlAccessibilityID.Settings.sidebar("shortcuts")]?.object as? NSButton)
+      XCTAssertEqual(sidebar.layer?.borderColor, palette.accent.cgColor)
+      let card = try XCTUnwrap(descendants(NSStackView.self, in: view).first { $0.layer?.borderWidth == 1 })
+      XCTAssertEqual(card.layer?.cornerRadius, OwlSkin.wuda.theme.cornerRadius)
+      XCTAssertEqual(card.layer?.borderColor, palette.ink.withAlphaComponent(0.07).cgColor)
+      try capturePanel(view, name: "live-theme")
+      host.editPanel(.appearance(.light))
+      pumpAXTree(for: view)
+      XCTAssertEqual(view.window?.backgroundColor, OwlSkin.wuda.theme.light.card2)
+      session.selectedPage = .appearance
+      pumpAXTree(for: view)
+      host.editPanel(.orientation(.scroll))
+      pumpAXTree(for: view)
+      XCTAssertNotNil(collectAXByID(from: view)[OwlAccessibilityID.Appearance.scrollRows])
+    }
+  }
+
+  func testExternalAIChangesKeepEditorAndUpdateSkillsAndClipboard() throws {
+    let host = OwlSettingsHost.stub(defaults: makeIsolatedDefaults(prefix: "LiveAI"))
+    typealias AI = OwlAccessibilityID.AI
+    try withHostedAXWindow(OwlAIPage(host: host), waitUntil: { $0[AI.providerModel] != nil }) { page in
+      let field = try XCTUnwrap(collectAXByID(from: page)[AI.providerModel]?.object as? NSTextField)
+      field.stringValue = "in-progress"
+      field.selectText(nil)
+      let editor = try XCTUnwrap(field.currentEditor())
+      host.ai.aiAssociationEnabled = true
+      pumpAXTree(for: page)
+      XCTAssertEqual(collectAXByID(from: page)[AI.aiAssociation]?.value, "on")
+      XCTAssertTrue(field.currentEditor() === editor)
+      XCTAssertEqual(field.stringValue, "in-progress")
+    }
+    try withHostedAXWindow(OwlSkillsPage(host: host)) { page in
+      host.ai.cloudEnabled = true
+      host.skills.askEnabled = false
+      pumpAXTree(for: page)
+      let ask = try XCTUnwrap(collectAXByID(from: page)[OwlAccessibilityID.Skills.askAnything])
+      XCTAssertEqual(ask.value, "off")
+      XCTAssertTrue(try XCTUnwrap(ask.object as? NSButton).isEnabled)
+    }
+    withHostedAXWindow(OwlClipboardPage(defaults: host.defaults)) { page in
+      host.defaults.set(true, forKey: OwlClipboardStore.enabledKey)
+      pumpAXTree(for: page)
+      XCTAssertEqual(collectAXByID(from: page)[OwlAccessibilityID.Clipboard.enabledToggle]?.value, "on")
+    }
+  }
+
+  func testTemplateTagSurvivesBodyEditsAndSubmitsOnReturn() throws {
+    let model = try templateModel()
+    model.draft.tags = ["existing"]
+    let page = OwlTemplatePage(model: model, hasLoadedLibrary: true)
+    try withHostedAXWindow(page) { view in
+      @MainActor func input() throws -> NSTextField {
+        try XCTUnwrap(descendants(NSTextField.self, in: view).first { $0.placeholderString == "添加一个标签" })
+      }
+      let tag = try input()
+      tag.stringValue = "未提交"
+      NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: tag)
+      let body = try XCTUnwrap(collectAXByID(from: view)[OwlAccessibilityID.Templates.body]?.object as? NSTextView)
+      body.insertText("body", replacementRange: NSRange(location: 0, length: 0))
+      XCTAssertTrue(try input() === tag)
+      XCTAssertEqual(try input().stringValue, "未提交")
+      let field = try input()
+      XCTAssertEqual(field.delegate?.control?(field, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))), true)
+      XCTAssertTrue(model.draft.tags.contains("未提交"))
+      XCTAssertEqual(try input().stringValue, "")
+    }
+  }
+
+  func testTemplateSheetShortcuts() throws {
+    let model = try templateModel()
+    @MainActor func check(_ root: NSView, confirm: String) throws {
+      let buttons = descendants(NSButton.self, in: root)
+      let submit = try XCTUnwrap(buttons.first { $0.title == confirm })
+      XCTAssertEqual(submit.keyEquivalent, "\r", confirm)
+      XCTAssertEqual(submit.bezelColor, .controlAccentColor)
+      XCTAssertEqual(buttons.first { $0.title == "取消" }?.keyEquivalent, "\u{1b}")
+    }
+    let preview = try OwlRaycastImport(dataDir: model.dataDir).preview(data: Data(#"[{"name":"test","text":"body"}]"#.utf8))
+    try check(OwlRaycastImportView(preview: preview) { _ in XCTFail() }, confirm: "导入所选 1 项")
+    try withHostedAXWindow(OwlTemplatePage(model: model, hasLoadedLibrary: true)) { page in
+      pressAXNode(try XCTUnwrap(collectAXByID(from: page)[OwlAccessibilityID.Templates.insertParameter]), in: page)
+      let sheet = try XCTUnwrap(page.window?.attachedSheet)
+      defer { if sheet.sheetParent != nil { page.window?.endSheet(sheet) } }
+      try check(XCTUnwrap(sheet.contentView), confirm: "确定")
+      let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                windowNumber: sheet.windowNumber, context: nil, characters: "\r",
+                                                charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+      XCTAssertTrue(sheet.performKeyEquivalent(with: event))
+      XCTAssertEqual(model.parsed.parameters.count, 1)
+    }
+  }
+
+  func testOptionalTemplateChoiceDistinguishesMissingFromEmpty() throws {
+    let model = try templateModel()
+    model.setBody("prefix")
+    XCTAssertTrue(model.insertParameter(name: "目标", required: false, defaultValue: nil, options: "甲, 乙"))
+    let key = try XCTUnwrap(model.parsed.parameters.first?.key)
+    let original = model.draft.body
+    try withHostedAXWindow(OwlTemplatePage(model: model, hasLoadedLibrary: true)) { view in
+      @MainActor func popup() throws -> NSPopUpButton {
+        try XCTUnwrap(descendants(NSPopUpButton.self, in: view).first { $0.itemTitles.contains("请选择") })
+      }
+      XCTAssertNil(model.previewValues[key])
+      let blank = try XCTUnwrap(descendants(NSButton.self, in: view).first { $0.title == "本次留空" })
+      XCTAssertTrue(blank.accessibilityPerformPress())
+      XCTAssertEqual(model.previewValues[key], "")
+      XCTAssertEqual(model.preview.previewText, "prefix")
+      let menu = try popup()
+      XCTAssertNotEqual(menu.titleOfSelectedItem, "请选择")
+      menu.selectItem(withTitle: "请选择")
+      XCTAssertTrue(menu.sendAction(menu.action, to: menu.target))
+      XCTAssertNil(model.previewValues[key])
+      XCTAssertEqual(model.preview.previewText, original)
+      XCTAssertEqual(collectAXByID(from: view)[OwlAccessibilityID.Templates.preview]?.value, original)
+    }
+  }
+
+  func testTemplateRowMetadataAndFilteringRetainDraft() throws {
+    let model = try templateModel()
+    var entry = OwlTemplateEntry(title: "草稿", body: "正文")
+    entry.isPinned = true
+    entry.category = .prompt
+    entry.reviewState = .pending
+    entry.trigger = ";draft"
+    entry.tags = ["甲", "乙"]
+    model.library.entries = [entry]
+    model.select(entry)
+    model.setBody("未保存")
+    try withHostedAXWindow(OwlTemplatePage(model: model, hasLoadedLibrary: true), size: NSSize(width: 900, height: 760)) { view in
+      view.wantsLayer = true
+      view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+      let nodes = collectAXByID(from: view)
+      let row = try XCTUnwrap(nodes[OwlAccessibilityID.Templates.entryRow(entry.id.uuidString)])
+      XCTAssertEqual(row.value, "selected")
+      let button = try XCTUnwrap(row.object as? NSButton)
+      XCTAssertEqual(row.role, "AXButton")
+      XCTAssertTrue(button.accessibilityChildren()?.isEmpty ?? true)
+      let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: view.superview)
+      XCTAssertTrue(view.hitTest(point) === button)
+      let labels = descendants(NSTextField.self, in: button).map(\.stringValue)
+      for text in ["草稿", "待处理 · 不可执行", ";draft", "甲 · 乙"] { XCTAssertTrue(labels.contains(text), text) }
+      XCTAssertEqual(descendants(NSImageView.self, in: button).count, 2)
+      try capturePanel(view, name: "template-metadata")
+      let search = try XCTUnwrap(nodes[OwlAccessibilityID.Templates.searchField]?.object as? NSTextField)
+      for text in ["no-match", ""] {
+        search.stringValue = text
+        NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: search)
+        let visible = descendants(NSTextField.self, in: view).contains { $0.stringValue == "正在编辑筛选外条目；草稿已保留。" && !$0.isHiddenOrHasHiddenAncestor }
+        XCTAssertEqual(visible, !text.isEmpty)
+        XCTAssertEqual(model.draft.body, "未保存")
+        if !text.isEmpty { try capturePanel(view, name: "template-filter") }
+      }
+    }
   }
 }

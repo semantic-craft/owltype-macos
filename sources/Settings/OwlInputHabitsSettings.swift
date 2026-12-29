@@ -8,7 +8,7 @@ extension OwlKeyboardPage {
     }
     manage.value = "\(memory.modes.count)"
     return [
-      OwlForm.toggle("记住每个应用的中英文状态", memory.enabled, OwlAccessibilityID.Keyboard.rememberAppMode) { memory.enabled = $0 },
+      OwlForm.toggle("记住每个应用的中英文状态", memory, \.enabled, OwlAccessibilityID.Keyboard.rememberAppMode),
       OwlForm.row([OwlForm.note("回到应用时恢复上次选择，没有记录时使用初始状态。"), NSView(), manage])
     ]
   }

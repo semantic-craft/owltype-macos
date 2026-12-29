@@ -1,5 +1,4 @@
 import AppKit
-import Observation
 
 final class OwlSettingsView: NSSplitView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSplitViewDelegate {
   private let session: OwlSettingsSession
@@ -8,6 +7,8 @@ final class OwlSettingsView: NSSplitView, NSOutlineViewDataSource, NSOutlineView
   private let pages = OwlSettingsPage.visibleCases
   private let detail = NSView()
   private var current: OwlSettingsPage?
+  private let observation = OwlSettingsObservation()
+  private(set) var formStyle: OwlFormStyle?
   private var footer = OwlForm.note("")
 
   override var fittingSize: NSSize { NSSize(width: 900, height: 660) }
@@ -66,7 +67,8 @@ final class OwlSettingsView: NSSplitView, NSOutlineViewDataSource, NSOutlineView
       self?.session.selectedPage = page
     }
     button.bezelStyle = .flexiblePush
-    button.isBordered = page == session.selectedPage
+    button.sidebarItem = true
+    button.isBordered = false
     button.alignment = .left
     button.image = NSImage(systemSymbolName: page.symbol, accessibilityDescription: nil)
     button.imagePosition = .imageLeading
@@ -75,11 +77,44 @@ final class OwlSettingsView: NSSplitView, NSOutlineViewDataSource, NSOutlineView
     return button
   }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    let center = NSWorkspace.shared.notificationCenter
+    let name = NSWorkspace.accessibilityDisplayOptionsDidChangeNotification
+    center.removeObserver(self, name: name, object: nil)
+    observation.cancel()
+    guard window != nil else { return }
+    center.addObserver(self, selector: #selector(refreshStyle), name: name, object: nil)
+    observation.start { [weak self] in self?.refresh() }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    if window != nil { refreshStyle() }
+  }
+
+  @objc private func refreshStyle() {
+    let theme = host.panel.skin.theme
+    let style = OwlFormStyle(theme: theme, palette: theme.palette(for: effectiveAppearance),
+                             reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
+    guard formStyle != style || window?.backgroundColor != style.palette.card2 else { return }
+    formStyle = style
+    window?.backgroundColor = style.palette.card2
+    for view in arrangedSubviews {
+      view.wantsLayer = true
+      view.layer?.backgroundColor = (view === detail ? style.palette.card2 : style.palette.card).cgColor
+    }
+    style.apply(to: self)
+    if let sheet = window?.attachedSheet?.contentView { style.apply(to: sheet) }
+  }
+
   private func refresh() {
-    withObservationTracking {
-      let page = session.selectedPage
-      footer.stringValue = engineFooterText
-      guard current != page else { return }
+    let appearance = host.panel.resolvedAppearance(host.panel.appearance)
+    if window?.appearance?.name != appearance?.name { window?.appearance = appearance }
+    refreshStyle()
+    footer.stringValue = engineFooterText
+    let page = session.selectedPage
+    if current != page {
       current = page
       outline.reloadData()
       detail.subviews.forEach { $0.removeFromSuperview() }
@@ -87,8 +122,7 @@ final class OwlSettingsView: NSSplitView, NSOutlineViewDataSource, NSOutlineView
       view.frame = detail.bounds
       view.autoresizingMask = [.width, .height]
       detail.addSubview(view)
-    } onChange: { [weak self] in
-      DispatchQueue.main.async { [weak self] in self?.refresh() }
+      formStyle?.apply(to: view)
     }
   }
 
@@ -110,14 +144,16 @@ final class OwlSettingsView: NSSplitView, NSOutlineViewDataSource, NSOutlineView
 
   private func schemesPage() -> NSView {
     let view = OwlSettingsPageView()
-    var rows: [NSView] = session.schemas.map { schema in
-      OwlForm.choice("\(schema.name) · \(schema.id)", session.currentSchemaId == schema.id,
-                     OwlAccessibilityID.Settings.schemaRow(schema.id)) { [session, host] in
-        OwlSettingsActions.selectSchemaRow(schema, currentSchemaID: session.currentSchemaId, onSelectSchema: host.selectSchema)
+    view.observeSettings { [weak view, session, host] in
+      var rows: [NSView] = session.schemas.map { schema in
+        OwlForm.choice("\(schema.name) · \(schema.id)", session.currentSchemaId == schema.id,
+                       OwlAccessibilityID.Settings.schemaRow(schema.id)) { [session, host] in
+          OwlSettingsActions.selectSchemaRow(schema, currentSchemaID: session.currentSchemaId, onSelectSchema: host.selectSchema)
+        }
       }
+      if rows.isEmpty { rows.append(OwlForm.note("未找到已安装方案，请先应用配置改动。")) }
+      view?.displayCards([OwlForm.card("方案切换", rows)])
     }
-    if rows.isEmpty { rows.append(OwlForm.note("未找到已安装方案，请先应用配置改动。")) }
-    view.displayCards([OwlForm.card("方案切换", rows)])
     return view
   }
 
@@ -145,7 +181,7 @@ private final class OwlAppearancePage: OwlSettingsPageView {
   init(host: OwlSettingsHost) {
     self.host = host
     super.init()
-    reload()
+    observeSettings { [weak self] in self?.reload() }
   }
 
   private func reload() {
@@ -200,10 +236,10 @@ private final class OwlAppearancePage: OwlSettingsPageView {
       options: [("始终", .always), ("智能", .appropriate), ("从不", .never)],
       id: OwlAccessibilityID.Appearance.notifications,
       optionID: { OwlAccessibilityID.Appearance.notificationsOption($0.rawValue) }, action: { [host] in host.editPanel(.showNotificationsWhen($0)) }))
-    items.append(OwlForm.toggle("候选条动画", panel.animationsEnabled, OwlAccessibilityID.Appearance.animations) { [host] in host.editPanel(.animationsEnabled($0)) })
-    items.append(OwlForm.toggle("候选窗显示输入串", panel.showPreedit, OwlAccessibilityID.Appearance.showPreedit) { [host] in host.editPanel(.showPreedit($0)) })
-    items.append(OwlForm.toggle("候选条翻页箭头", panel.showPaging, OwlAccessibilityID.Appearance.showPaging) { [host] in host.editPanel(.showPaging($0)) })
-    items.append(OwlForm.toggle("内嵌候选预览", panel.inlineCandidate, OwlAccessibilityID.Appearance.inlineCandidate) { [host] in host.editPanel(.inlineCandidate($0)) })
+    items.append(OwlForm.toggle("候选条动画", read: { panel.animationsEnabled }, OwlAccessibilityID.Appearance.animations, action: { [host] in host.editPanel(.animationsEnabled($0)) }))
+    items.append(OwlForm.toggle("候选窗显示输入串", read: { panel.showPreedit }, OwlAccessibilityID.Appearance.showPreedit, action: { [host] in host.editPanel(.showPreedit($0)) }))
+    items.append(OwlForm.toggle("候选条翻页箭头", read: { panel.showPaging }, OwlAccessibilityID.Appearance.showPaging, action: { [host] in host.editPanel(.showPaging($0)) }))
+    items.append(OwlForm.toggle("内嵌候选预览", read: { panel.inlineCandidate }, OwlAccessibilityID.Appearance.inlineCandidate, action: { [host] in host.editPanel(.inlineCandidate($0)) }))
     displayCards([OwlForm.card("候选显示", items)])
   }
 

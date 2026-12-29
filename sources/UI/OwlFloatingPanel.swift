@@ -186,7 +186,7 @@ extension NSView {
   }
 }
 
-final class OwlPanelLabel: NSTextField {
+class OwlPanelLabel: NSTextField {
   var semanticValue: String?
   override func accessibilityValue() -> String? { semanticValue ?? super.accessibilityValue() }
 }

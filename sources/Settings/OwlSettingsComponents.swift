@@ -1,10 +1,125 @@
 import AppKit
+import Observation
+
+/// Observation fires on the writer's thread before the write. Read again on
+/// the main queue and discard pending callbacks from a previous attachment.
+@MainActor
+final class OwlSettingsObservation {
+  private var generation = 0
+  private var update: (() -> Void)?
+
+  func start(_ update: @escaping () -> Void) {
+    cancel()
+    self.update = update
+    track()
+  }
+
+  func cancel() {
+    generation += 1
+    update = nil
+  }
+
+  private func track() {
+    withObservationTracking {
+      update?()
+    } onChange: { [weak self, generation] in
+      DispatchQueue.main.async { [weak self] in
+        guard let self, generation == self.generation else { return }
+        self.track()
+      }
+    }
+  }
+}
+
+@MainActor
+struct OwlFormStyle: Equatable {
+  let theme: OwlCandidateTheme
+  let palette: OwlNativePalette
+  let reduceTransparency: Bool
+
+  static func current(in window: NSWindow?) -> Self? {
+    let parent = window?.sheetParent ?? window
+    return (parent?.contentView as? OwlSettingsView)?.formStyle
+  }
+
+  func apply(to view: NSView) {
+    switch view {
+    case let recorder as OwlHotKeyRecorder:
+      if recorder.colors != palette { recorder.colors = palette }
+      return
+    case let card as OwlFormCard: card.apply(self)
+    case let label as OwlFormLabel: label.apply(palette)
+    case let button as OwlFormButton: button.apply(palette)
+    default: break
+    }
+    for child in view.subviews { apply(to: child) }
+  }
+}
+
+private final class OwlFormCard: NSStackView {
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    refreshBackground()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    refreshBackground()
+  }
+
+  private func refreshBackground() {
+    if let style = OwlFormStyle.current(in: window) {
+      apply(style)
+    } else {
+      effectiveAppearance.performAsCurrentDrawingAppearance {
+        layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+      }
+    }
+  }
+
+  func apply(_ style: OwlFormStyle) {
+    layer?.cornerRadius = style.theme.cornerRadius
+    layer?.backgroundColor = style.palette.card.withAlphaComponent(style.reduceTransparency ? 1 : 0.92).cgColor
+    layer?.borderWidth = 1
+    layer?.borderColor = style.palette.ink.withAlphaComponent(0.07).cgColor
+  }
+}
+
+final class OwlFormLabel: OwlPanelLabel {
+  var ink: KeyPath<OwlNativePalette, NSColor> = \.ink
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let style = OwlFormStyle.current(in: window) { apply(style.palette) }
+  }
+
+  func apply(_ palette: OwlNativePalette) {
+    guard textColor != .systemRed, textColor != .systemOrange else { return }
+    textColor = palette[keyPath: ink]
+    if drawsBackground { backgroundColor = palette.accent.withAlphaComponent(0.14) }
+  }
+}
 
 /// A native button owns the entire row. The switch is a visual indicator only:
 /// one hit target, one keyboard stop, one semantic AX value.
 final class OwlFormButton: NSButton {
   var invoke: () -> Void = {}
+  var accentIcons: [NSImageView] = []
+  var sidebarItem = false
   private var selected = false
+  private var observation: OwlSettingsObservation?
+  var syncToggle: (() -> Void)?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let style = OwlFormStyle.current(in: window) { apply(style.palette) }
+    observation = nil
+    if window != nil, let syncToggle {
+      observation = OwlSettingsObservation()
+      observation?.start(syncToggle)
+    }
+  }
+
   var value: String? {
     didSet {
       setAccessibilitySelected(isAccessibilitySelected())
@@ -35,6 +150,7 @@ final class OwlFormButton: NSButton {
   override func accessibilityValue() -> Any? { value ?? super.accessibilityValue() }
   override func isAccessibilitySelected() -> Bool { value == "on" || selected }
   override func accessibilityPerformPress() -> Bool {
+    syncToggle?()
     guard isEnabled else { return false }
     invoke()
     return true
@@ -55,14 +171,25 @@ final class OwlFormButton: NSButton {
     wantsLayer = true
     layer?.cornerRadius = 7
     layer?.borderWidth = selected ? 1.5 : 0
-    layer?.borderColor = NSColor.controlAccentColor.cgColor
-    layer?.backgroundColor = selected ? NSColor.controlAccentColor.withAlphaComponent(0.15).cgColor : nil
     font = .systemFont(ofSize: 13, weight: selected ? .semibold : .regular)
+    apply(OwlFormStyle.current(in: window)?.palette)
+  }
+
+  func apply(_ palette: OwlNativePalette?) {
+    let accent = palette?.accent ?? .controlAccentColor
+    if !isBordered { contentTintColor = sidebarItem && selected ? palette?.onAccent : palette?.ink }
+    guard value == "selected" || value == "unselected" else { return }
+    layer?.borderColor = accent.cgColor
+    layer?.backgroundColor = selected ? accent.withAlphaComponent(sidebarItem ? 1 : 0.15).cgColor : nil
+    for icon in accentIcons { icon.contentTintColor = accent }
   }
 
   func showToggle(_ enabled: Bool) {
-    value = enabled ? "on" : "off"
-    (subviews.first { $0 is NSSwitch } as? NSSwitch)?.state = enabled ? .on : .off
+    let next = enabled ? "on" : "off"
+    if value != next { value = next }
+    let indicator = subviews.first { $0 is NSSwitch } as? NSSwitch
+    indicator?.state = enabled ? .on : .off
+    indicator?.isEnabled = isEnabled
   }
 }
 
@@ -75,7 +202,18 @@ final class OwlFormPopup: NSPopUpButton {
 
 private final class OwlFieldObserver: NSObject, NSTextFieldDelegate {
   let edit: (String) -> Void
-  init(_ edit: @escaping (String) -> Void) { self.edit = edit }
+  let submit: (() -> Void)?
+
+  init(_ edit: @escaping (String) -> Void, submit: (() -> Void)?) {
+    self.edit = edit
+    self.submit = submit
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+    guard commandSelector == #selector(NSResponder.insertNewline(_:)), let submit else { return false }
+    submit()
+    return true
+  }
 
   func controlTextDidChange(_ notification: Notification) {
     if let field = notification.object as? NSTextField { edit(field.stringValue) }
@@ -88,7 +226,10 @@ private final class OwlSecretField: NSSecureTextField { var observer: NSObject? 
 @MainActor
 enum OwlForm {
   static func column(_ views: [NSView], spacing: CGFloat = 10, inset: CGFloat = 0) -> NSStackView {
-    let stack = NSStackView()
+    column(views, spacing: spacing, inset: inset, in: NSStackView())
+  }
+
+  private static func column(_ views: [NSView], spacing: CGFloat, inset: CGFloat, in stack: NSStackView) -> NSStackView {
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = spacing
@@ -116,15 +257,15 @@ enum OwlForm {
   static func card(_ title: String, _ views: [NSView]) -> NSStackView {
     let header = label(title)
     header.font = .systemFont(ofSize: 15, weight: .semibold)
-    let stack = column(title.isEmpty ? views : [header] + views, inset: 14)
+    header.ink = \.ink2
+    let stack = column(title.isEmpty ? views : [header] + views, spacing: 10, inset: 14, in: OwlFormCard())
     stack.wantsLayer = true
-    stack.layer?.cornerRadius = 12
-    stack.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+    stack.layer?.cornerRadius = OwlCandidateTheme.shenda.cornerRadius
     return stack
   }
 
-  static func label(_ text: String, _ id: String? = nil, value: String? = nil) -> OwlPanelLabel {
-    let field = OwlPanelLabel(wrappingLabelWithString: text)
+  static func label(_ text: String, _ id: String? = nil, value: String? = nil) -> OwlFormLabel {
+    let field = OwlFormLabel(wrappingLabelWithString: text)
     field.font = .systemFont(ofSize: 13)
     field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     field.setContentCompressionResistancePriority(.required, for: .vertical)
@@ -135,9 +276,10 @@ enum OwlForm {
     return field
   }
 
-  static func note(_ text: String, _ id: String? = nil, value: String? = nil) -> OwlPanelLabel {
+  static func note(_ text: String, _ id: String? = nil, value: String? = nil) -> OwlFormLabel {
     let field = label(text, id, value: value)
     field.font = .systemFont(ofSize: 12)
+    field.ink = \.ink3
     field.textColor = .secondaryLabelColor
     return field
   }
@@ -149,8 +291,7 @@ enum OwlForm {
     return button
   }
 
-  static func toggle(_ title: String, _ isOn: Bool, _ id: String? = nil, enabled: Bool = true,
-                     action: @escaping (Bool) -> Void) -> OwlFormButton {
+  private static func switchButton(_ title: String, _ id: String?, enabled: Bool) -> OwlFormButton {
     let button = self.button(title, id, enabled: enabled) {}
     button.alignment = .left
     button.isBordered = false
@@ -167,6 +308,12 @@ enum OwlForm {
       indicator.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -3),
       indicator.centerYAnchor.constraint(equalTo: button.centerYAnchor)
     ])
+    return button
+  }
+
+  static func toggle(_ title: String, _ isOn: Bool, _ id: String? = nil, enabled: Bool = true,
+                     action: @escaping (Bool) -> Void) -> OwlFormButton {
+    let button = switchButton(title, id, enabled: enabled)
     button.showToggle(isOn)
     button.invoke = { [weak button] in
       let next = button?.value != "on"
@@ -174,6 +321,28 @@ enum OwlForm {
       action(next)
     }
     return button
+  }
+
+  /// Bound switches also read at press time, before a queued Observation refresh can run.
+  static func toggle(_ title: String, read: @escaping () -> Bool, _ id: String,
+                     enabled: @escaping () -> Bool = { true }, action: @escaping (Bool) -> Void) -> OwlFormButton {
+    let button = switchButton(title, id, enabled: enabled())
+    button.showToggle(read())
+    button.syncToggle = { [weak button] in
+      button?.isEnabled = enabled()
+      button?.showToggle(read())
+    }
+    button.invoke = { [weak button] in
+      guard enabled() else { return }
+      action(!read())
+      button?.syncToggle?()
+    }
+    return button
+  }
+
+  static func toggle<Store: AnyObject>(_ title: String, _ store: Store, _ key: ReferenceWritableKeyPath<Store, Bool>,
+                                       _ id: String, enabled: @escaping () -> Bool = { true }) -> OwlFormButton {
+    toggle(title, read: { store[keyPath: key] }, id, enabled: enabled, action: { store[keyPath: key] = $0 })
   }
 
   static func choice(_ title: String, _ selected: Bool, _ id: String?, action: @escaping () -> Void) -> OwlFormButton {
@@ -224,9 +393,9 @@ enum OwlForm {
   }
 
   static func field(_ title: String, _ text: String, _ id: String? = nil, secure: Bool = false,
-                    edit: @escaping (String) -> Void) -> NSTextField {
+                    onSubmit: (() -> Void)? = nil, edit: @escaping (String) -> Void) -> NSTextField {
     let field: NSTextField = secure ? OwlSecretField() : OwlTextField()
-    let observer = OwlFieldObserver(edit)
+    let observer = OwlFieldObserver(edit, submit: onSubmit)
     (field as? OwlSecretField)?.observer = observer
     (field as? OwlTextField)?.observer = observer
     field.delegate = observer
@@ -242,12 +411,22 @@ enum OwlForm {
     return field
   }
 
+  static func sheetActions(cancel: OwlFormButton, confirm: OwlFormButton) -> NSStackView {
+    cancel.keyEquivalent = "\u{1b}"
+    confirm.keyEquivalent = "\r"
+    confirm.bezelColor = .controlAccentColor
+    return row([cancel, confirm])
+  }
+
   static func sheet(_ content: NSView, in parent: NSWindow?, size: NSSize = NSSize(width: 500, height: 460)) {
     guard let parent else { return }
     let sheet = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
     sheet.contentView = content
     sheet.isReleasedWhenClosed = false
     parent.beginSheet(sheet)
+    // AppKit can clear Return when attaching a sheet to a non-key settings window.
+    sheet.defaultButtonCell?.keyEquivalent = "\r"
+    OwlFormStyle.current(in: parent)?.apply(to: content)
   }
 }
 
@@ -256,6 +435,35 @@ private final class OwlFlippedView: NSView {
 }
 
 class OwlSettingsPageView: NSScrollView {
+  private let observation = OwlSettingsObservation()
+  private var defaultsObserver: OwlDefaultsObserver?
+  private var observedDefaults: UserDefaults?
+  private var refreshSettings: (() -> Void)?
+
+  func observeSettings(defaults: UserDefaults? = nil, refresh: @escaping () -> Void) {
+    observedDefaults = defaults
+    refreshSettings = refresh
+    refresh()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    observation.cancel()
+    defaultsObserver = nil
+    guard window != nil, let refreshSettings else { return }
+    if let observedDefaults {
+      defaultsObserver = OwlDefaultsObserver(observedDefaults) { [weak self] in
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.window != nil else { return }
+          self.refreshSettings?()
+        }
+      }
+      refreshSettings()
+    } else {
+      observation.start(refreshSettings)
+    }
+  }
+
   private let canvas = OwlFlippedView()
   private var content: NSStackView?
   override var fittingSize: NSSize { NSSize(width: 560, height: 500) }

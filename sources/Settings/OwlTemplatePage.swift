@@ -18,6 +18,8 @@ final class OwlTemplatePage: NSView, NSTextViewDelegate {
   private let bodyScroll = NSTextView.scrollableTextView()
   private var body: NSTextView { bodyScroll.documentView as! NSTextView }
   private var documentID: UUID?
+  private var tagInput = ""
+  private let outsideFilter = OwlForm.note("正在编辑筛选外条目；草稿已保留。")
   private let dynamicFields = NSStackView()
   private let triggerDetails = NSStackView()
   private let advancedFields = NSStackView()
@@ -238,6 +240,7 @@ final class OwlTemplatePage: NSView, NSTextViewDelegate {
 
   private func filter() {
     model.filter(search, tag: selectedTag, promptOnly: promptOnly)
+    updateFilterBanner()
     var rows: [NSView] = []
     if !hasLoadedLibrary {
       rows.append(OwlForm.note("正在读取模板…"))
@@ -250,14 +253,81 @@ final class OwlTemplatePage: NSView, NSTextViewDelegate {
       rows.append(OwlForm.note("无匹配条目"))
     }
     for entry in model.entries {
-      let button = OwlForm.button(entry.title, OwlAccessibilityID.Templates.entryRow(entry.id.uuidString)) { [weak self] in
+      let button = entryRow(entry) { [weak self] in
         self?.withSavedDraft { self?.model.select(entry) }
       }
-      button.select(model.draft.id == entry.id)
-      button.toolTip = entry.body
       rows.append(button)
     }
     entries.displayCards(rows, inset: 2)
+  }
+
+  private func updateFilterBanner() {
+    let id = model.draft.id
+    outsideFilter.isHidden = !model.library.entries.contains { $0.id == id } || model.entries.contains { $0.id == id }
+  }
+
+  private func entryRow(_ entry: OwlTemplateEntry, action: @escaping () -> Void) -> OwlFormButton {
+    let button = OwlForm.button("", OwlAccessibilityID.Templates.entryRow(entry.id.uuidString), action: action)
+    let selected = model.draft.id == entry.id
+    button.isBordered = false
+    button.select(selected)
+    button.toolTip = entry.body
+    var description = [entry.title]
+    func icon(_ name: String) -> NSImageView {
+      let symbol = NSImageView()
+      symbol.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+      symbol.setAccessibilityElement(false)
+      symbol.setContentCompressionResistancePriority(.required, for: .horizontal)
+      button.accentIcons.append(symbol)
+      return symbol
+    }
+    let title = OwlForm.label(entry.title)
+    title.font = .systemFont(ofSize: 13, weight: selected ? .semibold : .medium)
+    var header: [NSView] = [title]
+    if entry.isPinned {
+      header.insert(icon("pin.fill"), at: 0)
+      description.append("置顶")
+    }
+    if entry.category == .prompt {
+      header.append(icon("sparkles"))
+      description.append("提示词")
+    }
+    var rows: [NSView] = [OwlForm.row(header)]
+    var labels = [title]
+    if entry.isPendingReview {
+      let pending = OwlForm.note("待处理 · 不可执行")
+      pending.textColor = .systemOrange
+      labels.append(pending)
+    }
+    if let trigger = entry.trigger {
+      let chip = OwlForm.note(trigger)
+      chip.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
+      chip.drawsBackground = true
+      chip.backgroundColor = .quaternaryLabelColor
+      labels.append(chip)
+    }
+    if !entry.tags.isEmpty { labels.append(OwlForm.note(entry.tags.joined(separator: " · "))) }
+    for label in labels {
+      label.setAccessibilityElement(false)
+      label.maximumNumberOfLines = 1
+      label.lineBreakMode = .byTruncatingTail
+    }
+    for label in labels.dropFirst() {
+      description.append(label.stringValue)
+      rows.append(OwlForm.row([label, NSView()]))
+    }
+    button.setAccessibilityLabel(description.joined(separator: "，"))
+    button.setAccessibilityChildren([])
+    let stack = OwlForm.column(rows, spacing: 3, inset: 8)
+    button.addSubview(stack)
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      stack.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+      stack.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+      stack.topAnchor.constraint(equalTo: button.topAnchor),
+      stack.bottomAnchor.constraint(equalTo: button.bottomAnchor)
+    ])
+    return button
   }
 
   private func managementRows() -> [NSView] {
@@ -306,9 +376,10 @@ private extension OwlTemplatePage {
     syncing = true
     defer { syncing = false }
     let draft = model.draft
-    for view in [bodyScroll, dynamicFields, triggerDetails, advancedFields] as [NSView] { view.removeFromSuperview() }
+    for view in [outsideFilter, bodyScroll, dynamicFields, triggerDetails, advancedFields] as [NSView] { view.removeFromSuperview() }
     if documentID != draft.id {
       advanced = model.presentation.hasAdvancedSettings
+      tagInput = ""
       documentID = draft.id
       body.undoManager?.removeAllActions()
       body.string = draft.body
@@ -322,7 +393,8 @@ private extension OwlTemplatePage {
       }
     }
     if NSMaxRange(model.bodySelection) <= draft.body.utf16.count { body.setSelectedRange(model.bodySelection) }
-    var cards: [NSView] = []
+    updateFilterBanner()
+    var cards: [NSView] = [outsideFilter]
     if draft.isPendingReview {
       cards.append(OwlForm.card("待处理核对", [
         OwlForm.note("可保存修改，但不能调用。修正后验证启用，或明确转为普通文本。"),
@@ -411,14 +483,19 @@ private extension OwlTemplatePage {
       render()
       for parameter in model.parsed.parameters {
         let key = parameter.key
-        let value = model.previewValues[key] ?? ""
-        let change: (String) -> Void = { [weak self] in
+        let value = model.previewValues[key]
+        let change: (String?) -> Void = { [weak self] in
           self?.model.previewValues[key] = $0
           render()
         }
-        let control: NSView = parameter.options.isEmpty
-          ? OwlForm.field("试填以查看结果", value, edit: change)
-          : OwlForm.popup("试填", value, [("请选择", "")] + parameter.options.map { ($0, $0) }, action: change)
+        let control: NSView
+        if parameter.options.isEmpty {
+          control = OwlForm.field("试填以查看结果", value ?? "", edit: change)
+        } else {
+          var choices: [(String, String?)] = [("请选择", nil)] + parameter.options.map { ($0, Optional($0)) }
+          if !parameter.isRequired { choices.append(("本次留空", "")) }
+          control = OwlForm.popup("试填", value, choices, action: change)
+        }
         var fields = [OwlForm.note(parameter.name + (parameter.isRequired ? " · 必填" : " · 可选")), control,
                       OwlForm.button("设置") { [weak self] in self?.parameterSheet(parameter) }]
         if !parameter.isRequired {
@@ -463,11 +540,14 @@ private extension OwlTemplatePage {
         self?.updateAdvanced()
       }]))
     }
-    let tag = OwlForm.field("添加一个标签", "") { _ in }
-    rows.append(OwlForm.row([tag, OwlForm.button("添加") { [weak self] in
-      self?.model.addTag(tag.stringValue)
-      self?.updateAdvanced()
-    }]))
+    let submit: () -> Void = { [weak self] in
+      guard let self else { return }
+      model.addTag(tagInput)
+      tagInput = ""
+      updateAdvanced()
+    }
+    let tag = OwlForm.field("添加一个标签", tagInput, onSubmit: submit) { [weak self] in self?.tagInput = $0 }
+    rows.append(OwlForm.row([tag, OwlForm.button("添加", action: submit)]))
     let type = OwlForm.popup("正文类型", draft.bodyType, [("普通文本", .plainText), ("模板", .template)], OwlAccessibilityID.Templates.bodyType) { [weak self] in
       self?.model.edit("type", ["type": $0.rawValue])
       self?.reloadEditor()
@@ -538,10 +618,13 @@ private extension OwlTemplatePage {
 extension OwlTemplatePage {
   func textDidChange(_ notification: Notification) {
     guard !syncing else { return }
+    let before = (model.draft.syntax, model.draft.bodyType, model.presentation.hasAdvancedSettings)
     model.setBody(body.string)
     model.bodySelection = body.selectedRange()
     updateDynamicFields()
-    updateAdvanced()
+    if before != (model.draft.syntax, model.draft.bodyType, model.presentation.hasAdvancedSettings) {
+      updateAdvanced()
+    }
   }
 
   func textViewDidChangeSelection(_ notification: Notification) {
@@ -631,8 +714,9 @@ private extension OwlTemplatePage {
       sheet?.dismissSheet()
       reloadEditor()
     }
+    let cancel = OwlForm.button("取消") { [weak sheet] in sheet?.dismissSheet() }
     sheet.displayCards([OwlForm.card(parameter == nil ? "插入参数" : "参数设置", [
-      name, required, toggle, field, options, message, OwlForm.row([OwlForm.button("取消") { [weak sheet] in sheet?.dismissSheet() }, confirm])
+      name, required, toggle, field, options, message, OwlForm.sheetActions(cancel: cancel, confirm: confirm)
     ])])
     OwlForm.sheet(sheet, in: window)
   }

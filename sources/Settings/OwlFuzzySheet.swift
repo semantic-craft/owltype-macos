@@ -4,7 +4,7 @@ final class OwlFuzzySheet: OwlSettingsPageView {
   init(keyboard: OwlKeyboardSettings, done: @escaping () -> Void) {
     super.init()
     func pair(_ title: String, _ key: OwlFuzzyPair) -> NSView {
-      OwlForm.toggle(title, keyboard.fuzzy(key), OwlAccessibilityID.Keyboard.fuzzyPair(key.rawValue)) { _ in keyboard.toggleFuzzy(key) }
+      OwlForm.toggle(title, read: { keyboard.fuzzy(key) }, OwlAccessibilityID.Keyboard.fuzzyPair(key.rawValue), action: { keyboard.setFuzzy(key, $0) })
     }
     displayCards([
       OwlForm.row([OwlForm.label("模糊拼音"), OwlForm.button("完成", OwlAccessibilityID.Keyboard.fuzzyDone) { [weak self] in

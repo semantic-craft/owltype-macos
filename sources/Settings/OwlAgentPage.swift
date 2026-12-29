@@ -215,8 +215,7 @@ final class OwlAgentPage: OwlSettingsPageView {
     self.defaults = defaults
     super.init()
     let center = NotificationCenter.default
-    center.publisher(for: UserDefaults.didChangeNotification).receive(on: DispatchQueue.main)
-      .sink { [weak self] _ in self?.refreshBridgeStatus() }.store(in: &subscriptions)
+    observeSettings(defaults: defaults) { [weak self] in self?.refreshBridgeStatus() }
     center.publisher(for: OwlTemplateStore.libraryDidCommit).receive(on: DispatchQueue.main)
       .sink { [weak self] _ in self?.loadTemplates() }.store(in: &subscriptions)
     center.publisher(for: OwlAgentCallLog.didChange).receive(on: DispatchQueue.main)
@@ -257,13 +256,13 @@ final class OwlAgentPage: OwlSettingsPageView {
   }
 
   private func reload() {
-    let toggle = OwlForm.toggle("允许本机 Agent 连接", enabled, OwlAccessibilityID.Agent.enabledToggle) { [weak self, defaults] in
+    let toggle = OwlForm.toggle("允许本机 Agent 连接", read: { [weak self] in self?.enabled == true }, OwlAccessibilityID.Agent.enabledToggle, action: { [weak self, defaults] in
       OwlAgentAccessPreferences.setEnabled($0, defaults)
       self?.refreshBridgeStatus()
-    }
-    let permission = OwlForm.toggle("允许 Agent 修改本机配置", allowConfigWrite, OwlAccessibilityID.Agent.allowConfigWriteToggle) { [defaults] in
+    })
+    let permission = OwlForm.toggle("允许 Agent 修改本机配置", read: { [weak self] in self?.allowConfigWrite == true }, OwlAccessibilityID.Agent.allowConfigWriteToggle, action: { [defaults] in
       OwlAgentAccessPreferences.setConfigWriteAllowed($0, defaults)
-    }
+    })
     let label = OwlForm.note("", OwlAccessibilityID.Agent.bridgeStatus)
     access = toggle
     write = permission

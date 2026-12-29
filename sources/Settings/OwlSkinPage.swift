@@ -6,14 +6,13 @@ final class OwlSkinPage: OwlSettingsPageView {
   init(host: OwlSettingsHost) {
     self.host = host
     super.init()
-    reload()
+    observeSettings { [weak self] in self?.reload() }
   }
 
   private func reload() {
     let buttons = OwlSkin.allCases.map { skin in
       let button = OwlForm.choice(skin.displayName, skin == host.panel.skin, OwlAccessibilityID.Skin.skinCard(skin.rawValue)) { [weak self] in
         self?.host.editPanel(.skin(skin))
-        self?.reload()
       }
       button.setAccessibilityLabel(skin.displayName)
       button.bezelStyle = .flexiblePush
@@ -33,7 +32,7 @@ final class OwlSkinPage: OwlSettingsPageView {
       OwlForm.segments(host.panel.appearance, options: [("跟随系统", .system), ("亮", .light), ("暗", .dark)],
                        id: OwlAccessibilityID.Skin.appearance,
                        optionID: { OwlAccessibilityID.Skin.appearanceOption($0.rawValue) }, action: { [host] in host.editPanel(.appearance($0)) }),
-      OwlForm.note("影响候选窗的明暗显示。")
+      OwlForm.note("影响设置窗口和候选窗的明暗显示。")
     ])])
   }
 }
