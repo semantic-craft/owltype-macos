@@ -134,7 +134,7 @@ private final class CountingDefaults: UserDefaults {
 }
 
 extension HotPathLatencyTests {
-  private func withRollback<T>(_ flag: String, _ legacy: Bool, body: () throws -> T) rethrows -> T {
+  nonisolated private func withRollback<T>(_ flag: String, _ legacy: Bool, body: () throws -> T) rethrows -> T {
     let old = getenv(flag).map { String(cString: $0) }
     defer {
       if let old { setenv(flag, old, 1) } else { unsetenv(flag) }
