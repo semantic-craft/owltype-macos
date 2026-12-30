@@ -123,7 +123,21 @@ fn idle_memory_rollback_parity() {
         assert_eq!(after, (0, 0, 0));
         assert_eq!(rerank_status(first)["settled"]["state"], "idle");
     }
-    assert_eq!(press()["frame"]["raw_input"], composing.raw_input);
+    let result = press();
+    let frame = &result["frame"];
+    assert_eq!(frame["raw_input"], composing.raw_input);
+    assert_eq!(frame["candidates"][0]["text"], "你");
+    let generation = frame["generation"].as_u64().unwrap();
+    // A status query would attach the model before the click gets to apply_pending.
+    with_session(first, |s| s.rerank.wait_for_load("keyboard")).unwrap();
+    let selected = call_action(
+        first,
+        &format!(r#"{{"op":"select_token","index":0,"generation":{generation}}}"#),
+    );
+    assert!(selected.ok);
+    assert!(selected.consumed, "rollback={rollback}");
+    assert_eq!(selected.committed_text.as_deref(), Some("你"));
+
     for kind in ["keyboard", "settled"] {
         assert_eq!(
             wait_for_rerank_state(first, kind, "ready")[kind]["attached"],

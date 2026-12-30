@@ -557,11 +557,17 @@ impl RerankState {
         };
         match kind {
             ModelKind::Keyboard => {
-                let model = Arc::clone(&model.model);
+                let reranker = Some(Reranker::new(Arc::clone(&model.model)));
                 self.invalidate(runtime);
-                runtime
-                    .set_live_reranker(Some(Reranker::new(model)))
-                    .map_err(|error| error.to_string())?;
+                if runtime.has_composition() || runtime.shows_prediction() {
+                    // A pending load can finish just before a click. Keep the displayed
+                    // rows and their generation intact until the next candidate refresh.
+                    runtime.set_reranker(reranker);
+                } else {
+                    runtime
+                        .set_live_reranker(reranker)
+                        .map_err(|error| error.to_string())?;
+                }
             }
             ModelKind::Settled => {
                 runtime.set_settled_reranker(Some(Reranker::new(Arc::clone(&model.model))));
