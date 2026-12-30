@@ -78,6 +78,11 @@ char *owl_msime_session_key_json(OwlMsimeSession *session, OwlMsimeKeyEvent even
 
 void owl_msime_session_destroy(OwlMsimeSession *session);
 
+/* Trim shared caches and unload idle rerankers without destroying sessions.
+ * NULL visits all sessions owned by the calling thread. Compositions are
+ * preserved. The next input loads enabled models asynchronously. */
+void owl_msime_release_idle_memory(OwlMsimeSession *session);
+
 /*
  * Releases process-wide journal, personal-context and local-mode database
  * connections. Destroy every session first. While any session remains live,

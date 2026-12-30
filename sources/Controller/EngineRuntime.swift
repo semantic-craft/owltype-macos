@@ -38,6 +38,17 @@ final class EngineRuntime {
   /// controllers drop out automatically, so there is no retain cycle and no manual unregister
   /// bookkeeping. Off the IMK keystroke hot path.
   let liveControllers = NSHashTable<OwlInputController>.weakObjects()
+
+  private struct InactiveSession {
+    weak var controller: OwlInputController?
+    weak var session: OwlRustSession?
+    let deadline: TimeInterval
+  }
+
+  private var inactive: [InactiveSession] = []
+  private var idleTimer: DispatchSourceTimer?
+  var idleNow: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
   /// Resource activation changes the generation read by `createSession()`, not an existing
   /// session. These completions are drained at an idle composition boundary so enabling or
   /// rolling back a dict-pack never discards a partially selected phrase.
@@ -213,6 +224,62 @@ final class EngineRuntime {
   /// the controller from `createSession` / `showPanel`. Off the IMK keystroke hot path.
   func registerLiveController(_ controller: OwlInputController) {
     liveControllers.add(controller)
+  }
+
+  // IMK retains controllers across focus changes. Track the actual session weakly
+  // so a stale deadline cannot destroy a replacement created by a config reload.
+  func sessionDeactivated(_ controller: OwlInputController) {
+    guard idleReclaimEnabled, let session = controller.engineSession else { return }
+    inactive.removeAll { $0.controller == nil || $0.controller === controller }
+    let now = idleNow()
+    inactive.append(InactiveSession(controller: controller, session: session, deadline: now + 300))
+    scheduleIdleReclaim(after: inactive[0].deadline - now)
+  }
+
+  private var idleReclaimEnabled: Bool {
+    ProcessInfo.processInfo.environment["OWLTYPE_NO_IDLE_SESSION_RECLAIM"] != "1"
+  }
+
+  private func scheduleIdleReclaim(after delay: TimeInterval) {
+    if idleTimer == nil {
+      let timer = DispatchSource.makeTimerSource(queue: .main)
+      timer.setEventHandler { [weak self] in self?.reclaimIdleSessions() }
+      timer.activate()
+      idleTimer = timer
+    }
+    idleTimer?.schedule(deadline: .now() + max(0, delay))
+  }
+
+  func reclaimIdleSessions(memoryPressure: Bool = false) {
+    guard idleReclaimEnabled else { return }
+    let now = idleNow()
+    inactive.removeAll {
+      $0.session == nil || $0.controller?.engineSession !== $0.session ||
+        $0.controller === activatedInputController || $0.controller?.client != nil
+    }
+    let warm = inactive.last?.controller
+    let candidates = memoryPressure ? liveControllers.allObjects : inactive.compactMap {
+      $0.deadline <= now && $0.controller !== warm ? $0.controller : nil
+    }
+    for controller in candidates {
+      guard controller !== activatedInputController, controller.client == nil,
+            controller.engineSession != nil, !controller.isHandlingKeyEvent,
+            !controller.hasInFlightComposition else { continue }
+      controller.destroySession()
+    }
+    inactive.removeAll { $0.controller?.engineSession == nil }
+    // Keep the newest handle warm, but let its weights go after the whole
+    // input method has been inactive for the TTL.
+    let allExpired = inactive.last.map { $0.deadline <= now } ?? false
+    if memoryPressure || (activatedInputController == nil && allExpired) {
+      owl_msime_release_idle_memory(nil)
+    }
+    if let next = inactive.first(where: { $0.deadline > now }) {
+      scheduleIdleReclaim(after: next.deadline - now)
+    } else {
+      idleTimer?.cancel()
+      idleTimer = nil
+    }
   }
 
   /// Apply a resource-generation switch only when the active composition is idle.

@@ -38,6 +38,93 @@ final class EngineRuntimeTests: XCTestCase {
     try? FileManager.default.removeItem(at: userDirectory.deletingLastPathComponent())
   }
 
+  @MainActor
+  func testIdleSessionReclaimRollbackParity() throws {
+    let flag = "OWLTYPE_NO_IDLE_SESSION_RECLAIM"
+    let original = ProcessInfo.processInfo.environment[flag]
+    defer {
+      if let original { setenv(flag, original, 1) } else { unsetenv(flag) }
+    }
+    for rollback in [true, false] {
+      if rollback { setenv(flag, "1", 1) } else { unsetenv(flag) }
+      try exerciseIdleReclaim(rollback: rollback)
+    }
+  }
+
+  @MainActor
+  func testMemoryPressurePreservesUnfinishedInput() throws {
+    let runtime = NSApp.owlAppDelegate.runtime
+    let previous = runtime.engine
+    let session = FakeEngineSession(input: "ni")
+    runtime.engine = FakeInputEngine(vendedSession: session)
+    defer { runtime.engine = previous }
+    let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+    defer { controller.destroySession() }
+    runtime.reclaimIdleSessions(memoryPressure: true)
+    XCTAssertTrue(controller.engineSession === session)
+    XCTAssertFalse(session.destroyed)
+    XCTAssertEqual(session.input(), "ni")
+  }
+
+  @MainActor
+  private func exerciseIdleReclaim(rollback: Bool) throws {
+    let delegate = NSApp.owlAppDelegate
+    let runtime = delegate.runtime
+    let saved = (runtime.engine, runtime.activatedInputController, runtime.idleNow, delegate.snapshotEmitter)
+    let engine = FakeInputEngine()
+    var now: TimeInterval = 0
+    runtime.idleNow = { now }
+    runtime.engine = engine
+    delegate.snapshotEmitter = FakeSnapshotEmitter()
+    var controllers: [OwlInputController] = []
+    defer {
+      for controller in controllers {
+        OwlInputStatusPanel.shared.deactivate(controller)
+        controller.destroySession()
+      }
+      (runtime.engine, runtime.activatedInputController, runtime.idleNow, delegate.snapshotEmitter) = saved
+    }
+    let client = HabitsTextClient()
+    let sessions = (1...4).map { FakeEngineSession(sessionID: UInt64($0)) }
+    for session in sessions {
+      engine.vendedSession = session
+      let controller = try XCTUnwrap(OwlInputController(server: nil, delegate: nil, client: nil))
+      controllers.append(controller)
+      controller.activateServer(client)
+      controller.deactivateServer(client)
+    }
+    let active = controllers[0]
+    active.activateServer(client)
+    func count() -> Int { controllers.filter { $0.engineSession?.isValid == true }.count }
+    now = 299
+    runtime.reclaimIdleSessions()
+    XCTAssertEqual(count(), 4)
+    now = 300
+    runtime.reclaimIdleSessions()
+    let expired = count()
+    XCTAssertEqual(expired, rollback ? 4 : 2)
+    XCTAssertTrue(controllers[3].engineSession === sessions[3])
+    runtime.reclaimIdleSessions(memoryPressure: true)
+    let pressured = count()
+    XCTAssertEqual(pressured, rollback ? 4 : 1)
+    XCTAssertTrue(active.engineSession === sessions[0])
+    active.deactivateServer(client)
+    runtime.reclaimIdleSessions(memoryPressure: true)
+    XCTAssertEqual(count(), rollback ? 4 : 0)
+    XCTAssertEqual(sessions.filter(\.destroyed).count, rollback ? 0 : 4)
+    print("rollback=\(rollback) sessions 4 -> \(expired) -> \(pressured) -> \(count())")
+
+    let fresh = FakeEngineSession(sessionID: 5)
+    engine.vendedSession = fresh
+    let event = try XCTUnwrap(NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: 0,
+      context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0
+    ))
+    _ = active.handle(event, client: client)
+    XCTAssertTrue(active.engineSession === (rollback ? sessions[0] : fresh))
+    XCTAssertEqual(engine.createdSessionCount, rollback ? 4 : 5)
+  }
+
   // MARK: - Start and redeploy
 
   func testRedeployStopsThenStartsMaintenanceThenDeploysFrontendConfig() {

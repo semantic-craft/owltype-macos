@@ -179,6 +179,37 @@ pub extern "C" fn owl_msime_session_destroy(session: *mut OwlMsimeSession) {
     }));
 }
 
+#[no_mangle]
+pub extern "C" fn owl_msime_release_idle_memory(session: *mut OwlMsimeSession) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if std::env::var("OWLTYPE_NO_IDLE_SESSION_RECLAIM").as_deref() == Ok("1") {
+            return;
+        }
+        let trim = |s: &mut OwlMsimeSession| {
+            if s.runtime.is_idle() && !s.runtime.shows_prediction() && s.punctuation_menu.is_none() {
+                s.rerank.release_idle(&mut s.runtime);
+            }
+        };
+        if session.is_null() {
+            // Snapshot tokens only. with_session enforces thread affinity, and no
+            // registry lock is held while a worker retires.
+            let ids: Vec<_> = live_sessions()
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .iter()
+                .copied()
+                .collect();
+            for id in ids {
+                with_session(ptr::without_provenance(id), trim);
+            }
+        } else {
+            with_session(session, trim);
+        }
+        msime_engine::release_japanese_dictionary_cache();
+        msime_engine::release_idle_personal_models();
+    }));
+}
+
 /// Closes process-wide database caches after every session has been destroyed.
 ///
 /// Returns false without touching any cache while a session is live. Returns true after
@@ -211,7 +242,9 @@ pub extern "C" fn owl_msime_session_handle_action_json(
             let Some(action) = cstr_to_string(action_json) else {
                 return error_response("action_json is null");
             };
-            session.handle_action_json(&action)
+            let response = session.handle_action_json(&action);
+            session.rerank.resume_if_typing(&session.runtime);
+            response
         })
         .unwrap_or_else(|| error_response("session is null or destroyed"));
         into_c_string_ptr(&response)
@@ -348,7 +381,11 @@ pub extern "C" fn owl_msime_session_key_json(
     event: crate::OwlMsimeKeyEvent,
 ) -> *mut c_char {
     catch_unwind(AssertUnwindSafe(|| {
-        with_session(session, |s| into_c_string_ptr(&s.route_event(event)))
+        with_session(session, |s| {
+            let response = s.route_event(event);
+            s.rerank.resume_if_typing(&s.runtime);
+            into_c_string_ptr(&response)
+        })
             .unwrap_or(ptr::null_mut())
     }))
     .unwrap_or(ptr::null_mut())
