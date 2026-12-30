@@ -120,6 +120,11 @@ class OwlRustSession {
   private var latestGeneration: UInt64 = 0
   private var caretByteOffset: Int = 0
   private var preeditCaretByteOffset: Int = 0
+  private let decoder = JSONDecoder()
+  private var keyPreferences = OwlMsimeKeyEvent()
+  private var keyGeneration: UInt64?
+  private var appliedGeneration: UInt64?
+  private var pendingIdleSettings = false
   private var lastAppliedPageSize: Int = 0
   private var lastAppliedASCIIPunct: Bool?
   private var lastAppliedFuzzyMask: UInt32 = 0
@@ -219,13 +224,60 @@ class OwlRustSession {
     route(.init(replay: keycode, modifiers: modifiers))?.handled ?? false
   }
 
+  private static var cachePreferences: Bool {
+    guard let value = getenv("OWLTYPE_NO_HOTPATH_PREF_CACHE") else { return true }
+    return strcmp(value, "1") != 0
+  }
+
+  private var isIdle: Bool {
+    latestSnapshot?.rawInput.isEmpty != false && latestSnapshot?.preedit.isEmpty != false
+  }
+
+  private func syncForKey(generation: UInt64) {
+    // The same defaults generation may still have work deferred until composition ends.
+    if appliedGeneration == generation && !(pendingIdleSettings && isIdle) {
+      if let configuration = lastAppliedRerankConfiguration {
+        refreshRerankStatus(configuration, forceStatus: false)
+      }
+      return
+    }
+    let idle = isIdle
+    if syncRuntimePreferences(includeHostPhrases: false) {
+      appliedGeneration = generation
+      pendingIdleSettings = !idle
+    }
+  }
+
+  private func loadPreferences(into event: inout OwlMsimeKeyEvent, cached: Bool) {
+    let sync = event.event_type != 12 && !option(.asciiMode)
+    guard cached else {
+      if sync { syncRuntimePreferences(includeHostPhrases: false) }
+      event.loadPreferences()
+      return
+    }
+
+    let generation = OwlKeyboardSettings.live.generation
+    if sync { syncForKey(generation: generation) }
+    // Never retain the input characters, modifiers or per-event session flags.
+    if keyGeneration != generation {
+      keyPreferences.loadPreferences()
+      keyGeneration = generation
+    }
+    event.shift_switch = keyPreferences.shift_switch
+    event.old_caps = keyPreferences.old_caps
+    event.slash_menu = keyPreferences.slash_menu
+    event.angle_menu = keyPreferences.angle_menu
+    event.select23 = keyPreferences.select23
+    event.minus_equals = keyPreferences.minus_equals
+    event.brackets = keyPreferences.brackets
+    event.comma_period = keyPreferences.comma_period
+  }
+
   func route(_ input: OwlMsimeKeyEvent, onSlash: () -> Void = {}) -> OwlKeyResult? {
     guard let handle else { return nil }
     var event = input
-    if event.event_type != 12 && !option(.asciiMode) {
-      syncRuntimePreferences(includeHostPhrases: false)
-    }
-    event.loadPreferences()
+    let cached = Self.cachePreferences
+    loadPreferences(into: &event, cached: cached)
     event.ascii = option(.asciiMode)
     event.full_shape = option(.fullShape)
     event.linear = option(.linear)
@@ -234,7 +286,7 @@ class OwlRustSession {
     event.fragment = isInDollarFragment
     guard let raw = owl_msime_session_key_json(handle, event) else { return nil }
     defer { owl_msime_string_free(raw) }
-    guard let result = try? JSONDecoder().decode(
+    guard let result = try? (cached ? decoder : JSONDecoder()).decode(
       OwlKeyResult.self, from: Data(bytes: raw, count: strlen(raw))
     ) else { return nil }
     shiftKeyArmed = result.armed
@@ -452,7 +504,7 @@ class OwlRustSession {
     includeHostPhrases: Bool, selection: [String: Any]? = nil
   ) -> Bool {
     let settings = OwlKeyboardSettings.live
-    let idle = selection != nil || (latestSnapshot?.rawInput.isEmpty != false && latestSnapshot?.preedit.isEmpty != false)
+    let idle = selection != nil || isIdle
     let deferred = OwlKeyboardCore.keyboardCatalog.idleSettings
     let page = idle ? settings.pageSize : lastAppliedPageSize
     let mask = idle || !deferred.contains("fuzzyRules") ? settings.fuzzyMask : lastAppliedFuzzyMask
@@ -620,6 +672,10 @@ class OwlRustSession {
       return
     }
 
+    refreshRerankStatus(configuration, forceStatus: forceStatus)
+  }
+
+  private func refreshRerankStatus(_ configuration: OwlRerankConfiguration, forceStatus: Bool) {
     let rerankingEnabled = configuration.keyboard.enabled || configuration.settled.enabled
     guard rerankingEnabled else {
       settledRerankReady = false

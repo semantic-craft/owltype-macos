@@ -354,7 +354,7 @@ final class OwlDefaultsObserver {
 /// with external `UserDefaults` mutations and AppKit settings views.
 @Observable
 final class OwlKeyboardSettings: @unchecked Sendable {
-  static let live = OwlKeyboardSettings(defaults: OwlDefaults.standard)
+  @TaskLocal static var live = OwlKeyboardSettings(defaults: OwlDefaults.standard)
 
   static let inputMethodKey = "OwlKeyboardInputMethod"
   static let wubiSchemeKey = "OwlKeyboardWubiScheme"
@@ -367,6 +367,7 @@ final class OwlKeyboardSettings: @unchecked Sendable {
   static let settledRerankKey = "OwlExperimentalSettledRerankEnabled"
 
   private struct Cache: Sendable {
+    var generation: UInt64 = 0
     var switches = [Bool?](repeating: nil, count: OwlKeyboardSwitch.allCases.count)
     var effective: OwlKeyboardCore.EffectiveKeyboard?
     var snapshot: OwlFuzzySnapshot?
@@ -381,10 +382,12 @@ final class OwlKeyboardSettings: @unchecked Sendable {
     self.defaults = defaults
     observer = OwlDefaultsObserver(defaults) { [weak self] in
       guard let self else { return }
-      self.cache.withLock { $0 = Cache() }
+      self.cache.withLock { $0 = Cache(generation: $0.generation &+ 1) }
       self.withMutation(keyPath: \.defaults) {}
     }
   }
+
+  var generation: UInt64 { cache.withLock { $0.generation } }
 
   // MARK: - Input method, schemes & page size
 
@@ -698,9 +701,9 @@ final class OwlKeyboardSettings: @unchecked Sendable {
 
 // Existing session and agent callers share the very same live instance.
 // swiftlint:disable identifier_name
-let OwlKeyboardPreferences = OwlKeyboardSettings.live
-let OwlEmojiPreferences = OwlKeyboardSettings.live
-let OwlFuzzyPreferences = OwlKeyboardSettings.live
+var OwlKeyboardPreferences: OwlKeyboardSettings { .live }
+var OwlEmojiPreferences: OwlKeyboardSettings { .live }
+var OwlFuzzyPreferences: OwlKeyboardSettings { .live }
 // swiftlint:enable identifier_name
 typealias OwlKeyboardSettingsCatalog = OwlKeyboardSettings
 enum OwlKeyboardSettingsApplication { typealias Mode = OwlKeyboardApplyMode }

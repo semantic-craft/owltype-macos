@@ -252,12 +252,22 @@ enum OwlHotKeyMatcher {
 /// freeze). A head-inserted `.defaultTap` holds every keyDown in the login session until its
 /// callback returns, whatever the input source: on the main run loop, a 600 ms main-thread stall
 /// delayed every keystroke by up to 594 ms, and a 1.2 s stall made WindowServer disable the tap
-/// and drop 6 of 8 keystrokes. The callback therefore touches no main-thread state: combos come
-/// from UserDefaults, and "is 法墨 current" is a flag the main thread keeps current.
+/// and drop 6 of 8 keystrokes. The callback reads snapshots published by the defaults observer
+/// and the main-thread input source observer.
 final class OwlHotKeyEventTap: NSObject {
-  private struct Shared {
+  struct Shared {
     var suppressed = false
-    var owltypeIsCurrent = false
+    private(set) var owltypeIsCurrent = false
+    var enableTap: (@Sendable (Bool) -> Void)?
+
+    mutating func refresh(_ current: Bool) {
+      owltypeIsCurrent = current
+      applyActivation()
+    }
+
+    func applyActivation() {
+      enableTap?(owltypeIsCurrent || !OwlAppCore.fastEventMonitors)
+    }
   }
 
   private static let shared = OSAllocatedUnfairLock(initialState: Shared())
@@ -273,7 +283,7 @@ final class OwlHotKeyEventTap: NSObject {
   /// Re-read the current input source (TIS, main thread) into the flag the tap thread reads.
   static func refreshCurrentInputSource() {
     let current = OwlInstaller.currentInputSourceID()?.hasPrefix(OwlInstaller.inputSourcePrefix) == true
-    shared.withLock { $0.owltypeIsCurrent = current }
+    shared.withLock { $0.refresh(current) }
   }
 
   /// The slot a keyDown triggers, or `nil` to pass it through. Pure, so the consume rule is testable
@@ -291,15 +301,41 @@ final class OwlHotKeyEventTap: NSObject {
     }
   }
 
-  /// Live combo lookup for the EventTap thread (reads UserDefaults directly; touches no main-thread
-  /// state). Releasing `.aiWritingPanel` when the master toggle is off ensures the combo passes
-  /// through untouched to host apps.
+  /// Keep the recorder's fallback/duplicate rules and the AI master toggle in one lookup.
   static func activeCombo(
     for slot: OwlHotKeySlot,
     aiWritingEnabled: Bool = OwlAIWritingSettings.isEnabled
   ) -> (keyCode: UInt32, modifiers: UInt32)? {
     if slot == .aiWritingPanel, !aiWritingEnabled { return nil }
     return slot.current?.carbonCombo
+  }
+
+  typealias Combo = (keyCode: UInt32, modifiers: UInt32)
+
+  final class Combos {
+    private let snapshot = OSAllocatedUnfairLock(initialState: [OwlHotKeySlot: Combo]())
+    private let observer: OwlDefaultsObserver
+
+    init() {
+      let refresh: @Sendable () -> Void = { [snapshot] in
+        let enabled = OwlAIWritingSettings.isEnabled
+        var combos: [OwlHotKeySlot: Combo] = [:]
+        for slot in OwlHotKeySlot.allCases where slot != .pinCandidate {
+          combos[slot] = OwlHotKeyEventTap.activeCombo(for: slot, aiWritingEnabled: enabled)
+        }
+        snapshot.withLock { [combos] in $0 = combos }
+      }
+      observer = OwlDefaultsObserver(OwlDefaults.standard, changed: refresh)
+      refresh()
+    }
+
+    func match(keyCode: UInt16, flags: NSEvent.ModifierFlags, suppressed: Bool, current: Bool) -> OwlHotKeySlot? {
+      let cached = OwlAppCore.fastEventMonitors ? snapshot.withLock { $0 } : nil
+      return OwlHotKeyEventTap.slotToConsume(keyCode: keyCode, flags: flags, suppressed: suppressed, owltypeIsCurrent: current) {
+        if let cached { return cached[$0] }
+        return OwlHotKeyEventTap.activeCombo(for: $0)
+      }
+    }
   }
 
   static func shouldDispatch(slot: OwlHotKeySlot, isAutoRepeat: Bool) -> Bool {
@@ -313,6 +349,7 @@ final class OwlHotKeyEventTap: NSObject {
   }
 
   private let installed = OSAllocatedUnfairLock(uncheckedState: Installed())
+  private let combos = Combos()
   private var observesInputSource = false
   private let onQuickSend: () -> Void
   private let onAIWriting: () -> Void
@@ -359,7 +396,12 @@ final class OwlHotKeyEventTap: NSObject {
       let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, created, 0)
       CFRunLoopAddSource(runLoop, source, .commonModes)
       installed.withLock { $0 = Installed(port: created, runLoop: runLoop) }
-      CGEvent.tapEnable(tap: created, enable: true)
+      Self.shared.withLock { state in
+        state.enableTap = { enabled in
+          if let port = installed.withLockUnchecked({ $0.port }) { CGEvent.tapEnable(tap: port, enable: enabled) }
+        }
+        state.applyActivation()
+      }
       ready.signal()
       CFRunLoopRun()
     }
@@ -371,6 +413,7 @@ final class OwlHotKeyEventTap: NSObject {
   }
 
   func stop() {
+    Self.shared.withLock { $0.enableTap = nil }
     let (port, runLoop) = installed.withLock { state -> (CFMachPort?, CFRunLoop?) in
       defer { state = Installed() }
       return (state.port, state.runLoop)
@@ -405,18 +448,15 @@ final class OwlHotKeyEventTap: NSObject {
     // The system disables a slow tap; re-enable, log it (the 2026-10-29 freeze left no trace
     // because this branch was silent), and pass the event on.
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-      OwlHotKeyMatcher.log.notice("event tap re-enabled after \(type == .tapDisabledByTimeout ? "timeout" : "user input", privacy: .public)")
-      if let port = installed.withLock({ $0.port }) { CGEvent.tapEnable(tap: port, enable: true) }
+      OwlHotKeyMatcher.log.notice("event tap activation refreshed after \(type == .tapDisabledByTimeout ? "timeout" : "user input", privacy: .public)")
+      Self.shared.withLock { $0.applyActivation() }
       return Unmanaged.passUnretained(event)
     }
     guard type == .keyDown else { return Unmanaged.passUnretained(event) }
     let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
     let flags = nsFlags(event.flags)
     let (suppressed, owltypeIsCurrent) = Self.shared.withLock { ($0.suppressed, $0.owltypeIsCurrent) }
-    guard let matched = Self.slotToConsume(
-      keyCode: keyCode,
-      flags: flags, suppressed: suppressed, owltypeIsCurrent: owltypeIsCurrent,
-      combo: { Self.activeCombo(for: $0) })
+    guard let matched = combos.match(keyCode: keyCode, flags: flags, suppressed: suppressed, current: owltypeIsCurrent)
     else { return Unmanaged.passUnretained(event) }
 
     let isAutoRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
