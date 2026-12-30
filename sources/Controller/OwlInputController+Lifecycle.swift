@@ -58,6 +58,7 @@ extension OwlInputController {
     punctuation.onFocusLost()
     client = nil
     if engineRuntime.activatedInputController === self { engineRuntime.activatedInputController = nil }
+    engineRuntime.sessionDeactivated(self)
   }
 
   override func hidePalettes() {
