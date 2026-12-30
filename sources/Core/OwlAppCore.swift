@@ -40,6 +40,24 @@ private struct OwlAppCoreResponse<Value: Decodable>: Decodable {
 enum OwlAppCore {
   static let abiVersion = owl_app_abi_version()
 
+  static var fastEventMonitors: Bool {
+    guard let value = getenv("OWLTYPE_NO_FAST_EVENT_MONITORS") else { return true }
+    return strcmp(value, "1") != 0
+  }
+
+  // Foundation codecs are Sendable. Configure once, then use only per-call encode/decode state.
+  private struct Codecs: Sendable {
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    init() {
+      encoder.dateEncodingStrategy = .iso8601
+      decoder.dateDecodingStrategy = .iso8601
+    }
+  }
+
+  private static let sharedCodecs = Codecs()
+
   struct Failure: Error, Equatable {
     let code: String
   }
@@ -77,16 +95,13 @@ enum OwlAppCore {
     _ request: some Encodable, onCommit: () -> Void = {}, mapError: (String) -> Error = Failure.init,
     send: (UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?
   ) throws -> Value {
-    let encoder = JSONEncoder()
-    encoder.dateEncodingStrategy = .iso8601
-    let bytes = try encoder.encode(request)
+    let codecs = fastEventMonitors ? sharedCodecs : Codecs()
+    let bytes = try codecs.encoder.encode(request)
     let response = bytes.withUnsafeBytes { send($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
     guard let response else { throw Failure(code: "missing_response") }
     defer { owl_msime_string_free(response) }
     let data = Data(bytes: response, count: strlen(response))
-    let decoder = JSONDecoder()
-    decoder.dateDecodingStrategy = .iso8601
-    let decoded = try decoder.decode(OwlAppCoreResponse<Value>.self, from: data)
+    let decoded = try codecs.decoder.decode(OwlAppCoreResponse<Value>.self, from: data)
     if decoded.committed == true { onCommit() }
     guard decoded.isOK else { throw mapError(decoded.error ?? "invalid_response") }
     if let value = decoded.value { return value }

@@ -242,12 +242,13 @@ impl SettledJob {
 
 struct SettledWorker {
     sender: mpsc::Sender<(Arc<SettledJob>, SettledRerankRequest)>,
+    thread: std::thread::JoinHandle<()>,
 }
 
 impl SettledWorker {
     fn spawn() -> Result<Self, std::io::Error> {
         let (sender, receiver) = mpsc::channel::<(Arc<SettledJob>, SettledRerankRequest)>();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("owltype-settled-rerank".into())
             .spawn(move || {
                 while let Ok((job, request)) = receiver.recv() {
@@ -258,7 +259,7 @@ impl SettledWorker {
                     job.score(request);
                 }
             })?;
-        Ok(Self { sender })
+        Ok(Self { sender, thread })
     }
 }
 
@@ -268,6 +269,7 @@ pub(super) struct RerankState {
     settled: Preference,
     job: Option<Arc<SettledJob>>,
     settled_worker: Option<SettledWorker>,
+    suspended: bool,
     presentation_epoch: u64,
 }
 
@@ -284,6 +286,44 @@ impl Drop for RerankState {
 }
 
 impl RerankState {
+    pub(super) fn release_idle(&mut self, runtime: &mut OwlRuntime) {
+        if let Some(job) = self.job.take() {
+            job.cancel();
+        }
+        if let Some(worker) = self.settled_worker.take() {
+            drop(worker.sender);
+            let _ = worker.thread.join();
+        }
+        // Drop the runtime's own model references too. No candidate generation
+        // needs to be published when detaching from an empty composition.
+        if self.keyboard.attached {
+            runtime.set_reranker(None);
+        }
+        if self.settled.attached {
+            runtime.set_settled_reranker(None);
+            runtime.set_settled_rerank_enabled(false);
+        }
+        for preference in [&mut self.keyboard, &mut self.settled] {
+            if preference.ready.is_some() || preference.loading.is_some() {
+                preference.ready = None;
+                preference.loading = None;
+                preference.attached = false;
+                self.suspended = true;
+            }
+        }
+    }
+
+    pub(super) fn resume_if_typing(&mut self, runtime: &OwlRuntime) {
+        if self.suspended && !runtime.is_idle() {
+            self.suspended = false;
+            for preference in [&mut self.keyboard, &mut self.settled] {
+                if preference.setting.enabled && preference.failure.is_none() {
+                    preference.start_loading();
+                }
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn wait_for_load(&self, model: &str) {
         let preference = match model {
@@ -312,6 +352,7 @@ impl RerankState {
             .map_err(|error| format!("invalid rerank config: {error}"))?;
         let keyboard = validated(config.keyboard)?;
         let settled = validated(config.settled)?;
+        self.suspended = false;
         self.invalidate(runtime);
         self.reconfigure(ModelKind::Keyboard, keyboard, runtime)?;
         self.reconfigure(ModelKind::Settled, settled, runtime)?;
@@ -463,10 +504,10 @@ impl RerankState {
         let reload = preference.setting.enabled != setting.enabled
             || preference.setting.path != setting.path
             || preference.setting.expected_sha256 != setting.expected_sha256;
-        preference.setting = setting.clone();
+        preference.setting = setting;
         preference.attached = false;
 
-        if !setting.enabled {
+        if !preference.setting.enabled {
             preference.loading = None;
             preference.ready = None;
             preference.failure = None;
@@ -479,27 +520,7 @@ impl RerankState {
             return Ok(());
         }
 
-        preference.ready = None;
-        preference.failure = None;
-        let slot = Arc::new(LoadSlot::new());
-        preference.loading = Some(Arc::clone(&slot));
-        let path = PathBuf::from(&setting.path);
-        let expected = setting.expected_sha256.clone();
-        if std::thread::Builder::new()
-            .name("owltype-rerank-model".into())
-            .spawn(move || {
-                let result = catch_unwind(AssertUnwindSafe(|| load_shared(&path, &expected)))
-                    .unwrap_or_else(|_| Err(ModelFailure::error("rerank model loader panicked")));
-                slot.finish(result);
-            })
-            .is_err()
-        {
-            let preference = self.preference_mut(kind);
-            preference.loading = None;
-            preference.failure = Some(ModelFailure::error(
-                "cannot start rerank model loader worker",
-            ));
-        }
+        preference.start_loading();
         Ok(())
     }
 
@@ -536,11 +557,17 @@ impl RerankState {
         };
         match kind {
             ModelKind::Keyboard => {
-                let model = Arc::clone(&model.model);
+                let reranker = Some(Reranker::new(Arc::clone(&model.model)));
                 self.invalidate(runtime);
-                runtime
-                    .set_live_reranker(Some(Reranker::new(model)))
-                    .map_err(|error| error.to_string())?;
+                if runtime.has_composition() || runtime.shows_prediction() {
+                    // A pending load can finish just before a click. Keep the displayed
+                    // rows and their generation intact until the next candidate refresh.
+                    runtime.set_reranker(reranker);
+                } else {
+                    runtime
+                        .set_live_reranker(reranker)
+                        .map_err(|error| error.to_string())?;
+                }
             }
             ModelKind::Settled => {
                 runtime.set_settled_reranker(Some(Reranker::new(Arc::clone(&model.model))));
@@ -579,6 +606,29 @@ impl RerankState {
 }
 
 impl Preference {
+    fn start_loading(&mut self) {
+        self.ready = None;
+        self.failure = None;
+        let slot = Arc::new(LoadSlot::new());
+        self.loading = Some(Arc::clone(&slot));
+        let path = PathBuf::from(&self.setting.path);
+        let expected = self.setting.expected_sha256.clone();
+        if std::thread::Builder::new()
+            .name("owltype-rerank-model".into())
+            .spawn(move || {
+                let result = catch_unwind(AssertUnwindSafe(|| load_shared(&path, &expected)))
+                    .unwrap_or_else(|_| Err(ModelFailure::error("rerank model loader panicked")));
+                slot.finish(result);
+            })
+            .is_err()
+        {
+            self.loading = None;
+            self.failure = Some(ModelFailure::error(
+                "cannot start rerank model loader worker",
+            ));
+        }
+    }
+
     fn status(&self) -> ModelStatus {
         let setting = &self.setting;
         let mut status = ModelStatus {
@@ -592,7 +642,7 @@ impl Preference {
             } else if let Some(failure) = &self.failure {
                 failure.state
             } else {
-                "error"
+                "idle"
             },
             path: nonempty(&setting.path),
             source: nonempty(&setting.source),
@@ -1014,3 +1064,7 @@ mod tests {
         owl_msime_session_destroy(handle);
     }
 }
+
+#[cfg(test)]
+#[path = "ffi_tests/idle_memory.rs"]
+mod idle_memory;

@@ -11,6 +11,7 @@
 
 import AppKit
 import ApplicationServices
+import os
 
 /// 2026-07-26 技能精简：公文排版 / 润色·多版本挑选 / 润色·仿我的范例已删——个性化的加工需求由
 /// 「任意提问」对选区直接下指令兜底；「结构化·加标签」并入「提示词优化」（优化+加标签一次做完）。
@@ -73,49 +74,74 @@ enum OwlSelectionMenuAction: String, Codable, CaseIterable, Sendable {
 /// 事件（经 invalidate()）、其他修饰键出现、或超时都会把状态清零——⌥+字母组合键、⌥+点击、
 /// 长按 ⌥ 都绝不误触发。触发即回到 idle，第三击从头数。
 struct OwlOptionDoubleTapDetector {
-  private let core = try! OwlAppSession("selectionGesture")
-  mutating func invalidate() { let _: Bool = core.call("invalidate") }
+  private let call: (String, OwlFields) -> Bool
+
+  init(call: @escaping (String, OwlFields) -> Bool = (try! OwlAppSession("selectionGesture")).call(_:_:)) {
+    self.call = call
+  }
+
+  mutating func invalidate() { _ = call("invalidate", [:]) }
   mutating func processFlagsChanged(_ flags: NSEvent.ModifierFlags, at now: Date) -> Bool {
     let mods = flags.intersection([.shift, .control, .option, .command])
-    return core.call("flags", ["modifiers": mods == .option ? "option" : (mods.isEmpty ? "empty" : "other"),
+    return call("flags", ["modifiers": mods == .option ? "option" : (mods.isEmpty ? "empty" : "other"),
       "time": now.timeIntervalSince1970])
   }
 
 }
 
 final class OwlSelectionMenuCoordinator {
-  /// 双击 ⌥ 监视器（工具箱重设计后仅存的常驻监听）。flagsChanged 喂判定器；keyDown / mouseDown
-  /// 只做一件事——作废进行中的双击手势（⌥ 正被当真修饰键用）。回调是纯内存状态机，零 AX、零计时器。
   private var tapMonitor: Any?
-  private var doubleTap = OwlOptionDoubleTapDetector()
+  private var doubleTap: OwlOptionDoubleTapDetector
+  private let preferences: OwlSkillsSettingsStore
+  private let isEnabled = OSAllocatedUnfairLock(initialState: false)
+  private let observer: OwlDefaultsObserver
   private var wasEnabled = true
+  private var isGestureArmed = false
 
-  // 「选中即自动弹出」管线（0.30s 停留、每次划选后的后台 AX 读、面板维护计时器、dismissedText/
-  // readGeneration/lastSummon 消失状态机）已删（2026-07-26 工具箱重设计）：打开工具箱只剩明确
-  // 手势，AX 只在手势后读一次。2026-07-21 卡顿实锤的 150ms 轮询教训（别在打字期间碰 AX）依然
-  // 成立——现在打字期间连事件解析都只剩双击判定的纯内存操作。
+  init(defaults: UserDefaults = OwlDefaults.standard, doubleTap: OwlOptionDoubleTapDetector = .init()) {
+    self.doubleTap = doubleTap
+    preferences = defaults === OwlDefaults.standard ? OwlSelectionMenuPreferences : OwlSkillsSettingsStore(defaults: defaults)
+    let refresh: @Sendable () -> Void = { [preferences, isEnabled] in
+      let enabled = preferences.isEnabled
+      isEnabled.withLock { $0 = enabled }
+    }
+    observer = OwlDefaultsObserver(defaults, changed: refresh)
+    refresh()
+  }
 
   func start() {
     guard tapMonitor == nil else { return }
     tapMonitor = NSEvent.addGlobalMonitorForEvents(
       matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown]
     ) { [weak self] event in
-      guard let self else { return }
-      guard OwlSelectionMenuPreferences.isEnabled else {
-        if self.wasEnabled {
-          self.wasEnabled = false
-          self.doubleTap.invalidate()
-        }
-        return
-      }
-      self.wasEnabled = true
-      guard event.type == .flagsChanged else {
-        self.doubleTap.invalidate()
-        return
-      }
-      guard self.doubleTap.processFlagsChanged(event.modifierFlags, at: Date()) else { return }
+      guard let self, self.processGesture(event.type, flags: event.modifierFlags, at: Date()) else { return }
       self.summonForCurrentSelection()
     }
+  }
+
+  func processGesture(_ type: NSEvent.EventType, flags: NSEvent.ModifierFlags, at now: @autoclosure () -> Date) -> Bool {
+    let fast = OwlAppCore.fastEventMonitors
+    // Rust owns gesture timing. Only an isolated Option press can leave the idle state.
+    let optionOnly = type == .flagsChanged && flags.contains(.option) && flags.isDisjoint(with: [.shift, .control, .command])
+    guard !fast || isGestureArmed || optionOnly else { return false }
+    let enabled = fast ? isEnabled.withLock { $0 } : preferences.isEnabled
+    guard enabled else {
+      if wasEnabled && (!fast || isGestureArmed) {
+        wasEnabled = false
+        isGestureArmed = false
+        doubleTap.invalidate()
+      }
+      return false
+    }
+    wasEnabled = true
+    guard type == .flagsChanged else {
+      isGestureArmed = false
+      doubleTap.invalidate()
+      return false
+    }
+    let fired = doubleTap.processFlagsChanged(flags, at: now())
+    isGestureArmed = !fired && (optionOnly || (isGestureArmed && flags.isDisjoint(with: [.shift, .control, .command])))
+    return fired
   }
 
   func stop() {

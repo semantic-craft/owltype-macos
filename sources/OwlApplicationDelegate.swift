@@ -14,6 +14,7 @@ import os
 final class OwlApplicationDelegate: NSObject, NSApplicationDelegate, OwlSettingsMenuTarget, OwlAgentRuntimeHost, SPUStandardUserDriverDelegate, UNUserNotificationCenterDelegate {
   private var installSelfCheckObserver: NSObjectProtocol?
   private var workspacePowerOffObserver: NSObjectProtocol?
+  private var memoryPressureSource: DispatchSourceMemoryPressure?
   static let updateNotificationIdentifier = "OwlUpdateNotification"
 
   /// The engine, its config cache and their start/redeploy/reset ordering. One instance for
@@ -623,6 +624,12 @@ final class OwlApplicationDelegate: NSObject, NSApplicationDelegate, OwlSettings
   // any menuItems without an action will be disabled when displayed in the Text
   // Input Menu.
   func addObservers() {
+    if memoryPressureSource == nil {
+      let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+      source.setEventHandler { [weak self] in self?.runtime.reclaimIdleSessions(memoryPressure: true) }
+      source.activate()
+      memoryPressureSource = source
+    }
     let center = NSWorkspace.shared.notificationCenter
     if let observer = workspacePowerOffObserver {
       center.removeObserver(observer)
